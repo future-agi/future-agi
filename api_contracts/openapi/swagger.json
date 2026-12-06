@@ -109643,6 +109643,138 @@
             },
             "parameters": []
         },
+        "/tracer/why/change-points/": {
+            "post": {
+                "operationId": "tracer_why_change-points_create",
+                "description": "When a series started to change, by how much, and its normal band.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyChangePointsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyChangePointsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/compare/": {
+            "post": {
+                "operationId": "tracer_why_compare_create",
+                "description": "A metric for traces that ran a prompt version or model against\ntraces on the same days that did not.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyCompareRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyCompareResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/why/events/": {
             "get": {
                 "operationId": "tracer_why_events_list",
@@ -109682,6 +109814,72 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/WhyEventsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/series/": {
+            "post": {
+                "operationId": "tracer_why_series_create",
+                "description": "A project metric as hourly or daily points over a window.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhySeriesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhySeriesResponse"
                         }
                     },
                     "400": {
@@ -267662,6 +267860,515 @@
                 }
             }
         },
+        "WhyPoint": {
+            "required": [
+                "t",
+                "value",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "maximum": 1000000000000.0,
+                    "minimum": -1000000000000.0
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "WhyChangePointsRequest": {
+            "required": [
+                "points"
+            ],
+            "type": "object",
+            "properties": {
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyPoint"
+                    }
+                },
+                "min_effect": {
+                    "title": "Min effect",
+                    "type": "number",
+                    "default": 0.0,
+                    "minimum": 0
+                },
+                "max_breaks": {
+                    "title": "Max breaks",
+                    "type": "integer",
+                    "default": 3,
+                    "maximum": 3,
+                    "minimum": 1
+                },
+                "baseline": {
+                    "title": "Baseline",
+                    "type": "string",
+                    "enum": [
+                        "same_weekday_4w"
+                    ],
+                    "default": "same_weekday_4w"
+                }
+            }
+        },
+        "WhyOnset": {
+            "required": [
+                "t",
+                "direction",
+                "delta",
+                "p"
+            ],
+            "type": "object",
+            "properties": {
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "direction": {
+                    "title": "Direction",
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down"
+                    ]
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number"
+                },
+                "p": {
+                    "title": "P",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhySegment": {
+            "required": [
+                "start",
+                "end",
+                "mean",
+                "ci_lo",
+                "ci_hi"
+            ],
+            "type": "object",
+            "properties": {
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "mean": {
+                    "title": "Mean",
+                    "type": "number"
+                },
+                "ci_lo": {
+                    "title": "Ci lo",
+                    "type": "number"
+                },
+                "ci_hi": {
+                    "title": "Ci hi",
+                    "type": "number"
+                }
+            }
+        },
+        "WhyBand": {
+            "required": [
+                "lo",
+                "hi",
+                "method"
+            ],
+            "type": "object",
+            "properties": {
+                "lo": {
+                    "title": "Lo",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "hi": {
+                    "title": "Hi",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "enum": [
+                        "same_weekday_4w",
+                        "before_change",
+                        "none"
+                    ]
+                }
+            }
+        },
+        "WhyChangePointsResult": {
+            "required": [
+                "onset",
+                "segments",
+                "normal_band",
+                "is_noise"
+            ],
+            "type": "object",
+            "properties": {
+                "onset": {
+                    "$ref": "#/definitions/WhyOnset"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhySegment"
+                    }
+                },
+                "normal_band": {
+                    "$ref": "#/definitions/WhyBand"
+                },
+                "is_noise": {
+                    "title": "Is noise",
+                    "type": "boolean"
+                }
+            }
+        },
+        "WhyChangePointsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyChangePointsResult"
+                }
+            }
+        },
+        "WhyMetric": {
+            "required": [
+                "type",
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "system_metric",
+                        "eval_metric"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyCandidate": {
+            "required": [
+                "kind",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyCompareRequest": {
+            "required": [
+                "project_id",
+                "metric",
+                "start",
+                "end",
+                "candidate"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metric": {
+                    "$ref": "#/definitions/WhyMetric"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "enum": [
+                        "trace"
+                    ],
+                    "default": "trace"
+                },
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "candidate": {
+                    "$ref": "#/definitions/WhyCandidate"
+                },
+                "balance_on": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "day",
+                            "model",
+                            "prompt"
+                        ]
+                    },
+                    "maxItems": 3
+                }
+            }
+        },
+        "WhyCompareSide": {
+            "required": [
+                "value",
+                "n",
+                "items",
+                "ci"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "items": {
+                    "title": "Items",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "ci": {
+                    "title": "Ci",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyBalanceDimension": {
+            "required": [
+                "name",
+                "with_dist",
+                "without_dist",
+                "smd"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "enum": [
+                        "day",
+                        "model",
+                        "prompt"
+                    ]
+                },
+                "with_dist": {
+                    "title": "With dist",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "without_dist": {
+                    "title": "Without dist",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "smd": {
+                    "title": "Smd",
+                    "type": "number"
+                }
+            }
+        },
+        "WhyBalance": {
+            "required": [
+                "dimension",
+                "balanced"
+            ],
+            "type": "object",
+            "properties": {
+                "dimension": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyBalanceDimension"
+                    }
+                },
+                "balanced": {
+                    "title": "Balanced",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyAlsoMoved": {
+            "required": [
+                "metric",
+                "label",
+                "without",
+                "unit",
+                "with"
+            ],
+            "type": "object",
+            "properties": {
+                "metric": {
+                    "title": "Metric",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "without": {
+                    "title": "Without",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "with": {
+                    "title": "With",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyCompareResult": {
+            "required": [
+                "without",
+                "effect",
+                "p",
+                "share",
+                "balance",
+                "reweighted_effect",
+                "also_moved",
+                "days",
+                "unit",
+                "skipped_session_rows",
+                "with"
+            ],
+            "type": "object",
+            "properties": {
+                "without": {
+                    "$ref": "#/definitions/WhyCompareSide"
+                },
+                "effect": {
+                    "title": "Effect",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p": {
+                    "title": "P",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "balance": {
+                    "$ref": "#/definitions/WhyBalance"
+                },
+                "reweighted_effect": {
+                    "title": "Reweighted effect",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "also_moved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyAlsoMoved"
+                    }
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "skipped_session_rows": {
+                    "title": "Skipped session rows",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "with": {
+                    "$ref": "#/definitions/WhyCompareSide"
+                }
+            }
+        },
+        "WhyCompareResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyCompareResult"
+                }
+            }
+        },
         "WhySource": {
             "required": [
                 "source",
@@ -267817,6 +268524,80 @@
                 },
                 "result": {
                     "$ref": "#/definitions/WhyEventsResult"
+                }
+            }
+        },
+        "WhySeriesRequest": {
+            "required": [
+                "project_id",
+                "metric",
+                "start",
+                "end"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metric": {
+                    "$ref": "#/definitions/WhyMetric"
+                },
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "enum": [
+                        "hour",
+                        "day"
+                    ],
+                    "default": "hour"
+                }
+            }
+        },
+        "WhySeriesResult": {
+            "required": [
+                "points",
+                "unit"
+            ],
+            "type": "object",
+            "properties": {
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyPoint"
+                    }
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "WhySeriesResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhySeriesResult"
                 }
             }
         },

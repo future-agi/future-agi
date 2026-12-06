@@ -152186,6 +152186,170 @@ export const TracerV1HealthListResponse = zod.object({
 });
 
 /**
+ * When a series started to change, by how much, and its normal band.
+ */
+export const tracerWhyChangePointsCreateBodyPointsItemValueMin = -1000000000000;
+export const tracerWhyChangePointsCreateBodyPointsItemValueMax = 1000000000000;
+
+export const tracerWhyChangePointsCreateBodyPointsItemNMin = 0;
+
+export const tracerWhyChangePointsCreateBodyMinEffectDefault = 0;
+export const tracerWhyChangePointsCreateBodyMinEffectMin = 0;
+
+export const tracerWhyChangePointsCreateBodyMaxBreaksDefault = 3;
+export const tracerWhyChangePointsCreateBodyMaxBreaksMax = 3;
+
+export const tracerWhyChangePointsCreateBodyBaselineDefault = `same_weekday_4w`;
+
+export const TracerWhyChangePointsCreateBody = zod.object({
+  points: zod.array(
+    zod.object({
+      t: zod.string().datetime({ offset: true }),
+      value: zod
+        .number()
+        .min(tracerWhyChangePointsCreateBodyPointsItemValueMin)
+        .max(tracerWhyChangePointsCreateBodyPointsItemValueMax),
+      n: zod.number().min(tracerWhyChangePointsCreateBodyPointsItemNMin),
+    }),
+  ),
+  min_effect: zod
+    .number()
+    .min(tracerWhyChangePointsCreateBodyMinEffectMin)
+    .default(tracerWhyChangePointsCreateBodyMinEffectDefault),
+  max_breaks: zod
+    .number()
+    .min(1)
+    .max(tracerWhyChangePointsCreateBodyMaxBreaksMax)
+    .default(tracerWhyChangePointsCreateBodyMaxBreaksDefault),
+  baseline: zod
+    .enum(["same_weekday_4w"])
+    .default(tracerWhyChangePointsCreateBodyBaselineDefault),
+});
+
+export const tracerWhyChangePointsCreateResponseStatusDefault = true;
+
+export const TracerWhyChangePointsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerWhyChangePointsCreateResponseStatusDefault),
+  result: zod.object({
+    onset: zod.object({
+      t: zod.string().datetime({ offset: true }),
+      direction: zod.enum(["up", "down"]),
+      delta: zod.number(),
+      p: zod.number(),
+    }),
+    segments: zod.array(
+      zod.object({
+        start: zod.string().datetime({ offset: true }),
+        end: zod.string().datetime({ offset: true }),
+        mean: zod.number(),
+        ci_lo: zod.number(),
+        ci_hi: zod.number(),
+      }),
+    ),
+    normal_band: zod.object({
+      lo: zod.number(),
+      hi: zod.number(),
+      method: zod.enum(["same_weekday_4w", "before_change", "none"]),
+    }),
+    is_noise: zod.boolean(),
+  }),
+});
+
+/**
+ * A metric for traces that ran a prompt version or model against
+traces on the same days that did not.
+ */
+export const tracerWhyCompareCreateBodyMetricIdMax = 64;
+
+export const tracerWhyCompareCreateBodyUnitDefault = `trace`;
+export const tracerWhyCompareCreateBodyCandidateValueMax = 200;
+
+export const tracerWhyCompareCreateBodyBalanceOnMax = 3;
+
+export const TracerWhyCompareCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  metric: zod.object({
+    type: zod.enum(["system_metric", "eval_metric"]),
+    id: zod.string().min(1).max(tracerWhyCompareCreateBodyMetricIdMax),
+  }),
+  unit: zod.enum(["trace"]).default(tracerWhyCompareCreateBodyUnitDefault),
+  start: zod.string().datetime({ offset: true }),
+  end: zod.string().datetime({ offset: true }),
+  candidate: zod.object({
+    kind: zod.enum(["prompt", "model"]),
+    value: zod.string().min(1).max(tracerWhyCompareCreateBodyCandidateValueMax),
+  }),
+  balance_on: zod
+    .array(zod.enum(["day", "model", "prompt"]))
+    .max(tracerWhyCompareCreateBodyBalanceOnMax)
+    .optional(),
+});
+
+export const tracerWhyCompareCreateResponseStatusDefault = true;
+export const tracerWhyCompareCreateResponseResultWithoutNMin = 0;
+
+export const tracerWhyCompareCreateResponseResultWithoutItemsMin = 0;
+
+export const tracerWhyCompareCreateResponseResultDaysMin = 0;
+
+export const tracerWhyCompareCreateResponseResultSkippedSessionRowsMin = 0;
+
+export const tracerWhyCompareCreateResponseResultWithNMin = 0;
+
+export const tracerWhyCompareCreateResponseResultWithItemsMin = 0;
+
+export const TracerWhyCompareCreateResponse = zod.object({
+  status: zod.boolean().default(tracerWhyCompareCreateResponseStatusDefault),
+  result: zod.object({
+    without: zod.object({
+      value: zod.number(),
+      n: zod.number().min(tracerWhyCompareCreateResponseResultWithoutNMin),
+      items: zod
+        .number()
+        .min(tracerWhyCompareCreateResponseResultWithoutItemsMin),
+      ci: zod.number(),
+    }),
+    effect: zod.number(),
+    p: zod.number(),
+    share: zod.number(),
+    balance: zod.object({
+      dimension: zod.array(
+        zod.object({
+          name: zod.enum(["day", "model", "prompt"]),
+          with_dist: zod.record(zod.string(), zod.number()),
+          without_dist: zod.record(zod.string(), zod.number()),
+          smd: zod.number(),
+        }),
+      ),
+      balanced: zod.boolean(),
+    }),
+    reweighted_effect: zod.number(),
+    also_moved: zod.array(
+      zod.object({
+        metric: zod.string().min(1),
+        label: zod.string().min(1),
+        without: zod.number(),
+        unit: zod.string().min(1),
+        with: zod.number(),
+      }),
+    ),
+    days: zod.number().min(tracerWhyCompareCreateResponseResultDaysMin),
+    unit: zod.string().min(1),
+    skipped_session_rows: zod
+      .number()
+      .min(tracerWhyCompareCreateResponseResultSkippedSessionRowsMin),
+    with: zod.object({
+      value: zod.number(),
+      n: zod.number().min(tracerWhyCompareCreateResponseResultWithNMin),
+      items: zod.number().min(tracerWhyCompareCreateResponseResultWithItemsMin),
+      ci: zod.number(),
+    }),
+  }),
+});
+
+/**
  * Prompt and model changes in a window, and which lanes were checked.
  */
 export const tracerWhyEventsListQueryKindsMax = 200;
@@ -152244,6 +152408,50 @@ export const TracerWhyEventsListResponse = zod.object({
         diff: zod.object({}).passthrough(),
       }),
     ),
+  }),
+});
+
+/**
+ * A project metric as hourly or daily points over a window.
+ */
+export const tracerWhySeriesCreateBodyMetricIdMax = 64;
+
+export const tracerWhySeriesCreateBodyBucketDefault = `hour`;
+
+export const TracerWhySeriesCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  metric: zod.object({
+    type: zod.enum(["system_metric", "eval_metric"]),
+    id: zod.string().min(1).max(tracerWhySeriesCreateBodyMetricIdMax),
+  }),
+  start: zod.string().datetime({ offset: true }),
+  end: zod.string().datetime({ offset: true }),
+  bucket: zod
+    .enum(["hour", "day"])
+    .default(tracerWhySeriesCreateBodyBucketDefault),
+});
+
+export const tracerWhySeriesCreateResponseStatusDefault = true;
+export const tracerWhySeriesCreateResponseResultPointsItemValueMin =
+  -1000000000000;
+export const tracerWhySeriesCreateResponseResultPointsItemValueMax = 1000000000000;
+
+export const tracerWhySeriesCreateResponseResultPointsItemNMin = 0;
+
+export const TracerWhySeriesCreateResponse = zod.object({
+  status: zod.boolean().default(tracerWhySeriesCreateResponseStatusDefault),
+  result: zod.object({
+    points: zod.array(
+      zod.object({
+        t: zod.string().datetime({ offset: true }),
+        value: zod
+          .number()
+          .min(tracerWhySeriesCreateResponseResultPointsItemValueMin)
+          .max(tracerWhySeriesCreateResponseResultPointsItemValueMax),
+        n: zod.number().min(tracerWhySeriesCreateResponseResultPointsItemNMin),
+      }),
+    ),
+    unit: zod.string().min(1),
   }),
 });
 

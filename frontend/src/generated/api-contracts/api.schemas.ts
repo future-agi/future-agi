@@ -59591,6 +59591,214 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyChangePointsRequestApiBaseline =
+  (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
+
+export const WhyChangePointsRequestApiBaseline = {
+  same_weekday_4w: "same_weekday_4w",
+} as const;
+
+export interface WhyPointApi {
+  t: string;
+  /**
+   * @minimum -1000000000000
+   * @maximum 1000000000000
+   */
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface WhyChangePointsRequestApi {
+  points: WhyPointApi[];
+  /** @minimum 0 */
+  min_effect?: number;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  max_breaks?: number;
+  baseline?: WhyChangePointsRequestApiBaseline;
+}
+
+export type WhyOnsetApiDirection =
+  (typeof WhyOnsetApiDirection)[keyof typeof WhyOnsetApiDirection];
+
+export const WhyOnsetApiDirection = {
+  up: "up",
+  down: "down",
+} as const;
+
+export interface WhyOnsetApi {
+  t: string;
+  direction: WhyOnsetApiDirection;
+  delta: number;
+  p: number;
+}
+
+export interface WhySegmentApi {
+  start: string;
+  end: string;
+  mean: number;
+  ci_lo: number;
+  ci_hi: number;
+}
+
+export type WhyBandApiMethod =
+  (typeof WhyBandApiMethod)[keyof typeof WhyBandApiMethod];
+
+export const WhyBandApiMethod = {
+  same_weekday_4w: "same_weekday_4w",
+  before_change: "before_change",
+  none: "none",
+} as const;
+
+export interface WhyBandApi {
+  lo: number;
+  hi: number;
+  method: WhyBandApiMethod;
+}
+
+export interface WhyChangePointsResultApi {
+  onset: WhyOnsetApi;
+  segments: WhySegmentApi[];
+  normal_band: WhyBandApi;
+  is_noise: boolean;
+}
+
+export interface WhyChangePointsResponseApi {
+  status?: boolean;
+  result: WhyChangePointsResultApi;
+}
+
+export type WhyCompareRequestApiUnit =
+  (typeof WhyCompareRequestApiUnit)[keyof typeof WhyCompareRequestApiUnit];
+
+export const WhyCompareRequestApiUnit = {
+  trace: "trace",
+} as const;
+
+export type WhyCompareRequestApiBalanceOnItem =
+  (typeof WhyCompareRequestApiBalanceOnItem)[keyof typeof WhyCompareRequestApiBalanceOnItem];
+
+export const WhyCompareRequestApiBalanceOnItem = {
+  day: "day",
+  model: "model",
+  prompt: "prompt",
+} as const;
+
+export type WhyMetricApiType =
+  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
+
+export const WhyMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+} as const;
+
+export interface WhyMetricApi {
+  type: WhyMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id: string;
+}
+
+export type WhyCandidateApiKind =
+  (typeof WhyCandidateApiKind)[keyof typeof WhyCandidateApiKind];
+
+export const WhyCandidateApiKind = {
+  prompt: "prompt",
+  model: "model",
+} as const;
+
+export interface WhyCandidateApi {
+  kind: WhyCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  value: string;
+}
+
+export interface WhyCompareRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  unit?: WhyCompareRequestApiUnit;
+  start: string;
+  end: string;
+  candidate: WhyCandidateApi;
+  /** @maxItems 3 */
+  balance_on?: WhyCompareRequestApiBalanceOnItem[];
+}
+
+export interface WhyCompareSideApi {
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  items: number;
+  ci: number;
+}
+
+export type WhyBalanceDimensionApiName =
+  (typeof WhyBalanceDimensionApiName)[keyof typeof WhyBalanceDimensionApiName];
+
+export const WhyBalanceDimensionApiName = {
+  day: "day",
+  model: "model",
+  prompt: "prompt",
+} as const;
+
+export type WhyBalanceDimensionApiWithDist = { [key: string]: number };
+
+export type WhyBalanceDimensionApiWithoutDist = { [key: string]: number };
+
+export interface WhyBalanceDimensionApi {
+  name: WhyBalanceDimensionApiName;
+  with_dist: WhyBalanceDimensionApiWithDist;
+  without_dist: WhyBalanceDimensionApiWithoutDist;
+  smd: number;
+}
+
+export interface WhyBalanceApi {
+  dimension: WhyBalanceDimensionApi[];
+  balanced: boolean;
+}
+
+export interface WhyAlsoMovedApi {
+  /** @minLength 1 */
+  metric: string;
+  /** @minLength 1 */
+  label: string;
+  without: number;
+  /** @minLength 1 */
+  unit: string;
+  with: number;
+}
+
+export interface WhyCompareResultApi {
+  without: WhyCompareSideApi;
+  effect: number;
+  p: number;
+  share: number;
+  balance: WhyBalanceApi;
+  reweighted_effect: number;
+  also_moved: WhyAlsoMovedApi[];
+  /** @minimum 0 */
+  days: number;
+  /** @minLength 1 */
+  unit: string;
+  /** @minimum 0 */
+  skipped_session_rows: number;
+  with: WhyCompareSideApi;
+}
+
+export interface WhyCompareResponseApi {
+  status?: boolean;
+  result: WhyCompareResultApi;
+}
+
 export type WhySourceApiSource =
   (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
 
@@ -59663,6 +59871,33 @@ export interface WhyEventsResultApi {
 export interface WhyEventsResponseApi {
   status?: boolean;
   result: WhyEventsResultApi;
+}
+
+export type WhySeriesRequestApiBucket =
+  (typeof WhySeriesRequestApiBucket)[keyof typeof WhySeriesRequestApiBucket];
+
+export const WhySeriesRequestApiBucket = {
+  hour: "hour",
+  day: "day",
+} as const;
+
+export interface WhySeriesRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  start: string;
+  end: string;
+  bucket?: WhySeriesRequestApiBucket;
+}
+
+export interface WhySeriesResultApi {
+  points: WhyPointApi[];
+  /** @minLength 1 */
+  unit: string;
+}
+
+export interface WhySeriesResponseApi {
+  status?: boolean;
+  result: WhySeriesResultApi;
 }
 
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };

@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1464,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -60464,6 +60464,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/change-points/": {
+      post: {
+        operationId: "tracer_why_change-points_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyChangePointsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyChangePointsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/compare/": {
+      post: {
+        operationId: "tracer_why_compare_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyCompareRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyCompareResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/events/": {
       get: {
         operationId: "tracer_why_events_list",
@@ -60503,6 +60571,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyEventsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/series/": {
+      post: {
+        operationId: "tracer_why_series_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhySeriesRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhySeriesResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -122109,6 +122211,106 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyChangePointsRequest: {
+      required: ["points"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPoint",
+          },
+        },
+        min_effect: {
+          title: "Min effect",
+          type: "number",
+          default: 0,
+          minimum: 0,
+        },
+        max_breaks: {
+          title: "Max breaks",
+          type: "integer",
+          default: 3,
+          maximum: 3,
+          minimum: 1,
+        },
+        baseline: {
+          title: "Baseline",
+          type: "string",
+          enum: ["same_weekday_4w"],
+          default: "same_weekday_4w",
+        },
+      },
+    },
+    WhyChangePointsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyChangePointsResult",
+        },
+      },
+    },
+    WhyCompareRequest: {
+      required: ["project_id", "metric", "start", "end", "candidate"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["trace"],
+          default: "trace",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        candidate: {
+          $ref: "#/definitions/WhyCandidate",
+        },
+        balance_on: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["day", "model", "prompt"],
+          },
+          maxItems: 3,
+        },
+      },
+    },
+    WhyCompareResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyCompareResult",
+        },
+      },
+    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -122120,6 +122322,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyEventsResult",
+        },
+      },
+    },
+    WhySeriesRequest: {
+      required: ["project_id", "metric", "start", "end"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          enum: ["hour", "day"],
+          default: "hour",
+        },
+      },
+    },
+    WhySeriesResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhySeriesResult",
         },
       },
     },
@@ -170331,6 +170577,152 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyPoint: {
+      required: ["t", "value", "n"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          maximum: 1000000000000,
+          minimum: -1000000000000,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    WhyChangePointsResult: {
+      required: ["onset", "segments", "normal_band", "is_noise"],
+      type: "object",
+      properties: {
+        onset: {
+          $ref: "#/definitions/WhyOnset",
+        },
+        segments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhySegment",
+          },
+        },
+        normal_band: {
+          $ref: "#/definitions/WhyBand",
+        },
+        is_noise: {
+          title: "Is noise",
+          type: "boolean",
+        },
+      },
+    },
+    WhyCandidate: {
+      required: ["kind", "value"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    WhyMetric: {
+      required: ["type", "id"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system_metric", "eval_metric"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    WhyCompareResult: {
+      required: [
+        "without",
+        "effect",
+        "p",
+        "share",
+        "balance",
+        "reweighted_effect",
+        "also_moved",
+        "days",
+        "unit",
+        "skipped_session_rows",
+        "with",
+      ],
+      type: "object",
+      properties: {
+        without: {
+          $ref: "#/definitions/WhyCompareSide",
+        },
+        effect: {
+          title: "Effect",
+          type: "number",
+          "x-nullable": true,
+        },
+        p: {
+          title: "P",
+          type: "number",
+          "x-nullable": true,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          "x-nullable": true,
+        },
+        balance: {
+          $ref: "#/definitions/WhyBalance",
+        },
+        reweighted_effect: {
+          title: "Reweighted effect",
+          type: "number",
+          "x-nullable": true,
+        },
+        also_moved: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyAlsoMoved",
+          },
+        },
+        days: {
+          title: "Days",
+          type: "integer",
+          minimum: 0,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        skipped_session_rows: {
+          title: "Skipped session rows",
+          type: "integer",
+          minimum: 0,
+        },
+        with: {
+          $ref: "#/definitions/WhyCompareSide",
+        },
+      },
+    },
     WhyEventsResult: {
       required: ["sources", "events"],
       type: "object",
@@ -170346,6 +170738,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/WhyEvent",
           },
+        },
+      },
+    },
+    WhySeriesResult: {
+      required: ["points", "unit"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPoint",
+          },
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -195556,6 +195965,154 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBand: {
+      required: ["lo", "hi", "method"],
+      type: "object",
+      properties: {
+        lo: {
+          title: "Lo",
+          type: "number",
+          "x-nullable": true,
+        },
+        hi: {
+          title: "Hi",
+          type: "number",
+          "x-nullable": true,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          enum: ["same_weekday_4w", "before_change", "none"],
+        },
+      },
+    },
+    WhyOnset: {
+      required: ["t", "direction", "delta", "p"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        direction: {
+          title: "Direction",
+          type: "string",
+          enum: ["up", "down"],
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhySegment: {
+      required: ["start", "end", "mean", "ci_lo", "ci_hi"],
+      type: "object",
+      properties: {
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        mean: {
+          title: "Mean",
+          type: "number",
+        },
+        ci_lo: {
+          title: "Ci lo",
+          type: "number",
+        },
+        ci_hi: {
+          title: "Ci hi",
+          type: "number",
+        },
+      },
+    },
+    WhyAlsoMoved: {
+      required: ["metric", "label", "without", "unit", "with"],
+      type: "object",
+      properties: {
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        without: {
+          title: "Without",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        with: {
+          title: "With",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyBalance: {
+      required: ["dimension", "balanced"],
+      type: "object",
+      properties: {
+        dimension: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyBalanceDimension",
+          },
+        },
+        balanced: {
+          title: "Balanced",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyCompareSide: {
+      required: ["value", "n", "items", "ci"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        items: {
+          title: "Items",
+          type: "integer",
+          minimum: 0,
+        },
+        ci: {
+          title: "Ci",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
       type: "object",
@@ -200605,6 +201162,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Count",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    WhyBalanceDimension: {
+      required: ["name", "with_dist", "without_dist", "smd"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          enum: ["day", "model", "prompt"],
+        },
+        with_dist: {
+          title: "With dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        without_dist: {
+          title: "Without dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        smd: {
+          title: "Smd",
+          type: "number",
         },
       },
     },
