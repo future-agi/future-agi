@@ -140,9 +140,7 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = safeInAppPath(
-      new URLSearchParams(search).get("returnTo"),
-    );
+    const returnTo = safeInAppPath(new URLSearchParams(search).get("returnTo"));
     if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
