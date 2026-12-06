@@ -4,8 +4,10 @@ would say "yes": wherever it is unsure it gives no verdict and warns."""
 
 import contextlib
 import io
+import os
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -284,8 +286,192 @@ class MigrationLeavesTest(unittest.TestCase):
         )
 
 
+class QueueRepo:
+    """A real repository shaped like a merge group: the landed branch, then one
+    "Merge pull request #N" commit per queued pull request on first parents,
+    each pull request branched from the same landed base."""
+
+    LANDED = "refs/remotes/origin/dev"
+    CONFIG = ("user.name=ci", "user.email=ci@example.invalid", "commit.gpgsign=false")
+
+    def __init__(self, case):
+        tmp = tempfile.TemporaryDirectory()
+        case.addCleanup(tmp.cleanup)
+        self.repo = pathlib.Path(tmp.name)
+        self.root = self.repo / "futureagi"
+        self.app = self.root / "simulate" / "migrations"
+        self.app.mkdir(parents=True)
+        (self.app / "__init__.py").write_text("")
+        self.git("init", "-q", "-b", "dev")
+        self.commit(chain("simulate", "0001_initial", "0002_base"), "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", self.LANDED, "HEAD")
+        self.git("checkout", "-q", "-b", "group")
+
+    def git(self, *args):
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        command = ["git", "-C", str(self.repo)]
+        for item in self.CONFIG:
+            command += ["-c", item]
+        return subprocess.run(
+            [*command, *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout
+
+    def commit(self, files, subject):
+        for name, text in files.items():
+            (self.app / f"{name}.py").write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", subject)
+
+    def queue(self, number, files):
+        """Branch pull request `number` from the landed base and merge it into
+        the group the way the merge queue does."""
+        self.git("checkout", "-q", "-b", f"pr-{number}", self.base)
+        self.commit(files, f"pr {number}")
+        self.git("checkout", "-q", "group")
+        subject = f"Merge pull request #{number} from owner/pr-{number}"
+        self.git("merge", "-q", "--no-ff", "-m", subject, f"pr-{number}")
+
+    def land(self):
+        """Everything merged so far is on the landed branch now."""
+        self.git("update-ref", self.LANDED, "HEAD")
+
+    def run(self, *options):
+        argv = ["migration_leaves.py", str(self.root), *options]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = migration_leaves.main(argv)
+        return code, out.getvalue()
+
+    def run_queue(self):
+        return self.run("--git", str(self.repo), "--landed", self.LANDED)
+
+
+def after_base():
+    return migration("('simulate', '0002_base')")
+
+
+def error_line(out):
+    errors = [line for line in out.splitlines() if line.startswith("::error")]
+    assert len(errors) == 1, out
+    return errors[0]
+
+
+class QueueMessageTest(unittest.TestCase):
+    """In a merge group the message names who added each latest migration.
+    The verdict and the exit code never depend on it."""
+
+    def setUp(self):
+        self.group = QueueRepo(self)
+
+    def test_a_clash_with_an_entry_ahead_says_to_wait_for_it(self):
+        self.group.queue(11, {"0003_theirs": after_base()})
+        self.group.queue(12, {"0003_mine": after_base()})
+        code, out = self.group.run_queue()
+        self.assertEqual(code, 1)
+        error = error_line(out)
+        self.assertIn("'simulate'", error)
+        self.assertIn("0003_mine (from #12, this entry)", error)
+        self.assertIn(
+            "0003_theirs (from #11, ahead in the queue, not on dev yet)", error
+        )
+        # "Merge dev" cannot show a clash with an entry that has not landed.
+        self.assertIn("Merging dev into #12 will not show this yet", error)
+        self.assertIn("wait until #11 has merged", error)
+        self.assertIn("Re-adding #12 before that", error)
+        self.assertNotIn("merge the latest dev into your branch", error)
+
+    def test_a_clash_with_the_landed_branch_says_to_merge_it(self):
+        self.group.queue(11, {"0003_theirs": after_base()})
+        self.group.land()
+        self.group.queue(12, {"0003_mine": after_base()})
+        code, out = self.group.run_queue()
+        self.assertEqual(code, 1)
+        error = error_line(out)
+        self.assertIn("0003_mine (from #12, this entry)", error)
+        self.assertIn("0003_theirs (already on dev)", error)
+        self.assertIn("What to do: merge the latest dev into #12", error)
+        self.assertIn("('simulate', '<the other migration>')", error)
+        self.assertNotIn("ahead in the queue", error)
+
+    def test_an_entry_that_adds_neither_needs_no_change(self):
+        self.group.queue(11, {"0003_theirs": after_base()})
+        self.group.queue(12, {"0003_mine": after_base()})
+        self.group.queue(13, {})
+        code, out = self.group.run_queue()
+        self.assertEqual(code, 1)
+        error = error_line(out)
+        self.assertIn("0003_mine (from #12, ahead in the queue", error)
+        self.assertIn("0003_theirs (from #11, ahead in the queue", error)
+        self.assertIn("#13 adds none of these, so its branch needs no change", error)
+
+    def test_a_group_head_that_is_not_a_queue_merge_keeps_the_plain_message(self):
+        self.group.queue(11, {"0003_theirs": after_base()})
+        self.group.commit({"0003_mine": after_base()}, "a direct commit")
+        code, out = self.group.run_queue()
+        self.assertEqual(code, 1)
+        self.assertIn("merge the latest dev into your branch", error_line(out))
+
+    def test_git_that_fails_keeps_the_plain_message_and_the_verdict(self):
+        self.group.queue(11, {"0003_theirs": after_base()})
+        self.group.queue(12, {"0003_mine": after_base()})
+        with tempfile.TemporaryDirectory() as not_a_repo:
+            for options in (
+                ("--git", not_a_repo, "--landed", QueueRepo.LANDED),
+                ("--git", str(self.group.repo), "--landed", "refs/heads/gone"),
+            ):
+                with self.subTest(options=options):
+                    code, out = self.group.run(*options)
+                    self.assertEqual(code, 1)
+                    error = error_line(out)
+                    self.assertIn("merge the latest dev into your branch", error)
+                    self.assertNotIn("this entry", error)
+                    self.assertIn("::notice::migration leaves: could not read", out)
+
+    def test_no_clash_reads_no_history_and_passes(self):
+        self.group.queue(11, {"0003_theirs": after_base()})
+        with mock.patch.object(migration_leaves, "origins") as origins:
+            code, out = self.group.run_queue()
+        self.assertEqual((code, "::error" in out), (0, False), out)
+        origins.assert_not_called()
+
+    def test_options_this_copy_does_not_know_are_ignored(self):
+        # Workflows pass options to the base commit's copy, which can be older.
+        code, out = self.group.run("--from-a-later-copy=1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("::warning::migration leaves: ignored unknown arguments", out)
+
+    def test_two_entries_ahead_are_both_named(self):
+        text = migration_leaves.queue_message(
+            "simulate",
+            pathlib.Path("futureagi/simulate/migrations"),
+            ["0003_a", "0003_b", "0003_c"],
+            13,
+            {"0003_a": 11, "0003_b": 12, "0003_c": 13},
+            "dev",
+        )
+        self.assertIn("#11 and #12 are not on dev", text)
+        self.assertIn("wait until #11 and #12 have merged", text)
+
+    def test_an_entry_that_adds_every_latest_migration_fixes_its_own(self):
+        text = migration_leaves.queue_message(
+            "simulate",
+            pathlib.Path("futureagi/simulate/migrations"),
+            ["0003_a", "0003_b"],
+            12,
+            {"0003_a": 12, "0003_b": 12},
+            "dev",
+        )
+        self.assertIn("#12 adds all of them itself", text)
+
+
 class WorkflowTest(unittest.TestCase):
-    """Both workflows call the one script before any heavy job can start."""
+    """Each workflow calls the one script before any heavy job can start."""
 
     def job(self, workflow, name):
         text = (REPO / ".github/workflows" / workflow).read_text()
@@ -364,14 +550,74 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi', step)
         self.assertEqual(
             re.findall(r"python3 .*", step),
-            ['python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi'],
+            ['python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi "${queue[@]}"'],
         )
+        # In a merge group only, the message names who added each latest
+        # migration, from this full-history checkout and the landed branch.
+        # ROOT stays first, so a base copy without these options ignores them.
+        self.assertIn("BASE_REF: ${{ github.event.merge_group.base_ref }}\n", step)
+        self.assertIn(
+            "if [[ $GITHUB_EVENT_NAME == merge_group ]]; then\n"
+            '            queue=(--git "$GITHUB_WORKSPACE" --landed '
+            '"refs/remotes/origin/${BASE_REF#refs/heads/}")\n',
+            step,
+        )
+        self.assertIn("fetch-depth: 0\n", changes)
         # The final check fails when this job fails, and no leg starts.
         self.assertIn(
             'if [ "$CHANGES" != success ]; then', self.job("e2e-ci.yml", "e2e-tests")
         )
         self.assertIn(
             "needs.changes.outputs.any == 'true'", self.job("e2e-ci.yml", "e2e")
+        )
+
+    def test_the_frontend_changes_job_checks_merge_groups_before_any_job(self):
+        workflow = "frontend-develop.yml"
+        changes = self.job(workflow, "changes")
+        gate = changes.index("- name: One latest migration per app")
+        # After the landed base is resolved and fetched.
+        self.assertLess(changes.index("- name: Select frontend checks"), gate)
+        step = changes[gate:]
+        # Merge groups only; on other events the step is skipped, not the
+        # job, so nothing that needs the job is skipped with it.
+        self.assertIn("if: github.event_name == 'merge_group'\n", step)
+        self.assertNotIn("\n    if:", changes[: changes.index("\n    steps:\n")])
+        # The script comes from the landed base; the group is read as text.
+        self.assertIn("BASE_SHA: ${{ steps.landed.outputs.result }}\n", step)
+        self.assertIn(
+            'git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py"',
+            step,
+        )
+        self.assertIn(
+            "git archive HEAD ':(glob)futureagi/**/migrations/*.py' "
+            "':(glob)futureagi/**/apps.py'",
+            step,
+        )
+        self.assertRegex(step, r"::warning[^\n]*\n\s+exit 0\n")
+        # Each Git read is bounded, and so is the step. A read that runs out
+        # of time passes with a warning (Backend CI's required migration
+        # conflict check decides), and the time the reads took is logged.
+        self.assertIn("\n        timeout-minutes: 6\n", step)
+        self.assertIn('timeout 150 git show "$BASE_SHA:$script"', step)
+        self.assertIn("timeout 150 git archive HEAD ", step)
+        self.assertIn('echo "Migration files read in $((SECONDS - started)) s', step)
+        self.assertRegex(
+            step,
+            r"if \[\[ \$status == 124 \]\]; then\n"
+            r"\s+echo \"::warning [^\n]*took over 150 seconds[^\n]*\n\s+exit 0\n",
+        )
+        self.assertNotIn("exit 1", step.split("status=0; started=$SECONDS", 1)[1])
+        self.assertEqual(
+            re.findall(r"python3 .*", step),
+            ['python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi'],
+        )
+        # A "no" fails the changes job: no frontend job starts, and Frontend
+        # Develop Pass fails.
+        for job in ("quality-and-tests", "build-check"):
+            self.assertIn("\n    needs: changes\n", self.job(workflow, job))
+        self.assertIn(
+            "success:true:success:success|success:false:skipped:skipped) exit 0 ;;",
+            self.job(workflow, "frontend-develop-pass"),
         )
 
 
