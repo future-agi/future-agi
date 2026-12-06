@@ -414,7 +414,7 @@ func TestBuildCacheKey_ResponseShapeAffectsKey(t *testing.T) {
 		values[1](second)
 		keys := map[string]bool{}
 		for _, req := range []*models.ChatCompletionRequest{absent, first, second} {
-			keys[BuildCacheKey("default", req)] = true
+			keys[BuildCacheKey(cache.NoOrgScope, "default", req)] = true
 		}
 		if len(keys) != 3 {
 			t.Errorf("%s: absent and two different values share a cache key", name)
