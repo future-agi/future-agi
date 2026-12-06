@@ -228,6 +228,15 @@ func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *model
 // it reports that failure without trying them again.
 func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if orgID != "" {
+		// Prefer an org provider the key may use when one serves the model.
+		// Without one, selection is unchanged and admission refuses the key.
+		if excluded := h.keyExcludedProviders(rc, orgCfg); len(excluded) > 0 {
+			if p, providerID, upstreamModel, _ := h.orgProviderForExcluding(orgID, orgCfg, model, excluded); p != nil {
+				rc.Provider = providerID
+				rc.Metadata["org_provider_model_match"] = model
+				return p, upstreamModel, nil
+			}
+		}
 		p, providerID, upstreamModel, err := h.orgProviderFor(orgID, orgCfg, model)
 		if p != nil {
 			rc.Provider = providerID
@@ -595,6 +604,18 @@ func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID s
 			}
 		}
 		excluded = lockedExcluded
+	}
+	if keyExcluded := h.keyExcludedProviders(rc, orgCfg); len(keyExcluded) > 0 {
+		// Skip providers outside the key's list before selection, as the lock
+		// does above, so a fallback model goes to a provider the key may use.
+		merged := make(map[string]bool, len(excluded)+len(keyExcluded))
+		for id, skip := range excluded {
+			merged[id] = skip
+		}
+		for id := range keyExcluded {
+			merged[id] = true
+		}
+		excluded = merged
 	}
 	if p, id, upstream, _ := h.orgProviderForExcluding(orgID, orgCfg, model, excluded); p != nil && providerAllowedByLock(rc, id) {
 		return p, id, upstream, true

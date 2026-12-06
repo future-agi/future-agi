@@ -365,6 +365,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+			// The auth plugin has now recorded the key's provider list; a job
+			// for a provider outside it fails with the key's refusal, undialled.
+			if refusal := keyProviderACL(callRC, callRC.Provider); refusal != nil {
+				return refusal
+			}
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
 			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
 			if err != nil {

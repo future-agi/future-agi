@@ -53,6 +53,43 @@ func keyProviderACL(rc *models.RequestContext, id string) *models.APIError {
 	return models.ErrForbidden("API key does not have access to provider: " + id)
 }
 
+// keyExcludedProviders lists the gateway's and the org's providers that the
+// calling key may not use, or nil when the key has no list. Selection skips
+// them so a provider the key may use serves the model when one can; it never
+// widens access, since keyProviderACL still decides each dispatch. Before the
+// auth plugin has run, the list is read from the presented key and is not
+// recorded on rc.
+func (h *Handlers) keyExcludedProviders(rc *models.RequestContext, orgCfg *tenant.OrgConfig) map[string]bool {
+	if rc.Metadata["key_type"] == "internal" {
+		return nil
+	}
+	allowedCSV, limited := rc.Metadata["auth_allowed_providers"]
+	allowed := splitCSV(allowedCSV)
+	if !limited {
+		key := h.lookupRequestKey(rc)
+		if key == nil || key.KeyType == "internal" || len(key.AllowedProviders) == 0 {
+			return nil
+		}
+		allowed = key.AllowedProviders
+	}
+	excluded := make(map[string]bool)
+	if h.registry != nil {
+		for _, id := range h.registry.ProviderIDs() {
+			if !slices.Contains(allowed, id) {
+				excluded[id] = true
+			}
+		}
+	}
+	if orgCfg != nil {
+		for id := range orgCfg.Providers {
+			if !slices.Contains(allowed, id) {
+				excluded[id] = true
+			}
+		}
+	}
+	return excluded
+}
+
 // Direct calls still check context and accepted identity without a breaker. Only
 // configurations opting in acquire a lease or contribute direct breaker results.
 func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*routing.ProbeLease, error) {

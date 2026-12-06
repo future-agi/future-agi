@@ -13,17 +13,19 @@ import (
 	"testing"
 	"time"
 
+	asyncjobs "github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Synthetic keys: three byok keys of one org, one limited to provider a, one
-// limited to provider c (neither routing target) and one with no provider list,
-// and an internal key limited to a.
+// Synthetic keys: four byok keys of one org, one limited to provider a, one
+// limited to provider b, one limited to provider c (neither routing target)
+// and one with no provider list, and an internal key limited to a.
 const (
 	keyACLRestricted   = "synthetic-acl-restricted"
+	keyACLOnlyB        = "synthetic-acl-only-b"
 	keyACLNeither      = "synthetic-acl-neither"
 	keyACLUnrestricted = "synthetic-acl-open"
 	keyACLInternal     = "synthetic-acl-internal"
@@ -76,14 +78,16 @@ func keyACLUpstream(t *testing.T, id string, witness *lockedFallbackWitness) *ht
 // Models: model-a is on a and model-b on b. routed-model is on both, with
 // routing targets b then a and failover enabled. b-fallback-a is on b with a
 // model fallback to model-a; b-fallback-b is on b with a fallback to model-b.
+// shared-model is on both with no routing targets, so the org's first provider
+// by ID, a, serves it; a-fallback-shared is on a with a fallback to it.
 func keyACLGateway(t *testing.T, witness *lockedFallbackWitness, configure func(*config.Config)) (*Server, *httptest.Server) {
 	t.Helper()
 	operatorA := keyACLUpstream(t, "operator-a", witness)
 	operatorB := keyACLUpstream(t, "operator-b", witness)
 	orgA := keyACLUpstream(t, "org-a", witness)
 	orgB := keyACLUpstream(t, "org-b", witness)
-	orgModelsA := []string{"model-a", "routed-model"}
-	orgModelsB := []string{"model-b", "routed-model", "b-fallback-a", "b-fallback-b"}
+	orgModelsA := []string{"model-a", "routed-model", "shared-model", "a-fallback-shared"}
+	orgModelsB := []string{"model-b", "routed-model", "b-fallback-a", "b-fallback-b", "shared-model"}
 
 	cfg := config.DefaultConfig()
 	cfg.Providers = map[string]config.ProviderConfig{
@@ -93,6 +97,7 @@ func keyACLGateway(t *testing.T, witness *lockedFallbackWitness, configure func(
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "synthetic-restricted", Key: keyACLRestricted, KeyType: "byok", Providers: []string{"a"}, Metadata: map[string]string{"org_id": "synthetic-org"}},
+		{Name: "synthetic-only-b", Key: keyACLOnlyB, KeyType: "byok", Providers: []string{"b"}, Metadata: map[string]string{"org_id": "synthetic-org"}},
 		{Name: "synthetic-neither", Key: keyACLNeither, KeyType: "byok", Providers: []string{"c"}, Metadata: map[string]string{"org_id": "synthetic-org"}},
 		{Name: "synthetic-open", Key: keyACLUnrestricted, KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}},
 		{Name: "synthetic-internal", Key: keyACLInternal, KeyType: "internal", Providers: []string{"a"}},
@@ -101,7 +106,7 @@ func keyACLGateway(t *testing.T, witness *lockedFallbackWitness, configure func(
 	cfg.Routing = config.RoutingConfig{
 		DefaultStrategy: "least-latency",
 		Targets:         map[string][]config.RoutingTargetConfig{"routed-model": {{Provider: "b"}, {Provider: "a"}}},
-		ModelFallbacks:  map[string][]string{"b-fallback-a": {"model-a"}, "b-fallback-b": {"model-b"}},
+		ModelFallbacks:  map[string][]string{"b-fallback-a": {"model-a"}, "b-fallback-b": {"model-b"}, "a-fallback-shared": {"shared-model"}},
 		Failover:        config.FailoverConfig{Enabled: true, MaxAttempts: 1},
 	}
 	if configure != nil {
@@ -219,6 +224,108 @@ func TestKeyAllowedProvidersChat(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// When the org's first provider for a model is outside the key's list but
+// another of its providers serves the model, that provider is chosen, on the
+// direct path and for a model fallback.
+func TestKeyAllowedProvidersPrefersAllowedProvider(t *testing.T) {
+	chat := "/v1/chat/completions:"
+	cases := []struct {
+		name     string
+		key      string
+		model    string
+		provider string
+		want     []string
+	}{
+		{name: "only-b/shared", key: keyACLOnlyB, model: "shared-model", provider: "b", want: []string{"org-b:" + chat + "shared-model"}},
+		{name: "only-b/fallback-to-shared", key: keyACLOnlyB, model: "a-fallback-shared", provider: "b", want: []string{"org-b:" + chat + "shared-model"}},
+		// Keys whose list includes a, or that have none, keep the first provider.
+		{name: "restricted/shared", key: keyACLRestricted, model: "shared-model", provider: "a", want: []string{"org-a:" + chat + "shared-model"}},
+		{name: "unrestricted/shared", key: keyACLUnrestricted, model: "shared-model", provider: "a", want: []string{"org-a:" + chat + "shared-model"}},
+	}
+	for _, stream := range []bool{false, true} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("stream=%t/%s", stream, tc.name), func(t *testing.T) {
+				var witness lockedFallbackWitness
+				_, gateway := keyACLGateway(t, &witness, nil)
+				status, body, headers := adaptiveHTTPResponse(t, gateway, tc.model, tc.key, stream)
+				expectKeyACLServed(t, status, body, headers, witness.snapshot(), tc.provider, tc.want...)
+				if stream && !strings.Contains(body, "[DONE]") {
+					t.Errorf("stream not completed: %s", body)
+				}
+			})
+		}
+	}
+}
+
+// keyACLAsyncJob reads the job a queued request was accepted as and waits for
+// the worker to finish it.
+func keyACLAsyncJob(t *testing.T, srv *Server, status int, body string) *asyncjobs.Job {
+	t.Helper()
+	if status != http.StatusAccepted {
+		t.Fatalf("job not queued: status=%d body=%s", status, body)
+	}
+	var queued struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal([]byte(body), &queued); err != nil || queued.JobID == "" {
+		t.Fatalf("queued response: %s (%v)", body, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job := srv.handlers.asyncStore.Get(queued.JobID)
+		if job == nil {
+			t.Fatalf("job %s not found", queued.JobID)
+		}
+		if job.Status == asyncjobs.StatusCompleted || job.Status == asyncjobs.StatusFailed {
+			return job
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job %s still %s", queued.JobID, job.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A queued chat job applies the key's provider list when the worker runs it:
+// a job for a provider outside the list fails with the key's refusal and
+// reaches no upstream, and a job the list allows is served, by an allowed
+// provider when the org's first provider for the model is not.
+func TestKeyAllowedProvidersAsync(t *testing.T) {
+	chat := "/v1/chat/completions:"
+	var witness lockedFallbackWitness
+	srv, gateway := keyACLGateway(t, &witness, nil)
+	queue := http.Header{}
+	queue.Set("x-agentcc-async", "true")
+
+	status, body, _ := adaptiveHTTPResponse(t, gateway, "model-b", keyACLRestricted, false, queue)
+	job := keyACLAsyncJob(t, srv, status, body)
+	if job.Status != asyncjobs.StatusFailed || job.Error == nil || job.Error.Status != http.StatusForbidden ||
+		!strings.Contains(job.Error.Message, "does not have access to provider: b") {
+		t.Fatalf("want the key's provider refusal: status=%s error=%+v", job.Status, job.Error)
+	}
+	if calls := witness.snapshot(); len(calls) != 0 {
+		t.Fatalf("refused job reached an upstream: %q", calls)
+	}
+
+	status, body, _ = adaptiveHTTPResponse(t, gateway, "model-a", keyACLRestricted, false, queue)
+	job = keyACLAsyncJob(t, srv, status, body)
+	if job.Status != asyncjobs.StatusCompleted || job.Response == nil {
+		t.Fatalf("allowed job not served: status=%s error=%+v", job.Status, job.Error)
+	}
+	if want := []string{"org-a:" + chat + "model-a"}; fmt.Sprint(witness.snapshot()) != fmt.Sprint(want) {
+		t.Fatalf("allowed job: calls=%q want=%q", witness.snapshot(), want)
+	}
+
+	status, body, _ = adaptiveHTTPResponse(t, gateway, "shared-model", keyACLOnlyB, false, queue)
+	job = keyACLAsyncJob(t, srv, status, body)
+	if job.Status != asyncjobs.StatusCompleted || job.Response == nil {
+		t.Fatalf("shared-model job not served: status=%s error=%+v", job.Status, job.Error)
+	}
+	if want := []string{"org-a:" + chat + "model-a", "org-b:" + chat + "shared-model"}; fmt.Sprint(witness.snapshot()) != fmt.Sprint(want) {
+		t.Fatalf("shared-model job: calls=%q want=%q", witness.snapshot(), want)
 	}
 }
 
