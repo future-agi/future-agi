@@ -1713,6 +1713,13 @@ func TestIsVertexAI(t *testing.T) {
 		{"Vertex AI URL with path", "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/my-proj/locations/us-central1", true},
 		{"Custom non-Vertex URL", "https://example.com", false},
 		{"Vertex AI europe region", "https://europe-west4-aiplatform.googleapis.com", true},
+		{"Vertex AI global", "https://aiplatform.googleapis.com/v1beta1/projects/my-proj/locations/global", true},
+		{"Vertex AI eu multi-region", "https://aiplatform.eu.rep.googleapis.com", true},
+		{"Vertex AI us multi-region with path", "https://aiplatform.us.rep.googleapis.com/v1beta1/projects/my-proj/locations/us", true},
+		{"Multi-region look-alike host", "https://aiplatform.eu.rep.googleapis.com.example.invalid", false},
+		{"Multi-region host only in path", "https://example.com/aiplatform.eu.rep.googleapis.com", false},
+		{"Other rep.googleapis.com service", "https://storage.eu.rep.googleapis.com", false},
+		{"Multi-region host with extra label", "https://aiplatform.eu.x.rep.googleapis.com", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1792,6 +1799,24 @@ func TestBuildURL_VertexAI_Streaming(t *testing.T) {
 	want := "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/my-project/locations/us-central1/publishers/google/models/gemini-1.5-pro:streamGenerateContent?alt=sse"
 	if got != want {
 		t.Errorf("buildURL() =\n  %q\nwant:\n  %q", got, want)
+	}
+}
+
+func TestBuildURL_VertexAI_MultiRegion(t *testing.T) {
+	// eu/us multi-region hosts carry no "aiplatform.googleapis.com" substring,
+	// but must still take the Vertex publisher path, not AI Studio's /v1beta.
+	for _, loc := range []string{"eu", "us"} {
+		baseURL := "https://aiplatform." + loc + ".rep.googleapis.com/v1beta1/projects/my-project/locations/" + loc
+		got := buildURL(baseURL, "gemini-1.5-pro", false)
+		want := baseURL + "/publishers/google/models/gemini-1.5-pro:generateContent"
+		if got != want {
+			t.Errorf("buildURL(%s) =\n  %q\nwant:\n  %q", loc, got, want)
+		}
+		got = buildURL(baseURL, "gemini-1.5-pro", true)
+		want = baseURL + "/publishers/google/models/gemini-1.5-pro:streamGenerateContent?alt=sse"
+		if got != want {
+			t.Errorf("buildURL(%s, stream) =\n  %q\nwant:\n  %q", loc, got, want)
+		}
 	}
 }
 

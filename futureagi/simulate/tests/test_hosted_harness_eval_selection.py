@@ -853,15 +853,43 @@ def test_briefing_validates_against_the_sandbox_reader(organization, workspace):
 def test_authored_modality_is_empty_until_a_contract_exists():
     """At launch there is no contract, so filtering on a guess is what broke a
     voice run: absence must not read as text."""
-    from simulate.services.hosted_harness_gateway import _authored_modality
+    from simulate.services.hosted_harness_gateway import authored_modality
 
     class _Job:
         stage_outputs: list = []
 
-    assert _authored_modality(_Job()) == "", "absence must not read as text"
+    assert authored_modality(_Job()) == "", "absence must not read as text"
     authored = _Job()
     authored.stage_outputs = [{"kind": "contract", "data": {"modality": "voice"}}]
-    assert _authored_modality(authored) == "voice"
+    assert authored_modality(authored) == "voice"
+
+
+def test_a_chat_contract_reads_as_text():
+    """Builds write "chat" for a chat agent; it must narrow the catalogue like "text" does."""
+    from simulate.services.hosted_harness_gateway import authored_modality
+
+    class _Job:
+        stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
+
+    assert authored_modality(_Job()) == "text"
+
+
+@pytest.mark.django_db
+def test_a_chat_contract_narrows_the_catalogue_to_text(organization, workspace):
+    from simulate.services.hosted_harness_gateway import _offered_eval_catalogue
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+
+    class _Job:
+        id = "job"
+        stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
+
+    _Job.organization = organization
+    _Job.workspace = workspace
+    names = {entry["name"] for entry in _offered_eval_catalogue(_Job())}
+    assert "conversation_coherence" in names
+    assert "audio_quality" not in names
 
 
 @pytest.mark.django_db

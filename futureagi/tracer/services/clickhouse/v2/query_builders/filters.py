@@ -803,8 +803,43 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         return self._SORT_TERM_RE.sub(_term, order_by)
 
 
+class ExactGraphTraceFilterBuilderV2(ClickHouseFilterBuilderV2):
+    """Trace membership uses the attribute of each live physical winner."""
+
+    def __init__(
+        self,
+        *args,
+        trace_membership_identity_scope: str = "",
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.trace_membership_identity_scope = trace_membership_identity_scope
+
+    def _scope_span_attr_inner(
+        self,
+        inner_predicate: str,
+        *,
+        negate_trace_membership: bool = False,
+        latest_physical_state: bool = False,
+    ) -> str:
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            latest_span_membership_source_sql,
+        )
+
+        # This graph compiler always needs winning rows, not just for
+        # presence/absence. Distinct leaves may still match different siblings.
+        source = latest_span_membership_source_sql(
+            predicate=inner_predicate,
+            identity_scope=self.trace_membership_identity_scope,
+            adjacent_days=True,
+        )
+        membership = "NOT IN" if negate_trace_membership else "IN"
+        return f"trace_id {membership} (SELECT trace_id FROM ({source}) WHERE matched)"
+
+
 __all__ = [
     "ClickHouseFilterBuilderV2",
+    "ExactGraphTraceFilterBuilderV2",
     "rewrite_v1_sql_to_v2",
     "rewrite_and_apply_v2_settings",
 ]

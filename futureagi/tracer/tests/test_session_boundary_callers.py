@@ -157,8 +157,17 @@ def test_all_session_callers_preserve_resolved_snapshot_integer_bindings(
             **params,
             "start_date": start + timedelta(days=1),
             "end_date": start + timedelta(days=2),
+            "start_date_exact_us": graph._unix_microseconds(start + timedelta(days=1)),
+            "end_date_exact_us": graph._unix_microseconds(start + timedelta(days=2)),
         }
-        assert "%(start_date)s" in sql and "%(end_date)s" in sql
+        # These bounds are fractional, so the output window and the eval
+        # candidate subquery bind them as exact epoch microseconds, never as
+        # driver-truncated datetime text.
+        assert "%(start_date)s" not in sql and "%(end_date)s" not in sql
+        assert "fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')" in sql
+        assert "fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC')" in sql
+        assert params["start_date_exact_us"] == graph._unix_microseconds(start)
+        assert params["end_date_exact_us"] == graph._unix_microseconds(end)
         assert "%(start_date_us)s" not in sql and "%(end_date_us)s" not in sql
         assert_snapshot(sql, narrowed, start, end)
     elif route.startswith("annotation_"):

@@ -168,7 +168,7 @@ func TestConfigItemsInsertKnobs(t *testing.T) {
 		{"FI_TRAJECTORY_ITEMS_INSERT_TIMEOUT": "500ms"},
 		{"FI_TRAJECTORY_ITEMS_INSERT_TIMEOUT": "2m"},
 		{"FI_TRAJECTORY_SEEN_REDIS": "maybe"},
-		{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": "0"},
+		{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": "-1"},
 	} {
 		if _, err := ConfigFromEnv(Config{}, envOf(bad)); err == nil {
 			t.Fatalf("%v must be rejected", bad)
@@ -199,10 +199,15 @@ func TestConfigSeenRedisOffUsesLocalOnly(t *testing.T) {
 		t.Fatal("the pod-local LRU must still remember committed items")
 	}
 	on, _ := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}))
-	NewSeenStoreFor(on, rdb).MarkCommitted(context.Background(), items)
-	if len(mr.Keys()) == 0 {
-		t.Fatal("seen_redis on (default) must share through Redis, or the test above is vacuous")
+	shared := NewSeenStoreFor(on, rdb)
+	shared.memProbe = seenTestMemoryProbe
+	shared.MarkCommitted(context.Background(), items)
+	for _, key := range mr.Keys() {
+		if strings.HasPrefix(key, seenKeyPrefix) {
+			return
+		}
 	}
+	t.Fatal("seen_redis on (default) must share through Redis, or the test above is vacuous")
 }
 
 func TestRequireDormantAcceptsDefaultsAndKillSwitch(t *testing.T) {
@@ -268,8 +273,10 @@ func TestNewSeenStoreForAppliesReuseAgeAndRedisCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != int64(DefaultSeenRedisMaxMB)<<20 {
-		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d", s.MaxReuseAge(), s.maxBytes)
+	// Default: no absolute cap (0); only the fraction of Redis maxmemory
+	// applies. Nothing compares the instance's whole used_memory.
+	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != 0 || s.maxFrac != SeenDefaultRedisMaxFraction {
+		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d maxFrac=%v", s.MaxReuseAge(), s.maxBytes, s.maxFrac)
 	}
 
 	cfg, err := ConfigFromEnv(Config{ProjectTTL: 2 * time.Hour}, envOf(map[string]string{

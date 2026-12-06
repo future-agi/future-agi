@@ -33,7 +33,7 @@ import CustomTraceRenderer from "./Renderers/CustomTraceRenderer";
 import CustomTraceHeaderRenderer from "./Renderers/CustomTraceHeaderRenderer";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { statusBar } from "src/components/run-insights/traces-tab/common";
-import LLMTracingSpanDetailDrawer from "./LLMTracingSpanDetailDrawer";
+import { LazySpanDetailDrawer } from "./lazyDetailDrawers";
 import { useLLMTracingStoreShallow, useSpanGridStore } from "./states";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
@@ -96,6 +96,7 @@ import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 import CursorGridPagination from "./CursorGridPagination";
 import useCursorGridPagination from "./useCursorGridPagination";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
@@ -347,6 +348,9 @@ const SpanGrid = React.forwardRef(
       canonicalOrderRef,
       canonicalColumnsRef,
       enabled = true,
+      // False while the list runs on a remembered project source that project
+      // detail has not confirmed yet: responses are held until it is.
+      sourceConfirmed = true,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
       hideDetailDrawer = false,
@@ -378,9 +382,19 @@ const SpanGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const { observeId } = useParams();
     const [, setEvalFocus, removeEvalFocus] = useUrlState("evalFocus", false);
-    const { setSpanDetailDrawerOpen } = useLLMTracingStoreShallow((state) => ({
-      setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
-    }));
+    const { spanDetailDrawerOpen, setSpanDetailDrawerOpen } =
+      useLLMTracingStoreShallow((state) => ({
+        spanDetailDrawerOpen: state.spanDetailDrawerOpen,
+        setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
+      }));
+    // Mount the detail drawer the first time a span opens, then keep it
+    // mounted as before so its state survives closing it.
+    const [detailDrawerMounted, setDetailDrawerMounted] = useState(
+      Boolean(spanDetailDrawerOpen),
+    );
+    if (spanDetailDrawerOpen && !detailDrawerMounted) {
+      setDetailDrawerMounted(true);
+    }
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [selectedAll, setSelectedAll] = useState(false);
     const [readState, setReadState] = useState("complete");
@@ -419,6 +433,10 @@ const SpanGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Read through refs only: confirming the source must not rebuild the
+    // datasource, which would send the list request again.
+    const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
+      useSourceConfirmationHold(sourceConfirmed);
     // Gate the boundary on whether its cursor is still remembered — reset(),
     // an LRU eviction, or a filter/date/page-size change can all make a page
     // that was genuinely visited unreachable again. `frontierPage` is
@@ -511,16 +529,20 @@ const SpanGrid = React.forwardRef(
           dispatchObservePageChanged(page);
           return;
         }
-        if (inFlightPageLoads.current.size > 0) return;
+        // A held read has already left the in-flight map; it is still active.
+        if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
-    }, [enabled, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -660,6 +682,8 @@ const SpanGrid = React.forwardRef(
       () => {
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        // Reads held for the previous datasource are stale: drop them.
+        releaseHeldRequests();
         return {
           getRows: async (params) => {
             if (!enabled) {
@@ -743,6 +767,11 @@ const SpanGrid = React.forwardRef(
                       loadSpanObservePage(buildParams(pageNumber), signal),
                   }),
               });
+              // A read started from a remembered source changes nothing
+              // (rows, columns, stores) until project detail confirms that
+              // source. A released hold drops the response.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 // A newer filter/range owns the grid now. Do not let this stale
@@ -861,6 +890,9 @@ const SpanGrid = React.forwardRef(
               if (isExpectedRequestCancellation(error)) {
                 return;
               }
+              // An unconfirmed read shows no error state either.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (
                 requestGeneration !== null &&
@@ -1066,6 +1098,8 @@ const SpanGrid = React.forwardRef(
     return (
       <Box
         ref={gridElementRef}
+        onPointerEnter={LazySpanDetailDrawer.preload}
+        onFocusCapture={LazySpanDetailDrawer.preload}
         sx={{
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
@@ -1176,8 +1210,10 @@ const SpanGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {!hideDetailDrawer && (
-          <LLMTracingSpanDetailDrawer refreshGrid={refreshGrid} />
+        {!hideDetailDrawer && detailDrawerMounted && (
+          <React.Suspense fallback={null}>
+            <LazySpanDetailDrawer refreshGrid={refreshGrid} />
+          </React.Suspense>
         )}
         <NumberQuickFilterPopover
           open={Boolean(openQuickFilter)}
@@ -1207,6 +1243,7 @@ SpanGrid.propTypes = {
   cellHeight: PropTypes.string,
   metricFilters: PropTypes.array,
   enabled: PropTypes.bool,
+  sourceConfirmed: PropTypes.bool,
 };
 
 export default SpanGrid;

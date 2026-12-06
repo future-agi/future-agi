@@ -32,6 +32,7 @@ import ScenarioView from "./ScenarioView";
 import { isEmptyPersona } from "./persona.utils";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
+import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
   ANALYTICS: "analytics",
@@ -242,6 +243,11 @@ const VoiceRightPanel = ({
   //  - arrays of { name, score, reason, ... }
   // The shared EvalsTabView uses a canonical 0-100 score and eval_name
   // field so the trace drawer's traffic-light bucketing kicks in.
+  const passedById = useMemo(
+    () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
+    [isSimulate, data],
+  );
+
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
     // A sub-goal check is the scenario's, not an eval; simulate tags it.
@@ -281,6 +287,12 @@ const VoiceRightPanel = ({
         const result = normalizeEvalResult(rawValue, e?.type || e?.output_type);
         if (result?.kind === "choices" && Array.isArray(result.items)) {
           scoreItems = result.items;
+          if (typeof result.score === "number") {
+            score =
+              result.score <= 1
+                ? Math.round(result.score * 100)
+                : Math.round(result.score);
+          }
         } else if (
           result?.kind === "score" &&
           typeof result.score === "number"
@@ -298,9 +310,11 @@ const VoiceRightPanel = ({
         score,
         score_label: scoreLabel,
         score_items: scoreItems,
+        passed: passedById[String(e?.id ?? id)],
         explanation: e?.reason || e?.explanation || e?.skipped_reason,
         error: e?.error === true,
         skipped: e?.skipped === true || e?.status === "skipped",
+        removed: e?.removed === true,
         // Lifecycle status (pending/running/skipped) so EvalsTabView renders a
         // loading / queued / skipped state for not-yet-completed voice evals.
         status: e?.status,
@@ -332,7 +346,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows]);
+  }, [evalRows, passedById]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {

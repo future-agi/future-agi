@@ -1120,6 +1120,169 @@ def test_concurrent_cold_requests_enqueue_only_one_refresh():
 
 
 @pytest.mark.unit
+def test_poll_racing_with_publish_serves_snapshot_instead_of_failure():
+    """A publish between a losing poll's two re-reads is never a failure.
+
+    The poll cannot claim the refresh because the worker holds it. The worker
+    then publishes (snapshot written, state and lock cleared in one fenced
+    step) while the poll settles its response.
+    """
+
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-publish-race"
+    identity = {"project": "p", "metric": "usage"}
+    pending = {
+        "metric_name": "usage",
+        "data": [],
+        "query_complete": False,
+        "query_status": "pending",
+        "query_sampled": False,
+    }
+    complete = {
+        "metric_name": "usage",
+        "data": [{"value": 2}],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+
+    with patch(
+        "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"
+    ) as enqueue:
+        first = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload=pending
+        )
+    token = enqueue.call_args.kwargs["kwargs"]["refresh_token"]
+    assert first["query_refreshing"] is True
+    assert cache_module.activate_exact_refresh(namespace, identity, token)
+
+    # A read made while the worker runs, before it publishes, is pending.
+    with patch(
+        "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"
+    ) as enqueue_before_publish:
+        before_publish = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload=pending
+        )
+    enqueue_before_publish.assert_not_called()
+    assert before_publish["query_status"] == "pending"
+    assert before_publish["query_refreshing"] is True
+    assert before_publish["query_refresh_failed"] is False
+
+    real_begin = cache_module.begin_exact_refresh
+    real_state = cache_module.exact_refresh_state
+    claim_attempted = False
+    published = False
+
+    def begin_then_lose(*args, **kwargs):
+        nonlocal claim_attempted
+        result = real_begin(*args, **kwargs)
+        claim_attempted = True
+        return result
+
+    def state_with_publish_first(*args, **kwargs):
+        # The worker publishes at the first state read after the poll lost
+        # the claim, so the publish lands between the poll's two re-reads.
+        nonlocal published
+        if claim_attempted and not published:
+            published = True
+            assert publish_exact_snapshot_for_refresh(
+                namespace, identity, complete, token
+            )
+            finish_exact_refresh(namespace, identity, token, succeeded=True)
+        return real_state(*args, **kwargs)
+
+    with (
+        patch(
+            "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"
+        ) as enqueue_during_publish,
+        patch.object(cache_module, "begin_exact_refresh", begin_then_lose),
+        patch.object(cache_module, "exact_refresh_state", state_with_publish_first),
+    ):
+        polled = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload=pending
+        )
+
+    assert published is True
+    enqueue_during_publish.assert_not_called()
+    assert polled["query_status"] == "complete"
+    assert polled["data"] == [{"value": 2}]
+    assert polled["query_refresh_failed"] is False
+    assert exact_refresh_state(namespace, identity) is None
+
+
+@pytest.mark.unit
+def test_warm_poll_racing_with_publish_never_settles_on_the_older_snapshot():
+    """A refresh publishing during a warm poll's first reads is not missed.
+
+    With an older snapshot cached and a refresh running, the poll reads the
+    refresh state and the snapshot. If the publish lands between them, the
+    poll must serve the new snapshot or keep the refresh running, never the
+    older snapshot marked as no longer refreshing.
+    """
+
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-warm-publish-race"
+    identity = {"project": "p", "metric": "usage"}
+    pending = {
+        "metric_name": "usage",
+        "data": [],
+        "query_complete": False,
+        "query_status": "pending",
+        "query_sampled": False,
+    }
+
+    def complete(value):
+        return {
+            "metric_name": "usage",
+            "data": [{"value": value}],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+
+    publish_exact_snapshot(namespace, identity, complete(1))
+    with patch(
+        "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"
+    ) as enqueue:
+        refreshing = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=True, pending_payload=pending
+        )
+    token = enqueue.call_args.kwargs["kwargs"]["refresh_token"]
+    assert refreshing["data"] == [{"value": 1}]
+    assert refreshing["query_refreshing"] is True
+    assert cache_module.activate_exact_refresh(namespace, identity, token)
+
+    real_state = cache_module.exact_refresh_state
+    published = False
+
+    def state_with_publish_first(*args, **kwargs):
+        # The worker publishes at the poll's first state read, so the publish
+        # lands between the poll's state and snapshot reads.
+        nonlocal published
+        if not published:
+            published = True
+            assert publish_exact_snapshot_for_refresh(
+                namespace, identity, complete(2), token
+            )
+            finish_exact_refresh(namespace, identity, token, succeeded=True)
+        return real_state(*args, **kwargs)
+
+    with patch.object(cache_module, "exact_refresh_state", state_with_publish_first):
+        polled = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload=pending
+        )
+
+    assert published is True
+    assert polled["data"] == [{"value": 2}]
+    assert polled["query_refreshing"] is False
+    assert polled["query_refresh_failed"] is False
+
+
+@pytest.mark.unit
 @override_settings(EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation")
 def test_distinct_exact_identities_enqueue_independently_on_admitted_queue():
     """The worker queue, rather than identity coalescing, serializes unique reads."""
@@ -2614,6 +2777,79 @@ def test_snapshot_key_changes_when_exact_query_contract_version_changes(monkeypa
 def test_snapshot_key_fails_closed_for_unknown_identity_types():
     with pytest.raises(TypeError, match="unsupported snapshot identity type"):
         snapshot_cache_key("test", {"bad": object()})
+
+
+@pytest.mark.unit
+def test_skill_snapshot_reads_as_miss_after_load_via_denylist_change(settings):
+    import hashlib
+
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "dashboard-query"
+    skill_filter = {
+        "column_id": "skill.version_id",
+        "filter_config": {
+            "col_type": "SKILL",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "v",
+        },
+    }
+    skill_identity = {
+        "workspace_id": "w",
+        "query_config": {"filters": [skill_filter]},
+    }
+    plain_identity = {"workspace_id": "w", "query_config": {"filters": []}}
+    payload = {
+        "metric_name": "traffic",
+        "data": [{"timestamp": "2026-08-01T00:00:00", "value": 4}],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    pending = {
+        **payload,
+        "data": [],
+        "query_complete": False,
+        "query_status": "pending",
+    }
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    keys = {}
+    for name, identity in (("skill", skill_identity), ("plain", plain_identity)):
+        # An empty denylist keeps the pre-B7 key byte for byte.
+        keys[name] = snapshot_cache_key(namespace, identity)
+        digest = hashlib.sha256(
+            cache_module._canonical_json(identity).encode("utf-8")
+        ).hexdigest()
+        assert keys[name] == (
+            f"exact-aggregation:v{cache_module._CACHE_VERSION}:{namespace}:{digest}"
+        )
+        publish_exact_snapshot(namespace, identity, payload)
+    assert read_exact_snapshot(namespace, skill_identity)["data"] == payload["data"]
+
+    # The denial only runs in SQL, on a miss: a SKILL snapshot computed under
+    # the old list must not be served.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.claude-code"]}
+    assert snapshot_cache_key(namespace, skill_identity) != keys["skill"]
+    assert read_exact_snapshot(namespace, skill_identity) is None
+    probe = read_or_schedule_exact_snapshot(
+        namespace,
+        skill_identity,
+        refresh=False,
+        pending_payload=pending,
+        schedule_on_miss=False,
+    )
+    assert probe["query_status"] == "pending" and probe["data"] == []
+    # Identities that cannot read skill loads keep their snapshots.
+    assert snapshot_cache_key(namespace, plain_identity) == keys["plain"]
+    assert read_exact_snapshot(namespace, plain_identity)["data"] == payload["data"]
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert read_exact_snapshot(namespace, skill_identity) is None
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    assert snapshot_cache_key(namespace, skill_identity) == keys["skill"]
 
 
 @pytest.mark.unit

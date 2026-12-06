@@ -34,6 +34,7 @@ from simulate.selectors.evidence_import import (
     BASIC_REDACTION,
     DOCUMENT_LINE_CHARS,
     MAX_IMPORT_CHARS,
+    MAX_IMPORT_SOURCES,
     MAX_SOURCES,
     SOURCE_NOT_FOUND,
     SOURCE_UNAVAILABLE,
@@ -692,7 +693,7 @@ class TestRefusals:
         "ids",
         [
             [SESSION, SESSION],
-            [str(uuid.uuid4()) for _ in range(MAX_SOURCES + 1)],
+            [str(uuid.uuid4()) for _ in range(MAX_IMPORT_SOURCES + 1)],
             [],
             ["not-a-uuid"],
         ],

@@ -11,7 +11,7 @@ import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 
 const api = vi.hoisted(() => ({
   isViewer: false, canAdmin: true, restoreReady: false, canArchive: true, list: vi.fn(), templates: vi.fn(), create: vi.fn(), archive: vi.fn(),
-  assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(),
+  assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(), limits: vi.fn(),
 }));
 vi.mock("src/api/skills/runtime", () => ({ useLibraryRuntime: () => ({ data: { rows: [] }, isPending: false, isError: false, fetchStatus: 'idle' }) }));
 vi.mock("src/api/skills", () => ({
@@ -24,6 +24,7 @@ vi.mock("src/api/skills", () => ({
   useArchiveSkill: () => ({ mutateAsync: api.archive, isPending: false }),
   useImportPreview: () => ({ mutateAsync: api.preview, isPending: false }),
   useImportSkills: () => ({ mutateAsync: api.importSkills, isPending: false }),
+  useSkillsLimits: api.limits,
   downloadSkillsZip: api.download,
   getSkillErrorCode: (error) => error.code,
 }));
@@ -78,6 +79,7 @@ beforeEach(() => {
   api.archive.mockResolvedValue(undefined);
   api.preview.mockResolvedValue({ bundles: [bundle("valid-skill")], rejected: [], skipped: [] });
   api.importSkills.mockResolvedValue({ created: [{ name: "valid-skill" }], updated: [], unchanged: [], failed: [] });
+  api.limits.mockReturnValue({ data: undefined });
 });
 
 function renderLibrary(search = "") {
@@ -322,6 +324,56 @@ describe("Skills library", () => {
     expect(screen.getByRole("menuitem", { name: "Copy install command" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitem", { name: "Download" })).toHaveAttribute("aria-disabled", "true");
   });
+
+  it("sends a complete frontmatter filter, resets the page on change and clears it with the other filters", () => {
+    api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+    renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=contains&frontmatter_value=ali&page=3&keep=yes");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "contains", frontmatterValue: "ali", page: 3 }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "bob" } });
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "contains", frontmatterValue: "bob", page: 1 }));
+    expect(screen.getByText("No skills match these filters.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
+    const url = new URLSearchParams(window.location.search);
+    expect(url.get("frontmatter_key")).toBeNull();
+    expect(url.get("frontmatter_op")).toBeNull();
+    expect(url.get("frontmatter_value")).toBeNull();
+    expect(url.get("keep")).toBe("yes");
+    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+  });
+
+  it.each(["bad key", "1", "-1", "1_0", "metadata..owner"])("does not send the invalid frontmatter key %j and says why", (key) => {
+    renderLibrary(`?frontmatter_key=${encodeURIComponent(key)}&frontmatter_value=alice`);
+    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+    expect(screen.getByRole("textbox", { name: "Frontmatter key" })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Use letters, digits, _ and -, with dots between nested keys.")).toBeInTheDocument();
+  });
+
+  it("names too many frontmatter search terms on the search field instead of offering a retry", () => {
+    api.list.mockReturnValue({ isPending: false, isError: true, isFetching: false, error: { statusCode: 400, code: "invalid_selector" }, refetch: api.refetch });
+    renderLibrary(`?search=${encodeURIComponent(Array.from({ length: 6 }, (_, index) => `frontmatter.metadata.owner:${index}`).join(" "))}`);
+    expect(screen.getByText("Use up to 5 frontmatter terms.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Search skills" })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText("Couldn't load skills.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("waits for a value before sending a frontmatter match", () => {
+    renderLibrary("?frontmatter_key=metadata.owner");
+    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+    expect(screen.getByRole("textbox", { name: "Frontmatter key" })).not.toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "alice" } });
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "equals", frontmatterValue: "alice" }));
+  });
+
+  it("disables the value for is set and sends no value", () => {
+    renderLibrary("?frontmatter_key=review&frontmatter_value=old");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Match" }));
+    fireEvent.click(screen.getByRole("option", { name: "is set" }));
+    expect(screen.getByRole("textbox", { name: "Value" })).toBeDisabled();
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "review", frontmatterOp: "is_set" }));
+    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterValue");
+    expect(new URLSearchParams(window.location.search).get("frontmatter_value")).toBeNull();
+  });
 });
 
 describe("New skill", () => {
@@ -466,6 +518,36 @@ describe("Import skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import", exact: true }));
     expect(await screen.findByText(/0 created · 0 updated · 0 up to date · 1 failed/)).toBeInTheDocument();
     expect(screen.getByText(/Successful imports are saved/)).toBeInTheDocument();
+  });
+});
+
+describe("Import limits", () => {
+  const MIB = 1024 * 1024;
+  const dropzoneInput = () => document.querySelector('input[type="file"]:not([webkitdirectory])');
+  const sized = (name, size) => {
+    const file = new File(["x"], name, { type: "application/zip" });
+    Object.defineProperty(file, "size", { value: size });
+    return file;
+  };
+
+  it("enforces and states the bounds the server reports", async () => {
+    api.limits.mockReturnValue({ data: { MAX_ZIP_BYTES: 2 * MIB, MAX_FILE_BYTES: 64 * 1024, MAX_LOOSE_FILES: 20 } });
+    renderWithRouter(<ImportSkillsDialog open onClose={vi.fn()} />);
+    expect(screen.getByText("ZIPs up to 2 MiB, or up to 20 loose text files. Include a SKILL.md in each skill folder.")).toBeInTheDocument();
+    // 3 MiB is within the 10 MiB default, so only the reported bound rejects it.
+    fireEvent.change(dropzoneInput(), { target: { files: [sized("skills.zip", 3 * MIB)] } });
+    expect(await screen.findByText("Some files couldn't be selected. Each ZIP must be 2 MiB or smaller; each text file must be 64 KiB or smaller.")).toBeInTheDocument();
+    expect(screen.getByText("Folder paths are preserved.")).toBeInTheDocument();
+  });
+
+  it("keeps the default for a bound the server omits", async () => {
+    api.limits.mockReturnValue({ data: { MAX_LOOSE_FILES: 20 } });
+    renderWithRouter(<ImportSkillsDialog open onClose={vi.fn()} />);
+    expect(screen.getByText("ZIPs up to 10 MiB, or up to 20 loose text files. Include a SKILL.md in each skill folder.")).toBeInTheDocument();
+    fireEvent.change(dropzoneInput(), { target: { files: [sized("skills.zip", 3 * MIB)] } });
+    expect(await screen.findByText("1 file selected")).toBeInTheDocument();
+    fireEvent.change(dropzoneInput(), { target: { files: [sized("large.zip", 11 * MIB)] } });
+    expect(await screen.findByText("Some files couldn't be selected. Each ZIP must be 10 MiB or smaller; each text file must be 512 KiB or smaller.")).toBeInTheDocument();
   });
 });
 
@@ -783,7 +865,7 @@ describe("Archived skills (UX iteration 5, LIB1)", () => {
     expect(screen.getByText("Skills you archive appear here. Restoring brings back their versions, labels and history.")).toBeVisible();
     empty.unmount();
     show({ query: { scopeKey, error: { response: { status: 403 } } } });
-    expect(screen.getByText("Only workspace admins can see archived skills.")).toBeVisible();
+    expect(screen.getByText("Only workspace or organization admins can see archived skills.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Restore/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to skills" }));
   });

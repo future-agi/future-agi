@@ -11,12 +11,15 @@ from agentcc.guardrail_config_validation import (
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.outbound_settings import (
+    ENCRYPTED_SENTINEL,
+    SENSITIVE_KEYS,
+    guardrail_env_reference_error,
+    guardrail_settings_error,
+)
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
-
-SENSITIVE_KEYS = {"api_key", "secret_key", "access_key", "password"}
-ENCRYPTED_SENTINEL = "__encrypted__"
 
 # Identity token supplied only by the org-config view, never request data. The
 # exception also requires the original and effective row to remain global.
@@ -179,14 +182,31 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         # this API refuses (a threshold of 50 never fires, as scores stop at
         # 1), so a save that leaves its checks alone must not activate them.
         instance = self.instance
-        if instance is None or "checks" in attrs or self._is_org_config_row():
+        if instance is None or "checks" in attrs:
             return
         scope = attrs.get("scope", instance.scope)
         active = attrs.get("is_active", instance.is_active)
-        if scope != AgentccGuardrailPolicy.SCOPE_KEY or not active:
+        if not active:
+            return
+        # Saving any active policy pushes its stored checks (a global one
+        # through the global sync), so outbound addresses and environment
+        # values are checked for every scope, the org config row included.
+        # A stored check turned off does not run, and every turn-on checks it
+        # again, so it never blocks this save, a secret key in it included.
+        # This API refuses a "${NAME}" secret key when it is submitted.
+        if reason := guardrail_settings_error(
+            instance.checks,
+            path="checks",
+            lookups=self.context.get("lookups"),
+            submitted=False,
+        ):
+            raise serializers.ValidationError(
+                {"checks": self._stored_checks_message(reason)}
+            )
+        if self._is_org_config_row() or scope != AgentccGuardrailPolicy.SCOPE_KEY:
             return
         try:
-            self.validate_checks(instance.checks)
+            self.validate_checks(instance.checks, stored=True)
             self._validate_builtin_checks_before_running(attrs, instance.checks)
         except serializers.ValidationError as e:
             details = (
@@ -195,21 +215,19 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             if not isinstance(details, list):
                 details = [details]
             reasons = "; ".join(str(d) for d in details)
-            # Apply only accepts assignments, so checks must be saved separately.
-            guidance = (
-                "PATCH the policy with corrected checks, scope='key', "
-                "and intended applied_keys, then retry apply."
-                if getattr(self.context.get("view"), "action", None) == "apply"
-                else "Send corrected checks with this save."
-            )
             raise serializers.ValidationError(
-                {
-                    "checks": (
-                        f"The stored checks cannot run on the gateway ({reasons}). "
-                        f"{guidance}"
-                    )
-                }
+                {"checks": self._stored_checks_message(reasons)}
             ) from e
+
+    def _stored_checks_message(self, reasons):
+        # Apply only accepts assignments, so checks must be saved separately.
+        guidance = (
+            "PATCH the policy with corrected checks, scope='key', "
+            "and intended applied_keys, then retry apply."
+            if getattr(self.context.get("view"), "action", None) == "apply"
+            else "Send corrected checks with this save."
+        )
+        return f"The stored checks cannot run on the gateway ({reasons}). {guidance}"
 
     def _validate_builtin_checks_before_running(self, attrs, checks):
         # Validate effective state, not just the submitted field: operators must
@@ -301,13 +319,36 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             and data.get("name", instance.name) == instance.name
         )
 
-    def validate_checks(self, value):
+    def validate_checks(self, value, *, stored: bool = False):
+        # With ``stored``, ``value`` is the row's saved checks, whose outbound
+        # settings _validate_stored_checks_before_running has checked already,
+        # leaving out the checks turned off.
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
+        data = getattr(self, "initial_data", {})
+        if not stored:
+            # An inactive policy's checks do not run. A save that makes the
+            # policy active again checks its stored checks then. Secret keys
+            # are stored encrypted, so that later check cannot see a "${NAME}"
+            # value: under a secret key it is refused here, active or not, in
+            # a check turned off too. Other keys of a check turned off are not
+            # checked, as guardrail_settings_error says.
+            inactive = (
+                data.get(
+                    "is_active", self.instance.is_active if self.instance else True
+                )
+                is False
+            )
+            if inactive:
+                reason = guardrail_env_reference_error(value, "checks")
+            else:
+                reason = guardrail_settings_error(
+                    value, path="checks", lookups=self.context.get("lookups")
+                )
+            if reason:
+                raise serializers.ValidationError(reason)
         strict = not self._is_org_config_row()
-        scope = getattr(self, "initial_data", {}).get(
-            "scope", self.instance.scope if self.instance else "global"
-        )
+        scope = data.get("scope", self.instance.scope if self.instance else "global")
         for i, check in enumerate(value):
             if not isinstance(check, dict):
                 raise serializers.ValidationError(

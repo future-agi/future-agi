@@ -968,7 +968,11 @@ def get_cluster_trace_embeddings(
 # duplicates, and moves the grouping toward the order-invariant answer over time.
 
 
-_TRIAGED = (FeedIssueStatus.ACKNOWLEDGED, FeedIssueStatus.RESOLVED)
+_TRIAGED = (
+    FeedIssueStatus.ACKNOWLEDGED,
+    FeedIssueStatus.RESOLVED,
+    FeedIssueStatus.REOPENED,
+)
 
 
 def _merge_cluster_pair(keep_id: str, absorb_id: str, project_id: str) -> bool:

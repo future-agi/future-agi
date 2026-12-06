@@ -266,6 +266,25 @@ This branch ships as a **read-path swap on top of an already-running
 write-path**. It is not a write-path change — fi-collector deployment
 is independent and doesn't gate this PR.
 
+### Before changing a hosted PeerDB CDC table
+
+The CDC definitions in `tracer/services/clickhouse/schema.py` bootstrap legacy
+OSS tables; do not use them to recreate hosted tables. A Keeper path identifies
+replicated storage. Changing the path in a `CREATE` statement does not migrate
+an existing table. The v2 table path prefix is separate from the CDC paths.
+
+- **US:** Read `system.tables.engine_full` on both replicas and resolve the
+  shard and replica macros. Both must use the reviewed Keeper path for that
+  table, have distinct replica names, and match the expected version and
+  delete arguments. For example, hosted `usage_apicalllog` uses
+  `/clickhouse/tables/{shard}/default/usage_apicalllog` with `_peerdb_version`
+  and `_peerdb_is_deleted`. Do not infer another table's path from this example.
+- **EU:** Check the table against its reviewed non-replicated engine and
+  arguments; no Keeper metadata is expected.
+
+If metadata is missing, a replica is unreachable, or a check differs from the
+reviewed expectation, stop before issuing DDL and report the affected table.
+
 ### Rolling-deploy compatibility
 
 - Old pods (pre-PR) read `tracer_observation_span` + `span_metrics_hourly`
@@ -367,8 +386,9 @@ AggregatingMergeTree rollups (materialized views 008, 010, 012, 016 and 021)
 fire on insert and would count every re-inserted span twice. From that point
 on, rollback in that region only goes forward.
 
-The hosted deployment repository enforces this. Its
-`deploy/trajectory-rollback-floor.json` holds, per region:
+The hosted deployment repository will enforce this once its rollback-floor
+change lands. That change adds `deploy/trajectory-rollback-floor.json`, which
+holds, per region:
 
 - a sticky `dedup_ever` marker;
 - `min_release`;
@@ -377,16 +397,17 @@ The hosted deployment repository enforces this. Its
 The backend family and the collector render by digest, so the digest list is
 what actually guards them. `min_release` guards only tag-rendered images.
 
-The runbook beside the file (`docs/trajectory-rollback-floor.md` in that
-repository) covers when each field is set:
+The runbook that change adds beside the file
+(`docs/trajectory-rollback-floor.md` in that repository) covers when each
+field is set:
 
 - The floor is staged after the first hydration-capable release and one more
   release are live (rollout step S4).
 - The marker is set in the same change that first turns the collector's dedup
   env on (S5).
 
-Once a region's marker is set, its PR checks and its rollout executor refuse
-two things: a target below the floor, and any change that lowers the file.
+With that change in place, once a region's marker is set, its PR checks and
+its rollout executor refuse two things: a target below the floor, and any change that lowers the file.
 Before that, the staged values may still be corrected. A manual `helm rollback` is not
 checked, so judge the target revision with that runbook first. To stop new
 deduplicated writes, close the store gate or set the collector env to off.

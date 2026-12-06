@@ -37,30 +37,39 @@ class ImagineAnalysisWorkflow:
 
     @workflow.run
     async def run(self, input: ImagineAnalysisInput) -> ImagineAnalysisOutput:
-        # 1. Fetch trace data
+        # 1. Fetch trace data (only from the saved view's project)
         try:
             trace_ctx = await workflow.execute_activity(
                 "fetch_trace_data",
-                FetchTraceInput(trace_id=input.trace_id, org_id=input.org_id),
+                FetchTraceInput(
+                    trace_id=input.trace_id,
+                    org_id=input.org_id,
+                    project_id=input.project_id,
+                ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
-        except ActivityError as exc:
-            cause = exc.cause
-            if not (
+        except Exception as exc:
+            cause = exc.cause if isinstance(exc, ActivityError) else None
+            # The trace's full content is gone: the analysis is recorded as
+            # failed with that reason, never run on a preview. A trace that is
+            # missing or outside the project is recorded as a failure too, and
+            # no analysis runs.
+            content_unavailable = (
                 isinstance(cause, ApplicationError)
                 and cause.type == CONTENT_UNAVAILABLE_ERROR_TYPE
-            ):
-                raise
-            # The trace's full content is gone: the analysis is recorded as
-            # failed with that reason, never run on a preview.
+            )
             await workflow.execute_activity(
                 "save_analysis_result",
                 SaveResultInput(
                     analysis_id=input.analysis_id,
                     content="",
                     status="failed",
-                    error="Full trace content is unavailable.",
+                    error=(
+                        "Full trace content is unavailable."
+                        if content_unavailable
+                        else "Trace could not be loaded"
+                    ),
                 ),
                 start_to_close_timeout=timedelta(seconds=10),
             )

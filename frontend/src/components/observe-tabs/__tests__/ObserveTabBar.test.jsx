@@ -1,14 +1,16 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   render,
   screen,
   fireEvent,
   waitFor,
   within,
+  cleanup,
 } from "src/utils/test-utils";
 import React from "react";
 import ObserveTabBar, { typingInto } from "../ObserveTabBar";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 
 const mockCreateSavedView = vi.fn();
 let mockSavedViewsList = [];
@@ -232,8 +234,10 @@ describe("ObserveTabBar — Insights tab", () => {
     capabilities.denied = new Set();
   });
 
-  // The tab's accessible name is its shortcut tooltip, so find it by its text.
-  const insightsTab = () => screen.getByText("Insights").closest("button");
+  // By role and name: with the insightsHub flag on, the "Insights" link-out
+  // beside it shows the same text.
+  const insightsTab = () =>
+    screen.getByRole("button", { name: /^Insights(, Enterprise feature)?$/ });
 
   it("locks the Insights tab when the deployment doesn't include it", () => {
     capabilities.denied = new Set(["insights"]);
@@ -280,6 +284,95 @@ describe("ObserveTabBar — Insights tab", () => {
     expect(
       within(insightsTab()).queryByRole("img", { name: "Enterprise feature" }),
     ).toBeNull();
+  });
+});
+
+// With the insightsHub flag on, "Insights ↗" opens the project in the hub. The
+// Insights tab stays until the hub becomes the only home for it.
+describe("ObserveTabBar — Insights hub link-out", () => {
+  const hubLink = () =>
+    screen.queryByRole("link", { name: "Open in Insights hub" });
+
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+  });
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setInsightsHubOverride(null);
+  });
+
+  it("is hidden while the flag is off", () => {
+    renderWithCtx();
+    expect(hubLink()).toBeNull();
+    expect(document.querySelector("[data-insights-hub-link]")).toBeNull();
+  });
+
+  it("opens this project's Reports in the hub when the flag is on", () => {
+    setInsightsHubOverride(true);
+    renderWithCtx();
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+    expect(within(hubLink()).getByText("Insights")).toBeInTheDocument();
+  });
+
+  it("keeps the Insights tab, told apart from the link by role and name", () => {
+    setInsightsHubOverride(true);
+    const onTabChange = vi.fn();
+    renderWithCtx({ onTabChange });
+    const tab = screen.getByRole("button", { name: "Insights" });
+    expect(tab).not.toBe(hubLink());
+    expect(screen.getAllByText("Insights")).toHaveLength(2);
+    fireEvent.click(tab);
+    expect(onTabChange).toHaveBeenCalledWith("insights");
+    expect(
+      screen.queryByRole("button", { name: "Open in Insights hub" }),
+    ).toBeNull();
+  });
+
+  it("is marked, like the locked Insights tab, when Reports is denied", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx();
+    expect(
+      screen.getByRole("button", { name: "Insights, Enterprise feature" }),
+    ).toBeInTheDocument();
+    expect(hubLink()).toBeNull();
+    const locked = screen.getByRole("link", {
+      name: "Open in Insights hub, Enterprise feature",
+    });
+    expect(locked).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+    expect(
+      within(locked).getByRole("img", { name: "Enterprise feature" }),
+    ).toBeInTheDocument();
+  });
+
+  it("is not marked when only Instant eval is denied", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx();
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+  });
+
+  // Voice projects have no Reports in the hub (and no Insights tab here), so
+  // the link opens Ask, marked only when Instant eval is denied.
+  it("opens a voice project's Ask in the hub", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+  });
+
+  it("is marked for a voice project when Instant eval is denied", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(
+      screen.getByRole("link", {
+        name: "Open in Insights hub, Enterprise feature",
+      }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
   });
 });
 

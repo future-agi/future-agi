@@ -251,7 +251,7 @@ def zip_response(request, bundles, *, skipped=None):
 
 
 class SkillListView(SkillsView):
-    @contract(s.SkillPage, query=s.LibraryQuery)
+    @contract(s.SkillPage, query=s.SkillLibraryQuery)
     def get(self, request):
         query = request.validated_query_data
         filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
@@ -272,12 +272,19 @@ class SkillListView(SkillsView):
             request.workspace,
             None if request.skill_principal.kind == "system_key" else request.user,
         )
+        from simulate.services.agent_skills import skills_used_by_counts
+
         return self.output(
             request,
             s.SkillPage,
             result,
             fetch_counts=usage.fetches_7d_map(ids),
             latest_versions={v.skill_id: v for v in latest},
+            used_by_counts=skills_used_by_counts(
+                ids,
+                organization_id=request.organization.pk,
+                workspace_id=request.workspace.pk,
+            ),
         )
 
     @contract(s.SkillDetail, body=s.CreateSkillRequest, status=201)
@@ -297,6 +304,13 @@ class SkillTemplatesView(SkillsView):
         return self.output(
             request, s.Template, templates_registry.list_templates(), many=True
         )
+
+
+class SkillLimitsView(SkillsView):
+    @contract(s.Limits)
+    def get(self, request):
+        # The module holds the bounds loaded from the SKILLS_MAX_* settings.
+        return self.output(request, s.Limits, limits)
 
 
 class SkillChecksView(SkillsView):
@@ -419,7 +433,9 @@ class SkillDownloadView(SkillsView):
             )
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         bundles, skipped, fetched = [], [], []
         for name in names:
@@ -648,9 +664,13 @@ class SkillDraftView(SkillsView):
         )
         return self.output(request, s.DraftOut, result)
 
-    @contract(body=s.EmptyRequest, status=204)
+    @contract(body=s.EmptyRequest, query=s.DiscardDraftQuery, status=204)
     def delete(self, request, skill_id):
-        drafts.discard_draft(skill=self.skill(request, skill_id), user=request.user)
+        drafts.discard_draft(
+            skill=self.skill(request, skill_id),
+            user=request.user,
+            **request.validated_query_data,
+        )
         return Response(status=204)
 
 
@@ -838,7 +858,8 @@ class SkillImportView(SkillsView):
                     files=item["files"],
                     note="",
                     labels=data["labels"],
-                    tags=existing.tags if existing else [],
+                    # Tags omitted: an existing skill keeps its tags under the
+                    # row lock, and a new skill starts untagged.
                     acknowledge_warnings=data["acknowledge_warnings"],
                     expected_release_revision=data["expected_release_revisions"].get(
                         key, MISSING

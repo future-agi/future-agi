@@ -4,13 +4,12 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -36,7 +35,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
-    missing_provider_key_message,
+    provider_key_error_message,
 )
 from model_hub.constants import (
     EVAL_PLAYGROUND_CURL_CODE,
@@ -138,6 +137,9 @@ from model_hub.services.eval_log_source_navigation import (
     readable_source_project_ids,
     readable_source_projects,
     resolve_eval_log_source_navigation,
+)
+from model_hub.services.eval_template_as_of import (
+    apply_version_to_template as _apply_version_snapshot_to_template,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
 from model_hub.utils.eval_input_validation import EvalConfigError
@@ -3254,6 +3256,7 @@ class EvalTemplateCreateV2View(APIView):
                         user=request.user,
                         organization=organization,
                         workspace=workspace,
+                        make_default=True,
                     )
                 except Exception as ver_err:
                     logger.warning(f"Failed to create V1 for eval: {ver_err}")
@@ -3791,6 +3794,7 @@ class EvalTemplateUpdateView(APIView):
                             user=request.user,
                             organization=template.organization,
                             workspace=getattr(template, "workspace", None),
+                            make_default=True,
                         )
                     except Exception as ver_err:
                         logger.warning(f"Failed to create V1 on publish: {ver_err}")
@@ -3989,19 +3993,10 @@ class EvalTemplateVersionCreateView(APIView):
                 user=request.user,
                 organization=organization,
                 workspace=getattr(template, "workspace", None),
+                make_default=True,
             )
 
-            # Only set as default if this is the first version (no existing default)
-            has_default = (
-                EvalTemplateVersion.objects.filter(
-                    eval_template=template, is_default=True
-                )
-                .exclude(id=version.id)
-                .exists()
-            )
-            if not has_default:
-                version.is_default = True
-                version.save(update_fields=["is_default"])
+            # Save always makes the new version the template's default (make_default=True above).
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -4018,72 +4013,6 @@ class EvalTemplateVersionCreateView(APIView):
             return self._gm.bad_request(
                 "Evaluation template version could not be created"
             )
-
-
-@dataclass(frozen=True)
-class _SnapshotField:
-    """Snapshot column to restore from version → template. Future fields
-    add one entry to ``_VERSION_SNAPSHOT_FIELDS`` below; no apply/capture
-    rewrite needed."""
-
-    name: str
-    transform: Callable[[Any], Any] | None = None
-
-
-# Each entry is nullable on EvalTemplateVersion; NULL → skip on restore
-# so pre-fix rows preserve the live template's current value. eval_tags
-# is list()-copied so later template mutations don't propagate into the
-# version snapshot.
-_VERSION_SNAPSHOT_FIELDS: tuple = (
-    _SnapshotField("output_type_normalized"),
-    _SnapshotField("pass_threshold"),
-    _SnapshotField("choice_scores"),
-    _SnapshotField("error_localizer_enabled"),
-    _SnapshotField("eval_tags", transform=list),
-)
-
-
-def _apply_version_snapshot_to_template(template, version):
-    """Copy a version's snapshot fields onto the live EvalTemplate.
-
-    Shared by SetDefaultVersionView (activating a version) and
-    RestoreVersionView (after creating a mirror version). ``config`` and
-    ``criteria`` are always overwritten; ``model`` is restored only when
-    non-empty; each ``_VERSION_SNAPSHOT_FIELDS`` entry is restored only
-    when non-NULL on the version row. Returns the list of changed field
-    names for ``template.save(update_fields=...)``.
-    """
-    fields_to_update = ["config", "criteria", "updated_at"]
-    template.config = version.config_snapshot or {}
-    template.criteria = version.criteria or ""
-
-    if version.model:
-        template.model = version.model
-        fields_to_update.append("model")
-
-    # Realign eval_type column with restored config so detail view (column)
-    # and runtime (config) don't disagree across cross-type restores.
-    _EVAL_TYPE_ID_TO_COL = {
-        "AgentEvaluator": "agent",
-        "CustomPromptEvaluator": "llm",
-        "CustomCodeEval": "code",
-    }
-    restored_eval_type_id = (template.config or {}).get("eval_type_id")
-    restored_eval_type = _EVAL_TYPE_ID_TO_COL.get(restored_eval_type_id)
-    if restored_eval_type and template.eval_type != restored_eval_type:
-        template.eval_type = restored_eval_type
-        fields_to_update.append("eval_type")
-
-    for snap in _VERSION_SNAPSHOT_FIELDS:
-        value = getattr(version, snap.name)
-        if value is None:
-            continue
-        if snap.transform is not None:
-            value = snap.transform(value)
-        setattr(template, snap.name, value)
-        fields_to_update.append(snap.name)
-
-    return fields_to_update
 
 
 class SetDefaultVersionView(APIView):
@@ -4121,6 +4050,13 @@ class SetDefaultVersionView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
+
+            # A composite grades with its child rows and aggregation columns,
+            # which a version cannot put back, so it keeps its newest version.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Set default is not available for a composite evaluator."
+                )
 
             try:
                 version = EvalTemplateVersion.objects.get(
@@ -4196,6 +4132,12 @@ class RestoreVersionView(APIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
 
+            # Same reason as SetDefaultVersionView: refused before any write.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Restore is not available for a composite evaluator."
+                )
+
             try:
                 source_version = EvalTemplateVersion.objects.get(
                     id=version_id, eval_template=template
@@ -4223,6 +4165,9 @@ class RestoreVersionView(APIView):
                         if source_version.eval_tags is not None
                         else None
                     ),
+                    choices=copy.deepcopy(source_version.choices),
+                    multi_choice=source_version.multi_choice,
+                    make_default=True,
                 )
 
                 EvalTemplateVersion.objects.filter(
@@ -4658,6 +4603,7 @@ class CompositeEvalCreateView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
+                    make_default=True,
                 )
             except Exception as ver_err:
                 logger.warning(f"Failed to create V1 for composite: {ver_err}")
@@ -5047,6 +4993,7 @@ class CompositeEvalDetailView(APIView):
                 user=request.user,
                 organization=organization,
                 workspace=workspace,
+                make_default=True,
             )
             child_items = [
                 CompositeChildItem(
@@ -5795,6 +5742,12 @@ class GroundTruthUploadView(APIView):
             template = _get_accessible_eval_template_for_request(template_id, request)
         except EvalTemplate.DoesNotExist:
             return self._gm.not_found("Eval template not found.")
+
+        if template.template_type == "composite":
+            return self._gm.bad_request(
+                "Ground truth cannot be attached to a composite eval. "
+                "Attach it to one of its child evals instead."
+            )
 
         request_data = request.validated_data
         uploaded_file = request_data.get("file")
@@ -7160,7 +7113,7 @@ class TraceEvalView(APIView):
                     reason=(
                         jev_error_message(eval_error)
                         or (
-                            missing_provider_key_message(eval_error.provider)
+                            provider_key_error_message(eval_error)
                             if isinstance(eval_error, MissingProviderKeyError)
                             else str(eval_error)
                         )
@@ -7702,7 +7655,14 @@ class EvalPlayGroundAPIView(APIView):
                     ),
                 },
             )
+            # Checked before the session mapping, which reads the template.
+            try:
+                eval_template = _get_accessible_eval_template(template_id, org)
+            except EvalTemplate.DoesNotExist:
+                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
+                from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
@@ -7719,19 +7679,42 @@ class EvalPlayGroundAPIView(APIView):
                 # ``_resolve_session_path`` (``traces`` branch) can re-derive the
                 # session's trace set from CH spans (the dead ``Trace.session`` FK
                 # is None post-flip). Absent → 400, preserving the old contract.
-                _map_fields = resolve_session_fields([_session_id]).get(
-                    str(_session_id)
+                # Same org check as the session_context branch above: a session
+                # whose project is outside ``org`` is treated as absent.
+                # Pinned to the org's projects, as the span_id branch is. An
+                # empty list would add no filter, so it answers "not found".
+                _map_org_project_ids = [
+                    str(p)
+                    for p in Project.objects.filter(organization=org).values_list(
+                        "id", flat=True
+                    )
+                ]
+                if not _map_org_project_ids:
+                    return self._gm.bad_request(f"Session {_session_id} not found")
+                _map_fields = resolve_session_fields(
+                    [_session_id], project_ids=_map_org_project_ids
+                ).get(str(_session_id))
+                _map_project_id = (
+                    cast("str | None", _map_fields.get("project_id"))
+                    if _map_fields
+                    else None
                 )
-                if _map_fields is None:
+                if _map_fields is None or not (
+                    _map_project_id
+                    and Project.objects.filter(
+                        id=_map_project_id, organization=org
+                    ).exists()
+                ):
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
-                    name=(
+                    name=cast(
+                        "str | None",
                         _map_fields["display_name"]
-                        or _map_fields["external_session_id"]
+                        or _map_fields["external_session_id"],
                     ),
                     bookmarked=bool(_map_fields["bookmarked"]),
-                    project_id=_map_fields["project_id"],
+                    project_id=_map_project_id,
                 )
                 try:
                     resolved_session_mapping = _process_session_mapping(
@@ -7851,11 +7834,6 @@ class EvalPlayGroundAPIView(APIView):
                 ) and isinstance(top_level_params, dict):
                     runtime_config["params"] = top_level_params
 
-            try:
-                eval_template = _get_accessible_eval_template(template_id, org)
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
-
             # An agent or code eval reads the span, trace, session and call
             # contexts whole, not only the mapped values: any marked side or
             # column is refused (503), whatever the mapping reads.
@@ -7933,7 +7911,7 @@ class EvalPlayGroundAPIView(APIView):
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
-                return self._gm.bad_request(missing_provider_key_message(exc.provider))
+                return self._gm.bad_request(exc.user_message)
             except Exception as exc:
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
@@ -8672,7 +8650,7 @@ class TestEvaluationTemplateAPIView(APIView):
             jev_error = jev_error_response(exc)
             if jev_error is not None:
                 return jev_error
-            return self._gm.bad_request(missing_provider_key_message(exc.provider))
+            return self._gm.bad_request(exc.user_message)
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)

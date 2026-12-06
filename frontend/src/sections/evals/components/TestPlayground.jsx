@@ -1810,7 +1810,9 @@ const TestPlayground = React.forwardRef(
                     },
                   }}
                 >
-                  {!menuVersion?.is_default && (
+                  {/* A composite grades with its current children, which a
+                      version cannot put back, so it has no Set as Default. */}
+                  {!menuVersion?.is_default && !isComposite && (
                     <MenuItem onClick={handleSetDefault} sx={{ gap: 1, py: 1 }}>
                       <Iconify
                         icon="solar:star-bold"

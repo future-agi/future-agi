@@ -118,6 +118,22 @@ EVAL_SCORE_EXPR = Case(
 )
 
 
+def _project_eval_rows(project_id) -> QuerySet:
+    """EvalLogger rows that belong to ``project_id``, the issue's own project.
+
+    EvalLogger has no project or workspace column, and trace and session ids
+    are chosen by the client, so the same id can carry eval rows from another
+    project or another organization. Every feed read of eval rows by trace or
+    session id starts here, so ownership is settled before any ranking or
+    averaging. Ownership comes from the row's eval config, as the passing-trace
+    lookup in ``get_cluster_detail`` does. A row with no eval config has no
+    owner to check and is left out. No project means no rows.
+    """
+    if not project_id:
+        return EvalLogger.objects.none()
+    return EvalLogger.objects.filter(custom_eval_config__project_id=project_id)
+
+
 # Priority (backend) ↔ severity (frontend) mapping
 _PRIORITY_TO_SEVERITY = {
     "urgent": "critical",
@@ -524,6 +540,7 @@ def _row_from_cluster(
         status=cluster.status,
         status_origin=cluster.status_origin,
         status_revision=cluster.status_revision,
+        status_changed_at=cluster.status_changed_at,
         escalation=_cluster_escalation(cluster),
         escalation_error=_cluster_escalation_error(cluster),
         severity=priority_to_severity(cluster.priority),
@@ -656,6 +673,7 @@ def get_stats(
         total_errors=total_errors,
         escalating=status_counts.get(FeedIssueStatus.ESCALATING, 0),
         for_review=status_counts.get(FeedIssueStatus.FOR_REVIEW, 0),
+        reopened=status_counts.get(FeedIssueStatus.REOPENED, 0),
         acknowledged=status_counts.get(FeedIssueStatus.ACKNOWLEDGED, 0),
         resolved=status_counts.get(FeedIssueStatus.RESOLVED, 0),
         affected_users=affected_users,
@@ -1699,14 +1717,23 @@ def _insight_distribution_shift(
     )
 
 
-def _insight_missing_tool(trace_ids: list[str]) -> PatternInsight | None:
+def _insight_missing_tool(
+    trace_ids: list[str], *, project_id: str | None
+) -> PatternInsight | None:
     """A tool the agent had available but didn't use — the most actionable
-    scanner signal ("the missing step")."""
-    if not trace_ids:
+    scanner signal ("the missing step").
+
+    Reads only ``project_id``'s reports (the issue's own project): the same
+    trace id can carry a report from another project or another organization.
+    No project means no reports."""
+    if not trace_ids or not project_id:
         return None
     reports = list(
         TraceInvestigationReport.objects.filter(
-            trace_id__in=trace_ids, is_current=True, deleted=False
+            project_id=project_id,
+            trace_id__in=trace_ids,
+            is_current=True,
+            deleted=False,
         ).values_list("id", flat=True)
     )
     tools_by_report: dict = {}
@@ -1791,9 +1818,16 @@ def _insight_judge_phrase(cluster_id: str, project_id: str) -> PatternInsight | 
     )
 
 
-def _scanner_key_moments(trace_ids: list[str]) -> list[KeyMoment]:
-    """Deduped key moments from current investigation reports (max 8)."""
+def _scanner_key_moments(
+    trace_ids: list[str], *, project_id: str | None
+) -> list[KeyMoment]:
+    """Deduped key moments from current investigation reports (max 8).
+
+    Only ``project_id``'s reports count (see ``_insight_missing_tool``)."""
+    if not trace_ids or not project_id:
+        return []
     rows = TraceInvestigationKeyMoment.objects.filter(
+        report__project_id=project_id,
         report__trace_id__in=trace_ids,
         report__is_current=True,
         report__deleted=False,
@@ -1855,7 +1889,7 @@ def _fetch_pattern_summary(
             )
     # Scanner-only builders (no passing counterpart for briefs / scan meta).
     if is_scanner:
-        candidates.append(_insight_missing_tool(trace_ids))
+        candidates.append(_insight_missing_tool(trace_ids, project_id=project_id))
         candidates.append(_insight_brief_phrase(cluster_id, project_id))
     else:
         candidates.append(_insight_judge_phrase(cluster_id, project_id))
@@ -1864,7 +1898,9 @@ def _fetch_pattern_summary(
     firing.sort(key=lambda c: c.effect, reverse=True)
     insights = firing[:4]
 
-    key_moments = _scanner_key_moments(trace_ids) if is_scanner else []
+    key_moments = (
+        _scanner_key_moments(trace_ids, project_id=project_id) if is_scanner else []
+    )
     return PatternSummary(insights=insights, key_moments=key_moments)
 
 
@@ -1955,7 +1991,7 @@ def _cluster_eval_score_q(cluster: TraceErrorGroup | None) -> Q:
     return score_q
 
 
-def _get_trace_score(trace_id: str) -> float | None:
+def _get_trace_score(trace_id: str, project_id: str | None) -> float | None:
     """Average EvalLogger score across span-level evals on the trace.
 
     PR3: target_type='span' keeps this average comparable to its pre-row_type
@@ -1964,20 +2000,31 @@ def _get_trace_score(trace_id: str) -> float | None:
 
     Bool-typed evals contribute via EVAL_SCORE_EXPR (0/1) — sim/voice
     clusters need this or output_bool-only evals silently score 0.
+
+    Only ``project_id``'s eval rows count (see ``_project_eval_rows``).
     """
-    return EvalLogger.objects.filter(trace_id=trace_id, target_type="span").aggregate(
-        avg=Avg(EVAL_SCORE_EXPR)
-    )["avg"]
+    return (
+        _project_eval_rows(project_id)
+        .filter(trace_id=trace_id, target_type="span")
+        .aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
+    )
 
 
 def _get_trace_scores_batch(
-    trace_ids: list[str], score_q: Q = _SPAN_EVAL_SCORE_Q
+    trace_ids: list[str],
+    score_q: Q = _SPAN_EVAL_SCORE_Q,
+    *,
+    project_id: str | None,
 ) -> dict:
-    """Return {trace_id_str: avg eval score}; bool counted as 0/1."""
+    """Return {trace_id_str: avg eval score}; bool counted as 0/1.
+
+    Only ``project_id``'s eval rows count (see ``_project_eval_rows``).
+    """
     if not trace_ids:
         return {}
     rows = (
-        EvalLogger.objects.filter(score_q, trace_id__in=trace_ids)
+        _project_eval_rows(project_id)
+        .filter(score_q, trace_id__in=trace_ids)
         .values("trace_id")
         .annotate(avg=Avg(EVAL_SCORE_EXPR))
         .filter(avg__isnull=False)
@@ -2419,13 +2466,19 @@ def _conversation_utterance(attrs: dict, *, last_agent: bool = False) -> str | N
     return best_text
 
 
-def trace_judge(trace_id: str) -> tuple[str | None, float | None]:
+def trace_judge(
+    trace_id: str, project_id: str | uuid.UUID | None
+) -> tuple[str | None, float | None]:
     """The evaluator's reasoning + score for this trace — the lowest-scoring
     eval (the one explaining the failure), so the reason and the score badge
     refer to the SAME eval. (None, None) for scanner traces with no eval rows.
-    Powers the eval-cluster I/O panel's judge-reason card."""
+    Powers the eval-cluster I/O panel's judge-reason card.
+
+    Only ``project_id``'s eval rows are ranked (see ``_project_eval_rows``);
+    pass the issue's own project."""
     row = (
-        EvalLogger.objects.filter(trace_id=trace_id, deleted=False)
+        _project_eval_rows(project_id)
+        .filter(trace_id=trace_id, deleted=False)
         .exclude(eval_explanation__isnull=True)
         .exclude(eval_explanation="")
         .annotate(_score=EVAL_SCORE_EXPR)
@@ -2442,14 +2495,18 @@ def trace_judge(trace_id: str) -> tuple[str | None, float | None]:
 
 def _trace_judges_batch(
     trace_ids: list[str],
+    *,
+    project_id: str | None,
 ) -> dict[str, tuple[str | None, float | None]]:
     """Batch form of trace_judge — one query for the whole rep-trace page
     instead of one per trace. Lowest-scoring eval wins per trace (ordering
-    guarantees the first row seen per trace_id is the explainer)."""
+    guarantees the first row seen per trace_id is the explainer). Only
+    ``project_id``'s eval rows are ranked."""
     if not trace_ids:
         return {}
     rows = (
-        EvalLogger.objects.filter(trace_id__in=trace_ids, deleted=False)
+        _project_eval_rows(project_id)
+        .filter(trace_id__in=trace_ids, deleted=False)
         .exclude(eval_explanation__isnull=True)
         .exclude(eval_explanation="")
         .annotate(_score=EVAL_SCORE_EXPR)
@@ -2465,14 +2522,18 @@ def _trace_judges_batch(
 
 def _session_judges_batch(
     session_ids: list[str],
+    *,
+    project_id: str | None,
 ) -> dict[str, tuple[str | None, float | None]]:
     """Session twin of ``_trace_judges_batch`` — session-target EvalLogger
     rows anchor to trace_session (trace FK NULL), so the per-trace lookup
-    never sees them. Keyed by session_id."""
+    never sees them. Keyed by session_id. Only ``project_id``'s eval rows
+    are ranked."""
     if not session_ids:
         return {}
     rows = (
-        EvalLogger.objects.filter(trace_session_id__in=session_ids, deleted=False)
+        _project_eval_rows(project_id)
+        .filter(trace_session_id__in=session_ids, deleted=False)
         .exclude(eval_explanation__isnull=True)
         .exclude(eval_explanation="")
         .annotate(_score=EVAL_SCORE_EXPR)
@@ -2486,14 +2547,19 @@ def _session_judges_batch(
     return out
 
 
-def _avg_session_eval_score(session_ids: list[str]) -> float | None:
+def _avg_session_eval_score(
+    session_ids: list[str], *, project_id: str | uuid.UUID | None
+) -> float | None:
     """Average session-target eval score over the given sessions
-    (bool counted 0/1 via EVAL_SCORE_EXPR)."""
+    (bool counted 0/1 via EVAL_SCORE_EXPR). Only ``project_id``'s eval
+    rows count."""
     if not session_ids:
         return None
-    return EvalLogger.objects.filter(
-        trace_session_id__in=session_ids, target_type=EvalTargetType.SESSION
-    ).aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
+    return (
+        _project_eval_rows(project_id)
+        .filter(trace_session_id__in=session_ids, target_type=EvalTargetType.SESSION)
+        .aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
+    )
 
 
 def _build_representative_trace(
@@ -2515,8 +2581,8 @@ def _build_representative_trace(
 ) -> RepresentativeTrace:
     """Turn a Trace into a RepresentativeTrace dataclass.
 
-    The single-trace root fallback reads the root span only in
-    ``project_id`` (the cluster's project); without it the root stays None,
+    The single-trace fallbacks (root span, eval score, judge, report) read
+    only ``project_id`` (the cluster's project); without it they stay None,
     since the same trace id can exist in another project or organization.
 
     Prefetched values (``root``, ``totals``, ``score``, ``investigation_report``)
@@ -2537,7 +2603,7 @@ def _build_representative_trace(
         totals = _get_trace_totals(trace_id_str)
     latency, prompt_tokens, completion_tokens = totals or (None, None, None)
     if not _prefetched and score is None:
-        score = _get_trace_score(trace_id_str)
+        score = _get_trace_score(trace_id_str, project_id)
 
     model = root.model if root else None
     input_text = None
@@ -2563,10 +2629,13 @@ def _build_representative_trace(
 
     turns = None
     fail_reel: list[dict] = []
-    if not _prefetched and investigation_report is None:
+    if not _prefetched and investigation_report is None and project_id:
         investigation_report = (
             TraceInvestigationReport.objects.filter(
-                trace_id=trace.id, is_current=True, deleted=False
+                project_id=project_id,
+                trace_id=trace.id,
+                is_current=True,
+                deleted=False,
             )
             .prefetch_related("key_moments", "evidence_receipts")
             .first()
@@ -2582,7 +2651,7 @@ def _build_representative_trace(
         )
 
     if judge is None and not _prefetched:
-        judge = trace_judge(str(trace.id))
+        judge = trace_judge(str(trace.id), project_id)
     judge_reason, judge_score = judge or (None, None)
 
     return RepresentativeTrace(
@@ -2750,7 +2819,7 @@ def _fetch_representative_traces(
     trace_ids = [str(t.id) for t in deduped]
     roots = _get_root_spans_batch(trace_ids, project_id)
     totals = _get_trace_totals_batch(trace_ids, project_id)
-    scores = _get_trace_scores_batch(trace_ids, score_q)
+    scores = _get_trace_scores_batch(trace_ids, score_q, project_id=project_id)
     reports = _get_investigation_reports_batch(trace_ids, project_id)
     findings_by_trace = (
         _cluster_findings_by_trace(cluster_id, project_id, trace_ids)
@@ -2762,8 +2831,10 @@ def _fetch_representative_traces(
         if findings_by_trace is not None
         else {}
     )
-    judges = _trace_judges_batch(trace_ids)
-    session_judges = _session_judges_batch(list(session_by_trace.values()))
+    judges = _trace_judges_batch(trace_ids, project_id=project_id)
+    session_judges = _session_judges_batch(
+        list(session_by_trace.values()), project_id=project_id
+    )
 
     def _judge_for(tid: str) -> tuple[str | None, float | None] | None:
         sid = session_by_trace.get(tid)
@@ -2915,9 +2986,9 @@ def _fetch_traces_aggregates(
 
     # Session clusters have no span evals on their member traces — their
     # score lives on the session-target rows instead.
-    avg_score = _avg_eval_score(trace_ids, score_q)
+    avg_score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
     if avg_score is None and member_session_ids:
-        avg_score = _avg_session_eval_score(member_session_ids)
+        avg_score = _avg_session_eval_score(member_session_ids, project_id=project_id)
 
     # Latency percentiles: sum(latency_ms) per trace via CH batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
@@ -3024,11 +3095,15 @@ def _fetch_trace_rows(
         return [], total
 
     page_trace_ids = [str(t.id) for t in page_traces]
-    session_judges = _session_judges_batch(list(session_by_trace.values()))
+    session_judges = _session_judges_batch(
+        list(session_by_trace.values()), project_id=project_id
+    )
 
     # Pre-batch CH/PG lookups: one round-trip each.
     totals_by_trace = _get_trace_totals_batch(page_trace_ids, project_id)
-    scores_by_trace = _get_trace_scores_batch(page_trace_ids, score_q)
+    scores_by_trace = _get_trace_scores_batch(
+        page_trace_ids, score_q, project_id=project_id
+    )
     roots_by_trace = _get_root_spans_batch(page_trace_ids, project_id)
     reports_by_trace = _get_investigation_reports_batch(page_trace_ids, project_id)
 
@@ -3138,18 +3213,24 @@ def _users_affected_in_window(
 
 
 def _avg_eval_score(
-    trace_ids: list[str], score_q: Q = _SPAN_EVAL_SCORE_Q
+    trace_ids: list[str],
+    score_q: Q = _SPAN_EVAL_SCORE_Q,
+    *,
+    project_id: str | uuid.UUID | None,
 ) -> float | None:
     """Average eval score over a list of traces; ``None`` when nothing scored.
 
     Uses EVAL_SCORE_EXPR so bool-only eval clusters (sim/voice) don't
-    silently return 0 when output_bool is the only populated column.
+    silently return 0 when output_bool is the only populated column. Only
+    ``project_id``'s eval rows count.
     """
     if not trace_ids:
         return None
-    return EvalLogger.objects.filter(score_q, trace_id__in=trace_ids).aggregate(
-        avg=Avg(EVAL_SCORE_EXPR)
-    )["avg"]
+    return (
+        _project_eval_rows(project_id)
+        .filter(score_q, trace_id__in=trace_ids)
+        .aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
+    )
 
 
 def _project_scope_total(
@@ -3238,8 +3319,10 @@ def _fetch_trend_metrics(
     score_q = _cluster_eval_score_q(cluster)
 
     def _window_score(traces: list[str], sessions: list[str]) -> float | None:
-        score = _avg_eval_score(traces, score_q)
-        return _avg_session_eval_score(sessions) if score is None else score
+        score = _avg_eval_score(traces, score_q, project_id=project_id)
+        if score is not None:
+            return score
+        return _avg_session_eval_score(sessions, project_id=project_id)
 
     cur_score = _window_score(cur_traces, cur_sessions)
     prev_score = _window_score(prev_traces, prev_sessions)
@@ -3413,11 +3496,10 @@ def _fetch_score_trends(
     if member_session_ids:
         member_q |= Q(trace_session_id__in=member_session_ids)
 
+    # Only the issue's own project's eval rows (see ``_project_eval_rows``).
     rows = list(
-        EvalLogger.objects.filter(
-            member_q,
-            custom_eval_config__isnull=False,
-        )
+        _project_eval_rows(cluster.project_id)
+        .filter(member_q)
         .annotate(day=TruncDate("created_at"), score=EVAL_SCORE_EXPR)
         .filter(score__isnull=False)
         .values("day", "custom_eval_config__name", "score", "created_at")
@@ -3570,15 +3652,21 @@ def _fetch_sidebar_ai_metadata(
     # When a trace is explicitly selected, report THAT trace's score.
     # Otherwise show the cluster-wide average (current no-selection default).
     # Session clusters score on session-target eval rows, not span evals.
+    # Only the issue's own project's eval rows count.
     score_q = _cluster_eval_score_q(cluster)
+    project_id = cluster.project_id
     if selected_trace_id:
-        eval_score = _avg_eval_score([selected_trace_id], score_q)
+        eval_score = _avg_eval_score(
+            [selected_trace_id], score_q, project_id=project_id
+        )
         if eval_score is None and selected_session_id:
-            eval_score = _avg_session_eval_score([selected_session_id])
+            eval_score = _avg_session_eval_score(
+                [selected_session_id], project_id=project_id
+            )
     else:
-        eval_score = _avg_eval_score(trace_ids, score_q)
+        eval_score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
         if eval_score is None and session_ids:
-            eval_score = _avg_session_eval_score(session_ids)
+            eval_score = _avg_session_eval_score(session_ids, project_id=project_id)
     if eval_score is not None:
         eval_score = round(eval_score, 4)
 
@@ -3596,6 +3684,8 @@ def _fetch_sidebar_evaluations(
     selected_trace_id: str | None = None,
     session_ids: list[str] | None = None,
     selected_session_id: str | None = None,
+    *,
+    project_id: str | None,
 ) -> list[EvaluationResult]:
     """Roll up EvalLogger rows to one row per CustomEvalConfig.name.
 
@@ -3612,6 +3702,9 @@ def _fetch_sidebar_evaluations(
     Session-target eval rows anchor to trace_session, so ``session_ids``
     (and ``selected_session_id`` when the selected trace represents a
     session member) widen the filter for session clusters.
+
+    Only ``project_id``'s eval rows are grouped (see ``_project_eval_rows``),
+    so an eval from another organization on the same trace id never shows.
     """
     if selected_trace_id:
         effective_trace_ids = [selected_trace_id]
@@ -3627,7 +3720,9 @@ def _fetch_sidebar_evaluations(
         member_q |= Q(trace_session_id__in=effective_session_ids)
 
     rows = list(
-        EvalLogger.objects.filter(member_q, custom_eval_config__isnull=False).values(
+        _project_eval_rows(project_id)
+        .filter(member_q)
+        .values(
             "custom_eval_config__name",
             "output_bool",
             "output_float",
@@ -3729,6 +3824,7 @@ def _fetch_co_occurring_issues(
 
     # Hydrate with cluster metadata
     cluster_rows = TraceErrorGroup.objects.filter(
+        project_id=project_id,
         cluster_id__in=[cid for cid, _, _ in top],
         deleted=False,
         target_type="error_feed",
@@ -3816,6 +3912,7 @@ def get_sidebar(
         selected_trace_id=selected_trace_id,
         session_ids=member_session_ids,
         selected_session_id=selected_session_id,
+        project_id=project_id,
     )
     co_occurring = _fetch_co_occurring_issues(cluster_id, project_id)
 

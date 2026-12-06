@@ -29,7 +29,9 @@ import structlog
 from ee.agenthub.insights.evidence import _MEDIA_ATTRIBUTES
 from tracer.services.analysis_retention import retained_spans
 
-# A span's text is read as Instant eval reads it: one parser for both.
+# A span's text is read as Instant eval reads it: one parser for both. Its
+# output is the agent's reply, read as the session view reads it.
+from tracer.services.instant_eval_rows import agent_text as _agent_text
 from tracer.services.instant_eval_rows import message_text as _message_text
 
 logger = structlog.get_logger(__name__)
@@ -115,7 +117,7 @@ def _parts_text(text: str) -> str | None:
         return None
     try:
         parts = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
         return None
@@ -144,10 +146,12 @@ def _scrub(text: str) -> str:
     return _BASE64_RUN.sub("[binary data]", text)
 
 
-def _readable(value) -> str:
-    """A root's input or output as text, read with Instant eval's parser;
-    content parts and inline media become notes."""
-    text = _message_text(value)
+def _readable(value, read=_message_text) -> str:
+    """A root's input or output as text, read with Instant eval's parser
+    (``read``: the agent-side reader for an output); content parts and inline
+    media become notes."""
+    # Nothing recorded reads as nothing, never as "null".
+    text = "" if value is None else read(value)
     return _scrub(_parts_text(text) or text)
 
 
@@ -271,9 +275,11 @@ def own_words(content: str, start: int, end: int) -> tuple[int, int] | None:
 
 
 def _io(span) -> tuple[str, str]:
+    """A root's input as the user's words and its output as the agent's
+    reply, never the user's question an output object also holds."""
     attrs = span.attrs_string or {}
     text_in = _readable(attrs.get("input.value") or span.input)
-    text_out = _readable(attrs.get("output.value") or span.output)
+    text_out = _readable(attrs.get("output.value") or span.output, _agent_text)
     return text_in, text_out
 
 

@@ -18,6 +18,7 @@ from agentic_eval.core.utils.json_utils import strip_code_fence
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 
 class ExploreTraceInput(PydanticBaseModel):
@@ -66,12 +67,12 @@ class ExploreTraceTool(BaseTool):
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access (Trace stays in PG; project__organization is the
-        # tenant scope check)
+        # Verify trace access (Trace stays in PG). The trace's project must be
+        # in the caller's organization and workspace; a trace outside them
+        # answers like an unknown id.
         try:
             trace = Trace.objects.select_related("project").get(
-                id=params.trace_id,
-                project__organization=context.organization,
+                project_scope_q(context), id=params.trace_id
             )
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))

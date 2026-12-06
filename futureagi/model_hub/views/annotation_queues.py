@@ -31,6 +31,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
@@ -144,6 +145,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_content,
     resolve_source_object,
     resolve_source_objects_bulk,
+    source_belongs_to_item_organization,
 )
 from model_hub.utils.utils import send_message_to_channel
 from simulate.models.test_execution import CallTranscript
@@ -1896,6 +1898,7 @@ def _eval_metrics_for_queue_items(items):
         elif (
             item.source_type == QueueItemSourceType.CALL_EXECUTION.value
             and item.call_execution_id
+            and source_belongs_to_item_organization(item, item.call_execution)
         ):
             metrics_by_item[item.id] = eval_metrics_from_call_execution(
                 item.call_execution
@@ -2290,7 +2293,7 @@ def _build_annotation_queue_export_fields(queue, sample_items=None):
                 "project",
                 "dataset_row",
                 "prototype_run",
-                "call_execution",
+                "call_execution__test_execution__run_test__organization",
             )
             .prefetch_related(*_queue_item_export_prefetches())
             .order_by("order", "created_at")[:100]
@@ -3526,7 +3529,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "project",
                 "dataset_row",
                 "prototype_run",
-                "call_execution",
+                "call_execution__test_execution__run_test__organization",
             )
             .prefetch_related(*_queue_item_export_prefetches())
         )
@@ -3849,7 +3852,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "project",
                 "dataset_row",
                 "prototype_run",
-                "call_execution",
+                "call_execution__test_execution__run_test__organization",
             )
             .prefetch_related(*_queue_item_export_prefetches())
         )
@@ -4892,7 +4895,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 # prefetch on them (a SELECT from the dropped tracer tables would 500).
                 "dataset_row",
                 "prototype_run",
-                "call_execution",
+                "call_execution__test_execution__run_test__organization",
                 Prefetch(
                     "assignments",
                     queryset=QueueItemAssignment.objects.filter(
@@ -6401,7 +6404,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "project",
                 "dataset_row",
                 "prototype_run",
-                "call_execution",
+                "call_execution__test_execution__run_test__organization",
                 "assigned_to",
             ).get(
                 pk=pk,
@@ -7968,9 +7971,17 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 workspace = getattr(request, "workspace", None)
                 user_qs = User.objects.filter(pk=annotator_id)
                 if workspace:
+                    # A workspace row counts only alongside an active membership
+                    # of the workspace's organization.
+                    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                        organization_id=workspace.organization_id,
+                        is_active=True,
+                    ).values("user_id")
                     user_qs = user_qs.filter(
+                        pk__in=org_member_ids,
                         workspace_memberships__workspace=workspace,
                         workspace_memberships__is_active=True,
+                        workspace_memberships__deleted=False,
                     )
                 else:
                     user_qs = user_qs.filter(

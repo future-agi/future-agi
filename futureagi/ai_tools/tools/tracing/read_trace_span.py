@@ -11,6 +11,7 @@ from ai_tools.formatting import (
     truncate,
 )
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 # Spans larger than this are truncated (head+tail) unless exact=True
 LARGE_SPAN_THRESHOLD = 3000
@@ -58,12 +59,11 @@ class ReadTraceSpanTool(BaseTool):
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access
+        # Verify trace access: the trace's project must be in the caller's
+        # organization and workspace; a trace outside them answers like an
+        # unknown id.
         try:
-            trace = Trace.objects.get(
-                id=params.trace_id,
-                project__organization=context.organization,
-            )
+            trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
 

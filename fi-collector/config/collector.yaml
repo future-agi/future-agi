@@ -65,6 +65,9 @@ server:
   # (FI_INSERT_CONCURRENCY). Unset: 3 from a 512 MiB Go memory limit up (and
   # with none), 2 from 384 MiB, else 1.
   # insert_concurrency: 3
+  # How long shutdown waits on calls and ClickHouse before dead-lettering the
+  # rest (FI_SHUTDOWN_DRAIN_TIMEOUT). Keep it 5s+ under the stop grace period.
+  # shutdown_drain_timeout: 5s
 
 auth:
   # Auth is active when pg_write is set. Without it, spans land with
@@ -74,12 +77,19 @@ auth:
   pg_read: ""
   cache_ttl: 5m
   warm_ttl: 1h
+  # Longest a project's PII redaction setting is served after it was read
+  # from pg_write; older readings redact. Unset: 30s. Clamped to 1s..cache_ttl.
+  # pii_max_age: 30s
   # Redis for rate limiting + usage event emission. Empty disables both.
   redis_addr: ""
   # Billing events on the usage:events stream (USAGE_EVENTS_ENABLED, on when
   # unset). Only Future AGI Cloud drains it, so the self-hosted compose files
   # and Helm chart set USAGE_EVENTS_ENABLED=false; anywhere else it only grows.
   # usage_events: true
+  # Distinct project versions one request resolves
+  # (FI_MAX_PROJECT_VERSION_KEYS); resources past it, in key order, stay
+  # unversioned. Unset, 0 or below: 256.
+  # max_project_version_keys: 256
 
 # Observed attributes remain disabled unless enabled. FI_OBSERVED_CATALOG_MODE=kafka
 # publishes them for the separate fi-property-catalog-consumer, which owns index
@@ -134,10 +144,12 @@ trajectory:
   max_reuse_age: 24h
   # Share the seen store across collector pods through Redis ("on"), or keep
   # it in the pod-local LRU ("off", single-collector installs)
-  # (FI_TRAJECTORY_SEEN_REDIS), with a Redis memory budget
-  # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB).
+  # (FI_TRAJECTORY_SEEN_REDIS).
   seen_redis: "on"
-  seen_redis_max_mb: 64
+  # Optional absolute cap on shared seen-store reservations (MiB).
+  # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
+  # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
+  seen_redis_max_mb: 0
   # The gate compares the six spans pointer columns' types and defaults with
   # 040. With gate_cluster set (FI_TRAJECTORY_GATE_CLUSTER), it compares them
   # on every replica of that ClickHouse cluster too (clusterAllReplicas) and

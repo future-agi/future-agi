@@ -5,6 +5,7 @@ records what it did on the version's side row and can run again."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,13 +18,14 @@ from simulate.models import AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.agent_contracts import (
     store_version_contract,
-    stored_version_contract,
+    stored_read_contract,
 )
 from simulate.services.agent_reading_sandbox import ReadOutcome, read_version
 from simulate.services.agent_setup import AgentStoreError, store_agent, stored_agent
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     _side_row,
+    credential_file_names,
     preflight_agent_version,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -211,7 +213,10 @@ def _warm_compare(runtime: HarnessAgentVersionRuntime) -> None:
 def _same_code(
     runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
 ) -> bool:
-    if runtime.source_kind != parent.source_kind:
+    if (
+        runtime.source_kind != parent.source_kind
+        or runtime.source_kind not in CODE_KINDS
+    ):
         return False
     mine, theirs = runtime.source or {}, parent.source or {}
     if runtime.source_kind == SourceKind.ARCHIVE:
@@ -254,7 +259,7 @@ def _reuse_parent_reading(
             code=exc.code,
         )
         return False
-    contract = stored_version_contract(parent.agent_version_id)
+    contract = stored_read_contract(parent.agent_version_id)
     if contract:
         store_version_contract(
             organization_id=runtime.organization_id,
@@ -370,9 +375,197 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
     logger.info("agent_version_failed", version_id=str(version_id), code=code)
 
 
+_PROVIDER_TARGET_REASON_MESSAGES: dict[str, str] = {
+    "not_found": (
+        "Couldn't find this agent on the provider. Check the agent ID, channel"
+        " (Voice vs Chat), and API key."
+    ),
+    "auth_rejected": (
+        "Provider rejected credentials while looking up this agent. Check your"
+        " API key and permissions."
+    ),
+    "worker_not_joined": (
+        "LiveKit agent didn't join the test room in time. Confirm your LiveKit"
+        " worker is running and matches the agent name."
+    ),
+    "unreachable": (
+        "Provider didn't answer when looking up this agent. Retry the check."
+    ),
+    "provider_error": (
+        "Provider returned an error while checking this agent. Retry the check."
+    ),
+}
+
+_SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
+    "github_repository_invalid": (
+        "Invalid GitHub repository format. Use owner/repository, for example"
+        " acme/support-agent."
+    ),
+    "github_ref_invalid": ("Invalid GitHub ref. Use a branch, tag, or commit SHA."),
+    "github_ref_not_found": (
+        "GitHub ref was not found. Use a branch, tag, or commit SHA that exists"
+        " in the repository."
+    ),
+    "github_repository_not_found": (
+        "GitHub repository was not found, or it is private and the GitHub App"
+        " is not installed on it. Check the owner/repository spelling and"
+        " GitHub App access."
+    ),
+    "github_clone_failed": (
+        "Couldn't clone the GitHub repository. Check that the repository exists"
+        " and, for a private repository, that the GitHub App is installed on it."
+    ),
+    "github_installation_token_failed": (
+        "Couldn't authenticate with GitHub for this repository. Reinstall the"
+        " GitHub App on this repository."
+    ),
+    "github_installation_token_missing": (
+        "GitHub App installation access is missing for this repository."
+        " Reinstall the GitHub App on this repository."
+    ),
+    "github_commit_mismatch": (
+        "The commit SHA does not exist on the selected ref. Use a commit SHA"
+        " that exists on that ref."
+    ),
+    "archive_artifact_missing": (
+        "The uploaded project archive is missing. Upload the project folder again."
+    ),
+    "archive_source_not_found": (
+        "The uploaded project archive could not be found. Upload the project"
+        " folder again."
+    ),
+    "source_archive_too_large": (
+        "The uploaded project archive is too large. Remove dependencies, build"
+        " output, and recordings from the upload."
+    ),
+    "archive_too_large": (
+        "The uploaded project archive is too large. Remove dependencies, build"
+        " output, and recordings from the upload."
+    ),
+    "archive_missing": (
+        "The uploaded project archive is missing. Upload the project folder again."
+    ),
+    "archive_unreadable": (
+        "The uploaded project archive could not be read. Upload a valid archive again."
+    ),
+}
+
+_NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
+    {
+        "github_repository_invalid",
+        "github_ref_invalid",
+        "github_ref_not_found",
+        "github_repository_not_found",
+        "github_installation_token_failed",
+        "github_installation_token_missing",
+        "github_commit_mismatch",
+        "archive_artifact_missing",
+        "archive_source_not_found",
+        "source_archive_too_large",
+        "archive_too_large",
+        "archive_missing",
+        "archive_unreadable",
+    }
+)
+
+_REPORT_ERROR_MESSAGES: dict[str, str] = {
+    "preflight_error": "The agent check couldn't complete. Retry the check.",
+    **_SOURCE_REPORT_ERROR_MESSAGES,
+}
+
+
+def preflight_failure_message(
+    report: Mapping[str, Any] | None,
+    *,
+    failed_check: Mapping[str, Any] | None = None,
+) -> str:
+    """Human-readable failure message for a failed preflight report, using only
+    secret-safe fields (never echoing positive check labels like 'Provider agent reachable')."""
+    data = report or {}
+    error_code = str(data.get("error") or "")
+    if error_code:
+        return _REPORT_ERROR_MESSAGES.get(
+            error_code, "The agent check couldn't complete. Retry the check."
+        )
+    missing = sorted(str(name) for name in data.get("missing") or [] if name)
+    if missing:
+        return "Missing credentials: " + ", ".join(missing)
+    failed = failed_check
+    if failed is None:
+        failed = next(
+            (
+                check
+                for check in data.get("checks") or []
+                if isinstance(check, Mapping) and check.get("status") == "failed"
+            ),
+            None,
+        )
+    if failed is None:
+        return "The agent check failed. Fix the configuration and retry."
+    check_id = str(failed.get("id") or "")
+    label = str(failed.get("label") or "").strip()
+    check_missing = sorted(str(name) for name in failed.get("missing") or [] if name)
+    invalid = sorted(str(name) for name in data.get("invalid") or [] if name)
+    unverified = sorted(str(name) for name in data.get("unverified") or [] if name)
+    reason_code = str(failed.get("reason_code") or "")
+
+    if check_id == "credentials_valid":
+        affected = unverified or invalid
+        suffix = f" ({', '.join(affected)})" if affected else ""
+        if reason_code == "unreachable":
+            return (
+                f"Couldn't reach the provider to verify credentials{suffix}."
+                " Retry the check."
+            )
+        if reason_code == "provider_error":
+            return (
+                f"Provider returned an error while checking credentials{suffix}."
+                " Retry the check."
+            )
+        if invalid:
+            return (
+                f"Provider rejected credentials ({', '.join(invalid)})."
+                " Replace with a valid key and retry."
+            )
+        if unverified:
+            return (
+                f"Couldn't verify credentials with the provider ({', '.join(unverified)})."
+                " Retry the check."
+            )
+        return "Provider didn't accept these credentials. Check your API key and retry."
+    if check_id == "provider_target":
+        if reason_code in _PROVIDER_TARGET_REASON_MESSAGES:
+            return _PROVIDER_TARGET_REASON_MESSAGES[reason_code]
+        return (
+            "Couldn't reach this agent on the provider. Verify the agent ID,"
+            " channel, and that the agent is running."
+        )
+    if check_id == "phone_routing":
+        return (
+            "Phone number didn't route to the agent. Check the number, SIP trunk,"
+            " and dispatch rule."
+        )
+    if check_id == "platform_dialer":
+        return "Platform outbound dialer is not configured on this deployment."
+    if check_id == "source":
+        return (
+            "Couldn't reach the agent's source repository or archive. Check access"
+            " and retry."
+        )
+    if check_id == "credentials_present":
+        if check_missing:
+            return "Missing required target credentials: " + ", ".join(check_missing)
+        return "Required target credentials are missing."
+    if check_id == "credential_files":
+        if check_missing:
+            return "Missing required credential files: " + ", ".join(check_missing)
+        return "Required credential file is missing."
+    return f"{label} check failed." if label else "Agent check failed."
+
+
 def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] | None:
     """Why a version's check failed, for the page: its reading's failure when it
-    has one, else the check's own error code."""
+    has one, else the check's own error code and human-readable failure message."""
     if runtime is None or runtime.preflight_status not in (
         Status.FAILED,
         Status.DISCARDED,
@@ -395,14 +588,30 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "retryable": bool(reading.get("retryable")),
         }
     if report.get("error"):
-        return {"code": str(report["error"]), "message": "", "retryable": True}
+        error_code = str(report["error"])
+        return {
+            "code": error_code,
+            "message": preflight_failure_message(report),
+            "retryable": error_code not in _NON_RETRYABLE_REPORT_ERRORS,
+        }
     missing = sorted(str(name) for name in report.get("missing") or [])
+    invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
+        files = [name for name in missing if name in credential_file_names(report)]
         return {
             "code": "credentials_missing",
             "message": "Missing credentials: " + ", ".join(missing),
             "retryable": False,
             "missing": missing,
+            **({"invalid": invalid} if invalid else {}),
+            **({"files": files} if files else {}),
+        }
+    if invalid:
+        return {
+            "code": "credentials_rejected",
+            "message": "Rejected by the provider: " + ", ".join(invalid),
+            "retryable": False,
+            "invalid": invalid,
         }
     failed = next(
         (
@@ -415,7 +624,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     if failed is not None:
         return {
             "code": f"{failed.get('id') or 'check'}_failed",
-            "message": str(failed.get("label") or ""),
+            "message": preflight_failure_message(report, failed_check=failed),
             "retryable": True,
         }
     return None

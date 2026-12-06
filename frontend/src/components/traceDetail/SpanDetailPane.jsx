@@ -28,7 +28,7 @@ import {
   formatCost,
   formatTokenCount,
 } from "src/sections/projects/LLMTracing/formatters";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import {
   JsonView,
   allExpanded,

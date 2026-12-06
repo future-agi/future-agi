@@ -28,7 +28,11 @@ CONTRACT = {
     "base_environment": {"orders": [{"id": 1}, {"id": 2}]},
     "runtime": {"env": {"OPENAI_API_KEY": "sk-raw-value"}},
 }
-ARCHIVE_KEY = "authoring/frozen.tar.gz"
+FROZEN_JOB_ID = uuid.UUID("6f1c1f2e-3d4b-4c5a-9e8f-7a6b5c4d3e2f")
+
+
+def _archive_key(organization):
+    return f"harness-authoring/{organization.id}/{FROZEN_JOB_ID}/frozen.tar.gz"
 
 
 @pytest.fixture
@@ -93,11 +97,11 @@ def test_a_nested_or_missing_contract_reads_as_empty():
 
 
 def _job(organization, *, frozen=False, seeded=False):
-    metadata = {"authoring_object_key": ARCHIVE_KEY} if frozen else {}
+    metadata = {"authoring_object_key": _archive_key(organization)} if frozen else {}
     if seeded:
         metadata["seeded_contract"] = True
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=FROZEN_JOB_ID if frozen else uuid.uuid4(),
         organization_id=organization.id,
         payload={"source": {"kind": "github"}, "metadata": metadata},
         agent_version=None,
@@ -107,16 +111,17 @@ def _job(organization, *, frozen=False, seeded=False):
     )
 
 
-def _freeze(objects, contract=CONTRACT):
+def _freeze(objects, organization, contract=CONTRACT):
     body = _archive(contract)
-    objects.put_object("bucket", ARCHIVE_KEY, io.BytesIO(body), len(body))
+    key = _archive_key(organization)
+    objects.put_object("bucket", key, io.BytesIO(body), len(body))
     return body
 
 
 def test_an_archive_saved_first_is_stored_when_the_agent_arrives(
     objects, organization, definition, version, django_capture_on_commit_callbacks
 ):
-    _freeze(objects)
+    _freeze(objects, organization)
 
     with django_capture_on_commit_callbacks(execute=True):
         hosted_harness._store_authored_agent(
@@ -177,7 +182,7 @@ def test_the_first_contract_stays_when_a_rebuild_sends_another(
 def test_a_storage_outage_keeps_the_agent_and_stores_no_contract(
     objects, organization, definition, version, django_capture_on_commit_callbacks
 ):
-    _freeze(objects)
+    _freeze(objects, organization)
     objects.fail_put = True
 
     with django_capture_on_commit_callbacks(execute=True):

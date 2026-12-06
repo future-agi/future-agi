@@ -28,6 +28,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor import (
     AudioProcessor,
 )
+from model_hub.utils.custom_model_credentials import audio_credential_kwargs
 
 logger = structlog.get_logger(__name__)
 
@@ -71,12 +72,18 @@ class SpeechAPIHandler(BaseModelHandler):
         Returns:
             Dictionary of speech parameters for litellm.speech()
         """
-        return AudioProcessor.build_speech_params(
+        credential = audio_credential_kwargs(
+            self.context.api_key, self.context.provider, self.context.model
+        )
+        params = AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=self.context.api_key,
+            api_key=credential.pop("api_key"),
             run_prompt_config=self.context.run_prompt_config,
         )
+        # A saved credential goes only to its own provider.
+        params.update(credential)
+        return params
 
     def _is_audio_preview_alias(self) -> bool:
         """
