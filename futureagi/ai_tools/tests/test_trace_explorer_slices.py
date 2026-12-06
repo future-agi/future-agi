@@ -1,7 +1,9 @@
-"""`explore_trace` `get` reads a long list in slices, so nothing past the size of one read is out of reach."""
+"""On a hosted call's context, `explore_trace` `get` reads a long list in slices, so nothing past one read is out of
+reach; any other context reads exactly as before."""
 
 import json
 import re
+from unittest.mock import patch
 
 import pytest
 
@@ -22,7 +24,7 @@ DATA = {"transcript": TURNS, "harness": {"tool_calls": TURNS[:3]}}
 
 
 def _get(query):
-    return TraceExplorerTool()._get_path(DATA, query)
+    return TraceExplorerTool()._get_path(DATA, query, hosted=True)
 
 
 def _body(result):
@@ -85,7 +87,7 @@ def _turns(size, count=60):
 
 
 def _read(data, query):
-    return TraceExplorerTool()._get_path(data, query)
+    return TraceExplorerTool()._get_path(data, query, hosted=True)
 
 
 def _cut(result):
@@ -106,13 +108,16 @@ def _hints(result):
 
 
 def _act(data, action, query):
-    """One explore_trace call as the evaluator makes it, on ``data`` loaded as a call's context."""
+    """One explore_trace call as the evaluator makes it, on ``data`` loaded as a hosted call's context."""
     load_context_data("walk", "call", data)
     try:
-        return TraceExplorerTool().execute(
-            TraceExploreInput(eval_id="walk", root="call", action=action, query=query),
-            ToolContext(user=None, organization=None, workspace=None),
-        )
+        with patch("ai_tools.tools.web.trace_explorer._hosted_call", return_value=True):
+            return TraceExplorerTool().execute(
+                TraceExploreInput(
+                    eval_id="walk", root="call", action=action, query=query
+                ),
+                ToolContext(user=None, organization=None, workspace=None),
+            )
     finally:
         clear_context_data("walk")
 
@@ -131,7 +136,9 @@ def _walk(data, root, limit=2000):
         result = _act(data, "get", query)
         assert not result.is_error, result.content
         shown = _body(result).split("\n... [truncated", 1)[0]
-        whole.append((query, tool._resolve(data, query)[0], shown, _cut(result)))
+        whole.append(
+            (query, tool._resolve(data, query, hosted=True)[0], shown, _cut(result))
+        )
         if not _cut(result):
             continue
         gets, listed = _hints(result)
@@ -167,7 +174,9 @@ def _read_whole(data, root):
         sliced = re.fullmatch(r"(.*)\[(\d+):(\d+)\]", query)
         base, start = (sliced.group(1), int(sliced.group(2))) if sliced else (query, 0)
         texts.setdefault(base, {})[start] = body
-    for path, leaf in _leaves(TraceExplorerTool()._resolve(data, root)[0], root):
+    for path, leaf in _leaves(
+        TraceExplorerTool()._resolve(data, root, hosted=True)[0], root
+    ):
         if isinstance(leaf, str) and len(leaf) > GET_MAX_CHARS:
             parts = texts.get(path, {})
             got, at = "", 0
@@ -340,3 +349,37 @@ def test_a_list_of_many_tiny_items_is_read_in_windows_that_fit():
     data = {"n": list(range(50_000))}
 
     _read_whole(data, "n")
+
+
+def _execute(root, data, action, query):
+    load_context_data("gate", root, data)
+    try:
+        return TraceExplorerTool().execute(
+            TraceExploreInput(eval_id="gate", root=root, action=action, query=query),
+            ToolContext(user=None, organization=None, workspace=None),
+        )
+    finally:
+        clear_context_data("gate")
+
+
+def test_a_hosted_call_s_context_is_read_in_slices():
+    result = _execute("call", DATA, "get", "transcript[10:13]")
+
+    assert json.loads(_body(result)) == TURNS[10:13]
+
+
+@pytest.mark.parametrize(
+    "root, data",
+    [
+        ("call", {"transcript": TURNS}),
+        ("call", {"transcript": TURNS, "harness": {}}),
+        ("row", DATA),
+        ("span", DATA),
+    ],
+)
+def test_any_other_context_reads_as_before(root, data):
+    sliced = _execute(root, data, "get", "transcript[10:13]")
+    long = _execute(root, data, "get", "transcript")
+
+    assert sliced.is_error and "Non-integer index '10:13'" in sliced.content
+    assert re.search(r"\n\.\.\. \[truncated, \d+ chars total\]\Z", long.content)

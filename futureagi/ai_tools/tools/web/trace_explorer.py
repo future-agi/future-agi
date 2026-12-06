@@ -160,7 +160,7 @@ class TraceExplorerTool(BaseTool):
                     return found
                 listed: ToolResult = self._keys(found[0], params.query)
                 return listed
-            return self._keys(data)
+            return self._keys(data, "" if hosted else None)
         elif params.action == "get":
             return self._get_path(data, params.query, hosted=hosted)
         elif params.action == "search":
