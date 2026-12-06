@@ -115,8 +115,7 @@ class SpendSummaryView(APIView):
                 .values("name")[:1]
             )
             for row in (
-                logs.exclude(api_key_id="")
-                .values(
+                logs.values(
                     "organization_id",
                     key_name=Coalesce(
                         KeyTextTransform("auth_key_name", "metadata"),
@@ -124,6 +123,7 @@ class SpendSummaryView(APIView):
                         output_field=TextField(),
                     ),
                 )
+                .exclude(key_name="")
                 .annotate(total=cost_sum)
                 .filter(total__gt=0)
             ):

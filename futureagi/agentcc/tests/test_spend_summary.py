@@ -127,6 +127,25 @@ class TestSpendSummary:
         per_key = data["result"]["orgs"][str(organization.id)]["per_key"]
         assert per_key == {"build-service": 15.75, "batch-service": 24.25}
 
+    def test_per_key_spend_without_key_id(
+        self, admin_client, organization, workspace, now
+    ):
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-name-only",
+            api_key_id="",
+            metadata={"auth_key_name": "build-service"},
+            model="gpt-4o",
+            cost=Decimal("3.25"),
+            started_at=now,
+            status_code=200,
+        )
+        response = admin_client.get("/agentcc/spend-summary/?period=total")
+        assert response.status_code == status.HTTP_200_OK
+        org_data = response.json()["result"]["orgs"][str(organization.id)]
+        assert org_data["per_key"] == {"build-service": 3.25}
+
     def test_per_user_spend(self, admin_client, request_logs, organization):
         response = admin_client.get("/agentcc/spend-summary/")
         data = response.json()
