@@ -434,7 +434,12 @@ class CallExecutionReferenceTests(unittest.TestCase):
                 "exec",
             )
         self.assertIn("mapped==columns", reference.CALL_PREPARE)
-        self.assertIn("SET TRANSACTION READ ONLY", reference.CALL_VERIFY)
+        # The read-only helper lives in the shared prefix, so check that the
+        # VERIFY-specific part opens its transaction read-only before any read.
+        verify = reference.CALL_VERIFY[len(reference.CALL_COMMON) :]
+        self.assertTrue(reference.CALL_VERIFY.startswith(reference.CALL_COMMON))
+        self.assertIn("with transaction.atomic():\n    read_only()", verify)
+        self.assertLess(verify.index("read_only()"), verify.index("instances("))
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
             self.assertNotIn("call_payloads", program)
 
