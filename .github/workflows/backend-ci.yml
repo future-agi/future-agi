@@ -640,6 +640,13 @@ jobs:
         if: matrix.group == 1 && matrix.suite == 'main'
         run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest
 
+      - name: Exercise API response recording with the installed shard pytest
+        # The plan job's bare python3 skips this class (no Django or pytest);
+        # here a real Django test client writes a templated, redacted record.
+        if: matrix.group == 1 && matrix.suite == 'main'
+        timeout-minutes: 3
+        run: uv run --no-sync python -I .ci/test_contract_record.py PluginProtocolTest
+
       - name: Check capability fixtures before the legacy EE decorator (one process)
         if: matrix.group == 1 && matrix.suite == 'main'
         run: |
@@ -691,12 +698,17 @@ jobs:
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
+          # Responses are recorded on dev pushes only (the report-only drift
+          # job's input); PRs, the merge queue and Retarget proof record
+          # nothing. Without the option the contract_record plugin is inert.
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
             --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
+            -p contract_record \
+            ${{ github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--ci-contract-record="$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl"' || '' }} \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
             --splits "$SUITE_SPLITS" --group "${{ matrix.group }}" \
             --splitting-algorithm least_duration \
@@ -726,6 +738,27 @@ jobs:
           retention-days: 3
           overwrite: true
           if-no-files-found: error
+
+      - name: Upload the recorded API responses (report-only drift job)
+        # .ci/contract_record.py's JSON test-client responses, for "API
+        # response drift (report)". Kept out of shard-receipt, which the
+        # required collection jobs download whole. The repository is
+        # public, so the recorder writes no raw value: paths are templated
+        # to contract route words and {seg}, every body string is redacted
+        # to its shape, and a record any secret pattern matches is dropped
+        # (ruling gilfoyle-1205-drift-artifacts-r2). Still kept one day, dev
+        # pushes only (not PRs, the merge queue or Retarget proof); the
+        # drift job reads it in the same run. A missing file is ignored;
+        # the step carries no error override, which test_db_dump.py forbids
+        # in the shard job.
+        if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.run-shard.conclusion != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contract-responses-${{ matrix.suite }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/contract-record
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
 
       - name: Upload timing data (dev pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
@@ -1361,6 +1394,78 @@ jobs:
           overwrite: true
           # An early qualification error (e.g. listing artifacts failed) has no report.
           if-no-files-found: ${{ steps.qualification.outcome == 'success' && 'error' || 'ignore' }}
+
+  contract-drift:
+    # Report-only, step 1 of the API response drift gate. Each shard records
+    # the shape of the JSON responses its tests received, redacted and with
+    # templated paths (.ci/contract_record.py); this
+    # job replays them through the frontend's own validateContractedResponse
+    # against the committed contract and summarises the mismatches. Drift
+    # never fails it, and it is not a dependency of "Backend Tests Pass".
+    # Every step carries continue-on-error and its own timeout, and the job's
+    # timeout sits above their sum: a broken step (exit 2: no records,
+    # validator not loadable; a yarn flake) shows as a failed step and an
+    # annotation while the job's check run still ends success. A job-level
+    # continue-on-error would leave the check run failed, which the batch
+    # train reads as red (statusCheckRollup) and the base-health breaker
+    # counts. Dev pushes only: a pending report on every PR would delay
+    # batch-train admission, and the baseline only needs dev.
+    name: API response drift (report)
+    needs: [changes, test]
+    if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    # Step budgets sum to 22 minutes; the rest covers job setup and post steps
+    # (setup-node's cache save). The job holds the head's check rollup
+    # PENDING while it runs, so keep these tight.
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: frontend
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: Fetch the shards' recorded responses
+        # A shard that never reached pytest uploaded none; the replay reads
+        # whatever arrived and exits 2 when nothing did.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: contract-responses-*
+          path: ${{ runner.temp }}/contract-responses
+      - name: Setup Node.js
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18"
+          cache: "yarn"
+          cache-dependency-path: frontend/yarn.lock
+      - name: Install frontend dependencies (the validator imports zod)
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: frontend
+        run: yarn install --frozen-lockfile --ignore-scripts
+      - name: Replay the responses through the frontend validator (report-only)
+        continue-on-error: true
+        timeout-minutes: 4
+        working-directory: frontend
+        run: |
+          node scripts/contract-drift-replay.mjs \
+            --report "$RUNNER_TEMP/contract-drift-report.json" \
+            "$RUNNER_TEMP/contract-responses"
+      - name: Upload the drift report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contract-drift-report
+          path: ${{ runner.temp }}/contract-drift-report.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
 
   candidate-receipt:
     # Not part of the required check: records which merge candidate this run
