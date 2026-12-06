@@ -66,6 +66,11 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		if !providerAllowedByLock(rc, id) {
 			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError("provider does not match the accepted provider lock"))
 		}
+		// A target outside the key's provider list is skipped the same way; if no
+		// target is left, the caller sees the key's 403.
+		if refusal := keyProviderACL(rc, id); refusal != nil {
+			return nil, routing.ExcludeTarget(routing.RefuseAdmission(refusal))
+		}
 		base, ok := h.registry.GetProvider(id)
 		if !ok {
 			return nil, models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf("provider %q not found", id))

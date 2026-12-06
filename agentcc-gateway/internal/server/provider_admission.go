@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -20,6 +21,9 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 	if !providerAllowedByLock(rc, id) {
 		return nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
 	}
+	if refusal := keyProviderACL(rc, id); refusal != nil {
+		return nil, routing.RefuseAdmission(refusal)
+	}
 	var cb *routing.CircuitBreaker
 	if registry.IsEnabled() {
 		if global, ok := h.registry.GetProvider(id); ok && global == p {
@@ -33,6 +37,20 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 		return nil, routing.CircuitOpenError()
 	}
 	return lease, nil
+}
+
+// keyProviderACL enforces the providers the calling key may use. The auth plugin
+// records them inside the pipeline, so callers run this in the provider call,
+// once per dispatched provider. A key without a list may use any provider.
+func keyProviderACL(rc *models.RequestContext, id string) *models.APIError {
+	if rc.Metadata["key_type"] == "internal" {
+		return nil
+	}
+	allowed, ok := rc.Metadata["auth_allowed_providers"]
+	if !ok || slices.Contains(splitCSV(allowed), id) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to provider: " + id)
 }
 
 // Direct calls still check context and accepted identity without a breaker. Only

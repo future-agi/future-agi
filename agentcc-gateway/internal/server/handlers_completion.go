@@ -150,20 +150,8 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Enforce provider ACL.
-	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-		allowed := false
-		for _, p := range splitCSV(allowedCSV) {
-			if p == rc.Provider {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-			return
-		}
-	}
+	// The key's provider list is known only once the auth plugin has run, so it
+	// is enforced at admission in the provider call (keyProviderACL).
 
 	// Native passthrough: OpenAI-compat providers get the legacy /v1/completions
 	// request forwarded verbatim so legacy-only models (gpt-3.5-turbo-instruct,

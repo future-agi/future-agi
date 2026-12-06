@@ -1316,27 +1316,14 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Internal service keys: skip org provider override and ACL enforcement.
-	// They resolve from global config.yaml providers only.
+	// Internal service keys skip the org provider override: they resolve from
+	// global config.yaml providers only.
 	if shouldApplyOrgProviderOverride(rc) {
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-				return
-			}
-		}
-	}
+	// The key's provider list is known only once the auth plugin has run, so it
+	// is enforced at admission in the provider call (keyProviderACL), for every
+	// provider the request is dispatched to.
 
 	// A model the provider serves only on another route is refused before an
 	// async job is accepted for it.

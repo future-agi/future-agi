@@ -177,14 +177,10 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 // checkDecisionProviderACL enforces a key's allowed providers. The auth plugin
 // records them inside the pipeline, so the check runs in the provider call.
 func checkDecisionProviderACL(rc *models.RequestContext) error {
-	if rc.Metadata["key_type"] == "internal" {
-		return nil
+	if refusal := keyProviderACL(rc, rc.Provider); refusal != nil {
+		return refusal
 	}
-	allowed, ok := rc.Metadata["auth_allowed_providers"]
-	if !ok || slices.Contains(splitCSV(allowed), rc.Provider) {
-		return nil
-	}
-	return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
+	return nil
 }
 
 // decisionModel is one entry of GET /v1/decisions/models.
