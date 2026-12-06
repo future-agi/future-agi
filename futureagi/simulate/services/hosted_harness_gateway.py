@@ -3374,7 +3374,10 @@ class HostedHarnessGateway:
             assembly_error = bundle_cache.assembly_unavailable()
         certify = assembled is not None and not assembled.hit
         authoring_archive = None if reviewed else _authoring_archive_for(job)
-        from simulate.services.harness_designs import design_launch_for
+        from simulate.services.harness_designs import (
+            design_launch_for,
+            with_design_attempt,
+        )
         from simulate.services.harness_releases import (
             CODE_AGENT,
             adaptation_launch_for,
@@ -3622,6 +3625,11 @@ class HostedHarnessGateway:
         dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
         if design is not None:
             dispatch_payload["metadata"] = design.guest_metadata(
+                dispatch_payload["metadata"], attempt.id
+            )
+        elif customization is not None:
+            # A copy runs the same design control process, which needs its attempt too.
+            dispatch_payload["metadata"] = with_design_attempt(
                 dispatch_payload["metadata"], attempt.id
             )
         self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
@@ -6446,7 +6454,7 @@ class HostedHarnessGateway:
                         # A checkpoint that can't be kept never will be.
                         job = fail_customization(attempt.job, exc.code, exc.message)
             else:
-                job = complete_customization(attempt.job, output)
+                job = complete_customization(attempt.job, output, attempt.id)
         return self._end_adaptation(attempt, job)
 
     def _finish_benchmark_job(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:

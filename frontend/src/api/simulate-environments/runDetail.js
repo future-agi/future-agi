@@ -277,6 +277,9 @@ export function useRunDetail(
             history: execution.resume.history ?? [],
           }
         : null,
+      // List-rate run cost summary (running, provisional or final), limit state,
+      // and late-usage adjustment; null when not applicable.
+      cost: execution.cost ?? null,
       // Re-gradable eval changes or tool-call evaluation turned on since this
       // run was graded; null when nothing changed or the run can't be re-graded.
       regradeAvailable: execution.regrade_available

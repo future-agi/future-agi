@@ -370,6 +370,7 @@ class TestNoPicks:
             "versions",
             "warnings",
             "selection",
+            "max_credits",
         }
         assert body["versions"] == {
             "agent": {"id": str(environment.agent_version_id), "label": "v1"},
@@ -1239,6 +1240,17 @@ class TestWarnings:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
 
 
@@ -1281,6 +1293,17 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
 
     def test_a_pick_writes_nothing(
@@ -1348,6 +1371,17 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"
