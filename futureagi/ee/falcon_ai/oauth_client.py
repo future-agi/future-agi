@@ -406,7 +406,7 @@ def _token_needs_refresh(connector) -> bool:
     expires_at = connector.oauth_token_expires_at
     if expires_at is None:
         return False
-    return timezone.now() >= expires_at - timedelta(seconds=60)
+    return bool(timezone.now() >= expires_at - timedelta(seconds=60))
 
 
 def get_valid_access_token(connector) -> str:
