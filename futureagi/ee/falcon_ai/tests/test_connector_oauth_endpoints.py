@@ -228,7 +228,9 @@ class TestAuthenticateView:
         assert remote.requests[0] == url
         assert response.status_code == 200
         assert response.json()["auth_type"] == "oauth"
-        log.info.assert_called_once_with("oauth_auto_detected", connector=connector.name)
+        log.info.assert_called_once_with(
+            "oauth_auto_detected", connector=connector.name
+        )
 
     def test_https_metadata_returns_the_authorization_url(
         self, auth_client, user, workspace, remote
