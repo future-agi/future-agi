@@ -159,7 +159,7 @@ function benchmarkOutput(action) {
     situation: 'Select the requested function.', outcome: 'The function matches the reference.' }));
   const suite = sealedRelease('suite.json', {
     ...release, schema_version: 'futureagi.suite-release.v1', environment: { digest: env.digest },
-    scenarios: TASKS.map(key => ({ key, split: 'test' })),
+    scenarios: TASKS.map(key => ({ key, origin: 'base', split: 'test' })),
   }, 'provision.json', { personas });
   return tarGz({
     'result.json': canonical({ ...result, environment_archive: 'environment_release.tar.gz', suite_archive: 'suite_release.tar.gz' }),
