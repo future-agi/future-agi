@@ -15,12 +15,13 @@ import {
   markOrganizationFlagsPending,
 } from "./organizationFlags";
 
-const recordingEnabledByConfig = CURRENT_ENVIRONMENT !== "local";
+// Read at call time: some test suites mock the config module without this value.
+const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
 let replayBlocked = false;
 
 export const syncPostHogReplay = (pathname) => {
-  if (!initialized || !recordingEnabledByConfig) return;
+  if (!initialized || !recordingEnabledByConfig()) return;
   const blocked = isSessionReplayBlockedPath(pathname);
   if (blocked === replayBlocked) return;
 
@@ -73,7 +74,7 @@ export const initPostHog = () => {
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
       // posthog-js 1.360.2 session-recording.js:63–66 checks this before loading.
-      disable_session_recording: !recordingEnabledByConfig || replayBlocked,
+      disable_session_recording: !recordingEnabledByConfig() || replayBlocked,
       loaded: (ph) => {
         // Debug mode in non-production
         if (CURRENT_ENVIRONMENT !== "production") {
