@@ -1,6 +1,9 @@
 import asyncio
+import base64
+import threading
 import time
 import uuid
+from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
 
@@ -25,6 +28,98 @@ from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 _URL_FETCH_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="falcon-url")
+
+# Attachment limits for one chat message.
+MAX_ATTACHMENTS_PER_MESSAGE = 10
+MAX_IMAGES_PER_MESSAGE = 10
+MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
+# Seconds one image read may take once started, and the whole attachment load.
+ATTACHMENT_READ_TIMEOUT_SECONDS = 10
+ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
+_ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
+# Image reads run here, a few at a time, off the database executor.
+_ATTACHMENT_READ_EXECUTOR = ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="falcon-attachment"
+)
+# Transport limits for the storage client attachment reads use, so a read the
+# chat has given up on frees its thread soon. The socket read timeout is
+# ATTACHMENT_READ_TIMEOUT_SECONDS. The retry ignores a Retry-After header: a
+# storage server asking for minutes would otherwise hold one of the few read
+# threads for that long. The image is noted as not loaded and the next message
+# reads it again.
+ATTACHMENT_STORAGE_CONNECT_TIMEOUT_SECONDS = 3
+ATTACHMENT_STORAGE_RETRIES = 1
+_attachment_storage_client = None
+_attachment_storage_client_lock = threading.Lock()
+
+
+def _get_attachment_storage_client():
+    """The storage client for attachment reads, built once per process.
+
+    Same backend, endpoint and credentials as the shared storage client, with
+    short timeouts and one retry. The shared client is left unchanged.
+    """
+    global _attachment_storage_client  # noqa: PLW0603 - one client per process, built once under the lock
+    with _attachment_storage_client_lock:
+        if _attachment_storage_client is None:
+            import urllib3
+
+            from tfc.utils import storage_client
+
+            http_client = storage_client.storage_http_client(
+                timeout=urllib3.Timeout(
+                    connect=ATTACHMENT_STORAGE_CONNECT_TIMEOUT_SECONDS,
+                    read=ATTACHMENT_READ_TIMEOUT_SECONDS,
+                ),
+                retries=urllib3.Retry(
+                    total=ATTACHMENT_STORAGE_RETRIES,
+                    backoff_factor=0.2,
+                    status_forcelist=[500, 502, 503, 504],
+                    respect_retry_after_header=False,
+                ),
+            )
+            _attachment_storage_client = storage_client.build_storage_client(
+                http_client
+            )
+        return _attachment_storage_client
+
+
+class AttachmentTooLarge(Exception):
+    """The stored object is larger than its recorded upload size."""
+
+
+def _normalize_file_ids(raw_file_ids):
+    """Attachment ids from a chat frame as (ids, error).
+
+    The ids are a list of at most MAX_ATTACHMENTS_PER_MESSAGE UUID strings;
+    repeats are dropped. Anything else gives an error message instead.
+    """
+    if raw_file_ids is None:
+        return [], None
+    if not isinstance(raw_file_ids, list):
+        return None, "Invalid attachments"
+    if len(raw_file_ids) > MAX_ATTACHMENTS_PER_MESSAGE:
+        return (
+            None,
+            f"At most {MAX_ATTACHMENTS_PER_MESSAGE} files can be attached "
+            "to one message",
+        )
+    file_ids = []
+    for raw_id in raw_file_ids:
+        if not isinstance(raw_id, str):
+            return None, "Invalid attachments"
+        try:
+            file_id = str(uuid.UUID(raw_id))
+        except ValueError:
+            return None, "Invalid attachments"
+        if file_id not in file_ids:
+            file_ids.append(file_id)
+    return file_ids, None
+
+
+def _mark_started(started):
+    if not started.done():
+        started.set_result(None)
 
 
 class FalconAIConsumer(AsyncJsonWebsocketConsumer):
@@ -216,6 +311,20 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # by it, so an untagged error matches no handler and is dropped. The run
         # then sits in its loading state forever instead of reporting what went
         # wrong — the failure is delivered to nobody.
+        # The attachment list is checked before any lookup or storage read.
+        file_ids, file_ids_error = _normalize_file_ids(file_ids)
+        if file_ids_error:
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": file_ids_error,
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
+
         if not message_content and not file_ids:
             await self.send_json(
                 {
@@ -958,12 +1067,28 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             total_tokens=F("total_tokens") + turn_tokens
         )
 
+    def _file_filters(self, file_ids):
+        """Lookup filters for uploads this socket may attach.
+
+        Same scope as a conversation: the socket's user and organization, and
+        the socket's workspace when one was resolved. Any other id is skipped
+        exactly like an unknown one.
+        """
+        filters = {
+            "id__in": file_ids,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        return filters
+
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
         """Get file metadata for storing on messages (not content, just display info)."""
         from ee.falcon_ai.models import FalconFile
 
-        files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
+        files = FalconFile.objects.filter(**self._file_filters(file_ids))
         return [
             {
                 "id": str(f.id),
@@ -975,23 +1100,140 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             for f in files
         ]
 
+    @staticmethod
+    def _log_unreadable_attachment(falcon_file, exc):
+        logger.warning(
+            "falcon_attachment_unreadable",
+            file_id=str(falcon_file.id),
+            error_type=type(exc).__name__,
+        )
+
+    @staticmethod
+    def _read_attachment(falcon_file, max_bytes, deadline=None):
+        """The uploaded object as base64 text, or None when it cannot be read.
+
+        Reads with the attachment storage client by the stored object key. The
+        stored URL is the browser-facing one, which the server may not reach.
+        At most max_bytes are read; a larger object counts as unreadable. When
+        deadline (a time.monotonic() value) has passed, the read stops before
+        the next request or chunk, so a slow body cannot keep the thread past
+        its time; the socket timeout bounds the step in progress. Runs on the
+        attachment executor and writes no shared state.
+        """
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+
+        def check_deadline():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("attachment read deadline passed")
+
+        response = None
+        try:
+            check_deadline()
+            response = _get_attachment_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, falcon_file.storage_key
+            )
+            chunks = []
+            total = 0
+            while True:
+                check_deadline()
+                chunk = response.read(
+                    min(_ATTACHMENT_READ_CHUNK_BYTES, max_bytes + 1 - total)
+                )
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > max_bytes:
+                    raise AttachmentTooLarge()
+            return base64.b64encode(b"".join(chunks)).decode("utf-8")
+        except Exception as exc:  # noqa: BLE001 - any read failure is noted as an unreadable attachment
+            FalconAIConsumer._log_unreadable_attachment(falcon_file, exc)
+            return None
+        finally:
+            if response is not None:
+                # Cleanup must not turn a finished read into a failed turn.
+                try:
+                    response.close()
+                    response.release_conn()
+                except Exception as exc:  # noqa: BLE001 - cleanup must not fail the turn
+                    logger.debug(
+                        "falcon_attachment_cleanup_failed",
+                        file_id=str(falcon_file.id),
+                        error_type=type(exc).__name__,
+                    )
+
+    async def _await_attachment_read(self, falcon_file, deadline):
+        """The image as base64 text, or None when the read fails or runs late.
+
+        The read gets ATTACHMENT_READ_TIMEOUT_SECONDS once it starts, within
+        the batch deadline. A read not started by the deadline never runs; one
+        still running when its time is up finishes in the background, closes
+        its response, and its result is discarded.
+        """
+        loop = asyncio.get_running_loop()
+        started = loop.create_future()
+
+        def read():
+            try:
+                loop.call_soon_threadsafe(_mark_started, started)
+            except RuntimeError:
+                # The waiting loop is gone; nobody will use this result.
+                return None
+            return self._read_attachment(
+                falcon_file,
+                falcon_file.size,
+                deadline=time.monotonic() + ATTACHMENT_READ_TIMEOUT_SECONDS,
+            )
+
+        future = _ATTACHMENT_READ_EXECUTOR.submit(read)
+        try:
+            await asyncio.wait_for(started, max(0.0, deadline - loop.time()))
+            timeout = min(
+                ATTACHMENT_READ_TIMEOUT_SECONDS, max(0.0, deadline - loop.time())
+            )
+            return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
+        except TimeoutError as exc:
+            future.cancel()
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
+
     @database_sync_to_async
-    def _load_file_contents(self, file_ids):
+    def _get_attached_files(self, file_ids):
+        """The attached uploads this socket may use."""
+        from ee.falcon_ai.models import FalconFile
+
+        return list(FalconFile.objects.filter(**self._file_filters(file_ids)))
+
+    async def _load_file_contents(self, file_ids):
         """Load attached file contents for inclusion in LLM context.
 
         Returns a dict with 'text' (str) and 'images' (list of image content blocks).
+        The lookup runs on the database executor. Images are read on the
+        attachment executor within the per-message caps and deadlines.
         """
-        import base64
-
-        from ee.falcon_ai.models import FalconFile
-
         if not file_ids:
             return {"text": "", "images": []}
 
-        files = FalconFile.objects.filter(
-            id__in=file_ids,
-            user=self.user,
-        )
+        files = await self._get_attached_files(file_ids)
+
+        # Pick the images to read, in order, within the per-message caps.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + ATTACHMENT_LOAD_DEADLINE_SECONDS
+        reads: dict[uuid.UUID, Awaitable[str | None]] = {}
+        over_limit = set()
+        image_bytes = 0
+        for f in files:
+            if f.text_content or not (f.content_type or "").startswith("image/"):
+                continue
+            if (
+                len(reads) >= MAX_IMAGES_PER_MESSAGE
+                or image_bytes + f.size > MAX_IMAGE_BYTES_PER_MESSAGE
+            ):
+                over_limit.add(f.id)
+                continue
+            image_bytes += f.size
+            reads[f.id] = self._await_attachment_read(f, deadline)
+        encoded = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
 
         text_parts = []
         images = []
@@ -1002,29 +1244,27 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)]\n"
                     f"```\n{f.text_content[:20000]}\n```"
                 )
-            elif f.content_type and f.content_type.startswith("image/"):
-                # Read image from MinIO and convert to base64 for vision
-                try:
-                    import httpx
-
-                    resp = httpx.get(f.storage_url, timeout=10)
-                    if resp.status_code == 200:
-                        img_b64 = base64.b64encode(resp.content).decode("utf-8")
-                        images.append(
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": f.content_type,
-                                    "data": img_b64,
-                                },
-                            }
-                        )
-                        text_parts.append(f"[Attached image: {f.name}]")
-                except Exception:
-                    text_parts.append(
-                        f"[Attached image: {f.name} — could not load for vision]"
+            elif f.id in over_limit:
+                text_parts.append(
+                    f"[Attachment {f.name} skipped: over the attachment limit "
+                    "for one message]"
+                )
+            elif f.id in encoded:
+                img_b64 = encoded[f.id]
+                if img_b64 is None:
+                    text_parts.append(f"[Attachment {f.name} could not be loaded]")
+                else:
+                    images.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": f.content_type,
+                                "data": img_b64,
+                            },
+                        }
                     )
+                    text_parts.append(f"[Attached image: {f.name}]")
             else:
                 text_parts.append(
                     f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
