@@ -5,14 +5,15 @@ import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
 import JwtRegisterView from "../jwt-register-view";
 
-const DEFAULT_PATH = "/dashboard/falcon-ai";
+const DEFAULT_PATH = "/dashboard/get-started";
+const FALCON_PATH = "/dashboard/falcon-ai";
 const OUTSIDE_APP_VALUES = ["/\\\\h", "/\\h", "/\t/h", "//h", "https://h"];
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   register: vi.fn(),
   login: vi.fn(),
-  mode: { isOSS: false },
+  mode: { isOSS: false, isSuccess: true },
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -47,7 +48,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({
     isOSS: mocks.mode.isOSS,
     isCloud: !mocks.mode.isOSS,
-    isSuccess: true,
+    isSuccess: mocks.mode.isSuccess,
   }),
   usePostLoginPath: () => DEFAULT_PATH,
 }));
@@ -108,6 +109,7 @@ describe("register return path", () => {
     vi.clearAllMocks();
     localStorage.clear();
     mocks.mode.isOSS = false;
+    mocks.mode.isSuccess = true;
     mocks.register.mockResolvedValue({
       result: { access: "access-value", new_org: false },
     });
@@ -141,6 +143,31 @@ describe("register return path", () => {
         "/mcp/authorize?request_id=x",
       );
     });
+
+    it("does not store a Falcon AI page while the mode reads as self-hosted", async () => {
+      // A failed deployment probe reads as self-hosted but keeps SSO visible.
+      mocks.mode.isOSS = true;
+      mocks.mode.isSuccess = false;
+      openRegisterAt(FALCON_PATH);
+
+      await userEvent.setup().click(
+        screen.getByRole("button", { name: "Continue with SSO/SAML" }),
+      );
+
+      expect(mocks.navigate).toHaveBeenCalledWith(paths.auth.jwt.sso);
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+    });
+
+    it("stores a Falcon AI page on cloud", async () => {
+      openRegisterAt(FALCON_PATH);
+
+      await userEvent.setup().click(
+        screen.getByRole("button", { name: "Continue with SSO/SAML" }),
+      );
+
+      expect(mocks.navigate).toHaveBeenCalledWith(paths.auth.jwt.sso);
+      expect(localStorage.getItem("redirectUrl")).toBe(FALCON_PATH);
+    });
   });
 
   describe("navigation after self-hosted sign-up", () => {
@@ -172,6 +199,19 @@ describe("register return path", () => {
       expect(localStorage.getItem("initial-render")).toBe("done");
       expect(localStorage.getItem("redirectUrl")).toBeNull();
     });
+
+    it.each([FALCON_PATH, "/dashboard%2Ffalcon-ai"])(
+      "does not return to a Falcon AI page (returnTo=%j)",
+      async (returnTo) => {
+        openRegisterAt(returnTo);
+        await signUpSelfHosted();
+
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+        expect(mocks.navigate).toHaveBeenCalledWith(DEFAULT_PATH);
+        expect(localStorage.getItem("initial-render")).toBeNull();
+        expect(localStorage.getItem("redirectUrl")).toBeNull();
+      },
+    );
   });
 });
 
@@ -180,6 +220,7 @@ describe("register UTM params", () => {
     vi.clearAllMocks();
     localStorage.clear();
     mocks.mode.isOSS = false;
+    mocks.mode.isSuccess = true;
   });
 
   it("renders the sign-up form when returnTo is a lone percent sign", () => {

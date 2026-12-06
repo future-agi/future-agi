@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   enqueueSnackbar: vi.fn(),
   redirectAfterOrgSetup: vi.fn(),
+  mode: { isOSS: false, isSuccess: true },
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -36,7 +37,10 @@ vi.mock("src/auth/hooks", () => ({
   }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
-  useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
+  useDeploymentMode: () => ({
+    isOSS: mocks.mode.isOSS,
+    isSuccess: mocks.mode.isSuccess,
+  }),
 }));
 vi.mock("src/utils/Mixpanel", () => ({
   Events: {},
@@ -161,6 +165,8 @@ describe("organization setup invitation delivery", () => {
     vi.clearAllMocks();
     mocks.post.mockReset();
     localStorage.clear();
+    mocks.mode.isOSS = false;
+    mocks.mode.isSuccess = true;
     window.history.replaceState({}, "", "/auth/jwt/setup-org?step=2");
     mocks.get.mockImplementation(async (url, config) => ({
       data: {
@@ -271,6 +277,31 @@ describe("organization setup invitation delivery", () => {
     expect(mocks.redirectAfterOrgSetup).toHaveBeenCalledWith(
       "/dashboard/get-started",
     );
+    expect(localStorage.getItem("initial-render")).toBeNull();
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("drops a stored Falcon AI page while the mode reads as self-hosted", async () => {
+    // A failed deployment probe reads as self-hosted for the return path and
+    // keeps the full setup screen, so the invite flow below still renders.
+    mocks.mode.isOSS = true;
+    mocks.mode.isSuccess = false;
+    localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
+    respondWith([{ ...createdMember, invite_email_warning: warning }]);
+    const user = userEvent.setup();
+    await renderSetup(false);
+    await addMember(user, email, false);
+    await submit(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(warning);
+    await user.click(
+      screen.getByRole("button", { name: "Continue to dashboard" }),
+    );
+    expect(mocks.redirectAfterOrgSetup).toHaveBeenCalledTimes(1);
+    expect(mocks.redirectAfterOrgSetup).toHaveBeenCalledWith(
+      "/dashboard/get-started",
+    );
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
     expect(localStorage.getItem("initial-render")).toBeNull();
   });
 

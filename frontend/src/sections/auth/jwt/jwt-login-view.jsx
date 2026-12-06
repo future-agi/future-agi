@@ -43,6 +43,7 @@ import {
 import RightSectionAuth from "./RightSectionAuth";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -56,7 +57,13 @@ export default function JwtLoginView() {
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = safeInAppPath(searchParams.get("returnTo"));
+  // Only apply OSS treatment on a confirmed "oss" response; a failed
+  // deployment-info read falls back to the full login (social/SSO shown).
+  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
+  const showSocial = !(modeConfirmed && isOSS);
+  const returnTo = resolvePostLoginTarget(searchParams.get("returnTo"), {
+    isOSS,
+  });
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
@@ -69,11 +76,6 @@ export default function JwtLoginView() {
   const { search } = useLocation();
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
-
-  // Only apply OSS treatment on a confirmed "oss" response; a failed
-  // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
-  const showSocial = !(modeConfirmed && isOSS);
 
   const [inviteFailed, setInviteFailed] = useState(false);
 

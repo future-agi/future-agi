@@ -339,6 +339,8 @@ export function AuthProvider({ children }) {
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
+      // A return path stored for this session must not steer the next login.
+      localStorage.removeItem("redirectUrl");
       resetAllUserStores();
       dispatch({
         type: "LOGOUT",

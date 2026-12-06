@@ -5,12 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import JwtLoginView from "../jwt-login-view";
 
-const DEFAULT_PATH = "/dashboard/falcon-ai";
+const DEFAULT_PATH = "/dashboard/get-started";
+const FALCON_PATH = "/dashboard/falcon-ai";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   post: vi.fn(),
   login: vi.fn(),
+  mode: { isOSS: false },
 }));
 
 vi.mock("src/routes/hooks", () => ({
@@ -44,7 +46,7 @@ vi.mock("src/utils/logger", () => ({
   default: { info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
-  useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
+  useDeploymentMode: () => ({ isOSS: mocks.mode.isOSS, isSuccess: true }),
   usePostLoginPath: () => DEFAULT_PATH,
 }));
 vi.mock("src/components/snackbar", () => ({
@@ -112,6 +114,7 @@ describe("login return path", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mocks.mode.isOSS = false;
     mocks.post.mockResolvedValue({ status: 200, data: {} });
     mocks.login.mockResolvedValue(undefined);
   });
@@ -152,12 +155,67 @@ describe("login return path", () => {
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
   });
+
+  describe("Falcon AI returnTo", () => {
+    function openLoginReturningTo(returnTo) {
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(returnTo)}`,
+      );
+    }
+
+    it.each([FALCON_PATH, "/Dashboard/Falcon-AI/abc"])(
+      "is not followed after sign-in on self-hosted (returnTo=%j)",
+      async (returnTo) => {
+        mocks.mode.isOSS = true;
+        openLoginReturningTo(returnTo);
+        await signIn();
+
+        await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+        expect(mocks.push).toHaveBeenCalledWith(DEFAULT_PATH);
+        expect(localStorage.getItem("initial-render")).toBeNull();
+        expect(localStorage.getItem("redirectUrl")).toBeNull();
+      },
+    );
+
+    it("is not stored when sign-in fails on self-hosted", async () => {
+      mocks.mode.isOSS = true;
+      mocks.post.mockRejectedValueOnce({ detail: "User not found" });
+      openLoginReturningTo(FALCON_PATH);
+      await signIn();
+
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+    });
+
+    it("is stored when sign-in fails on cloud", async () => {
+      mocks.post.mockRejectedValueOnce({ detail: "User not found" });
+      openLoginReturningTo(FALCON_PATH);
+      await signIn();
+
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(localStorage.getItem("redirectUrl")).toBe(FALCON_PATH);
+    });
+
+    it("is followed after sign-in on cloud", async () => {
+      openLoginReturningTo(FALCON_PATH);
+      await signIn();
+
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(FALCON_PATH);
+      expect(localStorage.getItem("initial-render")).toBe("done");
+    });
+  });
 });
 
 describe("login UTM params", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mocks.mode.isOSS = false;
   });
 
   it("renders the sign-in form when returnTo is a lone percent sign", () => {
