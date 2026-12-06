@@ -89784,6 +89784,23 @@ export const SimulateApiHarnessEnvironmentsVersionsLockSplitResponse =
       train: zod.union([zod.number(), zod.null()]),
       test: zod.union([zod.number(), zod.null()]),
       test_target: zod.union([zod.number(), zod.null()]),
+      ready_release: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          train: zod.number(),
+          test: zod.number(),
+        }),
+        zod.null(),
+      ]),
+      comparable_with_ready: zod.union([
+        zod
+          .boolean()
+          .describe(
+            "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+          ),
+        zod.null(),
+      ]),
     }),
   });
 
@@ -89843,6 +89860,23 @@ export const SimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseRespo
       train: zod.union([zod.number(), zod.null()]),
       test: zod.union([zod.number(), zod.null()]),
       test_target: zod.union([zod.number(), zod.null()]),
+      ready_release: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          train: zod.number(),
+          test: zod.number(),
+        }),
+        zod.null(),
+      ]),
+      comparable_with_ready: zod.union([
+        zod
+          .boolean()
+          .describe(
+            "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+          ),
+        zod.null(),
+      ]),
     }),
   });
 
