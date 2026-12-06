@@ -316,7 +316,7 @@ class PromptWizardOptimizer(BaseOptimizer):
                 prompt_instruction=base_instruction,
             )
 
-            generate_kwargs: Dict[str, Any] = {
+            generate_kwargs: dict[str, Any] = {
                 "response_format": {"type": "json_object"},
             }
             if self.api_key:
@@ -342,7 +342,7 @@ class PromptWizardOptimizer(BaseOptimizer):
         logger.debug("Generating critique...")
         critique_prompt = CRITIQUE_PROMPT.format(instruction=prompt, examples=error_str)
 
-        generate_kwargs: Dict[str, Any] = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
@@ -364,7 +364,7 @@ class PromptWizardOptimizer(BaseOptimizer):
             steps_per_sample=1,
         )
 
-        generate_kwargs: Dict[str, Any] = {"response_format": {"type": "json_object"}}
+        generate_kwargs = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
