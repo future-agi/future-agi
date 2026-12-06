@@ -230,10 +230,12 @@ def sync_integration_connection(connection_id: str):
         # Read once per run. With redaction on, every trace is stored only as its
         # redacted copy; a settings lookup that fails turns redaction on.
         redact_pii = langfuse_pii_redaction_enabled(connection.project)
+        # The project whose keyed tokens replace values found in end user ids.
+        project_pk = connection.project_id
         if redact_pii:
             try:
                 # With no traces this only checks that the engines are ready.
-                redact_langfuse_traces([])
+                redact_langfuse_traces([], project_pk)
             except PIIScrubError as e:
                 # Nothing is fetched or stored. The connection stays active and
                 # keeps its last sync time, so the next run pulls this window.
@@ -322,7 +324,7 @@ def sync_integration_connection(connection_id: str):
                         ca_certificate=ca_cert,
                         label=f"trace_detail_{trace_summary['id'][:8]}",
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii)
+                    full_trace = _trace_to_store(full_trace, redact_pii, project_pk)
 
                     # Transform and upsert
                     created, spans_count, scores_count = upsert_langfuse_trace(
@@ -390,7 +392,7 @@ def sync_integration_connection(connection_id: str):
                         label=f"retry_{trace_id[:8]}",
                         max_retries=5,
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii)
+                    full_trace = _trace_to_store(full_trace, redact_pii, project_pk)
                     created, spans_count, scores_count = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -460,7 +462,7 @@ def sync_integration_connection(connection_id: str):
                         max_retries=5,
                     )
                     if full_trace.get("observations"):
-                        full_trace = _trace_to_store(full_trace, redact_pii)
+                        full_trace = _trace_to_store(full_trace, redact_pii, project_pk)
                         _, spans_count, scores_count = upsert_langfuse_trace(
                             assembled_trace=full_trace,
                             transformer=transformer,
@@ -661,8 +663,9 @@ def sync_integration_connection(connection_id: str):
         sync_log.save()
 
 
-def _trace_to_store(full_trace: dict, redact: bool) -> dict:
-    """The fetched trace as it is stored: its redacted copy when *redact* is on.
+def _trace_to_store(full_trace: dict, redact: bool, project_pk: object) -> dict:
+    """The fetched trace as it is stored: its redacted copy when *redact* is on,
+    with the end user id keyed to the connection's project *project_pk*.
 
     Raises ``PIIScrubError``, which never carries a value, when the engines are
     unavailable or a value cannot be scrubbed; the caller then stores nothing of
@@ -670,7 +673,7 @@ def _trace_to_store(full_trace: dict, redact: bool) -> dict:
     """
     if not redact:
         return full_trace
-    return redact_langfuse_traces([full_trace])[0]
+    return redact_langfuse_traces([full_trace], project_pk)[0]
 
 
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:

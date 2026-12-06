@@ -13,7 +13,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache as django_cache
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import close_old_connections
+from django.db import IntegrityError, close_old_connections, transaction
 from django.db.models import (
     Avg,
     Case,
@@ -207,8 +207,11 @@ from tracer.utils.bounded_csv import (
     bounded_page_csv_response,
 )
 from tracer.utils.create_otel_span import (
-    create_single_otel_span,
+    SpanFieldValueError,
+    prepare_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_rows,
+    store_otel_span,
 )
 from tracer.utils.eval import (
     evaluate_observation_span,
@@ -224,6 +227,7 @@ from tracer.utils.helper import (
     update_span_column_config_based_on_annotations,
 )
 from tracer.utils.otel import (
+    NumberFieldError,
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
@@ -233,6 +237,9 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 
+# The answer to a span payload conversion refuses. Fixed: the error's own text
+# can quote a value from the request.
+OTEL_SPAN_PAYLOAD_UNREADABLE = "The span payload could not be read."
 
 SPAN_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
@@ -1831,20 +1838,69 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     completion_tokens=completion_tokens,
                     model=model,
                     project_type=observation_span["project"].trace_type,
-                    organization_id=(
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id,
+                    # The organization of the span's project, which was looked
+                    # up in the request organization above.
+                    organization_id=observation_span["project"].organization_id,
                 )
 
                 observation_span["cost"] = cost
 
+            # Redact the whole request before any span is stored, so a failure
+            # stores none of them.
+            scrub_pii_in_span_rows(observation_span_data)
             spans = [ObservationSpan(**req) for req in observation_span_data]
-            added_observation_spans = ObservationSpan.objects.bulk_create(spans)
+            # Its own block, so a refused insert rolls back cleanly and the
+            # request's connection stays usable.
+            with transaction.atomic(using="default"):
+                added_observation_spans = ObservationSpan.objects.bulk_create(spans)
             ids = [span.id for span in added_observation_spans]
             return self._gm.success_response({"Observation Span IDs": ids})
-        except Exception as e:
-            logger.exception(f"Error in creating observation spans in bulk: {str(e)}")
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error_type=type(e).__name__)
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
+            )
+        except SpanFieldValueError as e:
+            # Nothing was stored. The message names the field, never its value.
+            logger.warning("span_field_value_rejected", error_type=type(e).__name__)
+            return self._gm.bad_request(str(e))
+        except NumberFieldError as e:
+            # Nothing was stored. The message names the field, never its value.
+            logger.warning(
+                "span_number_field_rejected",
+                error_type=type(e).__name__,
+                field=e.field,
+            )
+            return self._gm.bad_request(str(e))
+        except IntegrityError as e:
+            # Nothing was stored. The database's message and detail quote values,
+            # so only the class, the error code and the constraint's name are
+            # logged, never the message.
+            cause = e.__cause__
+            code = getattr(cause, "sqlstate", None)
+            sqlstate = code or getattr(cause, "pgcode", None)
+            constraint = getattr(getattr(cause, "diag", None), "constraint_name", None)
+            logger.warning(
+                "bulk_span_conflict_rejected",
+                error_type=type(e).__name__,
+                sqlstate=sqlstate,
+                constraint=constraint,
+            )
+            primary_key = f"{ObservationSpan._meta.db_table}_pkey"
+            if sqlstate == "23505" and constraint == primary_key:
+                return self._gm.bad_request(
+                    "Error creating bulk observation spans: a span conflicts with "
+                    "one already stored."
+                )
+            return self._gm.bad_request(
+                "Error creating bulk observation spans: a span could not be stored."
+            )
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            # The class only: the message and the traceback's frames can hold
+            # values from the request.
+            logger.error("bulk_span_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating bulk observation spans: {get_error_message('FAILED_TO_CREATE_OBS_SPAN_BULK')}"
             )
@@ -1887,23 +1943,34 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             created_span_ids = []
 
             # Redact the whole request before any span is stored, so a failure
-            # stores none of them.
+            # here stores none of them. The fields conversion fills from the ids
+            # and from other attributes are scrubbed span by span after it.
             scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-                future_to_config = {
+                # Every span is converted and scrubbed before the first is
+                # stored: when conversion or the scrub fails for any of them,
+                # none is stored. Storing is span by span and not atomic: a
+                # span refused while it is stored leaves the spans already
+                # stored before it.
+                prepared = [
                     executor.submit(
-                        create_single_otel_span,
+                        prepare_otel_span,
                         data,
                         organization_id,
                         user_id,
                         workspace_id,
                         pii_scrubbed=True,
-                    ): data
+                    )
                     for data in data_arr
-                }
+                ]
+                parsed_spans = [future.result() for future in prepared]
+                stored = [
+                    executor.submit(store_otel_span, parsed, organization_id)
+                    for parsed in parsed_spans
+                ]
 
-                for future in concurrent.futures.as_completed(future_to_config):
+                for future in concurrent.futures.as_completed(stored):
                     observation_span = future.result()
                     created_span_ids.append(observation_span.id)
 
@@ -1920,18 +1987,36 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 f"Resource limit error in creating observation span: {str(e)}"
             )
             return self._gm.bad_request(str(e))
-        except ValueError as e:
-            logger.warning(f"Invalid OTEL observation span payload: {str(e)}")
+        except NumberFieldError as e:
+            # The message names the field, never its value.
+            logger.warning(
+                "otel_span_number_field_rejected",
+                error_type=type(e).__name__,
+                field=e.field,
+            )
             return self._gm.bad_request(str(e))
+        except SpanFieldValueError as e:
+            # The message names the field, never its value.
+            logger.warning(
+                "otel_span_field_value_rejected", error_type=type(e).__name__
+            )
+            return self._gm.bad_request(str(e))
+        except ValueError as e:
+            # The class only, and fixed text in the answer: conversion wraps the
+            # text of any error, which can quote a value from the request.
+            logger.warning("otel_span_payload_rejected", error_type=type(e).__name__)
+            return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
         except PIIScrubError as e:
             # Nothing was stored. No traceback: its frames hold the raw request.
-            logger.warning("pii_scrub_span_rejected", error=str(e))
+            logger.warning("pii_scrub_span_rejected", error_type=type(e).__name__)
             message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {message}"
             )
-        except Exception as e:
-            logger.exception(f"Error in creating observation span: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            # The class only: the message and the traceback's frames can hold
+            # values from the request.
+            logger.error("otel_span_create_failed", error_type=type(e).__name__)
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {get_error_message('FAILED_CREATION_OBSERVATION_SPAN')}"
             )

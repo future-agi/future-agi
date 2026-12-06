@@ -1,6 +1,7 @@
 """Tests for integration Temporal activities."""
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
+from django.utils.crypto import salted_hmac
 from structlog.testing import capture_logs
 
 from integrations.models import (
@@ -744,6 +746,30 @@ def _pii_engines(monkeypatch, *, fail_on: str | None = None) -> MagicMock:
     return analyzer
 
 
+def _pii_hits(*, text, **_kwargs) -> list[SimpleNamespace]:
+    """Each ``PII_EMAIL`` in *text* as a hit with its place, as the end user id
+    scrub reads it."""
+    return [
+        SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
+        )
+        for hit in re.finditer(re.escape(PII_EMAIL), text)
+    ]
+
+
+# The key behind the keyed id tokens is derived with this purpose and the project.
+PII_ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
+
+
+def _pii_id_token(project_pk, value: str) -> str:
+    """The keyed token that replaces the email *value* in an end user id of the
+    project *project_pk*, worked out independently: HMAC-SHA256 with a key derived
+    from SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
+    salt = f"{PII_ID_TOKEN_PURPOSE}:{project_pk}"
+    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
+    return f"<EMAIL_ADDRESS:{digest[:12]}>"
+
+
 def _pii_trace(trace_id: str, *, extra: str = "") -> dict:
     """A fetched trace whose input, output, metadata, observation and score
     fields each carry ``PII_EMAIL``."""
@@ -869,6 +895,34 @@ class TestSyncPIIRedaction:
         log = SyncLog.objects.get(connection=integration_connection)
         assert log.status == SyncStatus.SUCCESS
         assert log.traces_fetched == 1
+
+    def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """The fetched trace's userId, which the end user and its id are derived
+        from, is stored with the keyed token the OTLP paths give an end user id of
+        the connection's project: the same token for the same user."""
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        user_id = f"user-{PII_EMAIL}"
+        self._serve(
+            sync_env.svc,
+            {
+                "lf-user-1": {**_pii_trace("lf-user-1"), "userId": user_id},
+                "lf-user-2": {**_pii_trace("lf-user-2"), "userId": user_id},
+            },
+        )
+
+        sync_integration_connection(str(integration_connection.id))
+
+        assert integration_connection.project_id == int_project.pk
+        expected = f"user-{_pii_id_token(int_project.pk, PII_EMAIL)}"
+        assert sync_env.upsert.call_count == 2
+        for call in sync_env.upsert.call_args_list:
+            stored = call.kwargs["assembled_trace"]
+            assert stored["userId"] == expected
+            _assert_redacted(stored)
 
     def test_redaction_on_without_failures_advances_the_window(
         self, monkeypatch, sync_env, integration_connection, int_project

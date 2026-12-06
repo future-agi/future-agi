@@ -7,9 +7,12 @@ import pytest
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import RequestFactory
 
+from tfc.logging.sentry import _REDACTED, _scrub_event
 from tfc.telemetry.middleware import (
     SENSITIVE_BODY_PATH_PREFIXES,
+    SENSITIVE_BODY_PATHS,
     OTelContextMiddleware,
+    is_sensitive_body_path,
 )
 
 # Each prefix as a routed path: a "*" segment stands for an id.
@@ -20,6 +23,22 @@ ROUTED_PREFIXES = [
 LANGFUSE_INGESTION = "/api/public/ingestion"
 # The single-span OTel ingest endpoint; its body is a JSON list of spans.
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
+# The bulk create endpoints; their bodies hold lists of raw spans or traces.
+BULK_SPAN_CREATE = "/tracer/observation-span/bulk_create/"
+BULK_TRACE_CREATE = "/tracer/trace/bulk_create/"
+# The collection paths a REST span or trace create posts to.
+SPAN_COLLECTION = "/tracer/observation-span/"
+TRACE_COLLECTION = "/tracer/trace/"
+# The detail routes a REST update goes to: a span id is free text, a trace id a UUID.
+TRACE_ID = "3f2b0c1e-5d6a-4b7c-8d9e-0f1a2b3c4d5e"
+SPAN_DETAIL = f"{SPAN_COLLECTION}span_6f1c2a9e/"
+TRACE_DETAIL = f"{TRACE_COLLECTION}{TRACE_ID}/"
+# Each detail route with and without the trailing slash, and with ".json".
+DETAIL_FORMS = [
+    form
+    for detail in (SPAN_DETAIL, TRACE_DETAIL)
+    for form in (detail, detail.rstrip("/"), detail.rstrip("/") + ".json")
+]
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
@@ -199,3 +218,204 @@ def test_a_single_span_ingest_request_body_is_not_captured(settings, path, captu
     assert attributes["http.route"] == path
     assert ("http.request.body" in attributes) is captured
     assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,captured",
+    [
+        (BULK_SPAN_CREATE, False),
+        (BULK_SPAN_CREATE.rstrip("/"), False),
+        (BULK_TRACE_CREATE, False),
+        (BULK_TRACE_CREATE.rstrip("/"), False),
+        (SPAN_COLLECTION, False),
+        (SPAN_COLLECTION.rstrip("/"), False),
+        ("/tracer/observation-span.json", False),
+        (TRACE_COLLECTION, False),
+        (TRACE_COLLECTION.rstrip("/"), False),
+        # The other actions routed below a collection path are still captured.
+        ("/tracer/observation-span/list_spans/", True),
+        ("/tracer/trace/list_traces/", True),
+        ("/tracer/trace-session/", True),
+        ("/tracer/example/", True),
+    ],
+)
+def test_a_span_or_trace_create_body_is_not_captured(settings, path, captured):
+    """A bulk or REST create carries raw span and trace content, before PII
+    redaction. Other paths, as controls, still have the same body captured."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    body = {
+        "observation_spans": [{"input": marker, "span_attributes": {"q": marker}}],
+        "traces": [{"input": marker, "output": marker}],
+        "input": marker,
+    }
+    request = RequestFactory().post(
+        path, data=json.dumps(body), content_type="application/json"
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert attributes["http.route"] == path
+    assert ("http.request.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,excluded",
+    [
+        (SPAN_COLLECTION, True),
+        (TRACE_COLLECTION, True),
+        ("/tracer/observation-span/list_spans/", False),
+        ("/tracer/trace/list_traces/", False),
+    ],
+)
+def test_a_collection_error_response_body_is_not_captured(settings, path, excluded):
+    """Only the collection path itself is excluded, for responses as well."""
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    response = JsonResponse({"result": marker}, status=400)
+    request = RequestFactory().post(path)
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: response)._capture_response(
+        span, request, response, 1.0
+    )
+    assert ("http.response.body" in _attributes(span)) is not excluded
+
+
+@pytest.mark.parametrize(
+    "url,matched",
+    [
+        (f"https://api.example.com{SPAN_COLLECTION}?page=2", True),
+        (f"https://api.example.com{TRACE_COLLECTION}", True),
+        (f"https://api.example.com{BULK_SPAN_CREATE}", True),
+        ("https://api.example.com/tracer/observation-span/list_spans/", False),
+        ("https://api.example.com/tracer/trace-session/", False),
+    ],
+)
+def test_a_full_url_of_a_create_path_is_found(url, matched):
+    """Sentry reads the same patterns with ``search`` over a full URL."""
+    assert any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS) is matched
+
+
+def _captured_exchange(method, path, marker):
+    """The span attributes for a JSON ``method`` request to ``path`` carrying
+    ``marker``, and for its JSON error answer echoing it."""
+    body = json.dumps({"input": marker, "output": marker})
+    request = RequestFactory().generic(method, path, body, "application/json")
+    request.user = MagicMock(is_authenticated=False)
+    response = JsonResponse({"input": marker}, status=400)
+    span = MagicMock()
+    middleware = OTelContextMiddleware(lambda req: response)
+    middleware._capture_request(span, request)
+    middleware._capture_response(span, request, response, 1.0)
+    return _attributes(span)
+
+
+@pytest.mark.parametrize("method", ["PUT", "PATCH"])
+@pytest.mark.parametrize("path", DETAIL_FORMS)
+def test_a_span_or_trace_update_body_is_not_captured(settings, method, path):
+    """A detail update carries raw span or trace content, as a create does."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    attributes = _captured_exchange(method, path, marker)
+    assert attributes["http.route"] == path
+    assert "http.request.body" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(attributes)
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        # A detail read keeps its own capture rules.
+        ("GET", SPAN_DETAIL),
+        ("GET", TRACE_DETAIL),
+        ("POST", "/tracer/observation-span/list_spans/"),
+        ("GET", "/tracer/observation-span/list_spans/"),
+        ("POST", "/tracer/trace/list_traces/"),
+        ("POST", "/tracer/trace-session/"),
+        ("GET", "/tracer/trace-session/"),
+        # A trace action, or a segment no UUID could be, is not a trace id.
+        ("PATCH", "/tracer/trace/list_traces/"),
+        ("PUT", "/tracer/trace/deadbeef/"),
+        # The tags action routed below a trace's detail route.
+        ("PATCH", f"{TRACE_DETAIL}tags/"),
+    ],
+)
+def test_a_detail_read_or_an_action_body_is_still_captured(settings, method, path):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    attributes = _captured_exchange(method, path, marker)
+    assert attributes["http.route"] == path
+    assert marker in attributes["http.request.body"]
+    assert marker in attributes["http.response.body"]
+
+
+@pytest.mark.parametrize(
+    "segment,matched",
+    [
+        (TRACE_ID, True),
+        (TRACE_ID.upper(), True),
+        (TRACE_ID.replace("-", ""), True),
+        ("{" + TRACE_ID + "}", True),
+        ("urn:uuid:" + TRACE_ID, True),
+        # Action names, and hex too short or too long for a UUID, are not ids.
+        ("list_traces", False),
+        ("compare_traces", False),
+        ("get_eval_names", False),
+        ("deadbeef", False),
+        (TRACE_ID + "0", False),
+    ],
+)
+def test_only_a_uuid_shaped_segment_is_a_trace_id(segment, matched):
+    """A trace id is a UUID: a segment the primary key accepts is one, an action
+    name never is, whatever the method."""
+    assert is_sensitive_body_path(f"{TRACE_COLLECTION}{segment}/", "PATCH") is matched
+
+
+@pytest.mark.parametrize("path", [SPAN_DETAIL, TRACE_DETAIL])
+def test_a_detail_path_counts_by_method_and_without_one(path):
+    """A caller passing no method gets the method-bound paths too."""
+    assert is_sensitive_body_path(path)
+    assert is_sensitive_body_path(path, "patch")
+    assert not is_sensitive_body_path(path, "GET")
+    assert not is_sensitive_body_path(path, "POST")
+
+
+def _sentry_request(method, path):
+    """The request part of a Sentry event for ``path`` once scrubbed."""
+    request = {
+        "url": f"https://api.example.com{path}",
+        "data": {"input": "SYNTHETIC_SPAN_CONTENT"},
+    }
+    if method is not None:
+        request["method"] = method
+    return _scrub_event({"request": request})["request"]
+
+
+@pytest.mark.parametrize("method", ["PUT", "PATCH", None])
+@pytest.mark.parametrize("path", DETAIL_FORMS)
+def test_sentry_drops_a_span_or_trace_update_body(method, path):
+    """Sentry reads the same method-bound patterns; an unknown method counts."""
+    assert "data" not in _sentry_request(method, path)
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", SPAN_DETAIL),
+        ("GET", TRACE_DETAIL),
+        ("POST", "/tracer/observation-span/list_spans/"),
+        ("GET", "/tracer/trace-session/"),
+        ("PATCH", "/tracer/trace/list_traces/"),
+    ],
+)
+def test_sentry_keeps_its_marker_for_a_detail_read_or_an_action(method, path):
+    """As before: the body is replaced by the scrubber's marker, not dropped."""
+    request = _sentry_request(method, path)
+    assert request["data"] == _REDACTED
+    assert request["method"] == method

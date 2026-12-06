@@ -787,7 +787,9 @@ def _scrub_request(event: dict) -> None:
     for key in ("cookies", "query_string"):
         if key in request:
             clean[key] = _REDACTED
-    if "data" in request and not _is_telemetry_url(request.get("url")):
+    # The validated method only: an unknown one counts as sensitive.
+    url, verb = request.get("url"), clean.get("method")
+    if "data" in request and not _is_telemetry_url(url, verb):
         clean["data"] = _REDACTED
     headers = request.get("headers")
     if type(headers) is dict and len(headers) <= _MAX_ITEMS:
@@ -1192,19 +1194,19 @@ def _expected_log_outcome(event: dict, hint: dict) -> bool:
     return False
 
 
-def _is_telemetry_url(url: object) -> bool:
-    """True when ``url`` names a path whose body must never reach Sentry.
+def _is_telemetry_url(url: object, method: str | None = None) -> bool:
+    """True when a ``method`` request to ``url`` has a body that must never reach
+    Sentry. Without a method, a path that is sensitive for any method counts.
 
-    Reuses ``SENSITIVE_BODY_PATH_PREFIXES`` (as its patterns) so the OTel
-    middleware and the Sentry scrubber agree on which paths are sensitive;
-    previously the prefix was hardcoded here and could silently drift from the
-    middleware copy.
+    Reads the middleware's ``sensitive_body_patterns`` (every prefix, exact and
+    method-bound detail path, as patterns), so the OTel middleware and the
+    Sentry scrubber agree on which requests are sensitive.
     """
     if type(url) is not str or len(url) > _MAX_TEXT:
         return True  # Unknown target: discard its body.
-    from tfc.telemetry.middleware import SENSITIVE_BODY_PATHS
+    from tfc.telemetry.middleware import sensitive_body_patterns
 
-    return any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS)
+    return any(pattern.search(url) for pattern in sensitive_body_patterns(method))
 
 
 def _scrub_breadcrumbs(event: dict) -> None:

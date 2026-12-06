@@ -537,7 +537,7 @@ class TestScrubPiiInSpanBatch:
         content = [{"a@example.com": 1, "b@example.com": 2, token: 3, f"{token}_2": 4}]
         attributes = {
             "fi.input.value": json.dumps(content) if encoded else content,
-            "gen_ai.request.model": "a@example.com",
+            "gen_ai.response.id": "a@example.com",
         }
 
         def scrub(text, *, strict):
@@ -552,7 +552,7 @@ class TestScrubPiiInSpanBatch:
         assert (json.loads(output) if encoded else output) == [
             {f"{token}_3": 1, f"{token}_4": 2, token: 3, f"{token}_2": 4}
         ]
-        assert result["gen_ai.request.model"] == "a@example.com"
+        assert result["gen_ai.response.id"] == "a@example.com"
 
     def test_enabled_project_fails_closed_when_engines_unavailable(self):
         from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
@@ -901,7 +901,8 @@ def test_a_non_string_project_name_is_scrubbed_and_stored_as_a_string():
         )
 
     settings.assert_called_once_with({("123", "observe")}, "org", "ws")
-    scrub.assert_called_once_with(spans, {"123": True})
+    # The third argument holds the batch's scrub results for the later scrubs.
+    scrub.assert_called_once_with(spans, {"123": True}, mock.ANY)
     assert spans[0]["project_name"] == "123"
     converted.assert_called_once_with(spans, "org", "user", "ws")
 
@@ -1569,9 +1570,10 @@ GENAI_TEXT_KEY_GROUPS = {
 }
 # The phone numbers of the two ends of a voice call.
 GENAI_PHONE_KEYS = ("gen_ai.voice.from_number", "gen_ai.voice.to_number")
-# Structural attributes: ids, model names and counts are never scanned.
+# Structural attributes: ids, request settings and counts are never scanned.
+# (Model names are scrubbed whole, as their column is: TestColumnSourceKeys.)
 GENAI_STRUCTURAL_KEYS = (
-    "gen_ai.request.model",
+    "gen_ai.request.temperature",
     "gen_ai.usage.input_tokens",
     "gen_ai.response.id",
 )
@@ -2261,3 +2263,192 @@ class TestMediaDataUris:
         # A linear match takes milliseconds here; the bound is loose on purpose.
         elapsed = time.perf_counter() - started
         assert elapsed < 5.0, f"data URI matching took {elapsed:.2f}s"
+
+
+# ---------------------------------------------------------------------------
+# The nested-key walk over JSON text under a key that is not a content key
+# ---------------------------------------------------------------------------
+class TestNestedWalkUnreadableJson:
+    """JSON text under such a key is walked for nested content keys. Text that
+    is not JSON is kept as sent; JSON the parser refuses cannot be walked, so a
+    strict scrub keeps none of it, as for a content key's value."""
+
+    KEY = "app.payload"
+    EMAIL = "jane.doe@example.com"
+    REFUSED = {
+        "integer-past-digit-limit": '{"n": ' + "7" * 5000 + ', "query": "%s"}',
+        "nesting-past-recursion-limit": "[" * 5000 + '{"query": "%s"}' + "]" * 5000,
+    }
+
+    def _scrub(self, text, *, strict):
+        """*text* under ``KEY`` after the attribute walk, over a stand-in scan
+        that redacts ``EMAIL``. Returns the result and the scan mock."""
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace(self.EMAIL, "<EMAIL_ADDRESS>")
+
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", side_effect=scan
+        ) as scanned:
+            result = pii_scrubber.scrub_span_attributes({self.KEY: text}, strict=strict)
+        return result[self.KEY], scanned
+
+    @pytest.mark.parametrize("shape", sorted(REFUSED))
+    def test_json_the_parser_refuses_keeps_nothing_in_a_strict_scrub(self, shape):
+        from tracer.utils.pii_scrubber import UNSCANNABLE_VALUE
+
+        stored, scanned = self._scrub(self.REFUSED[shape] % self.EMAIL, strict=True)
+
+        assert stored == UNSCANNABLE_VALUE
+        scanned.assert_not_called()
+
+    @pytest.mark.parametrize("shape", sorted(REFUSED))
+    def test_json_the_parser_refuses_is_kept_when_best_effort(self, shape):
+        text = self.REFUSED[shape] % self.EMAIL
+
+        stored, _scanned = self._scrub(text, strict=False)
+
+        assert stored is text
+
+    @pytest.mark.parametrize("strict", [True, False], ids=["strict", "best-effort"])
+    @pytest.mark.parametrize(
+        "text",
+        ['{"query": jane.doe@example.com', "[not json", "mail jane.doe@example.com"],
+        ids=["broken-object", "broken-list", "plain-text"],
+    )
+    def test_text_that_is_not_json_is_kept_as_sent(self, text, strict):
+        stored, scanned = self._scrub(text, strict=strict)
+
+        assert stored is text
+        scanned.assert_not_called()
+
+    def test_readable_json_is_still_walked(self):
+        text = json.dumps({"query": f"mail {self.EMAIL}", "note": self.EMAIL})
+
+        stored, _scanned = self._scrub(text, strict=True)
+
+        assert json.loads(stored) == {
+            "query": "mail <EMAIL_ADDRESS>",
+            "note": self.EMAIL,
+        }
+
+
+# ---------------------------------------------------------------------------
+# The attributes the model, provider, operation, parameters and tags columns
+# are read from
+# ---------------------------------------------------------------------------
+class TestColumnSourceKeys:
+    """Their columns are scrubbed whole, so their values are too, by the same
+    rule, and the attribute holds what its column holds."""
+
+    EMAIL = "jane.doe@example.com"
+    TOKEN = "<EMAIL_ADDRESS>"
+
+    @classmethod
+    def _scrub(cls, attributes):
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace(cls.EMAIL, cls.TOKEN)
+
+        with mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan):
+            return pii_scrubber.scrub_span_attributes(attributes, strict=True)
+
+    def test_every_key_conversion_reads_those_columns_from_is_listed(self):
+        from tracer.utils.otel import SpanAttributes
+        from tracer.utils.pii_scrubber import _COLUMN_SOURCE_KEYS, _is_content_key
+        from tracer.utils.semantic_conventions import AttributeAliases
+
+        read = {
+            *AttributeAliases.MODEL_NAME,
+            *AttributeAliases.PROVIDER,
+            *AttributeAliases.OPERATION_NAME,
+            SpanAttributes.PROVIDER_NAME,
+            SpanAttributes.REQUEST_PARAMETERS,
+            SpanAttributes.TAG_TAGS,
+        }
+        assert read <= _COLUMN_SOURCE_KEYS
+        # Not content keys: without this rule their values would be kept.
+        assert not any(_is_content_key(key) for key in read)
+
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            (f"owner {EMAIL}", f"owner {TOKEN}"),
+            ({"user": EMAIL, "temperature": 0.2}, {"user": TOKEN, "temperature": 0.2}),
+            (["chat", f"owner {EMAIL}"], ["chat", f"owner {TOKEN}"]),
+        ],
+        ids=["text", "object", "list"],
+    )
+    def test_each_value_is_scrubbed_whole_in_any_letter_case(self, value, expected):
+        from tracer.utils.pii_scrubber import _COLUMN_SOURCE_KEYS
+
+        for key in sorted(_COLUMN_SOURCE_KEYS):
+            for name in (key, key.upper()):
+                assert self._scrub({name: value}) == {name: expected}, name
+
+    def test_a_nested_path_conversion_reads_is_scrubbed_whole(self):
+        attributes = {"gen_ai": {"request": {"model": f"model for {self.EMAIL}"}}}
+
+        stored = self._scrub(attributes)
+
+        assert stored == {"gen_ai": {"request": {"model": f"model for {self.TOKEN}"}}}
+
+    def test_other_structural_keys_are_kept(self):
+        attributes = {"gen_ai.response.id": self.EMAIL, "app.model": self.EMAIL}
+
+        assert self._scrub(attributes) == attributes
+
+    @pytest.mark.parametrize(
+        "attributes",
+        [
+            {"langfuse.observation.model.name": f"gpt-4o {EMAIL}"},
+            {"Langfuse.Observation.Model.Name": f"gpt-4o {EMAIL}"},
+            {"langfuse.observation.model.parameters": json.dumps({"user": EMAIL})},
+            {"langfuse.observation.model.parameters": {"user": EMAIL, "n": 1}},
+            {"langfuse": {"observation": {"model": {"name": f"gpt-4o {EMAIL}"}}}},
+            {"langfuse.observation.model": {"parameters": {"user": EMAIL}}},
+        ],
+        ids=[
+            "name",
+            "name-any-case",
+            "parameters-json-text",
+            "parameters-object",
+            "nested-name",
+            "nested-parameters",
+        ],
+    )
+    def test_the_langfuse_model_attributes_are_scrubbed_whole(self, attributes):
+        """The Langfuse adapter reads the model name and request parameters from
+        these; ``user`` in the parameters is not a content key, so only the
+        whole-value rule reaches it."""
+        stored = self._scrub(attributes)
+
+        assert self.EMAIL not in json.dumps(stored)
+        assert self.TOKEN in json.dumps(stored)
+
+    def test_column_source_values_are_scrubbed_again_and_others_kept(self):
+        from tracer.utils import pii_scrubber
+
+        attributes = {
+            "llm.model_name": f"model for {self.EMAIL}",
+            "llm.invocation_parameters": {"user": self.EMAIL},
+            "langfuse.observation.model.name": f"model for {self.EMAIL}",
+            "app.note": f"note for {self.EMAIL}",
+        }
+
+        def scan(text, *, strict):
+            return text.replace(self.EMAIL, self.TOKEN)
+
+        with mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan):
+            stored = pii_scrubber.scrub_column_source_values(attributes)
+
+        assert stored == {
+            "llm.model_name": f"model for {self.TOKEN}",
+            "llm.invocation_parameters": {"user": self.TOKEN},
+            "langfuse.observation.model.name": f"model for {self.TOKEN}",
+            "app.note": f"note for {self.EMAIL}",
+        }
+        # The dict that was passed in is not edited.
+        assert attributes["llm.model_name"] == f"model for {self.EMAIL}"

@@ -10,6 +10,7 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
@@ -779,7 +780,70 @@ class ResourceLimitError(Exception):
     pass
 
 
+class NumberFieldError(ValueError):
+    """A field that must hold a number holds something else.
+
+    The message names the field and never the value, so it can be logged and
+    sent back as it is.
+    """
+
+    def __init__(self, field: str):
+        super().__init__(f"{field} must be a number")
+        self.field = field
+
+
+def _as_number(field: str, value: Any, convert: type) -> Any:
+    """*value* converted by *convert* (``int`` or ``float``). Raises
+    ``NumberFieldError`` naming *field*, without the error that quotes the value."""
+    try:
+        return convert(value)
+    except (TypeError, ValueError, OverflowError):
+        raise NumberFieldError(field) from None
+
+
+def _as_count(field: str, value: Any) -> int | None:
+    """A token count as an ``int``, or None when it is absent. Raises
+    ``NumberFieldError`` naming *field* when it is not a number, before it can
+    reach the row, whose error would quote it."""
+    return None if value is None else _as_number(field, value, int)
+
+
+# A span's events must be a list, or absent; the message names the field only.
+EVENTS_NOT_A_LIST = "events must be a list"
+
+
+def _check_events(otel_span: dict) -> None:
+    """Raise ``ValueError`` with fixed text unless the span's events are a list
+    or absent. Conversion reads and stores them only as a list."""
+    events = otel_span.get("events")
+    if events is not None and not isinstance(events, list):
+        raise ValueError(EVENTS_NOT_A_LIST)
+
+
 DECODER = AttributeDecoder()
+
+# The attribute ``store_details`` stores a span's links under, and the keys of
+# each link that name the linked trace and span.
+_LINKS_ATTRIBUTE = "fi.otel.links"
+_LINK_ID_KEYS = ("trace_id", "span_id")
+
+
+def _parse_attributes(attributes: dict[str, Any]) -> Any:
+    """*attributes* with JSON text parsed (``parse_nested_json``), except the ids
+    of the links ``store_details`` stored, which are kept as sent: a link names
+    its trace and span by their ids as text, and an id of decimal digits only
+    would parse as a number."""
+    parsed = AttributeDecoder.parse_nested_json(attributes)
+    links = attributes.get(_LINKS_ATTRIBUTE)
+    parsed_links = parsed.get(_LINKS_ATTRIBUTE) if isinstance(parsed, dict) else None
+    if not isinstance(links, list) or not isinstance(parsed_links, list):
+        return parsed
+    for link, parsed_link in zip(links, parsed_links, strict=True):
+        if isinstance(link, dict) and isinstance(parsed_link, dict):
+            for key in _LINK_ID_KEYS:
+                if key in link:
+                    parsed_link[key] = link[key]
+    return parsed
 
 
 def convert_otel_span_to_observation_span(
@@ -793,6 +857,8 @@ def convert_otel_span_to_observation_span(
     column values and raw attributes for future-proofing.
     """
     try:
+        # Before anything reads the events, for every project.
+        _check_events(otel_span)
         normalize_span(otel_span)
         if requires_immutable_admission(otel_span["attributes"]):
             raise ValueError(CONTRACT["admission_error"])
@@ -880,9 +946,15 @@ def convert_otel_span_to_observation_span(
             }
 
         # Use AttributeRegistry for token counts (supports multiple conventions)
-        prompt_tokens = get_attribute(attributes, "input_tokens")
-        completion_tokens = get_attribute(attributes, "output_tokens")
-        total_tokens = get_attribute(attributes, "total_tokens")
+        prompt_tokens = _as_count(
+            "prompt_tokens", get_attribute(attributes, "input_tokens")
+        )
+        completion_tokens = _as_count(
+            "completion_tokens", get_attribute(attributes, "output_tokens")
+        )
+        total_tokens = _as_count(
+            "total_tokens", get_attribute(attributes, "total_tokens")
+        )
 
         # Use AttributeRegistry for model name (supports multiple conventions)
         model = get_attribute(attributes, "model_name")
@@ -928,7 +1000,7 @@ def convert_otel_span_to_observation_span(
         resource_attributes = otel_span.get("resource", {}).get("attributes", {})
 
         # Parse attributes once for both fields (backward compatibility)
-        parsed_attributes = decoder.parse_nested_json(attributes)
+        parsed_attributes = _parse_attributes(attributes)
 
         observation_span = {
             "id": span_id,
@@ -952,7 +1024,9 @@ def convert_otel_span_to_observation_span(
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
-            "response_time": float(latency) if latency else None,
+            "response_time": (
+                _as_number("latency", latency, float) if latency else None
+            ),
             "tags": decoder.parse_json_string(
                 attributes.get(SpanAttributes.TAG_TAGS, [])
             ),
@@ -990,7 +1064,9 @@ def convert_otel_span_to_observation_span(
             ),
         }
 
-    except ResourceLimitError:
+    except (ResourceLimitError, NumberFieldError):
+        # A NumberFieldError names only its field; wrapped, it would be answered
+        # with the generic text below.
         raise
     except Exception as e:
         raise ValueError(
@@ -1468,6 +1544,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     Supports multiple semantic conventions through attribute aliasing and
     implements dual storage for future-proofing.
     """
+    # Before anything reads the events, for every project.
+    _check_events(otel_span)
     normalize_span(otel_span)
     if requires_immutable_admission(otel_span["attributes"]):
         raise ValueError(CONTRACT["admission_error"])
@@ -1544,9 +1622,13 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     latency = otel_span.get("latency")
 
     # Use AttributeRegistry for token counts (supports multiple conventions)
-    prompt_tokens = get_attribute(attributes, "input_tokens")
-    completion_tokens = get_attribute(attributes, "output_tokens")
-    total_tokens = get_attribute(attributes, "total_tokens")
+    prompt_tokens = _as_count(
+        "prompt_tokens", get_attribute(attributes, "input_tokens")
+    )
+    completion_tokens = _as_count(
+        "completion_tokens", get_attribute(attributes, "output_tokens")
+    )
+    total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
 
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")
@@ -1592,7 +1674,7 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     resource_attributes = otel_span.get("resource", {}).get("attributes", {})
 
     # Parse attributes once for both fields (backward compatibility)
-    parsed_attributes = DECODER.parse_nested_json(attributes)
+    parsed_attributes = _parse_attributes(attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),
@@ -1769,6 +1851,21 @@ def calculate_cost(
     return value
 
 
+# The purpose label of the key behind a model name's digest in the custom pricing
+# cache key and log. With the organization id it scopes the key derived from
+# SECRET_KEY, so a guessed name cannot be checked against a digest without it.
+_MODEL_HASH_PURPOSE = "tracer.custom-model-pricing.v3"
+
+
+def _model_name_hash(model: Any, organization_id: Any) -> str:
+    """A keyed digest of *model*'s text in *organization_id*, to name it without
+    storing it: an HMAC keyed from SECRET_KEY, ``_MODEL_HASH_PURPOSE`` and the
+    organization, cut to 16 hex digits."""
+    text = str(model).encode("utf-8", "surrogatepass")
+    salt = f"{_MODEL_HASH_PURPOSE}:{organization_id}"
+    return salted_hmac(salt, text, algorithm="sha256").hexdigest()[:16]
+
+
 def calculate_cost_from_tokens(
     prompt_tokens: Optional[int],
     completion_tokens: Optional[int],
@@ -1780,8 +1877,16 @@ def calculate_cost_from_tokens(
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.
     """
-    prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
-    completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
+    # A count that is not a number raises NumberFieldError, whose message names
+    # the field and never the value.
+    if prompt_tokens is None:
+        prompt_tokens = 0
+    else:
+        prompt_tokens = _as_number("prompt_tokens", prompt_tokens, int)
+    if completion_tokens is None:
+        completion_tokens = 0
+    else:
+        completion_tokens = _as_number("completion_tokens", completion_tokens, int)
     cost = 0
     if model and (prompt_tokens > 0 or completion_tokens > 0):
         model_cost_obj = model_cost.get(model)
@@ -1796,7 +1901,11 @@ def calculate_cost_from_tokens(
             cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
         else:
             if organization_id is not None:
-                cache_key = f"custom_model_pricing:{organization_id}:{model}"
+                # The model name is text the sender chose and can hold personal
+                # data: only its keyed digest reaches the cache key and the log.
+                # v3: keys of the earlier unkeyed digest are never read.
+                model_hash = _model_name_hash(model, organization_id)
+                cache_key = f"custom_model_pricing:v3:{organization_id}:{model_hash}"
                 custom_pricing = cache.get(cache_key)
                 if custom_pricing is None:
                     try:
@@ -1828,7 +1937,9 @@ def calculate_cost_from_tokens(
                         cache.set(cache_key, custom_pricing, 86400)  # 24 hours
                     except CustomAIModel.DoesNotExist:
                         logger.warning(
-                            f"Custom model pricing not found for org_id={organization_id}, model={model}"
+                            "custom_model_pricing_not_found",
+                            organization_id=str(organization_id),
+                            model_hash=model_hash,
                         )
                         cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
                         cost = 0
