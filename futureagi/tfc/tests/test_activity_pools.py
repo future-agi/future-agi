@@ -387,10 +387,12 @@ def test_a_pool_reports_running_queued_and_the_longest_wait():
         release.set()
         assert second.result(timeout=5) == "done"
         first.result(timeout=5)
-        idle = pool.snapshot()
     finally:
         release.set()
         pool.shutdown(wait=True)
+    # After the join: a done callback can still be running when result()
+    # returns.
+    idle = pool.snapshot()
 
     assert busy["in_flight"] == 2
     assert busy["running"] == 1
