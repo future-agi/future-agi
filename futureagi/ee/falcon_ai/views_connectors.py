@@ -554,6 +554,9 @@ class MCPConnectorToolsView(APIView):
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
+        # The tools below were discovered from this server: the selection is
+        # saved only while the connector still points at it.
+        loaded_target = (connector.server_url, connector.transport)
         serializer = MCPConnectorToolsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -568,7 +571,10 @@ class MCPConnectorToolsView(APIView):
             return _gm.bad_request(f"Unknown tools: {', '.join(sorted(invalid_names))}")
 
         connector.enabled_tool_names = list(requested_names)
-        connector.save(update_fields=["enabled_tool_names", "updated_at"])
+        if not connector.save_if_target_unchanged(
+            loaded_target, ["enabled_tool_names"]
+        ):
+            return _connector_changed_response()
 
         result_serializer = MCPConnectorDetailSerializer(connector)
         return Response({"status": True, "result": result_serializer.data})

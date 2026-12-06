@@ -391,6 +391,58 @@ class TestFinishingSignIn:
 
 
 @pytest.mark.django_db
+class TestToolSelection:
+    def _select(self, auth_client, connector, names):
+        return auth_client.patch(
+            f"{LIST_URL}{connector.id}/tools/",
+            {"enabled_tool_names": names},
+            format="json",
+        )
+
+    def test_a_selection_made_across_a_repoint_is_not_saved(
+        self, auth_client, user, workspace, monkeypatch
+    ):
+        connector = _connector(
+            user,
+            workspace,
+            auth_type="none",
+            discovered_tools=[{"name": SERVER_TOOL}],
+            enabled_tool_names=[],
+        )
+        real_is_valid = views_connectors.MCPConnectorToolsSerializer.is_valid
+
+        def repoint_then_validate(serializer, *args, **kwargs):
+            _repoint(connector)
+            return real_is_valid(serializer, *args, **kwargs)
+
+        monkeypatch.setattr(
+            views_connectors.MCPConnectorToolsSerializer,
+            "is_valid",
+            repoint_then_validate,
+        )
+
+        resp = self._select(auth_client, connector, [SERVER_TOOL])
+
+        assert resp.status_code == 502, resp.content
+        _assert_row_keeps_the_repoint(connector)
+
+    def test_with_no_repoint_the_selection_is_saved(
+        self, auth_client, user, workspace
+    ):
+        connector = _connector(
+            user,
+            workspace,
+            auth_type="none",
+            discovered_tools=[{"name": SERVER_TOOL}],
+            enabled_tool_names=[],
+        )
+
+        resp = self._select(auth_client, connector, [SERVER_TOOL])
+
+        assert resp.status_code == 200, resp.content
+        assert _row(connector).enabled_tool_names == [SERVER_TOOL]
+
+
 class TestDiscovery:
     def _discover(self, auth_client, connector):
         return auth_client.post(
