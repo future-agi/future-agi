@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **simulate:** An eval whose input is empty on a call (say the call has no summary) is stored as skipped with the reason "input missing" and the empty field names, not as an evaluator error, and the eval is no longer marked failed for it. The run's eval table counts these calls in a new "Input missing" column (`input_missing` on each eval row of run analytics), apart from "Could not run". The call's outcome is unchanged: a call one of whose evals never ran stays "inconclusive", even when its other evals passed.
+
 ### Bug Fixes
 
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
