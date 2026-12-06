@@ -1,3 +1,5 @@
+from typing import Any
+
 import structlog
 from django.db import connection
 from rest_framework.parsers import JSONParser
@@ -666,7 +668,7 @@ class SimulationAnalyticsView(APIView):
                 metric_keys[metric] = key
                 used_keys.add(key)
 
-        eval_averages = {}
+        eval_averages: dict[str, Any] = {}
         for (
             _metric_id,
             metric_name,
