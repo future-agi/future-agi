@@ -694,7 +694,7 @@ def send_message_to_chat(
             }
 
         # Lazy import to avoid circular dependency
-        from simulate.tasks.chat_sim import store_chat_messages
+        from simulate.tasks.chat_sim import chat_store_metrics, store_chat_messages
 
         # Serialize Pydantic ChatMessage objects to plain dicts before dispatch.
         # `apply_async` → Temporal round-trips args through
@@ -753,6 +753,10 @@ def send_message_to_chat(
 
         # Store chat messages — synchronously when called from the prompt-based
         # conversation loop so that all messages are in the DB before aggregation.
+        # A chat-ended store carries this send's own start inside ``metrics``
+        # (not as a new argument, so workers of either version run either
+        # payload): it completes, charges and evaluates the call only while
+        # the call is still this attempt's ANALYZING call.
         store_args = (
             str(call_execution.id),
             str(organization.id),
@@ -762,7 +766,7 @@ def send_message_to_chat(
             chat_ended,
             chat_session_id,
             timezone.now(),
-            metrics,
+            chat_store_metrics(metrics, own_start) if chat_ended else metrics,
         )
 
         if store_sync:

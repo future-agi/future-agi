@@ -1,6 +1,6 @@
 import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import zip_longest
 from typing import Any
 
@@ -67,6 +67,67 @@ CHAT_TIMEOUT_ENDED_REASON = "Chat timed out: no activity for 30 minutes"
 # activity for this long.
 ABANDONED_CHAT_RUN_MINUTES = 120
 ABANDONED_CHAT_ENDED_REASON = "Chat never started: its run had no activity for 2 hours"
+
+# Key in store_chat_messages' ``metrics`` carrying the start of the attempt
+# whose chat-ended send wrote ANALYZING, as whole microseconds since the Unix
+# epoch. An int, like the other metrics values, so the drop-in runner's JSON
+# round trip keeps it exact. Workers without this fence read only the token
+# and latency keys, so they ignore it; API clients cannot send it, as
+# SendChatRequest accepts only its listed metric keys.
+CHAT_STORE_ATTEMPT_START_KEY = "attempt_started_at_us"
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_ONE_MICROSECOND = timedelta(microseconds=1)
+
+
+def chat_store_metrics(metrics, attempt_start):
+    """``metrics`` for the chat-ended store of the attempt started at
+    ``attempt_start``: a copy that also carries that start, so the store
+    completes, charges and evaluates the call only while it is still that
+    attempt's ANALYZING call. The caller's dict is not changed. Without an
+    aware start, ``metrics`` as given: the store then behaves as before."""
+    if not isinstance(attempt_start, datetime) or timezone.is_naive(attempt_start):
+        return metrics
+    carried = dict(metrics) if isinstance(metrics, dict) else {}
+    since_epoch = attempt_start - _UNIX_EPOCH
+    carried[CHAT_STORE_ATTEMPT_START_KEY] = since_epoch // _ONE_MICROSECOND
+    return carried
+
+
+def _attempt_start_from_metrics(metrics) -> datetime | None:
+    """The attempt start a chat-ended store carries in ``metrics`` (see
+    CHAT_STORE_ATTEMPT_START_KEY), or None when it carries none. Reads the
+    int the sender writes, and also a datetime or its string form (what a
+    JSON round trip with ``default=str`` leaves of one). An unreadable value
+    is logged and read as none."""
+    if not isinstance(metrics, dict):
+        return None
+    carried = metrics.get(CHAT_STORE_ATTEMPT_START_KEY)
+    if carried is None:
+        return None
+    value = carried
+    attempt_start = None
+    try:
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        elif isinstance(value, str):
+            text = value.strip()
+            if text.lstrip("-").isdigit():
+                value = int(text)
+            else:
+                value = datetime.fromisoformat(text)
+        if isinstance(value, datetime):
+            attempt_start = (
+                value.replace(tzinfo=UTC) if timezone.is_naive(value) else value
+            )
+        elif isinstance(value, int) and not isinstance(value, bool):
+            attempt_start = _UNIX_EPOCH + value * _ONE_MICROSECOND
+    except (OverflowError, TypeError, ValueError):
+        attempt_start = None
+    if attempt_start is None:
+        logger.warning(
+            "chat_store_attempt_start_unreadable", value=repr(carried)[:100]
+        )
+    return attempt_start
 
 
 @temporal_activity(
@@ -229,13 +290,39 @@ def store_chat_messages(
         )
 
         if chat_ended:
+            # A store that carries its attempt's start completes, charges and
+            # evaluates the call only while the call still holds that start
+            # and the ANALYZING its chat-ended send wrote: a call another
+            # attempt started again, or one cancelled or closed meanwhile,
+            # keeps its outcome. A store without it behaves as before.
+            attempt_start = _attempt_start_from_metrics(metrics)
+            own_attempt_calls = None
+            if attempt_start is not None:
+                own_attempt_calls = CallExecution.objects.filter(
+                    id=call_execution.id,
+                    started_at=attempt_start,
+                    status=CallExecution.CallStatus.ANALYZING,
+                )
+                if not own_attempt_calls.exists():
+                    logger.info(
+                        "chat_ended_store_on_a_call_no_longer_its_own",
+                        call_execution_id=str(call_execution.id),
+                    )
+                    return True
+
             # Aggregate metrics from all chat messages for this call execution
+            # (sets them on call_execution; they are written with the status)
             _aggregate_chat_metrics(call_execution)
 
-            # cut cost for chat sim: this attempt's messages only, as a rerun
-            # keeps the earlier attempts' messages
-            TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
-            logger.info(f"Successfully deducted cost for chat call {call_execution.id}")
+            if own_attempt_calls is None:
+                # cut cost for chat sim: this attempt's messages only, as a
+                # rerun keeps the earlier attempts' messages
+                TestExecutor._deduct_call_cost(
+                    call_execution, attempt_messages_only=True
+                )
+                logger.info(
+                    f"Successfully deducted cost for chat call {call_execution.id}"
+                )
 
             # Update CallExecution status to COMPLETED
             call_execution.status = CallExecution.CallStatus.COMPLETED
@@ -258,16 +345,37 @@ def store_chat_messages(
                 call_execution.call_metadata = call_metadata
                 should_start_evals = True
 
-            call_execution.save(
-                update_fields=[
-                    "status",
-                    "ended_at",
-                    "duration_seconds",
-                    "call_metadata",
-                    "conversation_metrics_data",
-                    "overall_score",
-                ]
-            )
+            completed_fields = [
+                "status",
+                "ended_at",
+                "duration_seconds",
+                "call_metadata",
+                "conversation_metrics_data",
+                "overall_score",
+            ]
+            if own_attempt_calls is None:
+                call_execution.save(update_fields=completed_fields)
+            else:
+                # Claim the call before charging it: the completion is a
+                # conditional write, and only the store that made it charges.
+                if not own_attempt_calls.update(
+                    **{name: getattr(call_execution, name) for name in completed_fields}
+                ):
+                    # Started again, cancelled or closed after the check above
+                    # (the aggregate's CSAT evaluation can take seconds).
+                    logger.info(
+                        "chat_ended_store_on_a_call_no_longer_its_own",
+                        call_execution_id=str(call_execution.id),
+                    )
+                    return True
+                # The charge reads only started_at and the stored messages,
+                # so charging after the completion counts the same messages.
+                TestExecutor._deduct_call_cost(
+                    call_execution, attempt_messages_only=True
+                )
+                logger.info(
+                    f"Successfully deducted cost for chat call {call_execution.id}"
+                )
 
             if should_start_evals:
                 try:
@@ -608,6 +716,8 @@ def monitor_chat_timeout_call_executions():
                 now,
             )
         )
+        # Before the abandoned pass, so it cannot close them as never started.
+        _roll_up_chat_runs(_restore_stranded_retry_claims(now))
         _roll_up_chat_runs(
             _fail_native_chats(
                 _abandoned_unstarted_chats(
@@ -714,6 +824,29 @@ def _abandoned_unstarted_chats(cutoff):
         )
         .filter(run_last_activity_at__lte=cutoff)
     )
+
+
+def _restore_stranded_retry_claims(now) -> list[Any]:
+    """Put back FAILED with no start, as its own release would, up to 50 failed
+    starts whose retry claim was left PENDING with no message since (its
+    initiate died before releasing it). They keep the failure's reason and end,
+    so stay retryable. Returns their (id, test_execution_id)."""
+    # Lazy import to avoid circular dependency
+    from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT, _messages_since
+
+    stranded = _native_text_calls().filter(
+        ~Exists(_messages_since(OuterRef("started_at"))),
+        status=CallExecution.CallStatus.PENDING,
+        started_at__lte=now - CHAT_START_CLAIM_TIMEOUT,
+        ended_at__isnull=False,
+    )
+    oldest = stranded.order_by("created_at", "id")
+    rows = list(oldest.values_list("id", "test_execution_id")[:50])
+    # Decided again in the update, so a claim that moved on since is kept.
+    stranded.filter(id__in=[row[0] for row in rows]).update(
+        status=CallExecution.CallStatus.FAILED, started_at=None
+    )
+    return rows
 
 
 def _fail_native_chats(stale, ended_reason: str, now) -> list[Any]:
