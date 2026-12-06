@@ -1006,3 +1006,54 @@ def test_bulk_create_attaches_only_the_pinned_copys_scores(
         replayed_span.newer: None,
     }
     assert not QueueItem.objects.filter(queue=queues[replayed_span.newer]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_create_attaches_a_score_without_a_project_to_the_resolved_copys_item(
+    auth_client, user, replayed_span, source_type
+):
+    """A score written before ``tracer_project_id`` was populated belongs to no
+    copy, so it joins the default queue item of the copy the write resolves to."""
+    queue = _default_queue(user, replayed_span.newer, replayed_span.label)
+    annotator = User.objects.create_user(
+        email=f"legacy-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Legacy annotator",
+        organization=user.organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    source = (
+        {"observation_span_id": SPAN_ID}
+        if source_type == "observation_span"
+        else {"trace_id": replayed_span.trace_id}
+    )
+    legacy = Score.objects.create(
+        source_type=source_type,
+        label=replayed_span.label,
+        value={"rating": 2},
+        annotator=annotator,
+        organization=user.organization,
+        workspace=replayed_span.newer.workspace,
+        **source,
+    )
+    assert legacy.tracer_project_id is None
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = auth_client.post(
+            SCORES_URL,
+            {
+                "source_type": source_type,
+                "source_id": SPAN_ID
+                if source_type == "observation_span"
+                else replayed_span.trace_id,
+                "label_id": str(replayed_span.label.id),
+                "value": {"rating": 4},
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    item = QueueItem.objects.get(queue=queue, deleted=False)
+    legacy.refresh_from_db()
+    assert legacy.queue_item_id == item.id

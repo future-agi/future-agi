@@ -624,28 +624,20 @@ def span_note_author_in_org(organization_id):
     or in the past.
 
     *organization_id* is an id or an ``OuterRef`` on the notes queryset. A
-    membership row counts if it is not deleted and either active, or
-    inactive with no pending invite to that organization for the author's
-    current email address. The membership model has no accepted flag. An
-    invite writes an inactive membership before the user agrees, next to a
-    pending invite; accepting it makes the membership active and the invite
-    accepted. Cancelling the invite deletes the waiting membership, except
-    for a deactivated account whose ``deactivation_source`` is this
-    organization or whose own organization this is: that row is kept so
-    Reactivate can restore it, and with the invite cancelled it counts as a
-    former member's. So an inactive membership with a pending invite is
-    treated as never accepted, and one without as a member who was removed
-    or deactivated, whose notes still count. A pending invite past its
-    validity window is still pending here, so it keeps the membership out
-    too.
+    membership row counts if it is not deleted and there is positive evidence
+    that the author belonged: the membership is active, or the organization
+    is the author's own organization, or the author accepted an invite to it
+    (an accepted, not deleted invite whose ``accepted_by`` is the author). An
+    inactive membership with none of these, such as one written by an invite
+    the author never accepted, does not count. A member who accepted and was
+    later removed or deactivated keeps an inactive row next to the accepted
+    invite, so their notes still count.
 
     Known gaps:
 
-    - The invite is matched on the account's current email. If the address
-      changes while an invite is pending, the invite no longer matches and
-      the never-accepted membership counts.
-    - Every inactive membership with no pending invite is treated as a
-      former member's, including rows written before invites existed.
+    - A membership written before invites existed, for an account whose own
+      organization is elsewhere and that is no longer active, has no accepted
+      invite and does not count (fail closed).
     - An older invite flow wrote the membership as active at once for an
       account active in another organization, and cancelling the invite did
       not delete it. Such a row counts as a member; no field tells it apart.
@@ -657,15 +649,19 @@ def span_note_author_in_org(organization_id):
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
 
-    # _base_manager: a pending invite counts even if soft-deleted (fail closed).
-    waiting_invite = OrganizationInvite._base_manager.filter(
+    # Positive evidence only: a live invite to this organization that this
+    # account accepted. Anything else fails closed.
+    accepted_invite = OrganizationInvite._base_manager.filter(
         organization_id=OuterRef("organization_id"),
-        target_email__iexact=OuterRef("user__email"),
-        status=InviteStatus.PENDING,
+        accepted_by_id=OuterRef("user_id"),
+        status=InviteStatus.ACCEPTED,
+        deleted=False,
     )
     return Exists(
         OrganizationMembership.objects.filter(
-            Q(is_active=True) | Q(~Exists(waiting_invite)),
+            Q(is_active=True)
+            | Q(user__organization_id=F("organization_id"))
+            | Q(Exists(accepted_invite)),
             user=OuterRef("created_by_user"),
             organization_id=organization_id,
         )
