@@ -2130,7 +2130,13 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyBehaviourRequestApi,
+  WhyBehaviourResponseApi,
+  WhyChangePointsRequestApi,
+  WhyChangePointsResponseApi,
   WhyEventsResponseApi,
+  WhySeriesRequestApi,
+  WhySeriesResponseApi,
   WorkspaceConfigPlansListParams,
   WorkspaceConfigStateResponseApi,
   WorkspaceCreateRequestApi,
@@ -121992,6 +121998,159 @@ export const tracerV1HealthList = async (
   });
 };
 
+export type tracerWhyBehaviourCreateResponse200 = {
+  data: WhyBehaviourResponseApi;
+  status: 200;
+};
+
+export type tracerWhyBehaviourCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyBehaviourCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyBehaviourCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyBehaviourCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyBehaviourCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyBehaviourCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyBehaviourCreateResponseSuccess =
+  tracerWhyBehaviourCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyBehaviourCreateResponseError = (
+  | tracerWhyBehaviourCreateResponse400
+  | tracerWhyBehaviourCreateResponse402
+  | tracerWhyBehaviourCreateResponse403
+  | tracerWhyBehaviourCreateResponse404
+  | tracerWhyBehaviourCreateResponse503
+  | tracerWhyBehaviourCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyBehaviourCreateResponse =
+  | tracerWhyBehaviourCreateResponseSuccess
+  | tracerWhyBehaviourCreateResponseError;
+
+export const getTracerWhyBehaviourCreateUrl = () => {
+  return `/tracer/why/behaviour/`;
+};
+
+/**
+ * What runs that had a prompt version or model do differently from
+runs on the same days that did not.
+ */
+export const tracerWhyBehaviourCreate = async (
+  whyBehaviourRequestApi: WhyBehaviourRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyBehaviourCreateResponse> => {
+  return apiMutator<tracerWhyBehaviourCreateResponse>(
+    getTracerWhyBehaviourCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyBehaviourRequestApi),
+    },
+  );
+};
+
+export type tracerWhyChangePointsCreateResponse200 = {
+  data: WhyChangePointsResponseApi;
+  status: 200;
+};
+
+export type tracerWhyChangePointsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyChangePointsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyChangePointsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyChangePointsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyChangePointsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyChangePointsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyChangePointsCreateResponseSuccess =
+  tracerWhyChangePointsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyChangePointsCreateResponseError = (
+  | tracerWhyChangePointsCreateResponse400
+  | tracerWhyChangePointsCreateResponse402
+  | tracerWhyChangePointsCreateResponse403
+  | tracerWhyChangePointsCreateResponse404
+  | tracerWhyChangePointsCreateResponse503
+  | tracerWhyChangePointsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyChangePointsCreateResponse =
+  | tracerWhyChangePointsCreateResponseSuccess
+  | tracerWhyChangePointsCreateResponseError;
+
+export const getTracerWhyChangePointsCreateUrl = () => {
+  return `/tracer/why/change-points/`;
+};
+
+/**
+ * When a series started to change, by how much, and its normal band.
+ */
+export const tracerWhyChangePointsCreate = async (
+  whyChangePointsRequestApi: WhyChangePointsRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyChangePointsCreateResponse> => {
+  return apiMutator<tracerWhyChangePointsCreateResponse>(
+    getTracerWhyChangePointsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyChangePointsRequestApi),
+    },
+  );
+};
+
 export type tracerWhyEventsListResponse200 = {
   data: WhyEventsResponseApi;
   status: 200;
@@ -122080,6 +122239,82 @@ export const tracerWhyEventsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerWhySeriesCreateResponse200 = {
+  data: WhySeriesResponseApi;
+  status: 200;
+};
+
+export type tracerWhySeriesCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhySeriesCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhySeriesCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhySeriesCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhySeriesCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhySeriesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhySeriesCreateResponseSuccess =
+  tracerWhySeriesCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhySeriesCreateResponseError = (
+  | tracerWhySeriesCreateResponse400
+  | tracerWhySeriesCreateResponse402
+  | tracerWhySeriesCreateResponse403
+  | tracerWhySeriesCreateResponse404
+  | tracerWhySeriesCreateResponse503
+  | tracerWhySeriesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhySeriesCreateResponse =
+  | tracerWhySeriesCreateResponseSuccess
+  | tracerWhySeriesCreateResponseError;
+
+export const getTracerWhySeriesCreateUrl = () => {
+  return `/tracer/why/series/`;
+};
+
+/**
+ * A project metric as hourly or daily points over a window.
+ */
+export const tracerWhySeriesCreate = async (
+  whySeriesRequestApi: WhySeriesRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhySeriesCreateResponse> => {
+  return apiMutator<tracerWhySeriesCreateResponse>(
+    getTracerWhySeriesCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whySeriesRequestApi),
     },
   );
 };
