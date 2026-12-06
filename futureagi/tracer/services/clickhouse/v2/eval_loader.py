@@ -373,7 +373,7 @@ def get_trace(
     *,
     select_related: tuple[str, ...] = (),
     reader: CHSpanReader | None = None,
-    project_id: str | None = None,
+    project_id: str,
 ) -> Trace:
     """Return a Trace instance for the id. CH mode hydrates it from the CH
     ``traces`` table (the same store the trace list endpoints read), so
@@ -383,10 +383,10 @@ def get_trace(
     across a loop of traces instead of opening (and leaking) one per call.
 
     ``project_id`` (the eval task's project -- where the target data lives, not
-    the project the eval config was authored in) scopes the CH read; ``traces``
-    is sorted ``(project_id, id)`` and has no bloom on ``id``, so without it a
-    lone-id lookup scans every project's parts -- passing it enables the
-    sort-key prefix prune."""
+    the project the eval config was authored in) is required and scopes the CH
+    read: a trace id can be held by several projects, and ``traces`` is sorted
+    ``(project_id, id)``, so it also enables the sort-key prefix prune. A
+    missing project reads no CH row."""
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
 
