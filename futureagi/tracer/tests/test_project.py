@@ -1208,6 +1208,24 @@ class TestProjectSDKCodeAPI:
             'process.env.FI_TRACES_URL = "http://localhost:4318";' in keys["TypeScript"]
         )
 
+    def test_self_hosted_sdk_code_returns_the_urls_as_fields(
+        self, auth_client, settings
+    ):
+        """Hints built in the frontend read the same URLs as plain fields."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "https://fi.acme.test/"
+        settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test"
+
+        response = auth_client.get(
+            "/tracer/project/project_sdk_code/", {"project_type": "observe"}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["sdk_urls"] == {
+            "api_url": "https://fi.acme.test",
+            "traces_url": "https://otlp.acme.test",
+        }
+
     def test_get_sdk_code_observe(self, auth_client):
         """Get SDK code for observe project type."""
         response = auth_client.get(

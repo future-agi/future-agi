@@ -1,5 +1,6 @@
 import { Box, Button, Stack } from "@mui/material";
-import { QUICKSTART_PROMPT } from "src/components/empty-state/quickstarts";
+import { quickstartPrompt } from "src/components/empty-state/quickstarts";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import React, { useEffect, useMemo, useState } from "react";
 import PromptItem from "./PromptItem";
@@ -25,6 +26,7 @@ export default function FolderListView({ sortConfig }) {
   const { role } = useAuthContext();
   const { searchQuery, setNewPromptModal } = usePromptStore();
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const sdkUrls = useSdkUrls();
 
   //search is always in prompt folders
   const { data, isLoading } = useQuery({
@@ -153,7 +155,9 @@ export default function FolderListView({ sortConfig }) {
           : EMPTY_MESSAGE.prompt)}
         linkText="Read the docs"
         link="https://docs.futureagi.com/docs/prompt"
-        quickstart={folder === "my-templates" ? undefined : QUICKSTART_PROMPT}
+        quickstart={
+          folder === "my-templates" ? undefined : quickstartPrompt(sdkUrls)
+        }
         action={
           <Button
             onClick={() => setNewPromptModal(true)}

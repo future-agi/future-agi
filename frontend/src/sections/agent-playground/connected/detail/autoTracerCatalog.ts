@@ -20,6 +20,12 @@ export interface AutoTracerSnippets {
   startNote: string;
 }
 
+/** useSdkUrls(): this install's API and trace collector, off Future AGI Cloud. */
+export interface SdkUrls {
+  apiUrl: string;
+  tracesUrl: string;
+}
+
 export interface ProjectLinkConflict {
   code: "project_already_linked";
   linkedAgent: { id: string; name: string } | null;
@@ -200,6 +206,19 @@ export function shellQuote(value: string): string {
 }
 
 /**
+ * The FI_BASE_URL / FI_TRACES_URL exports for this install. traceAI defaults to
+ * Future AGI Cloud, so off it the keys block names the install's API and trace
+ * collector; on Cloud (`sdkUrls` null) it names neither.
+ */
+function sdkUrlExports(sdkUrls?: SdkUrls | null): string[] {
+  if (!sdkUrls) return [];
+  return [
+    `export FI_BASE_URL=${posixSingleQuote(sanitizeSingleLine(sdkUrls.apiUrl))}`,
+    `export FI_TRACES_URL=${posixSingleQuote(sanitizeSingleLine(sdkUrls.tracesUrl))}`,
+  ];
+}
+
+/**
  * Verified real traceAI auto-tracer commands across all 6 supported languages.
  */
 export function autoTracerSnippets({
@@ -207,17 +226,20 @@ export function autoTracerSnippets({
   project = "my-agent",
   instrumentorPackage = "",
   entry = "",
+  sdkUrls = null,
 }: {
   language?: AutoTracerLanguage;
   project?: string;
   instrumentorPackage?: string;
   entry?: string;
+  sdkUrls?: SdkUrls | null;
 } = {}): AutoTracerSnippets {
   const safeProject = sanitizeSingleLine(project) || "my-agent";
   const keys = [
     "export FI_API_KEY='your-api-key'",
     "export FI_SECRET_KEY='your-secret-key'",
     `export FI_PROJECT_NAME=${posixSingleQuote(safeProject)}`,
+    ...sdkUrlExports(sdkUrls),
   ].join("\n");
   const entryFile = sanitizeSingleLine(String(entry || "").split(":")[0]);
 
@@ -282,9 +304,10 @@ export function autoTracerSnippets({
     case "python":
     default: {
       const pkg = sanitizeSingleLine(instrumentorPackage);
-      const install = pkg
-        ? `pip install fi-instrumentation-otel ${shellQuote(pkg)}`
-        : "pip install fi-instrumentation-otel";
+      // 1.5.0 is the first to read FI_TRACES_URL: older SDKs send spans to
+      // FI_BASE_URL, the API, where they are dropped. -U lifts an old install.
+      const sdk = 'pip install -U "fi-instrumentation-otel>=1.5.0"';
+      const install = pkg ? `${sdk} ${shellQuote(pkg)}` : sdk;
       const script = /\.py$/i.test(entryFile)
         ? shellQuote(entryFile)
         : "app.py";
@@ -305,17 +328,23 @@ export function autoTracerSnippets({
 export function codingAgentPrompt({
   project,
   snippets,
+  sdkUrls = null,
 }: {
   project: string;
   snippets: AutoTracerSnippets;
+  sdkUrls?: SdkUrls | null;
 }): string {
   const safeProject = sanitizeSingleLine(project) || "my-agent";
   const literalProject = JSON.stringify(safeProject);
+  // traceAI defaults to Future AGI Cloud: off it, name this install's URLs.
+  const urls = sdkUrls
+    ? ` Set FI_BASE_URL to ${JSON.stringify(sanitizeSingleLine(sdkUrls.apiUrl))} and FI_TRACES_URL to ${JSON.stringify(sanitizeSingleLine(sdkUrls.tracesUrl))}, this Future AGI install's API and trace collector.`
+    : "";
   return [
     `Turn on Future AGI tracing for this agent with the traceAI auto tracer so calls land in the tracing project named ${literalProject}. Add no tracing code.`,
     "",
     `1. Install: ${snippets.install}`,
-    `2. Read FI_API_KEY and FI_SECRET_KEY from the environment where the agent runs, and set FI_PROJECT_NAME to ${literalProject}. Never commit keys to the repository.`,
+    `2. Read FI_API_KEY and FI_SECRET_KEY from the environment where the agent runs, and set FI_PROJECT_NAME to ${literalProject}.${urls} Never commit keys to the repository.`,
     "3. Start the agent through the auto tracer (Dockerfile, Procfile, package.json scripts, or deploy config):",
     "",
     snippets.start,

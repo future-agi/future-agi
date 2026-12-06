@@ -158,7 +158,6 @@ from model_hub.views.utils.evals import run_eval_func, run_eval_func_task
 from sdk.serializers.contracts import SDKEvaluationDenialResponseSerializer
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
-from tfc.settings.settings import BASE_URL
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -181,6 +180,7 @@ from tracer.services.exact_aggregation_cache import (
     read_exact_snapshot,
     read_or_schedule_exact_snapshot,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
 
@@ -7609,6 +7609,7 @@ class EvalCodeSnippetAPIView(APIView):
                 model = ModelChoices.TURING_LARGE.value
 
             code = EVAL_PLAYGROUND_PYTHON_CODE.format(
+                sdk_base_url_export(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 eval_template.name,
@@ -7623,14 +7624,14 @@ class EvalCodeSnippetAPIView(APIView):
                 "error_localizer": error_localizer,
             }
             curl_code = EVAL_PLAYGROUND_CURL_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),
             )
 
             js_code = EVAL_PLAYGROUND_JS_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),

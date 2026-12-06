@@ -34,6 +34,7 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import GitHubAppTokenProvider
 from simulate.services.voice_binding import workspace_scope_q
 from tracer.models.project import Project
+from tracer.utils.sdk_urls import sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -58,6 +59,16 @@ _NODE_LOCKFILES = frozenset(
 )
 
 _TRACEAI_PYTHON_PKG = "fi-instrumentation-otel"
+# The first to read FI_TRACES_URL, which a self-hosted install sets: older SDKs
+# send spans to FI_BASE_URL, the API, where they are dropped.
+_TRACEAI_PYTHON_MIN_VERSION = "1.5.0"
+_TRACEAI_PYTHON_REQ = f"{_TRACEAI_PYTHON_PKG}>={_TRACEAI_PYTHON_MIN_VERSION}"
+# Quoted for a shell, where ">" redirects.
+_TRACEAI_PYTHON_REQ_ARG = f'"{_TRACEAI_PYTHON_REQ}"'
+_TRACEAI_PYTHON_MIN_NOTE = (
+    f"Make sure it allows version {_TRACEAI_PYTHON_MIN_VERSION} or later,"
+    " the first to read `FI_TRACES_URL`."
+)
 _TRACEAI_NODE_PKG = "@traceai/auto"
 _TRACEAI_NODE_VERSION = "^0.4.1"
 _TRACEAI_GO_MODULE = "github.com/future-agi/traceAI/go/auto"
@@ -1042,6 +1053,7 @@ def _build_plan(
                 dep_already_present = True
                 notes.append(
                     f"`{_TRACEAI_PYTHON_PKG}` is already listed in `pyproject.toml`."
+                    f" {_TRACEAI_PYTHON_MIN_NOTE}"
                 )
 
         if (
@@ -1067,7 +1079,7 @@ def _build_plan(
                     dep_already_present = True
                     notes.append(
                         f"`{_TRACEAI_PYTHON_PKG}` is already listed in"
-                        " `requirements.txt`."
+                        f" `requirements.txt`. {_TRACEAI_PYTHON_MIN_NOTE}"
                     )
 
         if manifest_edited is None and not dep_already_present:
@@ -1232,7 +1244,8 @@ def _detect_python_sdks(text: str) -> list[str]:
 
 
 def _add_python_requirement(text: str) -> str | None:
-    """Safely append fi-instrumentation-otel to a plain requirements.txt.
+    """Safely append fi-instrumentation-otel, at its minimum version, to a plain
+    requirements.txt.
 
     Returns None when already present, when hash-checking flags would be broken,
     or when the file ends with an open line continuation.
@@ -1247,9 +1260,9 @@ def _add_python_requirement(text: str) -> str | None:
         return None
     newline = "\r\n" if "\r\n" in text else "\n"
     if not text:
-        return f"{_TRACEAI_PYTHON_PKG}{newline}"
+        return f"{_TRACEAI_PYTHON_REQ}{newline}"
     body = text if text.endswith(("\n", "\r\n")) else f"{text}{newline}"
-    return f"{body}{_TRACEAI_PYTHON_PKG}{newline}"
+    return f"{body}{_TRACEAI_PYTHON_REQ}{newline}"
 
 
 def _add_node_dependency(text: str) -> tuple[str | None, bool]:
@@ -1332,6 +1345,19 @@ def _md_code(value: str) -> str:
 
 
 def _env_example_content(project_name: str) -> str:
+    urls = sdk_urls()
+    if urls:
+        # traceAI defaults to Future AGI Cloud: point it at this install.
+        endpoint_lines = (
+            "# This Future AGI install's API and trace collector.\n"
+            f"FI_BASE_URL={_format_dotenv_value(urls['api_url'])}\n"
+            f"FI_TRACES_URL={_format_dotenv_value(urls['traces_url'])}\n"
+        )
+    else:
+        endpoint_lines = (
+            "# For EU or self-hosted deployments, set FI_BASE_URL to your collector URL.\n"
+            "# FI_BASE_URL=https://api.futureagi.com\n"
+        )
     return (
         "# Future AGI tracing configuration (traceAI)\n"
         "# Copy these variables into your local .env or deployment secrets.\n"
@@ -1340,8 +1366,7 @@ def _env_example_content(project_name: str) -> str:
         "FI_API_KEY=your-future-agi-api-key\n"
         "FI_SECRET_KEY=your-future-agi-secret-key\n"
         f"FI_PROJECT_NAME={_format_dotenv_value(project_name)}\n"
-        "# For EU or self-hosted deployments, set FI_BASE_URL to your collector URL.\n"
-        "# FI_BASE_URL=https://api.futureagi.com\n"
+        f"{endpoint_lines}"
     )
 
 
@@ -1363,11 +1388,19 @@ def _run_instructions_markdown(
     manifest_edited: str | None,
 ) -> str:
     quoted_project = shlex.quote(_clean_single_line(project_name))
+    urls = sdk_urls()
+    endpoint_exports = (
+        f"export FI_BASE_URL={shlex.quote(urls['api_url'])}\n"
+        f"export FI_TRACES_URL={shlex.quote(urls['traces_url'])}\n"
+        if urls
+        else ""
+    )
     env_block = (
         "```sh\n"
         'export FI_API_KEY="your-future-agi-api-key"\n'
         'export FI_SECRET_KEY="your-future-agi-secret-key"\n'
         f"export FI_PROJECT_NAME={quoted_project}\n"
+        f"{endpoint_exports}"
         "```"
     )
 
@@ -1379,18 +1412,18 @@ def _run_instructions_markdown(
             )
         elif python_pm == "uv":
             install_cmd = (
-                f"uv add {_TRACEAI_PYTHON_PKG}\n"
+                f"uv add {_TRACEAI_PYTHON_REQ_ARG}\n"
                 "uv run fi-instrument bootstrap --install"
             )
         elif python_pm == "poetry":
             install_cmd = (
-                f"poetry add {_TRACEAI_PYTHON_PKG}\n"
+                f"poetry add {_TRACEAI_PYTHON_REQ_ARG}\n"
                 "poetry run fi-instrument bootstrap --install"
             )
         else:
             extra = f" {' '.join(python_sdks)}" if python_sdks else ""
             install_cmd = (
-                f"pip install {_TRACEAI_PYTHON_PKG}{extra}\n"
+                f"pip install -U {_TRACEAI_PYTHON_REQ_ARG}{extra}\n"
                 "fi-instrument bootstrap --install"
             )
         return (
@@ -1514,7 +1547,7 @@ def _run_instructions_markdown(
         "### 1. Set your Future AGI credentials\n\n"
         f"{env_block}\n\n"
         "### 2. Enable zero-code tracing for your runtime\n\n"
-        f"- **Python (3.10+):** `pip install {_TRACEAI_PYTHON_PKG}` then"
+        f"- **Python (3.10+):** `pip install -U {_TRACEAI_PYTHON_REQ_ARG}` then"
         " `fi-instrument python app.py`\n"
         f"- **Node.js (20.6+):** `npm install {_TRACEAI_NODE_PKG}` then"
         f' `NODE_OPTIONS="--require {_TRACEAI_NODE_PKG}/register" npm start`\n'

@@ -238,6 +238,42 @@ class TestMCPConfigView:
         assert response.status_code == 200
         assert response.data["result"]["connection_mode"] == "stdio"
 
+    def test_self_hosted_mcp_url_is_the_api_public_url(
+        self, auth_client, user, workspace, settings
+    ):
+        """BASE_URL keeps its in-container default while ./bin/install can
+        move the published port; the hint names the URL users reach."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.BASE_URL = "http://localhost:8000"
+        settings.FI_API_PUBLIC_URL = "http://localhost:8010/"
+
+        response = auth_client.get("/mcp/config/")
+
+        assert response.status_code == 200
+        assert response.data["result"]["mcp_url"] == "http://localhost:8010/mcp"
+
+    def test_cloud_mcp_url_is_base_url(self, auth_client, user, workspace, settings):
+        settings.CLOUD_DEPLOYMENT = "US"
+        settings.BASE_URL = "https://api.futureagi.com"
+        settings.FI_API_PUBLIC_URL = "http://localhost:8010"
+
+        response = auth_client.get("/mcp/config/")
+
+        assert response.status_code == 200
+        assert response.data["result"]["mcp_url"] == "https://api.futureagi.com/mcp"
+
+    def test_mcp_server_host_overrides_the_api_url(
+        self, auth_client, user, workspace, settings
+    ):
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "http://localhost:8010"
+        settings.MCP_SERVER_HOST = "https://mcp.acme.test"
+
+        response = auth_client.get("/mcp/config/")
+
+        assert response.status_code == 200
+        assert response.data["result"]["mcp_url"] == "https://mcp.acme.test/mcp"
+
 
 class TestMCPToolGroupsView:
     def test_get_default_groups(self, auth_client):

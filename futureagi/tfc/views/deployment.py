@@ -10,10 +10,13 @@ from tfc.utils.api_serializers import (
     DeploymentInfoResponseSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tracer.utils.sdk_urls import sdk_urls
 
 
 class DeploymentInfoView(APIView):
-    """Public deployment mode and host update status capability for the frontend."""
+    """Public deployment mode, host update status capability and, off Future AGI
+    Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
+    run screen shows them before anyone has signed in."""
 
     authentication_classes = []
     permission_classes = []
@@ -25,7 +28,8 @@ class DeploymentInfoView(APIView):
         }
     )
     def get(self, request, *args, **kwargs):
-        if is_cloud_env():
+        cloud = is_cloud_env()
+        if cloud:
             mode = "cloud"
         elif os.environ.get("EE_LICENSE_KEY", ""):
             mode = "ee"
@@ -33,5 +37,10 @@ class DeploymentInfoView(APIView):
             mode = "oss"
         gm = GeneralMethods(request)
         return gm.success_response(
-            {"mode": mode, "host_update_status": supported_installation() is not None}
+            {
+                "mode": mode,
+                "host_update_status": supported_installation() is not None,
+                # A Cloud mode never carries URLs, whatever the settings say.
+                "sdk_urls": None if cloud else sdk_urls(),
+            }
         )

@@ -15022,7 +15022,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "description": "Public deployment mode and host update status capability for the frontend.",
+                "description": "Public deployment mode, host update status capability and, off Future AGI\nCloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first\nrun screen shows them before anyone has signed in.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -125995,10 +125995,31 @@
                 }
             }
         },
+        "SdkUrls": {
+            "required": [
+                "api_url",
+                "traces_url"
+            ],
+            "type": "object",
+            "properties": {
+                "api_url": {
+                    "title": "Api url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "traces_url": {
+                    "title": "Traces url",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "DeploymentInfoResult": {
             "required": [
                 "mode",
-                "host_update_status"
+                "host_update_status",
+                "sdk_urls"
             ],
             "type": "object",
             "properties": {
@@ -126014,6 +126035,9 @@
                 "host_update_status": {
                     "title": "Host update status",
                     "type": "boolean"
+                },
+                "sdk_urls": {
+                    "$ref": "#/definitions/SdkUrls"
                 }
             }
         },

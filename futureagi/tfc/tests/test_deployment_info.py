@@ -57,3 +57,42 @@ def test_host_update_status_capability(
 
     assert response.status_code == 200
     assert response.data["result"]["host_update_status"] is supported
+
+
+def test_self_hosted_hands_out_the_sdk_urls_before_sign_in(monkeypatch, settings):
+    """The first run screen shows FI_BASE_URL and FI_TRACES_URL to someone
+    with no account yet, so the public endpoint carries them."""
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", "")
+    monkeypatch.delenv("EE_LICENSE_KEY", raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://fi.acme.test/"
+    settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test"
+
+    response = DeploymentInfoView.as_view()(
+        APIRequestFactory().get("/api/deployment-info/")
+    )
+
+    assert response.status_code == 200
+    assert response.data["result"]["sdk_urls"] == {
+        "api_url": "https://fi.acme.test",
+        "traces_url": "https://otlp.acme.test",
+    }
+
+
+@pytest.mark.parametrize("env_region, settings_region", [("US", "US"), ("EU", "")])
+def test_cloud_hands_out_no_sdk_urls(
+    monkeypatch, settings, env_region, settings_region
+):
+    """The SDK defaults are right on Cloud, and FI_COLLECTOR_PUBLIC_URL keeps
+    its localhost default there. A Cloud mode never carries URLs."""
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", env_region)
+    settings.CLOUD_DEPLOYMENT = settings_region
+    settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+    response = DeploymentInfoView.as_view()(
+        APIRequestFactory().get("/api/deployment-info/")
+    )
+
+    assert response.status_code == 200
+    assert response.data["result"]["mode"] == "cloud"
+    assert response.data["result"]["sdk_urls"] is None

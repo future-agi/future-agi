@@ -350,6 +350,8 @@ const NULLABLE_REFS = {
   ],
   CreatePlanRequest: ["source_workspace_id"],
   ManagedSettingItem: ["last_plan"],
+  // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
+  DeploymentInfoResult: ["sdk_urls"],
 };
 
 function hasNullableFields(name) {

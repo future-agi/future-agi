@@ -32,6 +32,14 @@ vi.mock("src/api/simulate-environments/runPolicy", () => ({
   useSimulationRunPolicy: () => ({ data: policyState.data }),
 }));
 
+// useSdkUrls(): null on Future AGI Cloud, the install's URLs when self-hosted.
+const sdkUrls = vi.hoisted(() => ({
+  value: null as { apiUrl: string; tracesUrl: string } | null,
+}));
+vi.mock("src/hooks/useSdkUrls", () => ({
+  useSdkUrls: () => sdkUrls.value,
+}));
+
 const ENV = { id: "6f1c2a90-env", name: "Refunds desk" };
 
 const renderMenu = (
@@ -106,12 +114,44 @@ describe("Run simulation ▾", () => {
 describe("Run from code", () => {
   beforeEach(() => {
     capability.allowed = true;
+    sdkUrls.value = null;
     policyState.data = {
       max_run_credits: null,
       updated_at: null,
       can_edit: true,
       billing_active: true,
     };
+  });
+
+  it("names a self-hosted install's API in both SDK setups", async () => {
+    sdkUrls.value = {
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "https://otlp.acme.test",
+    };
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(within(panel).getByRole("button", { name: "Python" }));
+    expect(
+      within(panel).getByText(
+        /# export FI_BASE_URL="https:\/\/fi\.acme\.test"/,
+      ),
+    ).toBeVisible();
+    await user.click(within(panel).getByRole("button", { name: "Node" }));
+    expect(
+      within(panel).getByText(
+        /\/\/ export FI_BASE_URL="https:\/\/fi\.acme\.test"/,
+      ),
+    ).toBeVisible();
+  });
+
+  it("leaves the SDKs' default API alone on Cloud", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    expect(within(panel).queryByText(/FI_BASE_URL/)).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Python" }));
+    expect(within(panel).queryByText(/FI_BASE_URL/)).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Node" }));
+    expect(within(panel).queryByText(/FI_BASE_URL/)).toBeNull();
   });
 
   it("shows only the tabs a real client backs", async () => {
