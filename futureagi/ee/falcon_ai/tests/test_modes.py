@@ -4,11 +4,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+
 from ai_tools.generated import GeneratedAPITool, register_generated_tools
 from ai_tools.registry import ToolRegistry, registry
-from tfc.ee_gating import FeatureUnavailable
-from tfc.ee_loader import has_ee
-
 from ee.falcon_ai.agent import _extract_primary_entity_id
 from ee.falcon_ai.modes import (
     ALL_CATEGORIES,
@@ -21,6 +19,8 @@ from ee.falcon_ai.modes import (
     filter_tools_for_message,
     load_tools_for_mode,
 )
+from tfc.ee_gating import FeatureUnavailable
+from tfc.ee_loader import has_ee
 
 pytestmark = pytest.mark.django_db
 
