@@ -605,9 +605,7 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
     actor = _actor_at(tool_context, actor_role)
     account = _legacy_account(tool_context, legacy_role)
 
-    result = run_tool(
-        "invite_users", {"emails": [account.email], "role": role}, actor
-    )
+    result = run_tool("invite_users", {"emails": [account.email], "role": role}, actor)
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
@@ -1129,9 +1127,7 @@ def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocke
     # later updated with the level read; that update is the write checked
     # here.
     invite_writes = [
-        i
-        for i, sql in enumerate(sqls)
-        if invites in sql and sql.startswith("UPDATE")
+        i for i, sql in enumerate(sqls) if invites in sql and sql.startswith("UPDATE")
     ]
     assert user_locks, sqls
     assert membership_locks, sqls

@@ -123,7 +123,7 @@ def _merged_workspace_access(pending_access, requested_access):
     higher of the two levels where both name a workspace."""
     from tfc.constants.levels import Level
 
-    merged = {}
+    merged: dict[str, int] = {}
     for entry in list(pending_access or []) + list(requested_access):
         ws_id = str(entry.get("workspace_id"))
         level = entry.get("level", Level.WORKSPACE_VIEWER)
@@ -284,9 +284,9 @@ class InviteUsersTool(BaseTool):
                     except User.DoesNotExist:
                         found_user = None
                     if found_user is not None:
-                        found_user = User.objects.select_for_update(
-                            no_key=True
-                        ).get(pk=found_user.pk)
+                        found_user = User.objects.select_for_update(no_key=True).get(
+                            pk=found_user.pk
+                        )
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;
@@ -374,9 +374,9 @@ class InviteUsersTool(BaseTool):
                         # Locked as an existing account is, here after the
                         # pending invite; no other transaction sees the new
                         # row before this one ends.
-                        target_user = User.objects.select_for_update(
-                            no_key=True
-                        ).get(pk=created_user.pk)
+                        target_user = User.objects.select_for_update(no_key=True).get(
+                            pk=created_user.pk
+                        )
                         status = "created"
 
                     # After the account and the pending invite, its

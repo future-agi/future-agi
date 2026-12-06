@@ -52,9 +52,9 @@ def _apply(org, actor, target_user, **levels) -> ToolResult | None:
 class _Refused(Exception):
     """Carries the tool's error out of its transaction, which rolls back."""
 
-    def __init__(self, result):
+    def __init__(self, result: ToolResult):
         super().__init__(result.content)
-        self.result = result
+        self.result: ToolResult = result
 
 
 _PENDING_INVITE_REFUSED = (

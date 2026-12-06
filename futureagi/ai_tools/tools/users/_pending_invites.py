@@ -38,6 +38,5 @@ def may_replace_pending_invite(actor, actor_level, invite):
         return actor_level >= Level.OWNER
     actor_ws_level = max(actor_level, Level.WORKSPACE_ADMIN)
     return all(
-        entry.get("level", Level.WORKSPACE_VIEWER) < actor_ws_level
-        for entry in entries
+        entry.get("level", Level.WORKSPACE_VIEWER) < actor_ws_level for entry in entries
     )
