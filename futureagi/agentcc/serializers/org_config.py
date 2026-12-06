@@ -149,7 +149,9 @@ def prepare_guardrail_eval_ids(
         if old is not None and (old.enabled or not check.enabled):
             continue
         ids = check.config.get("eval_ids")
-        if isinstance(ids, list) and ids:
+        if ids is not None and not isinstance(ids, list):
+            ids = [ids]  # Push wraps a single plural value in a list.
+        if ids:
             selected = [str(item) for item in ids if _usable_eval_id(item)]
             if selected:
                 if inline:  # Inline policies bypass push's ID-to-string conversion.

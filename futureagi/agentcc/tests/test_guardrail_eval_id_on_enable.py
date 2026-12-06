@@ -120,7 +120,12 @@ def test_omitted_map_enabled_flag_is_off(
 
 @pytest.mark.parametrize(
     "config",
-    [{"eval_id": " \t"}, {"eval_id": True}, {"eval_ids": [None, ""]}],
+    [
+        {"eval_id": " \t"},
+        {"eval_id": True},
+        {"eval_ids": [None, ""]},
+        {"eval_ids": " ", "eval_id": "shadowed"},
+    ],
 )
 def test_empty_or_non_identifier_values_are_not_selections(
     auth_client: APIClient, organization: Organization, config: dict
@@ -158,6 +163,8 @@ def test_switching_provider_is_creation_even_under_an_existing_name(
         ({"eval_ids": [7, "8"], "eval_id": "ignored"}, ["7", "8"]),
         ({"eval_id": "legacy"}, ["legacy"]),
         ({"eval_ids": [], "eval_id": 9}, ["9"]),
+        ({"eval_ids": "11", "eval_id": "ignored"}, ["11"]),
+        ({"eval_ids": 12}, ["12"]),
     ],
 )
 def test_selection_reaches_the_gateway(
@@ -424,3 +431,44 @@ def test_create_relocks_active_version_after_an_overlapping_save(
     assert active.version == 3
     assert active.guardrails["fail_open"] is True
     assert active.guardrails["checks"] == guardrails["checks"]
+
+
+def test_checks_map_key_names_the_check(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    # The gateway runs a map entry under its key, whatever name the entry carries.
+    _seed(organization, {})
+    check = {"name": "pii-detector", "enabled": True, "config": {}}
+    _post(
+        auth_client,
+        organization,
+        ORG,
+        {"guardrails": {"checks": {NAME: check}}},
+        error_at=f"guardrails.checks.{NAME}.config.eval_ids",
+    )
+    selected = {**check, "config": {"eval_ids": ["7"]}}
+    _post(auth_client, organization, ORG, {"guardrails": {"checks": {NAME: selected}}})
+    policy = AgentccGuardrailPolicy.no_workspace_objects.get(
+        organization=organization, name="__ui_guardrails__"
+    )
+    assert [c["name"] for c in policy.checks] == [NAME]
+    saved = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    assert list(saved.guardrails["checks"]) == [NAME]
+
+
+def test_repeated_inline_policy_id_is_checked_per_policy(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    # A second policy under an existing ID is a new check, not the old one.
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    _seed(organization, {"key_policies": [_inline("dup", on)]})
+    second = {**_inline("dup", on), "key_ids": ["key-dup-2"]}
+    _post(
+        auth_client,
+        organization,
+        ORG,
+        {"guardrails": {"key_policies": [_inline("dup", on), second]}},
+        error_at="guardrails.key_policies[1].checks.custom.config.eval_ids",
+    )
