@@ -9,38 +9,151 @@ since the check is refused, and the ask engine refuses a changed cost.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from django.db import IntegrityError
 from django.db.models import QuerySet
 
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models.agent_definition import AgentDefinition
 from simulate.models.ask import SimulateAsk
+from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.test_execution import TestExecution
 from simulate.services import ask_engine
 from simulate.services.ask_selection import (
     FrozenSelection,
     LaunchRefused,
     SelectionKind,
+    SelectionRefused,
     check_before_launch,
     freeze_selection,
     launch_gate,
 )
 
 
-def question_definitions(questions: Sequence[dict]) -> list[ask_engine.Definition]:
-    """The typed questions, keyed q1..q5 in the order they were asked."""
-    return [
-        ask_engine.typed_question(
-            f"q{index}",
+def run_modality(execution: TestExecution) -> str:
+    """``voice`` or ``text``: which sources of a call a configured eval's keys can read
+    on this run, as the run's own eval offer decides it."""
+    job = getattr(execution, "hosted_harness_job", None)
+    if job is not None:
+        from simulate.services.harness_environment import eval_modality
+
+        return eval_modality(job)
+    agent = execution.agent_definition
+    voice = (
+        agent is not None and agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    )
+    return "voice" if voice else "text"
+
+
+def _offered_template(
+    reference: Mapping[str, Any],
+    *,
+    execution: TestExecution,
+    organization: Any,
+    workspace_id: Any,
+) -> EvalTemplate:
+    """The template a request's ``configured_eval`` names, among the templates the run
+    offer shows this workspace and no others. A run's own eval config id must belong to
+    this run's run test, and name the same eval as the name sent."""
+    not_found = LaunchRefused("not_found", "This eval can't be found.")
+    from simulate.services import harness_evals
+
+    offered = ask_engine._offered_templates(organization.id, workspace_id)
+    name = str(reference["name"])
+    config_id = reference.get("eval_config_id")
+    template: EvalTemplate | None
+    if config_id is not None:
+        template_id = (
+            SimulateEvalConfig.objects.filter(
+                id=config_id, run_test_id=execution.run_test_id, deleted=False
+            )
+            .values_list("eval_template_id", flat=True)
+            .first()
+        )
+        template = (
+            None if template_id is None else offered.filter(id=template_id).first()
+        )
+        if template is not None and template.name != name:
+            template = None
+    else:
+        # A name is not unique: the tenant's own eval wins over a system one.
+        template = harness_evals._pick_winner(list(offered.filter(name=name)))
+    if template is None:
+        raise not_found
+    return template
+
+
+def _one_definition(
+    key: str,
+    one: Mapping[str, Any],
+    *,
+    execution: TestExecution,
+    organization: Any,
+    workspace_id: Any,
+) -> ask_engine.Definition:
+    if one.get("configured_eval") is None:
+        return ask_engine.typed_question(
+            key,
             one["question"],
             kinds=one["kinds"],
             answer_type=one["answer_type"],
             labels=one.get("labels") or (),
             descriptions=one.get("descriptions") or None,
         )
-        for index, one in enumerate(questions, start=1)
-    ]
+    if one.get("kinds") is not None:
+        # The mapping's values are the eval's kinds: a second list would be a
+        # second source of them.
+        raise LaunchRefused(
+            "mapping_kinds_sent",
+            "An eval's kinds come from its mapping. Send the mapping alone.",
+        )
+    reference = one["configured_eval"]
+    template = _offered_template(
+        reference,
+        execution=execution,
+        organization=organization,
+        workspace_id=workspace_id,
+    )
+    # A config id sent with it only picked the template: the ask grades with the
+    # eval's own settings, not the ones this run applied, so it is not kept.
+    return ask_engine.configured_eval(
+        key,
+        template,
+        modality=run_modality(execution),
+        mapping=one["mapping"],
+    )
+
+
+def question_definitions(
+    questions: Sequence[Mapping[str, Any]],
+    *,
+    execution: TestExecution,
+    organization: Any,
+    workspace_id: Any,
+) -> list[ask_engine.Definition]:
+    """The questions, keyed q1..q5 in the order they were asked: a typed question as
+    typed, a configured eval as its template read through the person's mapping."""
+    definitions: list[ask_engine.Definition] = []
+    for index, one in enumerate(questions, start=1):
+        key = f"q{index}"
+        try:
+            definitions.append(
+                _one_definition(
+                    key,
+                    one,
+                    execution=execution,
+                    organization=organization,
+                    workspace_id=workspace_id,
+                )
+            )
+        except SelectionRefused as refused:
+            # Whichever question is refused is named, so the page can show it
+            # beside that question. The one place the key is added.
+            refused.details.setdefault("question", key)
+            raise
+    return definitions
 
 
 def freeze_run_selection(
@@ -112,13 +225,18 @@ class LaunchKeyTaken(Exception):
 def earlier_launch(
     asks: QuerySet[SimulateAsk],
     launch_key: uuid.UUID,
-    definitions: Sequence[ask_engine.Definition],
+    sent: Sequence[Mapping[str, Any]],
     selection: dict,
+    config_templates: Mapping[str, str | None] | None = None,
 ) -> SimulateAsk | None:
     """The ask this run already launched under ``launch_key``, or None.
 
-    ``asks`` is this run's asks as the person may read them. A key that launched
-    other calls or other questions is refused: it was not this launch."""
+    ``asks`` is this run's asks as the person may read them; ``sent`` is the
+    request's questions as ``sent_questions`` reads them, without reading any
+    eval again; ``config_templates`` is the eval each sent config id picks, by
+    question key (``sent_config_templates``). A key that launched other calls or
+    other questions, or an eval of the same name other than the one a config id
+    picks, is refused: it was not this launch."""
     ask = asks.filter(launch_key=launch_key).first()
     if ask is None:
         return None
@@ -128,17 +246,106 @@ def earlier_launch(
         or sorted(launched.get("call_ids") or ())
         == sorted(str(one) for one in selection.get("call_ids") or ())
     )
-    # Each stored question is its definition plus what the launch filled in: a
-    # typed question's saved template, its version. The rest must be the same.
     stored = ask.questions or []
-    wanted = [_as_sent(definition) for definition in definitions]
-    same_questions = len(stored) == len(wanted) and all(
-        {key: question.get(key) for key in one} == one
-        for question, one in zip(stored, wanted, strict=True)
+    same_questions = len(stored) == len(sent) and all(
+        same_question(question, one) for question, one in zip(stored, sent, strict=True)
     )
-    if not (same_calls and same_questions):
+    picked = config_templates or {}
+    same_evals = same_questions and all(
+        str(question.get("eval_template_id")) == picked[one["key"]]
+        for question, one in zip(stored, sent, strict=True)
+        if one["key"] in picked
+    )
+    if not (same_calls and same_evals):
         raise launch_key_reused()
     return ask
+
+
+def sent_config_templates(
+    execution: TestExecution, questions: Sequence[Mapping[str, Any]]
+) -> dict[str, str | None]:
+    """The eval each config id sent picks, by question key, read from this run's
+    config rows and not from the eval (removed rows included, so a config removed
+    since the launch still names its eval). An id that is not this run's picks
+    nothing, which no launched question matches."""
+    wanted = {
+        f"q{index}": str(one["configured_eval"]["eval_config_id"])
+        for index, one in enumerate(questions, start=1)
+        if (one.get("configured_eval") or {}).get("eval_config_id") is not None
+    }
+    if not wanted:
+        return {}
+    rows = dict(
+        SimulateEvalConfig.all_objects.filter(
+            id__in=wanted.values(), run_test_id=execution.run_test_id
+        ).values_list("id", "eval_template_id")
+    )
+    found = {str(config): str(template) for config, template in rows.items()}
+    return {key: found.get(config) for key, config in wanted.items()}
+
+
+def _stored_value(stored: Mapping[str, Any], key: str) -> Any:
+    """``stored[key]``, or what a question stored before the key existed holds
+    for it. Such a question is a configured eval exactly when it was read for a
+    run's modality, which a typed question never is."""
+    if key in stored:
+        return stored[key]
+    if key == "configured":
+        return stored.get("modality") is not None
+    return None
+
+
+def same_question(stored: Mapping[str, Any], sent: Mapping[str, Any]) -> bool:
+    """Whether a stored question is the one sent: every field the request
+    carries is the same (inputs in any order); a key the stored question lacks
+    reads as it did before the key was stored."""
+    for key, value in sent.items():
+        have = _stored_value(stored, key)
+        if key == "inputs":
+            have = sorted(list(pair) for pair in have or ())
+            value = sorted(list(pair) for pair in value)
+        if have != value:
+            return False
+    return True
+
+
+def sent_questions(questions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The request's questions as a repeat is matched to its launch, reading no
+    eval: a typed question as its definition (made from the request alone), a
+    configured eval as its name and its mapping. So an eval edited or deleted
+    since the launch doesn't stop a repeat finding its ask."""
+    sent: list[dict[str, Any]] = []
+    for index, one in enumerate(questions, start=1):
+        key = f"q{index}"
+        reference = one.get("configured_eval")
+        if reference is None:
+            try:
+                typed = ask_engine.typed_question(
+                    key,
+                    one["question"],
+                    kinds=one["kinds"],
+                    answer_type=one["answer_type"],
+                    labels=one.get("labels") or (),
+                    descriptions=one.get("descriptions") or None,
+                )
+            except SelectionRefused as refused:
+                # Named as question_definitions names it.
+                refused.details.setdefault("question", key)
+                raise
+            sent.append(_as_sent(typed))
+            continue
+        sent.append(
+            {
+                "key": key,
+                "name": str(reference["name"]),
+                "configured": True,
+                "inputs": [
+                    [str(name), str(kind)]
+                    for name, kind in (one.get("mapping") or {}).items()
+                ],
+            }
+        )
+    return sent
 
 
 def _as_sent(definition: ask_engine.Definition) -> dict[str, Any]:
@@ -159,7 +366,8 @@ def launch_run_ask(
     asked_by: Any,
     launch_key: uuid.UUID | None = None,
 ) -> SimulateAsk:
-    """Launches what the person accepted (``requested``, ``credits_estimate``).
+    """Launches what the person accepted (``requested``, ``credits_estimate``, and
+    ``answers``, which is required when a question is priced by use).
 
     Raises ``LaunchKeyTaken`` when a launch under the same key saved first;
     nothing of this one was saved or queued."""
@@ -177,6 +385,12 @@ def launch_run_ask(
             workspace_id=selection.workspace_id,
             asked_by=asked_by,
             accepted_credits=accepted["credits_estimate"],
+            # A question priced by use has no estimate to hold the launch to, so the
+            # number of answers it would make is held instead.
+            accepted_answers=accepted.get("answers"),
+            answers_required=any(
+                definition.priced_by_use for definition in definitions
+            ),
             launch_key=launch_key,
         )
     except IntegrityError as error:

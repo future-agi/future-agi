@@ -237166,6 +237166,28 @@
                 }
             }
         },
+        "AskConfiguredEvalSummary": {
+            "required": [
+                "name",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "AskRate": {
             "required": [
                 "answered",
@@ -237249,6 +237271,7 @@
                 "answer_type",
                 "labels",
                 "kinds",
+                "configured_eval",
                 "counts"
             ],
             "type": "object",
@@ -237281,6 +237304,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "configured_eval": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskConfiguredEvalSummary"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "counts": {
                     "$ref": "#/definitions/AskCounts"
@@ -237431,11 +237462,26 @@
                 }
             }
         },
-        "AskQuestion": {
+        "AskConfiguredEvalRef": {
             "required": [
-                "question",
-                "kinds"
+                "name"
             ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AskQuestion": {
             "type": "object",
             "properties": {
                 "question": {
@@ -237490,6 +237536,17 @@
                         ]
                     },
                     "minItems": 1
+                },
+                "configured_eval": {
+                    "$ref": "#/definitions/AskConfiguredEvalRef"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
                 }
             }
         },
@@ -237509,6 +237566,11 @@
                     "title": "Credits estimate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "answers": {
+                    "title": "Answers",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
