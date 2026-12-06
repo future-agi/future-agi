@@ -1,14 +1,16 @@
-import re
 from contextlib import contextmanager
 
 from django.conf import settings
-from django.core.validators import URLValidator
 from django.db import transaction
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import AgentTypeChoices
+from simulate.serializers.requests.agent_definition import (
+    validate_agent_edit_changes,
+    validate_livekit_url_value,
+)
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
@@ -29,13 +31,12 @@ from tfc.routers import primary_required
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_switch import observability_is_on
 
-# LiveKit URLs are valid in either WebSocket form (wss://, ws://) or HTTP
-# form (https://, http://). The frontend stores whatever the user typed
-# and the backend converts the scheme at use-time in three places:
-# ValidateLiveKitCredentialsView, simulate.services.livekit.config, and
-# LiveKitBridgeConnector._http_url. So the validator just needs to accept
-# all four schemes.
-_LIVEKIT_URL_VALIDATOR = URLValidator(schemes=["http", "https", "ws", "wss"])
+
+def _validate_legacy_livekit_url(value):
+    return validate_livekit_url_value(value, allow_legacy_schemes=True)
+
+
+_LIVEKIT_URL_VALIDATOR = _validate_legacy_livekit_url
 
 
 def _extract_credentials_input(
@@ -342,6 +343,8 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                 self.instance is not None and observability_is_on(self.instance)
             )
 
+        validate_agent_edit_changes(self.instance, attrs)
+
         # Voice agents: match UI requirements for creation
         if agent_type == AgentTypeChoices.VOICE:
             if not provider or not provider.strip():
@@ -399,22 +402,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                     )
 
             if not is_livekit:
-                # If contact_number is provided, enforce format/length.
-                if contact_number and contact_number.strip():
-                    cleaned = contact_number.lstrip("+")
-                    if not re.match(r"^\d+$", cleaned):
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": "Contact number must contain only digits"
-                            }
-                        )
-                    if len(cleaned) < 10 or len(cleaned) > 12:
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": "Contact number must be between 10 and 12 digits"
-                            }
-                        )
-
                 # When provider is not "others", UI requires authentication_method in two cases:
                 # - observability_enabled=true (inbound voice)
                 # - inbound=false (outbound voice)
@@ -661,6 +648,11 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             self.fields["knowledge_base"].queryset = KnowledgeBaseFile.objects.filter(
                 organization=organization
             )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        validate_agent_edit_changes(self.instance, attrs)
+        return attrs
 
     def to_internal_value(self, data):
         if MARKER in data or "configuration_snapshot" in data:

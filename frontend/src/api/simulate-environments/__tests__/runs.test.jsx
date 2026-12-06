@@ -263,6 +263,28 @@ describe("executionToRun", () => {
     expect(state("Cancelled")).toBe("cancelled");
   });
 
+  it("maps an all-errored completed run with zero connected calls to error, matching runDetail", () => {
+    const erroredRun = executionToRun({
+      id: "ex-err",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 0,
+    });
+    expect(erroredRun.runState).toBe("error");
+
+    const connectedErroredRun = executionToRun({
+      id: "ex-err-connected",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 2,
+    });
+    expect(connectedErroredRun.runState).toBe("finished");
+  });
+
   it("marks only a pending or running run as stoppable", () => {
     const stoppable = (status) =>
       executionToRun({ id: "x", status, total_chats: 1 }).stoppable;

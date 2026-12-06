@@ -2417,6 +2417,16 @@ class HarnessValidationErrorSerializer(serializers.Serializer):
     )
 
 
+class HarnessKeptAsWrittenScenarioSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="Scenario key kept as written.")
+    warning = serializers.CharField(
+        help_text="Warning code explaining why validation kept this scenario as written."
+    )
+    warning_text = serializers.CharField(
+        help_text="Human-readable warning shown before saving the validated version."
+    )
+
+
 class HarnessDraftValidationSerializer(serializers.Serializer):
     """Where the validation of the reviewed changes stands."""
 
@@ -2450,6 +2460,11 @@ class HarnessDraftValidationSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="Scenarios certifying left out of the suite.",
+    )
+    kept_as_written_scenarios = HarnessKeptAsWrittenScenarioSerializer(
+        many=True,
+        required=False,
+        help_text="Scenarios kept as written with a validation warning (such as a judged rule conflict).",
     )
 
 
@@ -3426,6 +3441,13 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
+    # Trials per selected scenario, used to compute the credit estimate.
+    trials = serializers.IntegerField(
+        min_value=1,
+        max_value=20,
+        required=False,
+        default=1,
+    )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
         keys = [key.strip() for key in value.split(",") if key.strip()]
@@ -3453,6 +3475,27 @@ class HarnessBlockedToolSerializer(serializers.Serializer):
     scenarios = HarnessBlockedScenarioSerializer(many=True)
 
 
+class HarnessRunCostEstimateSerializer(serializers.Serializer):
+    """History-based credit estimate at list rates for a planned run, or an honest unavailable state."""
+
+    available = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=("no_history", "no_price", "billing_off"),
+        allow_null=True,
+    )
+    low = serializers.FloatField(allow_null=True, min_value=0)
+    high = serializers.FloatField(allow_null=True, min_value=0)
+    per_call_low = serializers.FloatField(allow_null=True, min_value=0)
+    per_call_high = serializers.FloatField(allow_null=True, min_value=0)
+    basis_runs = serializers.IntegerField(min_value=0)
+    assumptions = serializers.ListField(child=serializers.CharField())
+    # Workspace maximum credits per run, or null when unset.
+    max_allowed = serializers.IntegerField(
+        allow_null=True,
+        min_value=1,
+    )
+
+
 class HarnessRunPlanSerializer(serializers.Serializer):
     """What a run of the picked versions would use and should be warned about."""
 
@@ -3472,22 +3515,30 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         "scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused.",
     )
     runnable = serializers.BooleanField(
-        help_text="False when every selected scenario needs a blocked tool: the run would be refused."
+        help_text=(
+            "False when every selected scenario is blocked by a production-only tool"
+            " or readiness gate: the run would be refused."
+        )
     )
     blocked_code = serializers.ChoiceField(
-        choices=("production_only",),
+        choices=("production_only", "all_cases_blocked"),
         allow_null=True,
         help_text="Why the run would be refused; null when it is runnable.",
     )
     held_back = serializers.IntegerField(
         min_value=0,
-        help_text="Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+        help_text=(
+            "Selected scenarios held back by blocked tools or readiness when the"
+            " run would be refused; 0 when it runs."
+        ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),
         required=False,
         help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
     )
+    # List-rate credit estimate from earlier runs of this environment, or why unavailable.
+    cost = HarnessRunCostEstimateSerializer()
 
 
 class HarnessSuiteMembersQuerySerializer(serializers.Serializer):

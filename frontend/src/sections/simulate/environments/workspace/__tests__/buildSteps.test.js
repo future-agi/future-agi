@@ -318,4 +318,20 @@ describe("tabWaits", () => {
     ).toBe(undefined);
     expect(tabWaits(step).versions).toBe(undefined);
   });
+
+  it("uses person_message instead of the untruthful-tool banner for agent failures during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const status = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "chat_target_failed",
+        person_message:
+          "Stopped: your agent started but returned no reply to the test message.",
+      },
+    };
+    expect(stopSentence(status, step)).toBe(
+      "Stopped: your agent started but returned no reply to the test message.",
+    );
+  });
 });

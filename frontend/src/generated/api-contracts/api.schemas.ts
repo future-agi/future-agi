@@ -298,6 +298,122 @@ export interface AWSMarketplaceSignupResponseApi {
   result: AWSMarketplaceSignupResultApi;
 }
 
+export type ClientLibraryItemApiStatus =
+  (typeof ClientLibraryItemApiStatus)[keyof typeof ClientLibraryItemApiStatus];
+
+export const ClientLibraryItemApiStatus = {
+  current: "current",
+  maintained: "maintained",
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+  unidentified: "unidentified",
+} as const;
+
+export interface ClientReplacementApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  package: string;
+}
+
+export interface ClientLibraryItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  package: string;
+  language: "python" | "typescript" | "go" | null;
+  version: string;
+  status: ClientLibraryItemApiStatus;
+  unsupported_from: string | null;
+  removed_in: string | null;
+  replacement: ClientReplacementApi | null;
+  guide_url: string | null;
+  last_seen_at: string;
+}
+
+export type ClientNoticeApiStatus =
+  (typeof ClientNoticeApiStatus)[keyof typeof ClientNoticeApiStatus];
+
+export const ClientNoticeApiStatus = {
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+} as const;
+
+export interface ClientMigrationRowApi {
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  old: string;
+  /** @minLength 1 */
+  new: string;
+}
+
+export interface ClientNoticeApi {
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  client_name: string;
+  /** @minLength 1 */
+  package: string;
+  replacement: ClientReplacementApi | null;
+  status: ClientNoticeApiStatus;
+  unsupported_from: string | null;
+  removed_in: string | null;
+  guide_url: string | null;
+  /** @minLength 1 */
+  import_notice: string;
+  migration: ClientMigrationRowApi[];
+  rollback_pin: string | null;
+}
+
+export type ClientRegistryEntryApiLanguage =
+  (typeof ClientRegistryEntryApiLanguage)[keyof typeof ClientRegistryEntryApiLanguage];
+
+export const ClientRegistryEntryApiLanguage = {
+  python: "python",
+  typescript: "typescript",
+  go: "go",
+} as const;
+
+export type ClientRegistryEntryApiStatus =
+  (typeof ClientRegistryEntryApiStatus)[keyof typeof ClientRegistryEntryApiStatus];
+
+export const ClientRegistryEntryApiStatus = {
+  current: "current",
+  maintained: "maintained",
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+} as const;
+
+export interface ClientRegistryEntryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  package: string;
+  language: ClientRegistryEntryApiLanguage;
+  status: ClientRegistryEntryApiStatus;
+  import_patterns: string[];
+  unsupported_from: string | null;
+  removed_in: string | null;
+  guide_url: string | null;
+  replacement_id: string | null;
+}
+
+export interface ClientLibrariesResponseApi {
+  window_days: number;
+  clients: ClientLibraryItemApi[];
+  notice: ClientNoticeApi | null;
+  registry: ClientRegistryEntryApi[];
+}
+
 export interface PublicRegionConfigApi {
   /** @minLength 1 */
   code: string;
@@ -29868,6 +29984,80 @@ export interface HarnessConsumptionApi {
   sandbox_seconds: number;
 }
 
+export type RunCostDetailApiBasis =
+  (typeof RunCostDetailApiBasis)[keyof typeof RunCostDetailApiBasis];
+
+export const RunCostDetailApiBasis = {
+  list_rate: "list_rate",
+} as const;
+
+export type RunCostDetailApiState =
+  (typeof RunCostDetailApiState)[keyof typeof RunCostDetailApiState];
+
+export const RunCostDetailApiState = {
+  running: "running",
+  provisional: "provisional",
+  final: "final",
+} as const;
+
+export type RunCostByActionApiAction =
+  (typeof RunCostByActionApiAction)[keyof typeof RunCostByActionApiAction];
+
+export const RunCostByActionApiAction = {
+  simulation: "simulation",
+  evaluations: "evaluations",
+} as const;
+
+export interface RunCostByActionApi {
+  action: RunCostByActionApiAction;
+  quantity: number | null;
+  unit: "tokens" | "minutes" | null;
+  rate_credits: number | null;
+  /** @minimum 0 */
+  credits: number;
+}
+
+export type RunCostNotInTotalApiItem =
+  (typeof RunCostNotInTotalApiItem)[keyof typeof RunCostNotInTotalApiItem];
+
+export const RunCostNotInTotalApiItem = {
+  not_started: "not_started",
+  platform_failure: "platform_failure",
+} as const;
+
+export interface RunCostNotInTotalApi {
+  item: RunCostNotInTotalApiItem;
+  /** @minimum 0 */
+  count: number;
+}
+
+export type RunCostDetailApiUncountedItem =
+  (typeof RunCostDetailApiUncountedItem)[keyof typeof RunCostDetailApiUncountedItem];
+
+export const RunCostDetailApiUncountedItem = {
+  error_localizer: "error_localizer",
+  eval_only_reruns: "eval_only_reruns",
+} as const;
+
+export interface RunCostDetailApi {
+  credits: number | null;
+  basis: RunCostDetailApiBasis;
+  state: RunCostDetailApiState;
+  max_credits: number | null;
+  limit_reached_at: string | null;
+  stopped_by: "run_limit" | "org_limit" | null;
+  /** @minimum 0 */
+  not_started: number;
+  final_credits: number | null;
+  cost_final_at: string | null;
+  cost_adjusted_at: string | null;
+  late_usage_credits: number | null;
+  reason?: "billing_off" | "pricing_unavailable" | null;
+  by_action: RunCostByActionApi[];
+  not_in_total: RunCostNotInTotalApi[];
+  uncounted: RunCostDetailApiUncountedItem[];
+}
+
 export interface HarnessVersioningFlagsApi {
   enabled: boolean;
   nudges_enabled: boolean;
@@ -29885,6 +30075,7 @@ export interface HarnessJobReadApi {
   parallelism?: HarnessParallelismApi;
   conversation?: HarnessConversationReadApi;
   consumption?: HarnessConsumptionApi;
+  cost?: RunCostDetailApi | null;
   usage_limit?: HarnessJobReadApiUsageLimit;
   versioning?: HarnessVersioningFlagsApi;
 }
@@ -34506,6 +34697,38 @@ export interface RunRegradeAvailableApi {
   estimated_credits: number;
 }
 
+export type RunCostSummaryApiBasis =
+  (typeof RunCostSummaryApiBasis)[keyof typeof RunCostSummaryApiBasis];
+
+export const RunCostSummaryApiBasis = {
+  list_rate: "list_rate",
+} as const;
+
+export type RunCostSummaryApiState =
+  (typeof RunCostSummaryApiState)[keyof typeof RunCostSummaryApiState];
+
+export const RunCostSummaryApiState = {
+  running: "running",
+  provisional: "provisional",
+  final: "final",
+} as const;
+
+export interface RunCostSummaryApi {
+  credits: number | null;
+  basis: RunCostSummaryApiBasis;
+  state: RunCostSummaryApiState;
+  max_credits: number | null;
+  limit_reached_at: string | null;
+  stopped_by: "run_limit" | "org_limit" | null;
+  /** @minimum 0 */
+  not_started: number;
+  final_credits: number | null;
+  cost_final_at: string | null;
+  cost_adjusted_at: string | null;
+  late_usage_credits: number | null;
+  reason?: "billing_off" | "pricing_unavailable" | null;
+}
+
 export interface RunExecutionApi {
   id: string;
   run_test_id: string;
@@ -34547,6 +34770,7 @@ export interface RunExecutionApi {
   fix_run?: RunFixRunApi;
   must_pass_failed?: string[];
   regrade_available?: RunRegradeAvailableApi;
+  cost?: RunCostSummaryApi | null;
 }
 
 export type HarnessCompareRunComparabilityApiReasonsItem =
@@ -35518,6 +35742,27 @@ export interface HarnessValidationErrorApi {
   failed_actions: HarnessValidationErrorApiFailedActionsItem[];
 }
 
+/**
+ * Scenarios kept as written with a validation warning (such as a judged rule conflict).
+ */
+export interface HarnessKeptAsWrittenScenarioApi {
+  /**
+   * Scenario key kept as written.
+   * @minLength 1
+   */
+  key: string;
+  /**
+   * Warning code explaining why validation kept this scenario as written.
+   * @minLength 1
+   */
+  warning: string;
+  /**
+   * Human-readable warning shown before saving the validated version.
+   * @minLength 1
+   */
+  warning_text: string;
+}
+
 export interface HarnessDraftValidationApi {
   /** ready: certified, Save may go ahead; check_unavailable: the check failed on our side for a cause that repeats, so Save may go ahead uncertified, as a run may; failed: the agent failed the check; outdated: the changes or their decisions moved since they were validated, so Validate again. */
   state: HarnessDraftValidationApiState;
@@ -35531,6 +35776,8 @@ export interface HarnessDraftValidationApi {
   affected_scenarios?: string[];
   /** Scenarios certifying left out of the suite. */
   dropped_scenarios?: string[];
+  /** Scenarios kept as written with a validation warning (such as a judged rule conflict). */
+  kept_as_written_scenarios?: HarnessKeptAsWrittenScenarioApi[];
 }
 
 /**
@@ -37100,6 +37347,7 @@ export type HarnessRunPlanApiBlockedCode =
 
 export const HarnessRunPlanApiBlockedCode = {
   production_only: "production_only",
+  all_cases_blocked: "all_cases_blocked",
 } as const;
 
 /**
@@ -37157,6 +37405,19 @@ export interface HarnessBlockedToolApi {
   scenarios: HarnessBlockedScenarioApi[];
 }
 
+export interface HarnessRunCostEstimateApi {
+  available: boolean;
+  reason: "no_history" | "no_price" | "billing_off" | null;
+  low: number | null;
+  high: number | null;
+  per_call_low: number | null;
+  per_call_high: number | null;
+  /** @minimum 0 */
+  basis_runs: number;
+  assumptions: string[];
+  max_allowed: number | null;
+}
+
 export interface HarnessRunPlanApi {
   versions: HarnessRunPinnedVersionsApi;
   warnings: HarnessRunWarningApi[];
@@ -37164,17 +37425,18 @@ export interface HarnessRunPlanApi {
   bundle_cached: boolean | null;
   /** Tools blocked in this controlled test because they reach production, each with the selected scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused. */
   blocked_tools: HarnessBlockedToolApi[];
-  /** False when every selected scenario needs a blocked tool: the run would be refused. */
+  /** False when every selected scenario is blocked by a production-only tool or readiness gate: the run would be refused. */
   runnable: boolean;
   /** Why the run would be refused; null when it is runnable. */
   blocked_code: HarnessRunPlanApiBlockedCode;
   /**
-   * Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.
+   * Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.
    * @minimum 0
    */
   held_back: number;
   /** The scenarios a run of the split would run, in suite order; absent without a split. */
   scenario_keys?: string[];
+  cost: HarnessRunCostEstimateApi;
 }
 
 /**
@@ -37214,6 +37476,7 @@ export interface HarnessRunCreateApi {
   agent_version_id?: string | null;
   environment_version_id?: string | null;
   suite_version_id?: string | null;
+  max_credits?: number | null;
 }
 
 export interface HarnessRunCreateResponseApi {
@@ -37235,9 +37498,20 @@ export interface HarnessRunCreateResponseApi {
   state: string;
   /** @minLength 1 */
   stage: string;
+  max_credits?: number | null;
   versions: HarnessRunPinnedVersionsApi;
   warnings: HarnessRunWarningApi[];
   selection: HarnessRunReadinessSelectionApi;
+}
+
+export interface RunLimitRefusalApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
+  max_allowed?: number | null;
+  current_usage?: number | null;
 }
 
 export interface HarnessEnvironmentRunEvaluationQueuedApi {
@@ -41400,6 +41674,17 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export interface SimulationRunPolicyApi {
+  max_run_credits: number | null;
+  updated_at: string | null;
+  can_edit: boolean;
+  billing_active: boolean;
+}
+
+export interface SimulationRunPolicyWriteApi {
+  max_run_credits: number | null;
+}
+
 export type RunTestResponseApiAgentVersion = { [key: string]: unknown };
 
 export type RunTestResponseApiAgentDefinitionDetail = {
@@ -42689,6 +42974,7 @@ export interface ExecuteRunTestApi {
   scenario_ids?: string[];
   simulator_id?: string;
   select_all?: boolean;
+  max_credits?: number | null;
 }
 
 export interface RunTestExecutionResponseApi {
@@ -42701,6 +42987,7 @@ export interface RunTestExecutionResponseApi {
   readonly total_scenarios?: number;
   readonly total_calls?: number;
   readonly scenario_ids?: readonly string[];
+  readonly max_credits?: number | null;
 }
 
 /**
@@ -43931,6 +44218,7 @@ export interface CallExecutionRerunApi {
   select_all?: boolean;
   /** Resume an interrupted run: re-run only the calls that did not finish, as a new attempt of the same run. Takes no call ids and no select_all. */
   unfinished_only?: boolean;
+  max_credits?: number | null;
   /** Fresh job-scoped environment for a repository-backed harness rerun. Values are forwarded to the sandbox and are not persisted. */
   environment_values?: CallExecutionRerunApiEnvironmentValues;
 }
@@ -64565,6 +64853,11 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    * The split of the locked version the run would run; absent previews the scenarios selected.
    */
   split?: SimulateApiHarnessEnvironmentsRunPlanSplit;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  trials?: number;
 };
 
 export type SimulateApiHarnessEnvironmentsRunPlanSplit =
