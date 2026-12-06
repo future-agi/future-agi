@@ -482,8 +482,8 @@ export default function JwtRegisterView() {
       />
       <RHFField
         name="email"
-        label={requireWorkEmail ? "Work email" : "Email"}
-        placeholder={requireWorkEmail ? "jane@company.com" : "jane@acme.com"}
+        label={requireWorkEmail ? "Work email" : "Email address"}
+        placeholder="you@company.com"
         autoComplete="email"
         help={
           isOSS ? undefined : "We’ll email you a password to finish signing up."
@@ -539,6 +539,8 @@ export default function JwtRegisterView() {
   return (
     <AuthSignalLayout
       mode="signup"
+      // Self-hosted sign-up follows the wide setup cards; same width, no jump.
+      wide={isOSS}
       legal={!registerSuccess}
       stepKey={registerSuccess ? "sent" : "form"}
     >

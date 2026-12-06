@@ -141,7 +141,9 @@ export default function InviteAcceptedPage() {
             : "Set a password to get started."
         }
       />
-      {inviteEmail && <Field label="Work email" value={inviteEmail} readOnly />}
+      {inviteEmail && (
+        <Field label="Email address" value={inviteEmail} readOnly />
+      )}
       <RHFField
         control={control}
         name="newPassword"

@@ -9,7 +9,6 @@ import { ForgotPasswordSchema } from "./validation";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
-import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert,
@@ -42,7 +41,6 @@ export default function ForgotPasswordView() {
   const [sentTo, setSentTo] = useState("");
   // The backend's own wording (it never confirms the account exists).
   const [sentMessage, setSentMessage] = useState("");
-  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
 
   const { handleSubmit, control, reset, getValues } = useForm({
     resolver: zodResolver(ForgotPasswordSchema),
@@ -158,8 +156,8 @@ export default function ForgotPasswordView() {
         <RHFField
           control={control}
           name="email"
-          label={modeConfirmed && isOSS ? "Email" : "Work email"}
-          placeholder="jane@acme.com"
+          label="Email address"
+          placeholder="you@company.com"
           autoComplete="email"
           autoFocus
         />

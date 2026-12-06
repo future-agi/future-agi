@@ -48,7 +48,7 @@ const PasswordSentLogin = ({
     <>
       <Tile>{Ic.mail(20)}</Tile>
       <Head title="We sent you a password" sub="Check your email." />
-      <Field label="Business email address" value={email} readOnly />
+      <Field label="Email address" value={email} readOnly />
       <RHFField
         name="password"
         label="Password"

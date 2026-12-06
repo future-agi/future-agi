@@ -110,8 +110,8 @@ export default function SSOLogin() {
         <RHFField
           control={control}
           name="email"
-          label="Business email"
-          placeholder="jane@acme.com"
+          label="Work email"
+          placeholder="you@company.com"
           autoComplete="email"
           autoFocus
         />
