@@ -640,6 +640,7 @@ def _claim_exact_refresh_admission(
     *,
     lease_seconds: int,
     limit: int | None = None,
+    strict: bool = False,
 ) -> bool:
     """Admit a bounded number of distinct exact jobs per tenant scope.
 
@@ -689,6 +690,8 @@ def _claim_exact_refresh_admission(
             )
             return True
     except Exception:
+        if strict:
+            raise
         logger.warning(
             "exact_aggregation_scope_admission_failed",
             exc_info=True,
@@ -703,6 +706,7 @@ def _renew_exact_refresh_admission(
     token: str,
     *,
     lease_seconds: int,
+    strict: bool = False,
 ) -> bool:
     admission_key = _scope_admission_key(identity)
     if admission_key is None:
@@ -738,6 +742,8 @@ def _renew_exact_refresh_admission(
             )
             return True
     except Exception:
+        if strict:
+            raise
         logger.warning(
             "exact_aggregation_scope_admission_renew_failed",
             exc_info=True,
@@ -1230,9 +1236,11 @@ def _recover_ambiguous_redis_refresh_claim(
 def begin_exact_refresh(namespace: str, identity: Any) -> str | None:
     """Atomically claim the pre-activity dispatch lease for a query.
 
-    The worker must call :func:`activate_exact_refresh` before doing any work.
-    If no compatible Temporal worker starts the activity, both keys expire and
-    the next ordinary poll can safely enqueue a fresh, uniquely fenced claim.
+    The worker must call :func:`start_exact_refresh` and do work only when it
+    returns ``"started"``; :func:`activate_exact_refresh` then renews the lease
+    while the work runs. If no compatible Temporal worker starts the activity,
+    both keys expire and the next ordinary poll can safely enqueue a fresh,
+    uniquely fenced claim.
     """
 
     token = uuid4().hex
@@ -1371,6 +1379,37 @@ def record_exact_refresh_dispatch(
         return False
 
 
+def _promote_exact_refresh(namespace: str, identity: Any, token: str) -> int | None:
+    """Return the running lease duration, or None if this token does not own it."""
+
+    if not token:
+        return None
+    lock_key = _refresh_lock_key(namespace, identity)
+    state_key = _refresh_state_key(namespace, identity)
+    running_state = {"status": "running", "token": token, "phase": "running"}
+    running_seconds = _refresh_lock_seconds()
+    redis_client = _redis_cache_client()
+    if redis_client is None:
+        with _CACHE_FENCE_FALLBACK_LOCK:
+            if cache.get(lock_key) != token:
+                return None
+            cache.set(lock_key, token, timeout=running_seconds)
+            cache.set(state_key, running_state, timeout=running_seconds)
+            return running_seconds
+
+    raw_client = redis_client.get_client(write=True)
+    activated = raw_client.eval(
+        _REDIS_FENCED_ACTIVATE_SCRIPT,
+        2,
+        redis_client.make_key(lock_key),
+        redis_client.make_key(state_key),
+        redis_client.encode(token),
+        running_seconds * 1000,
+        redis_client.encode(running_state),
+    )
+    return running_seconds if activated else None
+
+
 def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
     """Promote a current dispatch lease to the long running-query lease.
 
@@ -1379,35 +1418,9 @@ def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
     if a later poll has already claimed and queued a replacement refresh.
     """
 
-    if not token:
-        return False
     try:
-        lock_key = _refresh_lock_key(namespace, identity)
-        state_key = _refresh_state_key(namespace, identity)
-        running_state = {"status": "running", "token": token, "phase": "running"}
-        running_seconds = _refresh_lock_seconds()
-        redis_client = _redis_cache_client()
-        if redis_client is None:
-            with _CACHE_FENCE_FALLBACK_LOCK:
-                if cache.get(lock_key) != token:
-                    return False
-                cache.set(lock_key, token, timeout=running_seconds)
-                cache.set(state_key, running_state, timeout=running_seconds)
-                activated = True
-        else:
-            raw_client = redis_client.get_client(write=True)
-            activated = bool(
-                raw_client.eval(
-                    _REDIS_FENCED_ACTIVATE_SCRIPT,
-                    2,
-                    redis_client.make_key(lock_key),
-                    redis_client.make_key(state_key),
-                    redis_client.encode(token),
-                    running_seconds * 1000,
-                    redis_client.encode(running_state),
-                )
-            )
-        if not activated:
+        running_seconds = _promote_exact_refresh(namespace, identity, token)
+        if running_seconds is None:
             return False
         return _renew_exact_refresh_admission(
             identity,
@@ -1425,6 +1438,37 @@ def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
             exc_info=True,
         )
         return False
+
+
+def start_exact_refresh(namespace: str, identity: Any, token: str) -> str:
+    """Promote and admit an initial delivery before any query starts."""
+
+    try:
+        running_seconds = _promote_exact_refresh(namespace, identity, token)
+        if running_seconds is None:
+            return "not_current"
+        if _renew_exact_refresh_admission(
+            identity, token, lease_seconds=running_seconds, strict=True
+        ) or _claim_exact_refresh_admission(
+            identity, token, lease_seconds=running_seconds, strict=True
+        ):
+            return "started"
+    except Exception:
+        logger.warning(
+            "exact_aggregation_refresh_activation_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+        return "error"
+
+    logger.info("exact_aggregation_refresh_activation_deferred", namespace=namespace)
+    try:
+        finish_exact_refresh(namespace, identity, token, succeeded=True)
+    except Exception:
+        # Capacity was refused even if cleanup failed. The activity's finally
+        # will attempt the same fenced, non-failing disposition again.
+        logger.warning("exact_aggregation_refresh_finish_failed", namespace=namespace)
+    return "deferred"
 
 
 def finish_exact_refresh(
@@ -2042,4 +2086,5 @@ __all__ = [
     "read_exact_snapshot",
     "refresh_failure_seconds",
     "snapshot_cache_key",
+    "start_exact_refresh",
 ]
