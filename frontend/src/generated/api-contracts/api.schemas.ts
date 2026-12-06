@@ -15926,6 +15926,7 @@ export interface SkillsHubSkillSummaryApi {
   created_at: string;
   readonly fetches_7d?: number;
   readonly file_count?: number | null;
+  readonly used_by?: number;
 }
 
 export interface SkillsHubStatsApi {
@@ -16167,6 +16168,47 @@ export interface SkillsHubSkillPermissionsApi {
   can_run_tests: boolean;
 }
 
+export interface SkillsHubSkillAttachedAgentSelectorApi {
+  /** @minLength 1 */
+  label?: string;
+  version_id?: string;
+}
+
+export type SkillsHubSkillAttachedAgentApiSelectorKind =
+  (typeof SkillsHubSkillAttachedAgentApiSelectorKind)[keyof typeof SkillsHubSkillAttachedAgentApiSelectorKind];
+
+export const SkillsHubSkillAttachedAgentApiSelectorKind = {
+  label: "label",
+  version: "version",
+} as const;
+
+export type SkillsHubSkillAttachedAgentApiObserveProject = {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+} | null;
+
+export interface SkillsHubSkillAttachedAgentApi {
+  agent_id: string;
+  /** @minLength 1 */
+  agent_name: string;
+  agent_version_id: string;
+  agent_version_number: number;
+  /** @minLength 1 */
+  source: string | null;
+  managed_by_environment?: boolean;
+  observe_project: SkillsHubSkillAttachedAgentApiObserveProject;
+  selector: SkillsHubSkillAttachedAgentSelectorApi;
+  selector_kind: SkillsHubSkillAttachedAgentApiSelectorKind;
+  /** @minLength 1 */
+  label: string | null;
+  resolved_version_id: string | null;
+  resolved_version_number: number | null;
+  /** @minLength 1 */
+  display: string;
+  attached_at: string;
+}
+
 export type SkillsHubSkillDetailApiUpdatedBy = {
   id: string;
   name: string;
@@ -16213,11 +16255,13 @@ export interface SkillsHubSkillDetailApi {
   created_at: string;
   readonly fetches_7d?: number;
   readonly file_count?: number | null;
+  readonly used_by?: number;
   source: SkillsHubSkillDetailApiSource;
   created_by: SkillsHubSkillDetailApiCreatedBy;
   readonly latest?: SkillsHubSkillDetailApiLatest;
   readonly drafts?: readonly SkillsHubDraftSummaryApi[];
   permissions?: SkillsHubSkillPermissionsApi;
+  readonly agents?: readonly SkillsHubSkillAttachedAgentApi[];
 }
 
 export interface SkillsSkillDetailResponseApi {
@@ -18253,6 +18297,10 @@ export interface SkillsContextDraftSaveApi {
   description: string;
   /** @maxLength 2000 */
   note: string;
+}
+
+export interface SkillsHubEmptyRequestApi {
+  [key: string]: unknown;
 }
 
 export interface SkillsContextHeadAcknowledgmentApi {
@@ -22866,10 +22914,6 @@ export interface SkillsHubDraftRequestApi {
   revision: number;
 }
 
-export interface SkillsHubEmptyRequestApi {
-  [key: string]: unknown;
-}
-
 export interface SkillsHubPublishOptionsApi {
   /**
    * @minLength 1
@@ -22985,6 +23029,7 @@ export interface SkillsHubSetLabelRequestApi {
   version: number;
   /** @maxLength 500 */
   note?: string;
+  require_note_without_evidence?: boolean;
 }
 
 export interface SkillsLabelOutResponseApi {
@@ -25538,6 +25583,36 @@ export type AgentVersionSourceApi = {
   archive_artifact_id?: string;
 } | null;
 
+export interface AgentVersionSkillSelectorResponseApi {
+  /** @minLength 1 */
+  readonly label?: string;
+  readonly version_id?: string;
+}
+
+export type AgentVersionLibrarySkillApiSelectorKind =
+  (typeof AgentVersionLibrarySkillApiSelectorKind)[keyof typeof AgentVersionLibrarySkillApiSelectorKind];
+
+export const AgentVersionLibrarySkillApiSelectorKind = {
+  label: "label",
+  version: "version",
+} as const;
+
+export interface AgentVersionLibrarySkillApi {
+  readonly id?: string;
+  readonly skill_id?: string;
+  /** @minLength 1 */
+  readonly skill_name?: string;
+  readonly skill_description?: string;
+  selector?: AgentVersionSkillSelectorResponseApi;
+  readonly selector_kind?: AgentVersionLibrarySkillApiSelectorKind;
+  label?: string | null;
+  resolved_version_id?: string | null;
+  resolved_version_number?: number | null;
+  /** @minLength 1 */
+  readonly display?: string;
+  readonly attached_at?: string;
+}
+
 export interface AgentVersionListResponseApi {
   readonly id?: string;
   /** Version number of the agent */
@@ -25568,6 +25643,7 @@ export interface AgentVersionListResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   source?: AgentVersionSourceApi | null;
+  readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
 }
 
@@ -25579,6 +25655,7 @@ export const AgentVersionChangeRequestApiKind = {
   upload: "upload",
   credentials: "credentials",
   manual: "manual",
+  skills: "skills",
   move: "move",
 } as const;
 
@@ -25643,6 +25720,20 @@ export interface SecretReferenceApi {
   purpose: SecretReferenceApiPurpose;
 }
 
+export interface AgentVersionSkillSelectorApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  label?: string;
+  version_id?: string;
+}
+
+export interface AgentVersionSkillAttachItemApi {
+  skill_id: string;
+  selector: AgentVersionSkillSelectorApi;
+}
+
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
   archive_artifact_id?: string;
@@ -25666,6 +25757,9 @@ export interface AgentVersionChangeRequestApi {
    * @maxItems 10
    */
   files?: SecretReferenceApi[];
+  attach?: AgentVersionSkillAttachItemApi[];
+  /** @maxItems 200 */
+  detach?: string[];
 }
 
 /**
@@ -25720,6 +25814,7 @@ export interface AgentVersionResponseApi {
   agent_kind?: string | null;
   api_key?: string | null;
   source?: AgentVersionSourceApi | null;
+  readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   origin?: string | null;
   preflight_status?: string | null;
   check_step?: "snapshot" | "reading" | "check" | null;
@@ -25890,6 +25985,7 @@ export interface AgentVersionDetailResponseApi {
   agent_kind?: string | null;
   api_key?: string | null;
   source?: AgentVersionSourceApi | null;
+  readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   origin?: string | null;
   preflight_status?: string | null;
   check_step?: "snapshot" | "reading" | "check" | null;
@@ -63316,6 +63412,13 @@ export const ModelHubSkillsContextsConsumersListWindowDays = {
   NUMBER_30: 30,
   NUMBER_90: 90,
 } as const;
+
+export type ModelHubSkillsContextsDraftDeleteParams = {
+  /**
+   * @minimum 1
+   */
+  revision: number;
+};
 
 export type ModelHubSkillsContextsDraftFilesListParams = {
   /**
