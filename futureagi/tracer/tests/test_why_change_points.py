@@ -212,7 +212,8 @@ def test_series_reads_are_bounded():
         "p1", "error_rate", start, end, "hour"
     )
     assert "project_id = %(project_id)s" in system and params["project_id"] == "p1"
-    assert "< %(end)s" in system and "max_bytes_to_read" in system
+    assert "start_time < toDateTime(%(end)s, 'UTC')" in system
+    assert "max_bytes_to_read" in system
     evals, params = why_series.eval_series_query("c1", start, end, "day", PASS_FAIL)
     assert "custom_eval_config_id = toUUID(%(config_id)s)" in evals
     assert "created_at < %(end)s" in evals and "max_bytes_to_read" in evals
