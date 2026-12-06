@@ -3,6 +3,7 @@ package budget
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"maps"
 	"strings"
@@ -582,6 +583,59 @@ func TestPerOrg_RestartSummaryBeforeConfig(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPerOrg_RestoreSurvivesIdenticalRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const orgID = "org-1"
+		store := tenant.NewStore()
+		refresh := func() {
+			t.Helper()
+			const raw = `{"budgets":{"enabled":true,"default_period":"daily","org_limit":50,
+				"users":{"alice":{"limit":10}},"keys":{"build-service":{"limit":10,"period":"daily"}}}}`
+			var cfg tenant.OrgConfig
+			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			store.MergeBulk(map[string]*tenant.OrgConfig{orgID: &cfg}, map[string]struct{}{orgID: {}})
+		}
+		refresh()
+		p := New(nil, nil, false, store)
+		ledger := newKeySeedRecorder()
+		p.SetRedisBudget(ledger)
+		restore := p.NewStartupRestore()
+		now := time.Now().UTC()
+		restore.Restore(&tenant.SpendSummary{
+			Period:      "daily",
+			PeriodStart: budgetpkg.PeriodStart("daily", now).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{orgID: {
+				TotalSpend: 8, PerUser: map[string]float64{"alice": 6}, PerKey: map[string]float64{"build-service": 4},
+			}},
+		})
+		seed := restore.claim(orgID)
+		if seed == nil {
+			t.Fatal("did not claim current daily snapshot")
+		}
+		store.SetOnChange(func(string) { t.Fatal("identical refresh fired a change callback") })
+		refresh()
+		seed()
+
+		want := map[[4]string]float64{
+			{orgID, "org", "", "daily"}:              8,
+			{orgID, "user", "alice", "daily"}:        6,
+			{orgID, "key", "build-service", "daily"}: 4,
+		}
+		if !maps.Equal(ledger.seeds, want) {
+			t.Errorf("Redis seeds = %v, want %v", ledger.seeds, want)
+		}
+		hc := p.getOrgHierarchy(orgID)
+		for scope, spend := range want {
+			bc := hc.getOrCreateCounter(scope[1], scope[2])
+			if got, _ := p.getCounterSpend(bc, scope[3], now); got != spend {
+				t.Errorf("local spend for %v = %v, want %v", scope, got, spend)
+			}
+		}
+	})
 }
 
 func TestPerOrg_RestoreSkipsReplacedConfig(t *testing.T) {

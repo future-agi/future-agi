@@ -82,26 +82,49 @@ func (r *StartupRestore) claim(orgID string) func() {
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
 	}
-	return func() { r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend) }
+	budgets := orgCfg.Budgets
+	return func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
 }
 
-func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
-	budgets := orgCfg.Budgets
+func restorePeriod(budgets *tenant.BudgetsConfig, period string) string {
+	return cmp.Or(period, budgets.DefaultPeriod, "monthly")
+}
+
+// sameRestoreBudgets compares the scopes, limits and windows used to seed the
+// ledgers. Tenant sync can publish a fresh copy without invalidating counters.
+func sameRestoreBudgets(a, b *tenant.BudgetsConfig) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil || a.Enabled != b.Enabled || a.OrgLimit != b.OrgLimit ||
+		restorePeriod(a, a.OrgPeriod) != restorePeriod(b, b.OrgPeriod) {
+		return false
+	}
+	sameLevel := func(x, y *tenant.BudgetLevelConfig) bool {
+		if x == nil || y == nil {
+			return x == y
+		}
+		return x.Limit == y.Limit && restorePeriod(a, x.Period) == restorePeriod(b, y.Period)
+	}
+	return maps.EqualFunc(a.Users, b.Users, sameLevel) && maps.EqualFunc(a.Keys, b.Keys, sameLevel)
+}
+
+func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
 	if budgets == nil || !budgets.Enabled {
 		return
 	}
 
 	hc := p.getOrgHierarchy(orgID)
-	// Pin the hierarchy before checking the config used for period selection.
-	// An earlier replacement fails this check; a later invalidation detaches hc.
-	if p.tenantStore.Get(orgID) != orgCfg {
+	// Pin the hierarchy before checking its restore settings. A prior window
+	// change skips both ledgers; a later invalidation detaches hc.
+	if current := p.tenantStore.Get(orgID); current == nil || !sameRestoreBudgets(budgets, current.Budgets) {
 		return
 	}
 	seeder, _ := p.redisBudget.(spendSeeder)
 	// Use the time validated by CurrentAt for both ledgers, even if the
 	// window rolls over between checking the period and writing the floor.
 	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
-		period = cmp.Or(period, budgets.DefaultPeriod, "monthly")
+		period = restorePeriod(budgets, period)
 		if period != summaryPeriod {
 			return
 		}
