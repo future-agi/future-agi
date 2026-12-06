@@ -1374,6 +1374,38 @@ class Migration(migrations.Migration):
             self.risks(operation), [hot_parent_lock("AddField", "postgres:cold_events")]
         )
 
+    def test_add_field_fk_on_unmanaged_model_reports_no_parent_lock(self):
+        # Django runs no DDL for an unmanaged model, so its new FK locks nothing;
+        # the managed control proves the same field otherwise reports the lock.
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                state = self.state.clone()
+                migrations.CreateModel(
+                    "Outside",
+                    [("id", models.AutoField(primary_key=True))],
+                    options={"managed": managed, "db_table": "outside_rows"},
+                ).state_forwards("fixed_label", state)
+                operation = migrations.AddField(
+                    "outside",
+                    "event",
+                    models.ForeignKey(
+                        "fixed_label.Event", null=True, on_delete=models.CASCADE
+                    ),
+                )
+                locks = [
+                    row
+                    for row in gate.operation_risks(
+                        operation, "fixed_label", state, REGISTRY
+                    )
+                    if "lock" in row
+                ]
+                expected = (
+                    [hot_parent_lock("AddField", "postgres:outside_rows")]
+                    if managed
+                    else []
+                )
+                self.assertEqual(locks, expected)
+
     def test_add_field_self_fk_reports_child_constraint_and_parent_lock(self):
         operation = migrations.AddField(
             "event",
@@ -1493,9 +1525,7 @@ class Migration(migrations.Migration):
             "reviewed declaration required.*constraint.*hot_events.*SHARE ROW EXCLUSIVE",
         ):
             gate.lint_migrations(loader, [relative], self.root, REGISTRY)
-        value = reviewed(
-            [{"table": "postgres:hot_events", "risk_class": "constraint"}]
-        )
+        value = reviewed([{"table": "postgres:hot_events", "risk_class": "constraint"}])
         (self.root / relative).write_text(
             source + "\nUPDATE_SAFETY = " + repr(value) + "\n"
         )

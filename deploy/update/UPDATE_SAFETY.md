@@ -162,8 +162,9 @@ declare it, and say in the mitigation that no DDL runs. An FK to a proxy model
 fails; target its concrete model. A `NOT VALID` FK added through `RunSQL` still
 needs `data_migration`, and its declaration must list the parent table. The
 mitigation should state a `lock_timeout` with retry, or an off-peak window.
-Re-adding or dropping an FK through `AlterField`, `RemoveField` or `DeleteModel`
-also locks the parent but is not yet reported here; review those by hand.
+An `AlterField` that re-adds an FK, retargets it to another model or turns
+`db_constraint` on, and dropping an FK through `RemoveField` or `DeleteModel`,
+also lock the parent but are not yet reported here; review those by hand.
 
 ## ClickHouse statement review, not client/path review
 
