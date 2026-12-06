@@ -159,3 +159,41 @@ export function shardTestMatch(value: string | undefined = process.env.E2E_SHARD
   if (!mine.length) throw new Error(`shard: ${value} has no spec files (${files.length} files in total)`);
   return mine;
 }
+
+export interface ShardSet { indices: number[]; total: number }
+
+/**
+ * Parses E2E_SHARD_SET ("2,3,8/8"): the shards a pull request subset ran, in
+ * ascending order, out of the plan's N. Unset or empty means no subset. The
+ * last shard is always in it: it runs the once-per-stack steps.
+ */
+export function parseShardSet(value: string | undefined): ShardSet | undefined {
+  if (!value) return undefined;
+  const match = /^([1-9]\d*(?:,[1-9]\d*)*)\/([1-9]\d*)$/.exec(value);
+  const total = Number(match?.[2]);
+  const indices = (match?.[1] ?? '').split(',').map(Number);
+  if (!match || indices.some((index, at) => index > total || (at > 0 && index <= indices[at - 1]))
+    || indices.at(-1) !== total) {
+    throw new Error(`shard: E2E_SHARD_SET must be ascending k,l,...,N/N with every shard <= N, got "${value}"`);
+  }
+  return { indices, total };
+}
+
+/**
+ * The testMatch for a listing of a pull request subset: the spec files the
+ * shards in E2E_SHARD_SET run, each planned exactly as its leg planned it.
+ * Undefined without a set. A run's legs set E2E_SHARD, never this; both at
+ * once is refused.
+ */
+export function shardSetTestMatch(value: string | undefined = process.env.E2E_SHARD_SET, dir: string = E2E_DIR,
+  durationsFile: string = DURATIONS_FILE, starting?: number[],
+  single: string | undefined = process.env.E2E_SHARD): string[] | undefined {
+  const set = parseShardSet(value);
+  if (!set) return undefined;
+  if (single) throw new Error(`shard: E2E_SHARD (${single}) and E2E_SHARD_SET (${value}) are both set`);
+  const files: string[] = [];
+  for (const index of set.indices) {
+    files.push(...(shardTestMatch(`${index}/${set.total}`, dir, durationsFile, starting) ?? listSpecFiles(dir)));
+  }
+  return files.sort();
+}
