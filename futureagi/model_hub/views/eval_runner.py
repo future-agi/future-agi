@@ -85,7 +85,11 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
-from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _without_unconfigured_jev_label,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
@@ -1386,10 +1390,17 @@ class EvaluationRunner:
                 BillingEventType = None
 
             _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            column_model = self.user_eval_metric.model
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
                 if _is_code_eval and BillingEventType is not None
-                else _get_api_call_type(self.user_eval_metric.model)
+                # Can only remove the Jev label from what the column gives.
+                else _without_unconfigured_jev_label(
+                    _get_api_call_type(column_model),
+                    column_model,
+                    self.eval_template,
+                    getattr(self.user_eval_metric, "config", None),
+                )
             )
             if (
                 emit is not None
@@ -1673,13 +1684,15 @@ class EvaluationRunner:
             if self.user_eval_metric
             else ModelChoices.TURING_LARGE.value
         )
+        runtime_config = self.user_eval_metric.config if self.user_eval_metric else None
         api_call_type = _get_api_call_type(
-            model,
-            template=eval_template,
-            runtime_config=(
-                self.user_eval_metric.config if self.user_eval_metric else None
-            ),
+            model, template=eval_template, runtime_config=runtime_config
         )
+        if eval_template is None:
+            # Can only remove the Jev label: the main call hands no template.
+            api_call_type = _without_unconfigured_jev_label(
+                api_call_type, model, self.eval_template, runtime_config
+            )
 
         is_futureagi_eval = self.futureagi_eval
 
@@ -3479,9 +3492,16 @@ class EvaluationRunner:
                     else ""
                 )
             )
-            api_call_type = _get_api_call_type(
+            column_model = (
                 getattr(self.user_eval_metric, "model", None)
                 or ModelChoices.TURING_LARGE.value
+            )
+            # Can only remove the Jev label from what the column gives.
+            api_call_type = _without_unconfigured_jev_label(
+                _get_api_call_type(column_model),
+                column_model,
+                getattr(self.user_eval_metric, "template", None),
+                getattr(self.user_eval_metric, "config", None),
             )
             if check_usage is not None:
                 usage_check = check_usage(org_id, api_call_type)
@@ -3632,6 +3652,7 @@ class CustomEvalTemplateCreateView(CreateAPIView):
                     user=request.user,
                     organization=organization,
                     workspace=getattr(eval_template, "workspace", None),
+                    make_default=True,
                 )
             except Exception as e:
                 logger.warning(f"Failed to create v0 for custom eval: {e}")
@@ -3684,6 +3705,7 @@ class EvalTemplateCreateView(CreateAPIView):
                 organization=organization,
                 workspace=workspace,
                 eval_tags=eval_template.eval_tags,
+                make_default=True,
             )
 
             return self._gm.success_response("success")

@@ -2,6 +2,8 @@ import { useSearchParams } from "react-router-dom";
 import { WORKSPACE_TABS } from "../workspace.constants";
 
 const TAB_IDS = WORKSPACE_TABS.map((t) => t.id);
+// Friendly URL aliases (e.g. ?tab=history -> History tab, whose internal id is "versions").
+const TAB_ALIASES = { history: "versions" };
 // Overview is the landing tab and the first tab in the rail.
 const DEFAULT_TAB = "overview";
 
@@ -17,7 +19,8 @@ export const CONNECT_PARAM = "connect";
 export default function useWorkspaceTab() {
   const [params, setParams] = useSearchParams();
   const raw = params.get("tab");
-  const tab = TAB_IDS.includes(raw) ? raw : DEFAULT_TAB;
+  const normalized = TAB_ALIASES[raw] || raw;
+  const tab = TAB_IDS.includes(normalized) ? normalized : DEFAULT_TAB;
 
   // `extra` rides along as more params (the History tab's `version` or `kind`).
   // A new link drops the last one's, so the newest always wins.
