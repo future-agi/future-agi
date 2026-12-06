@@ -185,7 +185,10 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                 }
             )
 
-        # Find active Linear connection for this org
+        # Find active Linear connection for this org: the one authentication
+        # resolved (request.organization, always set here by the default
+        # APIKeyAuthentication outside /accounts/), not the legacy
+        # User.organization FK. Without one, no connection is found.
         from integrations.models.integration_connection import (
             ConnectionStatus,
             IntegrationConnection,
@@ -193,7 +196,7 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
 
         connection = (
             IntegrationConnection.objects.filter(
-                organization=request.user.organization,
+                organization=getattr(request, "organization", None),
                 platform=IntegrationPlatform.LINEAR,
                 deleted=False,
             )
@@ -320,9 +323,10 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
             IntegrationConnection,
         )
 
+        # The organization authentication resolved, as above.
         connection = (
             IntegrationConnection.objects.filter(
-                organization=request.user.organization,
+                organization=getattr(request, "organization", None),
                 platform=IntegrationPlatform.LINEAR,
                 deleted=False,
             )

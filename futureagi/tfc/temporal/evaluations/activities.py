@@ -54,6 +54,9 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             user=evaluation.user,
             workspace=evaluation.workspace,
             eval_config=evaluation.eval_config,
+            # The organization stored with the evaluation, the request's when
+            # it was queued: a worker has no request to resolve one from.
+            organization=evaluation.organization,
         )
 
         # Update evaluation with results

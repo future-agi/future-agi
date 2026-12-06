@@ -5279,10 +5279,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             annotation_labels = get_annotation_labels_for_project(
                 project_version.project.id
             )
+            # The organization authentication resolved, not the legacy
+            # User.organization FK; without one, no annotation is joined.
             base_query = build_annotation_subqueries(
                 base_query,
                 annotation_labels,
-                request.user.organization,
+                getattr(request, "organization", None),
                 span_filter_kwargs={"observation_span_id": OuterRef("id")},
             )
 
@@ -5604,10 +5606,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             annotation_labels = get_annotation_labels_for_project(project_id)
+            # The organization authentication resolved, not the legacy
+            # User.organization FK; without one, no annotation is joined.
             base_query = build_annotation_subqueries(
                 base_query,
                 annotation_labels,
-                request.user.organization,
+                getattr(request, "organization", None),
                 span_filter_kwargs={"observation_span_id": OuterRef("id")},
             )
 

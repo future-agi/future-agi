@@ -36,7 +36,8 @@ def eval_template(monkeypatch):
 
 @pytest.mark.parametrize("extra", JSON_EXTRAS)
 def test_configure_schema_matches_accepted_json_extras(extra, eval_template):
-    request = SimpleNamespace(user=SimpleNamespace(organization="organization"))
+    # The organization authentication resolved, which the serializer reads.
+    request = SimpleNamespace(organization="organization", workspace=None)
     serializer = ConfigureEvaluationsRequestSerializer(
         data={
             "eval_config": {"eval_templates": "example", "inputs": {}},
