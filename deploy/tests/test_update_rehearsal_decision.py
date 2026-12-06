@@ -700,7 +700,10 @@ class RehearsalWorkflowTest(unittest.TestCase):
         self.assertIn("          ref: ${{ github.sha }}\n", merge_ref)
         self.assertIn("          path: merge-ref\n", merge_ref)
         self.assertIn("          fetch-depth: 0\n", merge_ref)
-        self.assertIn("          persist-credentials: false\n", merge_ref)
+        # Last line of the step: step() drops the trailing newline.
+        self.assertTrue(
+            merge_ref.rstrip("\n").endswith("          persist-credentials: false")
+        )
         resolve = self.step(
             body, "name: Resolve the upgrade source the upgrade legs use"
         )
