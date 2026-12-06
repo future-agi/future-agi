@@ -402,7 +402,10 @@ def prepare_global_policy_eval_ids(
     checks that ran: org-config saves replace them without a policy sync.
     A winner is the check that ran only if the same policy owned it or its
     definition is unchanged, so a priority or name change cannot hand a
-    running name to a definition that was never validated. Only ``written``'s
+    running name to a definition that was never validated. A running check
+    that selects a Protect Template is never the check that ran for a
+    definition that selects none, since that would run it without one: an
+    enabled one is refused, whoever owns it. Only ``written``'s
     rows are rewritten in place. Other policies' rows are pushed as stored,
     and only one that would run is refused: turning on a disabled one is
     validated where it is turned on.
@@ -426,6 +429,14 @@ def prepare_global_policy_eval_ids(
         if winner is None:
             continue  # Removed: never refused.
         owner, check = winner
+        if (
+            old.enabled
+            and _selected_as_stored(old.config, inline=False)
+            and not _selected_as_stored(check.config, inline=False)
+        ):
+            # A gateway edit can select a template on a policy's running row.
+            # A definition without one is validated as new, even the owner's.
+            continue
         # Gateway edits write rows without an owner, and the editor copies
         # other policies' rows under its own.
         same_owner = str(old.row.get("_policy")) == owner
