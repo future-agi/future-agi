@@ -9,31 +9,48 @@ from tfc.utils.storage import (
 )
 from io import BytesIO
 
-# ElevenLabs premade voices (updated Feb 2026)
-# Validated against ElevenLabs API - only includes voices that exist
-# Legacy voices still work but may be deprecated
+# ElevenLabs retires its Default voices on 2026-12-31, and accounts created
+# after March 2026 already can't use them. Each one is listed with the
+# replacement ElevenLabs recommends for it:
+# https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
+# (retired name, retired voice ID, replacement name, replacement voice ID)
+RETIRED_DEFAULT_VOICES = (
+    ("Alice", "Xb7hH8MSUJpSbSDYk0k2", "Alicia", "BFd5oBc2DDna33pSi4Gf"),
+    ("Bill", "pqHfZKP75CvOlQylNhV4", "Wyatt", "FrS6cKLB1wg4WYgPa9GW"),
+    ("Brian", "nPczCjzI2devNBz1zQrb", "Sawyer", "8dEUmyPMdDdK91vboYih"),
+    ("Callum", "N2lVS1w4EtoT3dr4eOWO", "Callum", "fs2OqxduwXgp9foh2xjK"),
+    ("Charlie", "IKne3meq5aSn9XLyUdCD", "Baxter", "jSuBIjxMKhqIfb0wCK1F"),
+    ("Chris", "iP95p4xoKVk53GoZ742B", "Caleb", "AaOhDHYJ1XLZk74lXhdE"),
+    ("Daniel", "onwK4e9ZLuTAKqWW03F9", "Finley", "fnYMz3F5gMEDGMWcH1ex"),
+    ("Eric", "cjVigY5qzO86Huf0OWal", "Eddie", "l7kNoIfnJKPg7779LI2t"),
+    ("George", "JBFqnCBsd6RMkjVDRZzb", "Eldrin", "6WwXjDDEMyNmFG95zycZ"),
+    ("Harry", "SOYHLrjzK2X1ezoPC6cr", "Kaelen", "10NkTYmU7tSz3Kkl3Lex"),
+    ("Jessica", "cgSgspJ2msm6clMCkdW9", "Jade", "g7LVvkPWALzPxOQbF6OE"),
+    ("Laura", "FGY2WhTYpPnrIDTdsKH5", "Elara", "WQP7cQUF5aAS6Axh5yaa"),
+    ("Liam", "TX3LPaxmHKxFdv7VOQHJ", "Lawrence", "ktkP7Nsj67dw2zcplQYt"),
+    ("Lily", "pFZP5JQG7iQjIQuC4Bku", "Florence", "22N9cF8z0o7y23njdyaY"),
+    ("Matilda", "XrExE9yKIg1WjnnlVkGX", "Maisie", "QtY3JBOUKEB5xzrRfOKc"),
+    ("River", "SAz9YHcvj6GT2YYXdXww", "Elowen", "dvbL7qkNGZY1IqPGZAjM"),
+    ("Roger", "CwhRBWXzGAHq8TQ4Fs17", "Darian", "gOupLcAkjEnguROwi4oS"),
+    ("Sarah", "EXAVITQu4vr4xnSDxMaL", "Talia", "OZ0L6eISlOejga3XjDFt"),
+    ("Will", "bIHbv24MWmeRgasZH58o", "Warren", "7QN34D2r3hCNwbOYIeK0"),
+)
+
+# Configs that saved a retired voice ID directly get its replacement instead.
+RETIRED_VOICE_ID_REPLACEMENTS = {
+    retired_id: new_id for _, retired_id, _, new_id in RETIRED_DEFAULT_VOICES
+}
+
+# Used when a config names no voice we can resolve (George's replacement).
+DEFAULT_VOICE_NAME = "Eldrin"
+
 VOICE_ID_MAP = {
-    # Current valid premade voices (20 voices)
     "Adam": "pNInz6obpgDQGcFmaJgB",
-    "Alice": "Xb7hH8MSUJpSbSDYk0k2",
-    "Bill": "pqHfZKP75CvOlQylNhV4",
-    "Brian": "nPczCjzI2devNBz1zQrb",
-    "Callum": "N2lVS1w4EtoT3dr4eOWO",
-    "Charlie": "IKne3meq5aSn9XLyUdCD",
-    "Chris": "iP95p4xoKVk53GoZ742B",
-    "Daniel": "onwK4e9ZLuTAKqWW03F9",
-    "Eric": "cjVigY5qzO86Huf0OWal",
-    "George": "JBFqnCBsd6RMkjVDRZzb",
-    "Harry": "SOYHLrjzK2X1ezoPC6cr",
-    "Jessica": "cgSgspJ2msm6clMCkdW9",
-    "Laura": "FGY2WhTYpPnrIDTdsKH5",
-    "Liam": "TX3LPaxmHKxFdv7VOQHJ",
-    "Lily": "pFZP5JQG7iQjIQuC4Bku",
-    "Matilda": "XrExE9yKIg1WjnnlVkGX",
-    "River": "SAz9YHcvj6GT2YYXdXww",
-    "Roger": "CwhRBWXzGAHq8TQ4Fs17",
-    "Sarah": "EXAVITQu4vr4xnSDxMaL",
-    "Will": "bIHbv24MWmeRgasZH58o",
+    # Replacements for the retired Default voices
+    **{new_name: new_id for _, _, new_name, new_id in RETIRED_DEFAULT_VOICES},
+    # Retired Default voice names resolve to their replacement, so prompts
+    # and experiments saved with the old name keep working after the cut-off.
+    **{old_name: new_id for old_name, _, _, new_id in RETIRED_DEFAULT_VOICES},
     # Additional voices from API (not in original list)
     "Bella": "hpp4J3VqNfWAUOO0d1Us",
     # Legacy voices (still work but may be deprecated)
@@ -124,8 +141,11 @@ def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
     # If voice name mapping didn't work, check voice_id field
     # It might be a voice name (not UUID) passed via voice_id instead of voice
     if not voice_id and voice_id_raw:
+        # A retired Default voice ID gets its replacement
+        voice_id = RETIRED_VOICE_ID_REPLACEMENTS.get(voice_id_raw)
         # Check if voice_id_raw is actually a voice name we can map
-        voice_id = VOICE_ID_MAP.get(voice_id_raw)
+        if not voice_id:
+            voice_id = VOICE_ID_MAP.get(voice_id_raw)
         if not voice_id:
             voice_id = VOICE_ID_MAP.get(voice_id_raw.title())
         if not voice_id:
@@ -141,9 +161,9 @@ def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
                         voice_id = vid
                         break
 
-    # Final fallback to default voice (George)
+    # Final fallback to the default voice
     if not voice_id:
-        voice_id = VOICE_ID_MAP.get("George")
+        voice_id = VOICE_ID_MAP[DEFAULT_VOICE_NAME]
 
     logger.info(f"ElevenLabs TTS resolved voice_id: {voice_id}")
 
