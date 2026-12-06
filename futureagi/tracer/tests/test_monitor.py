@@ -4,9 +4,13 @@ Monitor/Alerts API Tests
 Tests for /tracer/user-alerts/ and /tracer/user-alert-logs/ endpoints.
 """
 
+import os
+import time
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization_membership import OrganizationMembership
@@ -32,6 +36,27 @@ def get_result_rows(response):
     if isinstance(data, dict) and "results" in data:
         return data["results"]
     return data
+
+
+@pytest.fixture
+def non_utc_host_tz():
+    """Run the test body with the process wall clock on a non-UTC zone.
+
+    Reproduces the deployment condition in #2632: `datetime.now()` returns the
+    host's local time, which Django then labels with `settings.TIME_ZONE`
+    (UTC), shifting the stored instant by the host's offset.
+    """
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = "Asia/Kolkata"
+    time.tzset()
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
 
 
 def create_other_workspace_project_and_monitor(organization, user):
@@ -2206,6 +2231,36 @@ class TestUserAlertMonitorLogResolveAPI:
         log2.refresh_from_db()
         assert log1.resolved is True
         assert log2.resolved is True
+
+    def test_resolve_sets_timezone_aware_resolved_at_on_non_utc_host(
+        self, auth_client, user_alert_log, non_utc_host_tz
+    ):
+        """`resolved_at` is real UTC even when the host wall clock is not UTC.
+
+        The bulk resolver used to write `datetime.now()`, a naive local wall
+        clock. Django labels a naive value with `settings.TIME_ZONE`, so it is
+        stored and read back as an aware datetime that is wrong by the host's
+        UTC offset. Reverting the fix fails the instant assertion by 5h30m.
+        """
+        before = timezone.now()
+
+        response = auth_client.post(
+            "/tracer/user-alert-logs/resolve/",
+            {"log_ids": [str(user_alert_log.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        after = timezone.now()
+        user_alert_log.refresh_from_db()
+
+        assert user_alert_log.resolved is True
+        assert user_alert_log.resolved_at is not None
+        # Timezone-aware UTC, as the field declares.
+        assert user_alert_log.resolved_at.tzinfo is not None
+        assert user_alert_log.resolved_at.utcoffset() == timedelta(0)
+        # And the instant itself is correct, not shifted by the host offset.
+        assert before <= user_alert_log.resolved_at <= after
 
 
 @pytest.mark.django_db
