@@ -1569,8 +1569,10 @@ GENAI_TEXT_KEY_GROUPS = {
 }
 # The phone numbers of the two ends of a voice call.
 GENAI_PHONE_KEYS = ("gen_ai.voice.from_number", "gen_ai.voice.to_number")
-# Structural attributes: ids, model names and counts are never scanned.
+# Structural attributes are stored as sent.
 GENAI_STRUCTURAL_KEYS = (
+    "gen_ai.choice.index",
+    "gen_ai.choice.finish_reason",
     "gen_ai.request.model",
     "gen_ai.usage.input_tokens",
     "gen_ai.response.id",
@@ -1621,6 +1623,20 @@ class TestGenAiTextKeys:
             **dict.fromkeys(keys, self.SCRUBBED),
             "gen_ai.operation.name": "chat",
         }
+
+    def test_choice_message_is_scrubbed_in_batch_and_single_spans(self):
+        from tracer.utils.pii_scrubber import scrub_span_attributes
+
+        key = "gen_ai.choice"
+        message = {"role": "assistant", "content": self.RAW}
+        attributes = {key: json.dumps(message)}
+        expected = {**message, "content": self.SCRUBBED}
+
+        stored = self._scrubbed(attributes)
+        single = scrub_span_attributes(attributes, strict=True)
+
+        assert json.loads(stored[key]) == expected
+        assert json.loads(single[key]) == expected
 
     def test_document_lists_are_stored_as_tokens(self):
         keys = (
@@ -1696,6 +1712,7 @@ class TestExactContentKeysInAnyCase:
             "Raw.Output",
             "FI.LLM.INPUT",
             "Fi.Llm.Output",
+            "GEN_AI.CHOICE",
             "GEN_AI.TOOL.CALL.ARGUMENTS",
             "Gen_AI.Tool.Call.Result",
             "GEN_AI.System_Instructions",
