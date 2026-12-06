@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "src/utils/test-utils";
 import HotfixHeadReview from "../../editor/HotfixHeadReview";
@@ -146,6 +146,29 @@ describe("recoverable draft choices", () => {
     choose("Recovery checkpoint", "r2 · switch"); check("Restore this checkpoint as a new draft revision, without changing production."); click("Restore private checkpoint");
     await waitFor(() => expect(session.reload).toHaveBeenCalledWith(expect.objectContaining({ revision: 18 })));
     expect(restore.mock.calls[0][0]).toEqual({ checkpointId: "retained", revision: 12, expectedDigest: digest });
+  });
+  it("asks for confirmation before deleting the selected checkpoint, then calls the delete endpoint", async () => {
+    const remove = vi.fn(async () => ({ checkpointId: "retained", deleted: true }));
+    render(<RecoverableDraftChanges scopeKey={scopeKey} session={draft()} hasLiveDraft={false} checkpoints={[{ id: "retained", draftRevision: 2, reason: "deletion", digest, expiresAt: future, payloadExpired: false }]} onRestore={vi.fn()} onDeleteCheckpoint={remove} />);
+    expect(button("Delete checkpoint")).toBeDisabled();
+    choose("Recovery checkpoint", "r2 · deletion");
+    click("Delete checkpoint");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/cannot be restored afterwards/)).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(remove).not.toHaveBeenCalled();
+    click("Delete checkpoint");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete", exact: true }));
+    await waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    expect(remove.mock.calls[0][0]).toEqual({ checkpointId: "retained" });
+  });
+  it("offers no delete for a checkpoint whose payload was already removed", () => {
+    render(<RecoverableDraftChanges scopeKey={scopeKey} session={draft()} hasLiveDraft={false} checkpoints={[{ id: "gone", draftRevision: 3, reason: "manual", digest, expiresAt: future, payloadExpired: true }]} onRestore={vi.fn()} onDeleteCheckpoint={vi.fn()} />);
+    choose("Recovery checkpoint", "r3 · manual");
+    expect(screen.getByText(/checkpoint was deleted/)).toBeVisible();
+    expect(button("Delete checkpoint")).toBeDisabled();
+    expect(button("Restore private checkpoint")).toBeDisabled();
   });
 });
 

@@ -42533,6 +42533,11 @@ export const ModelHubSkillsContextsDraftCheckpointsCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubSkillsContextsDraftCheckpointsDeleteParams = zod.object({
+  resource_id: zod.string().uuid(),
+  checkpoint_id: zod.string(),
+});
+
 export const ModelHubSkillsContextsDraftCheckpointsRestoreCreateParams =
   zod.object({
     resource_id: zod.string().uuid(),
@@ -49327,6 +49332,11 @@ export const ModelHubSkillsDraftCheckpointsCreateResponse = zod.object({
       .min(modelHubSkillsDraftCheckpointsCreateResponseResultDraftRevisionMin),
     retained_revision: zod.number().min(1),
   }),
+});
+
+export const ModelHubSkillsDraftCheckpointsDeleteParams = zod.object({
+  resource_id: zod.string().uuid(),
+  checkpoint_id: zod.string(),
 });
 
 export const ModelHubSkillsDraftCheckpointsRestoreCreateParams = zod.object({
