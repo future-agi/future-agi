@@ -62,7 +62,7 @@ def _response_with_contents(contents):
     return response
 
 
-@pytest.mark.parametrize("contents", [[], [None, "unused"], [""]])
+@pytest.mark.parametrize("contents", [[], [None, "unused"], [""], [" \n\t "]])
 @pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
 def test_empty_completion_does_not_switch_judges(contents, asynchronous):
     llm = _make_llm()
@@ -121,6 +121,48 @@ def test_selected_completion_returns_verbatim_content():
         assert llm._get_completion_content([]) == text
     selected.assert_called_once()
     assert selected.call_args.kwargs["model"] == llm.model_name
+
+
+def test_generation_returns_whitespace_reply_unchanged():
+    llm = _make_llm(is_judge=False)
+    text = " \n\t "
+    with (
+        patch.object(llm, "_requires_managed_transport", return_value=False),
+        patch.object(llm, "_handle_final_fallback") as fallback,
+        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        patch("agentic_eval.core.llm.llm.litellm.completion") as selected,
+    ):
+        selected.return_value = _response_with_contents([text])
+        assert llm._get_completion_content([]) == text
+    selected.assert_called_once()
+    fallback.assert_not_called()
+
+
+@pytest.mark.parametrize("judge", [False, True], ids=["generation", "judge"])
+def test_whitespace_stream_is_empty_only_for_judges(judge):
+    llm = _make_llm(is_judge=judge)
+    statuses = []
+
+    def record_status(organization_id, message, **kwargs):
+        statuses.append(message["streaming_status"])
+
+    delta = types.SimpleNamespace(content=" \n ")
+    stream = [types.SimpleNamespace(choices=[types.SimpleNamespace(delta=delta)])]
+    with (
+        patch.object(llm, "_requires_managed_transport", return_value=False),
+        patch.object(llm, "_handle_final_fallback") as fallback,
+        patch("agentic_eval.core.llm.llm.call_websocket", side_effect=record_status),
+        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        patch("agentic_eval.core.llm.llm.litellm.completion", return_value=stream),
+    ):
+        if judge:
+            with pytest.raises(EmptyCompletionError):
+                llm._get_completion_content([], streaming=True)
+        else:
+            assert llm._get_completion_content([], streaming=True) == " \n "
+    fallback.assert_not_called()
+    assert statuses == ["started", "running", "error" if judge else "completed"]
 
 
 @pytest.mark.parametrize("chunks", [[], [None], ["Pass", None]])
@@ -208,6 +250,46 @@ def test_empty_async_stream_terminal_status(stream_type, sender, judge, has_chun
     assert activity.await_args.kwargs["chunk"] == ""
 
 
+@pytest.mark.parametrize(
+    "stream_type, sender",
+    [
+        ("improve_id", "send_improve_prompt_activity_message"),
+        ("generation_id", "send_generate_prompt_activity_message"),
+    ],
+)
+def test_whitespace_async_stream_is_empty_for_judge(stream_type, sender):
+    llm = _make_llm()
+    llm.is_judge = True
+    ws_manager = AsyncMock()
+    ws_manager.is_improve_prompt_stopped.return_value = False
+    ws_manager.is_generate_prompt_stopped.return_value = False
+
+    async def stream():
+        delta = types.SimpleNamespace(content=" \n ")
+        yield types.SimpleNamespace(choices=[types.SimpleNamespace(delta=delta)])
+
+    with (
+        patch.object(llm, "_requires_managed_transport", return_value=False),
+        patch.object(llm, "_handle_final_fallback_async") as fallback,
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        patch(
+            "agentic_eval.core.llm.llm.litellm.acompletion",
+            new_callable=AsyncMock,
+            return_value=stream(),
+        ) as create,
+    ):
+        completion = llm._get_completion_content_async(
+            [], streaming=True, type=stream_type, uuid="u1", ws_manager=ws_manager
+        )
+        with pytest.raises(EmptyCompletionError):
+            asyncio.run(completion)
+    create.assert_called_once()
+    fallback.assert_not_called()
+    activity = getattr(ws_manager, sender)
+    statuses = [c.kwargs["status"] for c in activity.await_args_list]
+    assert statuses == ["started", "running", "error"]
+
+
 def test_tool_completion_returns_empty_turn_unchanged():
     llm = _make_llm()
     response = _response_with_contents([None])
@@ -224,7 +306,14 @@ def test_tool_completion_returns_empty_turn_unchanged():
 
 
 @pytest.mark.parametrize("provider", ["vllm", "protect", "protect_flash"])
-@pytest.mark.parametrize("choices", [[], [{"message": {"content": None}, "text": ""}]])
+@pytest.mark.parametrize(
+    "choices",
+    [
+        [],
+        [{"message": {"content": None}, "text": ""}],
+        [{"message": {"content": " \n "}, "text": " \n "}],
+    ],
+)
 def test_empty_http_completion_is_not_a_verdict(provider, choices):
     llm = _make_llm(provider)
     llm.server_url = "https://judge.invalid"
