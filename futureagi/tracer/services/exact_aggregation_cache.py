@@ -1900,10 +1900,13 @@ def read_or_schedule_exact_snapshot(
             return None
         return snapshot
 
+    # State before snapshot, for the same reason as the re-read below: a
+    # publish between the reads is then seen as running or as the new snapshot,
+    # never as an older snapshot with no refresh in progress.
+    state = exact_refresh_state(namespace, normalized_identity)
     previous = read_servable(normalized_identity)
     if previous is None and stale_identity is not None:
         previous = read_servable(stale_identity)
-    state = exact_refresh_state(namespace, normalized_identity)
     if (
         revalidate_open_window
         and previous is not None

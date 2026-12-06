@@ -1213,6 +1213,76 @@ def test_poll_racing_with_publish_serves_snapshot_instead_of_failure():
 
 
 @pytest.mark.unit
+def test_warm_poll_racing_with_publish_never_settles_on_the_older_snapshot():
+    """A refresh publishing during a warm poll's first reads is not missed.
+
+    With an older snapshot cached and a refresh running, the poll reads the
+    refresh state and the snapshot. If the publish lands between them, the
+    poll must serve the new snapshot or keep the refresh running, never the
+    older snapshot marked as no longer refreshing.
+    """
+
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-warm-publish-race"
+    identity = {"project": "p", "metric": "usage"}
+    pending = {
+        "metric_name": "usage",
+        "data": [],
+        "query_complete": False,
+        "query_status": "pending",
+        "query_sampled": False,
+    }
+
+    def complete(value):
+        return {
+            "metric_name": "usage",
+            "data": [{"value": value}],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+
+    publish_exact_snapshot(namespace, identity, complete(1))
+    with patch(
+        "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"
+    ) as enqueue:
+        refreshing = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=True, pending_payload=pending
+        )
+    token = enqueue.call_args.kwargs["kwargs"]["refresh_token"]
+    assert refreshing["data"] == [{"value": 1}]
+    assert refreshing["query_refreshing"] is True
+    assert cache_module.activate_exact_refresh(namespace, identity, token)
+
+    real_state = cache_module.exact_refresh_state
+    published = False
+
+    def state_with_publish_first(*args, **kwargs):
+        # The worker publishes at the poll's first state read, so the publish
+        # lands between the poll's state and snapshot reads.
+        nonlocal published
+        if not published:
+            published = True
+            assert publish_exact_snapshot_for_refresh(
+                namespace, identity, complete(2), token
+            )
+            finish_exact_refresh(namespace, identity, token, succeeded=True)
+        return real_state(*args, **kwargs)
+
+    with patch.object(cache_module, "exact_refresh_state", state_with_publish_first):
+        polled = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload=pending
+        )
+
+    assert published is True
+    assert polled["data"] == [{"value": 2}]
+    assert polled["query_refreshing"] is False
+    assert polled["query_refresh_failed"] is False
+
+
+@pytest.mark.unit
 @override_settings(EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation")
 def test_distinct_exact_identities_enqueue_independently_on_admitted_queue():
     """The worker queue, rather than identity coalescing, serializes unique reads."""
