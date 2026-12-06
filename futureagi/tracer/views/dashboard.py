@@ -2761,6 +2761,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Dashboard query could not be completed")
 
+    # This POST only reads chart data, so read-only roles may run it; every
+    # other dashboard write still requires workspace write access.
+    query._read_query_post = True  # type: ignore[attr-defined]  # set on the decorated action, read by the write check
+
     # ------------------------------------------------------------------
     # Unified metrics endpoint — all sources, no workflow selector
     # ------------------------------------------------------------------
@@ -6465,8 +6469,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         if trace_metrics:
             # Do not reuse the previous uncollapsed physical-window results.
             # The worker receives this same identity; no cache TTL is relaxed.
+            # v3: eval breakdown labels join on the eval row's recorded
+            # project and trace id, so v2 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v2"
+                "physical-latest-complete-series-v3"
             )
 
         def _schedule_heavy_dashboard_read():
@@ -6931,6 +6937,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # Running a saved widget's query only reads chart data, so read-only roles
+    # may run it; changing the widget still requires workspace write access.
+    execute_query._read_query_post = True
 
     @bounded_dashboard_action_request(resource="dashboard_widget_preview")
     @validated_request(
