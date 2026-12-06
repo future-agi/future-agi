@@ -26,9 +26,13 @@ const (
 	// claimed records of a job whose events are still unwritten then are
 	// counted as lost (claimed_shutdown_inflight). The whole stop takes at
 	// most usageShutdownWait + usageShutdownDrain + usageShutdownJoin (16 s),
-	// or one inline job's budgets past the drain when that is longer; with
-	// the HTTP shutdown (5 s) and the usage emitter's Close (about 6 s) it fits
-	// the collector's 45 s grace after its 10 s preStop sleep.
+	// or one inline job's budgets past the drain when that is longer. It
+	// starts after the bounded listener stop and final drain
+	// (Config.ShutdownDrainTimeout, 5 s by default) and is not bounded by
+	// them; with those and the usage emitter's Close (about 6 s) it fits the
+	// Helm chart's 45 s grace after its 10 s preStop sleep, but not the 10 s
+	// stop grace of Docker and supervisord, where a SIGKILL can land before
+	// abandonUsage counts the claimed loss.
 	usageShutdownJoin = 3 * time.Second
 	// usageCommitBudget bounds the seen-store commit after a job's events.
 	usageCommitBudget = time.Second
@@ -70,7 +74,8 @@ type usageJob struct {
 	usages []*pendingUsage
 	// fallback: the drain's extracted spans were stored inline (items insert
 	// failed, gate closed, pointer batch refused and resent, or a pointer row
-	// dead-lettered as its inline copy). Every record bills raw.
+	// dead-lettered as its inline copy), or a span row of the drain was not
+	// confirmed stored (dead-lettered or lost). Every record bills raw.
 	fallback bool
 	// itemsStored: the drain's items are in trajectory_items with
 	// persisted_at = stamp, so they may be recorded in the seen store.

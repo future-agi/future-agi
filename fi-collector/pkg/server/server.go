@@ -1364,6 +1364,17 @@ func (s *Server) drainNow(ctx context.Context) {
 	if n := unconfirmedRows(confirmed); err != nil && n > 0 {
 		s.logWriteError(s.writer.Policy().Table, n, err)
 	}
+	// A span row the writer did not confirm was dead-lettered (a pointer row
+	// as its inline copy), or lost when the dead-letter write failed too; a
+	// dead-letter file that cannot be opened is never handed the rows, so
+	// DeadLetterRow above does not count them. Either way the row is not
+	// stored as a deduplicated pointer row, so the drain bills raw
+	// (raw_fallback): an over-bill at worst, never a credit for bytes that
+	// were not stored deduplicated. This covers the shutdown deadline too,
+	// where the writer dead-letters what the ended drain did not store.
+	if unconfirmedRows(confirmed) > 0 {
+		trajFallback = true
+	}
 	// Billing knows the final storage outcome here: after the items insert,
 	// the spans insert, any inline resend and any dead-lettering.
 	s.settleUsage(ctx, usages, trajFallback, itemsStored, stamp)
