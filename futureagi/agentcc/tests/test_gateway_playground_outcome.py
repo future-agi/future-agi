@@ -83,6 +83,9 @@ def test_only_dispatched_chat_is_a_verdict(code, dispatched):
         assert "config" not in post.call_args.kwargs["json"]
 
 
+# Needs the gateway server test binary: the shards deselect it and the
+# multi-process integration job runs it with -m multiworker.
+@pytest.mark.multiworker
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("destination", ["A", "B"])

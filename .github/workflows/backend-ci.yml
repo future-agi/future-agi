@@ -804,7 +804,7 @@ jobs:
         run: |
           export AGENTCC_SERVER_TEST_BINARY="$RUNNER_TEMP/gateway-server.test"
           test -x "$AGENTCC_SERVER_TEST_BINARY"
-          uv run pytest --reuse-db -q --junitxml="$RUNNER_TEMP/playground.xml" \
+          uv run pytest --reuse-db -q -m multiworker --junitxml="$RUNNER_TEMP/playground.xml" \
             agentcc/tests/test_gateway_playground_outcome.py::test_playground_across_replicas
           python3 -I - "$RUNNER_TEMP/playground.xml" <<'PY'
           import sys
