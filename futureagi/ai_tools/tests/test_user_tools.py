@@ -2688,9 +2688,10 @@ def test_a_role_change_keeps_nothing_of_an_invite_written_before_its_rewrite(
     assert written, "the late invite was never written"
     assert result.error_code == "PERMISSION_DENIED", result.content
     assert "pending invite" in result.content
-    # Never weighed: the stamp, scoped to the weighed invites' ids, never
-    # names it, and the service's rewrite of it is not kept.
-    assert late.pk not in stamped
+    # Never weighed: the call is refused before any stamp, and the
+    # service's rewrite of it is not kept. (The stamp's id scope itself is
+    # covered by the weighed-invites test above.)
+    assert stamped == []
     assert snapshot(late) == late_before
     assert late_before[1] == InviteStatus.PENDING
     # Nothing else the refused change wrote is kept either.

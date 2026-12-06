@@ -198,7 +198,7 @@ class InviteUsersTool(BaseTool):
                     # here, its row is locked first, then the pending
                     # invite, then its membership rows, then its workspace
                     # seats. The role tool, the role service, Reactivate,
-                    # Deactivate and the invite link's accept take the
+                    # Deactivate and the invite link's POST accept take the
                     # account row first too, so this tool and any of them
                     # meet on the account row, and neither holds the invite
                     # or a membership while waiting on the other. A Members
