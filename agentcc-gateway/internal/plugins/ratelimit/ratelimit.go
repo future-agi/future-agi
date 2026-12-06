@@ -59,38 +59,37 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	// Per-org per-key RPM override (from tenant config via handler metadata).
 	if rpm == 0 {
-		if v, ok := rc.Metadata["org_rate_limit_per_key_rpm"]; ok {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				rpm = n
-			}
-		}
+		rpm = metadataRPM(rc.Metadata["org_rate_limit_per_key_rpm"])
 	}
 
 	if keyID == "" {
 		keyID = "global"
 	}
 
-	// Fall back to per-org global RPM if per-key is not set.
-	if rpm == 0 {
-		if v, ok := rc.Metadata["org_rate_limit_rpm"]; ok {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				rpm = n
-			}
+	orgID := rc.Metadata["org_id"]
+	orgRPM := 0
+	if orgID != "" {
+		orgRPM = metadataRPM(rc.Metadata["org_rate_limit_rpm"])
+	}
+	if rpm == 0 && orgRPM == 0 {
+		rpm = p.cfg.GlobalRPM
+		if rpm == 0 {
+			return p.checkTokens(rc, keyID)
 		}
 	}
 
-	// Fall back to gateway-level global RPM.
-	if rpm == 0 {
-		rpm = p.cfg.GlobalRPM
+	// Check the key first so a key already over quota cannot spend org RPM.
+	allowed, remaining, resetSeconds := true, 0, 0
+	if rpm != 0 {
+		allowed, remaining, resetSeconds = p.limiter.Allow(keyID, rpm)
 	}
-
-	// No request limit set. A token limit is independent of one, so it is
-	// still checked: the two are separate budgets and either may stand alone.
-	if rpm == 0 {
-		return p.checkTokens(rc, keyID)
+	if allowed && orgRPM > 0 {
+		orgAllowed, orgRemaining, orgReset := p.limiter.Allow("org:"+orgID, orgRPM)
+		// Report the refusing window, or the one with fewer requests left.
+		if !orgAllowed || rpm == 0 || orgRemaining < remaining {
+			rpm, allowed, remaining, resetSeconds = orgRPM, orgAllowed, orgRemaining, orgReset
+		}
 	}
-
-	allowed, remaining, resetSeconds := p.limiter.Allow(keyID, rpm)
 
 	// Store rate limit info in metadata for response headers.
 	rc.Metadata["ratelimit_limit"] = strconv.Itoa(rpm)
@@ -110,12 +109,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	return p.checkTokens(rc, keyID)
 }
 
+func metadataRPM(raw string) int {
+	if rpm, err := strconv.Atoi(raw); err == nil && rpm > 0 {
+		return rpm
+	}
+	return 0
+}
+
 // tokenWindowKey namespaces the token budget away from the request budget, so
 // the two counters never share a window.
 func tokenWindowKey(keyID string) string { return "tpm:" + keyID }
 
-// tokenLimit resolves the token-per-minute limit for a request, by the same
-// precedence as RPM: the key's own limit, then the organization's.
+// tokenLimit uses the key's own token limit, falling back to the organization's.
 func (p *Plugin) tokenLimit(rc *models.RequestContext, keyID string) int {
 	if keyID != "" && p.keyStore != nil {
 		if key := p.keyStore.Get(keyID); key != nil && key.RateLimitTPM > 0 {
