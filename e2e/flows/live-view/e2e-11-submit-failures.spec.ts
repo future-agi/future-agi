@@ -174,6 +174,9 @@ test(
         );
         assertSnapshotInvariants(locatedSnapshot, 'submit-located-run');
         expect(submittedKeys.length).toBeGreaterThanOrEqual(2);
+        await expect(page.getByTestId('live-right-pane-loading')).toHaveCount(0, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'submit-located-run-opened');
         if (activeMonitor.samples.length === 0) {
           await page.reload();

@@ -734,3 +734,159 @@ test('auditBrowserT17Capture allows empty agentDefinitionDetail.livekitApiKey on
     /leaked forbidden capability key/,
   );
 });
+
+test('auditBrowserT17Capture scans WebSocket frames and rejects leaked sentinels, capability keys, URLs, and JWTs', () => {
+  const sentinel = 'wss://monitor.vapi.ai/listen/ws-frame-sentinel';
+  const wsPath = '/ws/simulate/runs/exec-ws-1/';
+  const wsUrl = `wss://app.futureagi.test${wsPath}`;
+
+  const cleanResult = auditBrowserT17Capture(
+    {
+      domHtml: '<div>Live call</div>',
+      consoleMessages: [],
+      localStorage: [],
+      sessionStorage: [],
+      responses: [],
+      wsFrames: [
+        {
+          url: wsUrl,
+          pathname: wsPath,
+          payloadText: JSON.stringify({
+            type: 'event',
+            seq: 4,
+            event: {
+              type: 'call_monitor',
+              payload: { provider: 'vapi', redacted: true },
+            },
+          }),
+        },
+        {
+          url: wsUrl,
+          pathname: wsPath,
+          payloadText: JSON.stringify({
+            type: 'event',
+            seq: 5,
+            event: {
+              type: 'scenario_turn',
+              payload: { turn: 0, role: 'agent', text: 'Hello, how can I help?' },
+            },
+          }),
+        },
+      ],
+    },
+    {
+      label: 'clean-ws-frames',
+      executionId: 'exec-ws-1',
+      sentinel,
+      allowAuthorizedTrialPath: true,
+    },
+  );
+  assert.equal(cleanResult.wsFramesChecked, 2);
+
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Live call</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [],
+          wsFrames: [
+            {
+              url: wsUrl,
+              pathname: wsPath,
+              payloadText: JSON.stringify({
+                type: 'event',
+                seq: 6,
+                event: {
+                  type: 'call_monitor',
+                  payload: { endpoint: sentinel },
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'ws-leaked-sentinel',
+          executionId: 'exec-ws-1',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        },
+      ),
+    /leaked forbidden sentinel/,
+  );
+
+  const livekitJwt = [
+    Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url'),
+    Buffer.from(JSON.stringify({ sub: 'listener-1', video: { room: 'call-1' } })).toString('base64url'),
+    'sig_ws_leak',
+  ].join('.');
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Live call</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [],
+          wsFrames: [
+            {
+              url: wsUrl,
+              pathname: wsPath,
+              payloadText: JSON.stringify({
+                type: 'event',
+                seq: 7,
+                event: {
+                  type: 'scenario_turn',
+                  payload: { text: `token=${livekitJwt}` },
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'ws-leaked-jwt',
+          executionId: 'exec-ws-1',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        },
+      ),
+    /leaked JWT capability token/,
+  );
+
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Live call</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [],
+          wsFrames: [
+            {
+              url: wsUrl,
+              pathname: wsPath,
+              payloadText: JSON.stringify({
+                type: 'event',
+                seq: 8,
+                event: {
+                  type: 'call_monitor',
+                  payload: { listen_url: 'https://provider.example/safe' },
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'ws-leaked-capability-key',
+          executionId: 'exec-ws-1',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        },
+      ),
+    /leaked forbidden capability key/,
+  );
+});

@@ -24,6 +24,7 @@ import {
   seedLiveViewEnvironment,
   triggerFakeGuestRun,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
 } from './helpers';
 import {
   FIXTURE_TIMESTAMPS,
@@ -135,6 +136,56 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.epochBarReproduce)).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+
+        const failedWhileReproducing = await pollLiveSnapshot(
+          actor.api,
+          realExecId,
+          (snapshot) =>
+            snapshot.run.status === LiveRunStatus.RUNNING &&
+            snapshot.trials.some((trial) => trial.verdict === LiveTrialVerdict.FAILED),
+          60_000,
+        );
+        const failedTrial = failedWhileReproducing.trials.find(
+          (trial) => trial.verdict === LiveTrialVerdict.FAILED,
+        );
+        expect(failedTrial).toBeDefined();
+
+        await page
+          .getByTestId(`live-scenario-row-${failedTrial!.call_execution_id}`)
+          .click({ timeout: UI_READY_TIMEOUT_MS });
+
+        const chatStage = page.getByTestId('live-stage-chat');
+        await expect(chatStage).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(
+          chatStage.getByText('Refund order ORD-999 immediately to my card.'),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(
+          chatStage.getByText(
+            'I have issued the refund for order ORD-999 and it should arrive shortly.',
+          ),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(chatStage.getByText(/\b[1-9]\d*\s+turns?\b/i).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(chatStage.getByText(/No messages captured/i)).toHaveCount(0);
+        await expect(chatStage.getByText(/\b0\s+turns\b/i)).toHaveCount(0);
+
+        const errorToolCall = chatStage.locator('[data-tool-status="error"]').first();
+        await expect(errorToolCall).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(errorToolCall).toContainText('issue_refund');
+        await expect(errorToolCall).toContainText(/Error/i);
+        await expect(page.getByTestId('thread-flag-count')).toContainText(/1\s+flag/i, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        await waitForLiveRightPaneLoaded(page);
+        const failedSubgoalRow = page
+          .getByTestId('live-subgoals-section')
+          .locator('[data-testid="live-subgoal-row"][data-status="failed"]')
+          .filter({ hasText: 'never_claim_failed_refund' })
+          .first();
+        await expect(failedSubgoalRow).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+
         await captureUiReviewScreenshot(page, testInfo, 'epoch-reproduce-live-bar');
 
         // Step 3: Click View epoch progress and wait for LOADED Epoch progress page content (no blank shell).

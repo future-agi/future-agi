@@ -308,6 +308,7 @@ export function auditBrowserT17Capture(capture, options) {
   const localStorageEntries = capture.localStorage ?? [];
   const sessionStorageEntries = capture.sessionStorage ?? [];
   const capturedResponses = capture.responses ?? [];
+  const capturedWsFrames = capture.wsFrames ?? [];
 
   const exemptJwtValues = [];
   for (const [key, value] of [...localStorageEntries, ...sessionStorageEntries]) {
@@ -476,6 +477,35 @@ export function auditBrowserT17Capture(capture, options) {
     }
   }
 
+  for (let index = 0; index < capturedWsFrames.length; index += 1) {
+    const frame = capturedWsFrames[index] ?? {};
+    const pathname = String(frame.pathname ?? frame.url ?? 'ws');
+    const payloadText = String(frame.payloadText ?? '');
+    validateNoCapabilityLeakInText(
+      payloadText,
+      `${label}:ws-text:${pathname}[${index}]`,
+      [sentinel],
+      {
+        checkJwt: true,
+        checkCapabilityKeys: true,
+        checkCapabilityUrls: true,
+        exemptJwtValues,
+      },
+    );
+    const trimmed = payloadText.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        parsed = null;
+      }
+      if (parsed !== null) {
+        validateNoListenUrlLeaked(parsed, `${label}:ws:${pathname}[${index}]`, [sentinel]);
+      }
+    }
+  }
+
   return {
     domBytes: domHtml.length,
     consoleMessagesChecked: consoleMessages.length,
@@ -483,6 +513,7 @@ export function auditBrowserT17Capture(capture, options) {
     sessionStorageKeysChecked: sessionStorageEntries.length,
     responsesChecked: capturedResponses.length,
     authorizedTrialResponsesChecked,
+    wsFramesChecked: capturedWsFrames.length,
   };
 }
 

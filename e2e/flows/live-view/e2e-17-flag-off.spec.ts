@@ -21,6 +21,8 @@ import {
   runDetailPageUrl,
   seedLiveViewEnvironment,
   setOrgLiveViewDisabled,
+  setOrgLiveViewEnabled,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -42,6 +44,36 @@ interface LegacyRunDetailDomLandmarks {
 }
 
 const LEGACY_DEV_BASELINE_TABS = ['Test runs', 'Analytics'] as const;
+const FLAG_OFF_FORBIDDEN_API_PATH_RE =
+  /^\/simulate\/(?:.*\/)?(?:live|cost|share|run-groups)(?:\/|$)/;
+
+function isFlagOffForbiddenApiPath(pathname: string): boolean {
+  return FLAG_OFF_FORBIDDEN_API_PATH_RE.test(pathname);
+}
+
+async function waitForLegacyRunDetailLoaded(
+  page: Page,
+  options: { requireZeroSkeletons: boolean },
+): Promise<void> {
+  await expect(page.getByRole('tab', { name: /^Test runs/i })).toBeVisible({
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect(page.getByRole('table')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+  await expect(page.getByTestId('run-title-skeleton')).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect(page.getByRole('status', { name: 'Loading calls' })).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect(page.getByText(/Loading calls/i)).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  if (options.requireZeroSkeletons) {
+    await expect(page.locator('.MuiSkeleton-root')).toHaveCount(0, {
+      timeout: UI_READY_TIMEOUT_MS,
+    });
+  }
+}
 
 async function collectRunDetailDomLandmarks(page: Page): Promise<LegacyRunDetailDomLandmarks> {
   return page.evaluate(() => {
@@ -116,11 +148,20 @@ async function assertMatchesLegacyDevBaseline(
       `Expected legacy RunDetail tab starting with "${expectedTabPrefix}", got ${JSON.stringify(landmarks.tabLabels)}`,
     ).toBe(true);
   }
+  const runningStatusBadge = page
+    .locator('.sim-status-dot--pulse')
+    .filter({ hasText: /^Running$/i })
+    .first();
   const exportButton = page.getByRole('button', { name: /^Export$/i });
   await expect(exportButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
   if (options.isRunning) {
+    await expect(runningStatusBadge).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(exportButton).toBeDisabled();
   } else {
+    await expect(page.getByText(/^Completed$/i).first()).toBeVisible({
+      timeout: UI_READY_TIMEOUT_MS,
+    });
+    await expect(runningStatusBadge).toHaveCount(0);
     await expect(exportButton).toBeEnabled();
   }
 }
@@ -186,6 +227,15 @@ test(
         scenarioCount: 4,
         dispatchFaults: ['timeout'],
         name: 'Flag-Off Dispatch Timeout Env',
+      });
+      const rollbackSeeded = seedLiveViewEnvironment({
+        organizationId: actor.organizationId,
+        workspaceId: actor.workspaceId,
+        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
+        scenarioCount: 4,
+        speed: 0.25,
+        preTerminalDelaySeconds: 45,
+        name: 'Flag-Off Rollback Env',
       });
       const completedEnvId = completedSeeded.environmentId;
       const completedRunTestId = completedSeeded.runTestId as string;
@@ -255,58 +305,140 @@ test(
 
         const liveApiRequests: string[] = [];
         let liveWsAttempts = 0;
-        page.on('request', (outgoing) => {
+        const onFlagOffRequest = (outgoing: { url: () => string; method: () => string }) => {
           const pathname = new URL(outgoing.url()).pathname;
-          if (/^\/simulate\/.*\/live(?:\/|$)/.test(pathname)) {
+          if (isFlagOffForbiddenApiPath(pathname)) {
             liveApiRequests.push(`${outgoing.method()} ${pathname}`);
           }
-        });
-        page.on('websocket', (websocket) => {
+        };
+        const onFlagOffWebSocket = (websocket: { url: () => string }) => {
           if (websocket.url().includes('/ws/simulate/runs/')) {
             liveWsAttempts += 1;
           }
-        });
+        };
+        page.on('request', onFlagOffRequest);
+        page.on('websocket', onFlagOffWebSocket);
 
-        // 1) Running run with flag off: renders legacy RunDetail baseline with zero Live View UI.
-        await page.goto(
-          runDetailPageUrl(runningSeeded.environmentId, runningRunTestId, runningExecId),
-        );
-        await expect(page.getByRole('tab', { name: /^Test runs/i })).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        await expect(page.getByRole('table')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: false });
-        await assertMatchesLegacyDevBaseline(page, { isRunning: true });
-        await captureUiReviewScreenshot(page, testInfo, 'flag-off-running-run-detail');
+        try {
+          // 1) Running run with flag off: renders legacy RunDetail baseline with explicit Running status and zero skeletons.
+          await page.goto(
+            runDetailPageUrl(runningSeeded.environmentId, runningRunTestId, runningExecId),
+          );
+          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
+          await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: false });
+          await assertMatchesLegacyDevBaseline(page, { isRunning: true });
+          await captureUiReviewScreenshot(page, testInfo, 'flag-off-running-run-detail');
 
-        // 2) Completed run with flag off: renders legacy RunDetail baseline with zero Live View UI or Stop button.
-        await page.goto(runDetailPageUrl(completedEnvId, completedRunTestId, completedExecId));
-        await expect(page.getByRole('tab', { name: 'Test runs (3)' })).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        await expect(page.getByText('2 / 3', { exact: true })).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        const expandToggle = page.getByRole('checkbox', { name: 'Expand all' });
-        if (!(await expandToggle.isChecked())) {
-          await page.getByText('Expand all', { exact: true }).click();
+          // 2) Completed run with flag off: renders legacy RunDetail baseline with zero Live View UI or Stop button.
+          await page.goto(runDetailPageUrl(completedEnvId, completedRunTestId, completedExecId));
+          await expect(page.getByRole('tab', { name: 'Test runs (3)' })).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
+          await expect(page.getByText('2 / 3', { exact: true })).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+          const expandToggle = page.getByRole('checkbox', { name: 'Expand all' });
+          if (!(await expandToggle.isChecked())) {
+            await page.getByText('Expand all', { exact: true }).click();
+          }
+          await expect(
+            page.getByRole('table').getByText('case-001', { exact: false }).first(),
+          ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+          await expect(
+            page.getByRole('table').getByText('case-002', { exact: false }).first(),
+          ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+
+          await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: true });
+          await assertMatchesLegacyDevBaseline(page, { isRunning: false });
+          await captureUiReviewScreenshot(page, testInfo, 'flag-off-run-detail');
+
+          expect(liveApiRequests).toEqual([]);
+          expect(liveWsAttempts).toBe(0);
+        } finally {
+          page.off('request', onFlagOffRequest);
+          page.off('websocket', onFlagOffWebSocket);
         }
-        await expect(
-          page.getByRole('table').getByText('case-001', { exact: false }).first(),
-        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(
-          page.getByRole('table').getByText('case-002', { exact: false }).first(),
-        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
 
-        await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: true });
-        await assertMatchesLegacyDevBaseline(page, { isRunning: false });
-        await captureUiReviewScreenshot(page, testInfo, 'flag-off-run-detail');
+        // 3) Flipped-mid-run rollback: start live run with flag ON, flip flag OFF mid-run, reload,
+        // and verify clean rollback to legacy RunDetail with Running status and zero live-only traffic.
+        setOrgLiveViewDisabled(actor.organizationId, false);
+        const enabledFlagState = setOrgLiveViewEnabled(actor.organizationId, true);
+        expect(enabledFlagState.effectiveAllowed).toBe(true);
+        const enabledCapabilities = await actor.api.get<{
+          features: Record<string, { allowed: boolean }>;
+        }>(LIVE_VIEW_PATHS.capabilities);
+        expect(enabledCapabilities.features[LIVE_VIEW_CAPABILITY_KEY]?.allowed).toBe(true);
 
-        expect(liveApiRequests).toEqual([]);
-        expect(liveWsAttempts).toBe(0);
+        const rollbackCreated = await submitEnvironmentRun(actor.api, rollbackSeeded);
+        await page.goto(
+          runDetailPageUrl(
+            rollbackSeeded.environmentId,
+            rollbackCreated.run_test_id,
+            rollbackCreated.test_execution_id,
+          ),
+        );
+        await expect(page.getByTestId('live-run-view')).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByTestId('live-run-header')).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        const rollbackDisabledState = setOrgLiveViewDisabled(actor.organizationId, true);
+        expect(rollbackDisabledState.effectiveAllowed).toBe(false);
+        const postFlipCapabilities = await actor.api.get<{
+          features: Record<string, { allowed: boolean }>;
+        }>(LIVE_VIEW_PATHS.capabilities);
+        expect(postFlipCapabilities.features[LIVE_VIEW_CAPABILITY_KEY]?.allowed).toBe(false);
+
+        const rollbackForbiddenRequests: string[] = [];
+        let rollbackWsAttempts = 0;
+        let reloadNavigationStarted = false;
+        const onRollbackRequest = (outgoing: {
+          url: () => string;
+          method: () => string;
+          isNavigationRequest: () => boolean;
+          frame: () => unknown;
+        }) => {
+          if (outgoing.isNavigationRequest() && outgoing.frame() === page.mainFrame()) {
+            reloadNavigationStarted = true;
+            return;
+          }
+          if (!reloadNavigationStarted) return;
+          const pathname = new URL(outgoing.url()).pathname;
+          if (isFlagOffForbiddenApiPath(pathname)) {
+            rollbackForbiddenRequests.push(`${outgoing.method()} ${pathname}`);
+          }
+        };
+        const onRollbackWebSocket = (websocket: { url: () => string }) => {
+          if (!reloadNavigationStarted) return;
+          if (websocket.url().includes('/ws/simulate/runs/')) {
+            rollbackWsAttempts += 1;
+          }
+        };
+        page.on('request', onRollbackRequest);
+        page.on('websocket', onRollbackWebSocket);
+
+        try {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          expect(reloadNavigationStarted).toBe(true);
+          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
+          await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: false });
+          await assertMatchesLegacyDevBaseline(page, { isRunning: true });
+          await captureUiReviewScreenshot(page, testInfo, 'flag-off-mid-run-rollback');
+
+          expect(rollbackForbiddenRequests).toEqual([]);
+          expect(rollbackWsAttempts).toBe(0);
+        } finally {
+          page.off('request', onRollbackRequest);
+          page.off('websocket', onRollbackWebSocket);
+        }
+
         expect(pageErrors).toEqual([]);
       } finally {
         setOrgLiveViewDisabled(actor.organizationId, false);
+        setOrgLiveViewEnabled(actor.organizationId, false);
       }
       return;
     }
@@ -356,10 +488,19 @@ test(
     });
 
     const mockLiveApiRequests: string[] = [];
+    let mockLiveWsAttempts = 0;
+    let mockGuardActive = true;
     page.on('request', (outgoing) => {
+      if (!mockGuardActive) return;
       const pathname = new URL(outgoing.url()).pathname;
-      if (/^\/simulate\/.*\/live(?:\/|$)/.test(pathname)) {
+      if (isFlagOffForbiddenApiPath(pathname)) {
         mockLiveApiRequests.push(`${outgoing.method()} ${pathname}`);
+      }
+    });
+    page.on('websocket', (websocket) => {
+      if (!mockGuardActive) return;
+      if (websocket.url().includes('/ws/simulate/runs/')) {
+        mockLiveWsAttempts += 1;
       }
     });
 
@@ -388,6 +529,40 @@ test(
 
     expect(controller.counters.snapshotGets).toBe(0);
     expect(mockLiveApiRequests).toEqual([]);
+    expect(mockLiveWsAttempts).toBe(0);
+
+    // Flipped-mid-run rollback (mock mode): enable live view on running run, then flip OFF and reload.
+    mockGuardActive = false;
+    controller.setSnapshotIndex(0);
+    controller.setLiveViewAllowed(true);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#root')).not.toBeEmpty({ timeout: UI_READY_TIMEOUT_MS });
+
+    controller.setLiveViewAllowed(false);
+    mockLiveApiRequests.length = 0;
+    mockLiveWsAttempts = 0;
+    let mockReloadStarted = false;
+    const onMockRollbackRequest = (outgoing: {
+      isNavigationRequest: () => boolean;
+      frame: () => unknown;
+    }) => {
+      if (outgoing.isNavigationRequest() && outgoing.frame() === page.mainFrame()) {
+        mockReloadStarted = true;
+        mockGuardActive = true;
+      }
+    };
+    page.on('request', onMockRollbackRequest);
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      expect(mockReloadStarted).toBe(true);
+      await expect(page.locator('#root')).not.toBeEmpty({ timeout: UI_READY_TIMEOUT_MS });
+      await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: false });
+    } finally {
+      page.off('request', onMockRollbackRequest);
+    }
+
+    expect(mockLiveApiRequests).toEqual([]);
+    expect(mockLiveWsAttempts).toBe(0);
     expect(pageErrors).toEqual([]);
   },
 );

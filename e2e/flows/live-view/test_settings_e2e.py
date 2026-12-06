@@ -59,6 +59,7 @@ def _load_settings_e2e(
     tfc_settings_pkg = types.ModuleType("tfc.settings")
     tfc_prod_settings = types.ModuleType("tfc.settings.settings")
     tfc_prod_settings.INSTALLED_APPS = []
+    tfc_prod_settings.MIDDLEWARE = []
     tfc_prod_settings.SIMULATE_LIVE_VIEW_ENABLED = False
     tfc_prod_settings.SIMULATE_LIVE_VIEW_ORG_IDS = frozenset()
     tfc_prod_settings.LOGGING = {
@@ -230,6 +231,7 @@ def test_settings_e2e_import_does_not_touch_simulate_before_apps_ready(
     tfc_prod_settings = types.ModuleType("tfc.settings.settings")
     orig_apps = ["simulate"]
     tfc_prod_settings.INSTALLED_APPS = orig_apps
+    tfc_prod_settings.MIDDLEWARE = []
     tfc_prod_settings.SIMULATE_LIVE_VIEW_ENABLED = False
     tfc_prod_settings.SIMULATE_LIVE_VIEW_ORG_IDS = frozenset()
     tfc_prod_settings.LOGGING = {"version": 1, "handlers": {}, "loggers": {}}
@@ -365,3 +367,88 @@ def test_e2e_logging_isolates_backend_and_worker_log_handlers(
         "e2e_live_view_worker"
         in worker_settings.LOGGING["loggers"]["simulate.tasks"]["handlers"]
     )
+
+
+def test_set_org_live_view_disabled_preserves_other_orgs_global_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_path = Path(__file__).resolve().parent / "live_view_seed.py"
+    spec = importlib.util.spec_from_file_location("test_live_view_seed_flag", seed_path)
+    assert spec is not None and spec.loader is not None
+    seed_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(seed_mod)
+
+    store: dict[str, Any] = {}
+
+    class _FakeCache:
+        def get(self, key: str, default: Any = None) -> Any:
+            return store.get(key, default)
+
+        def set(self, key: str, value: Any, timeout: int | None = None) -> None:
+            store[key] = value
+
+        def delete(self, key: str) -> None:
+            store.pop(key, None)
+
+    django_mod = types.ModuleType("django")
+    django_conf_mod = types.ModuleType("django.conf")
+    django_conf_mod.settings = types.SimpleNamespace(SIMULATE_LIVE_VIEW_ENABLED=False)
+    django_core_mod = types.ModuleType("django.core")
+    django_cache_mod = types.ModuleType("django.core.cache")
+    django_cache_mod.cache = _FakeCache()
+    sim_mod = types.ModuleType("simulate")
+    sim_services_mod = types.ModuleType("simulate.services")
+    sim_flag_mod = types.ModuleType("simulate.services.live_view_flag")
+
+    def _live_view_enabled(*, org: str | None = None) -> bool:
+        if store.get("e2e:live_view_global_disabled"):
+            return False
+        return not (org and store.get(f"e2e:live_view_disabled_org:{org}"))
+
+    _live_view_enabled.__module__ = "simulate.services.live_view_flag"
+    sim_flag_mod.live_view_enabled = _live_view_enabled
+
+    for mod_name, mod_obj in {
+        "django": django_mod,
+        "django.conf": django_conf_mod,
+        "django.core": django_core_mod,
+        "django.core.cache": django_cache_mod,
+        "simulate": sim_mod,
+        "simulate.services": sim_services_mod,
+        "simulate.services.live_view_flag": sim_flag_mod,
+    }.items():
+        monkeypatch.setitem(sys.modules, mod_name, mod_obj)
+
+    # Org B sets global_disabled=True.
+    org_b_disable = seed_mod._set_org_live_view_disabled(
+        {"organization_id": "org-b", "disabled": True, "global_disabled": True}
+    )
+    assert org_b_disable["globalDisabled"] is True
+    assert store["e2e:live_view_global_disabled"] == "org-b"
+
+    # Org A toggling org-scoped disable on/off without global_disabled MUST NOT clear Org B's global key.
+    org_a_disable = seed_mod._set_org_live_view_disabled(
+        {"organization_id": "org-a", "disabled": True}
+    )
+    assert org_a_disable["globalDisabled"] is True
+    assert store["e2e:live_view_global_disabled"] == "org-b"
+
+    org_a_restore = seed_mod._set_org_live_view_disabled(
+        {"organization_id": "org-a", "disabled": False}
+    )
+    assert org_a_restore["globalDisabled"] is True
+    assert store["e2e:live_view_global_disabled"] == "org-b"
+
+    # Even explicit global_disabled=False from Org A must not clobber Org B's global key.
+    org_a_explicit = seed_mod._set_org_live_view_disabled(
+        {"organization_id": "org-a", "disabled": False, "global_disabled": False}
+    )
+    assert org_a_explicit["globalDisabled"] is True
+    assert store["e2e:live_view_global_disabled"] == "org-b"
+
+    # Org B restoring itself cleanly clears the global key it set.
+    org_b_restore = seed_mod._set_org_live_view_disabled(
+        {"organization_id": "org-b", "disabled": False}
+    )
+    assert org_b_restore["globalDisabled"] is False
+    assert "e2e:live_view_global_disabled" not in store

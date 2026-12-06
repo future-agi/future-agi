@@ -23,6 +23,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
   waitForTerminalResultsLoaded,
   type LiveRunSnapshot,
   type RunSubmitConfirmed,
@@ -85,7 +86,12 @@ test(
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+        await expect(
+          page
+            .getByTestId('live-run-header')
+            .getByText(LIVE_VIEW_COPY.chipRunningOrFinishing)
+            .first(),
+        ).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
 
@@ -126,12 +132,18 @@ test(
         );
         const stalledAgeMs = Date.now() - Date.parse(stalledSnapshot.run.last_event_at ?? '');
         expect(stalledAgeMs).toBeGreaterThanOrEqual(14_500);
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'stalled-no-heartbeat');
 
         await expect(stalledLocator).toHaveCount(0, {
           timeout: 45_000,
         });
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+        await expect(
+          page
+            .getByTestId('live-run-header')
+            .getByText(LIVE_VIEW_COPY.chipRunningOrFinishing)
+            .first(),
+        ).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         const recoveredSnapshot = await actor.api.get<LiveRunSnapshot>(
@@ -139,6 +151,7 @@ test(
         );
         assertSnapshotInvariants(recoveredSnapshot, 'stalled-recovered-running');
         expect(recoveredSnapshot.run.status).toBe(LiveRunStatus.RUNNING);
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'stalled-recovered-running');
 
         const terminalSnapshot = await pollLiveSnapshot(

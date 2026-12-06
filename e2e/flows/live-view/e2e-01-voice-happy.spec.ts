@@ -134,6 +134,12 @@ test(
       const conversationsLine = page.getByTestId('run-plan-conversations');
       await expect(conversationsLine).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
       await expect(conversationsLine).toContainText(`1 × ${SCENARIO_COUNT} scenarios = ${SCENARIO_COUNT} conversations`);
+      const runScenariosButton = page.getByRole('button', {
+        name: LIVE_VIEW_COPY.runScenariosButton(SCENARIO_COUNT),
+      });
+      await expect(runScenariosButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(runScenariosButton).toBeEnabled({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(/A chat connection carries no audio/i)).toHaveCount(0);
       await captureUiReviewScreenshot(page, testInfo, 'voice-run-plan');
 
       let wsFramesReceived = 0;
