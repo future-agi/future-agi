@@ -21,6 +21,7 @@ import { useParams } from "src/routes/hooks";
 import { useAuthContext } from "src/auth/hooks";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectToLoginWithNotice } from "./password-success-notice";
 
 export default function InviteAcceptedPage() {
   const [showPassword, setShowPassword] = useState({
@@ -99,16 +100,13 @@ export default function InviteAcceptedPage() {
     onSuccess: async (response) => {
       try {
         await login(response);
-        if (response?.data?.is_first_login) {
-          navigate(paths.auth.jwt.setup_org);
-        } else {
-          navigate(paths.dashboard.root);
-        }
+        window.location.replace(
+          response?.data?.is_first_login
+            ? paths.auth.jwt.setup_org
+            : paths.dashboard.root,
+        );
       } catch {
-        enqueueSnackbar("Password set successfully. Please log in.", {
-          variant: "success",
-        });
-        navigate(paths.auth.jwt.login);
+        redirectToLoginWithNotice("invite", enqueueSnackbar, navigate);
       }
     },
     meta: { errorHandled: true },
