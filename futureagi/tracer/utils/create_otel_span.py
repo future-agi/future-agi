@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
+from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
 
 from model_hub.models.prompt_label import PromptLabel
@@ -160,71 +161,56 @@ def scrub_pii_in_otel_spans(
 
 
 # How ``scrub_pii_in_span_rows`` treats each ``ObservationSpan`` field of a row
-# whose project redacts. Only the structural fields are kept as sent; every other
-# key, including one this table does not name, is scrubbed.
+# whose project redacts. Only typed fields (uuid references, numbers, timestamps,
+# flags) and the choice fields, once checked, are kept as sent: no text column a
+# client can fill freely is kept. Every other key, including one this table does
+# not name, is scrubbed.
 #
 #   field                          | handling
 #   -------------------------------+----------------------------------------------
-#   id, pk                         | kept: span id
-#   project, project_id            | kept: project reference
-#   project_version(_id)           | kept: version reference
-#   trace, trace_id                | kept: trace reference
-#   parent_span_id                 | kept: parent reference
-#   observation_type               | kept: enum
-#   operation_name                 | kept: operation label of the span kind
+#   project, project_id            | kept: project reference (uuid)
+#   project_version(_id)           | kept: version reference (uuid)
+#   trace, trace_id                | kept: trace reference (uuid)
+#   custom_eval_config(_id)        | kept: eval config reference (uuid)
+#   end_user(_id)                  | kept: end user reference (uuid)
+#   prompt_version(_id)            | kept: prompt version reference (uuid)
+#   prompt_label(_id)              | kept: prompt label reference (uuid)
+#   org_id, org_user_id            | kept: uuid columns
 #   start_time, end_time           | kept: timestamps
-#   model, provider                | kept: model name, provider
 #   latency_ms, response_time      | kept: timings
 #   prompt_tokens,                 | kept: token counts
 #   completion_tokens, total_tokens|
 #   cost                           | kept: cost
-#   status, eval_status            | kept: enums
-#   org_id, org_user_id, eval_id   | kept: ids
-#   custom_eval_config(_id)        | kept: eval config reference
-#   end_user(_id)                  | kept: end user reference (derived id)
-#   prompt_version(_id)            | kept: prompt version reference
-#   prompt_label(_id)              | kept: prompt label reference
-#   semconv_source                 | kept: convention label
 #   created_at, updated_at,        | kept: row bookkeeping
 #   deleted, deleted_at            |
+#   observation_type, status,      | kept once checked: a value outside the
+#   eval_status                    | field's choices refuses the request
+#   id, pk, parent_span_id,        | scrubbed whole: ids are free-form text, so a
+#   eval_id                        | stored id can differ from the one sent
+#   model, provider,               | scrubbed whole (semconv_source has no fixed
+#   operation_name, semconv_source,| set of values)
+#   name                           |
 #   span_attributes,               | scrubbed: values of content keys (batch rule)
 #   resource_attributes            |
 #   eval_attributes                | scrubbed: values of content keys (same rule)
-#   span_events                    | scrubbed: every attribute value of an event;
+#   span_events                    | scrubbed: every value of an event, keys kept;
 #                                  | an entry that is not an event is scrubbed whole
 #   input, output, metadata,       | scrubbed whole
 #   model_parameters, eval_input,  |
 #   input_images, status_message,  |
-#   name, tags                     |
+#   tags                           |
 #   any other key                  | scrubbed whole
+#
+# Text that scrubbing changed is cut to its column's length: a token can be
+# longer than the value it replaces.
 _SPAN_ROW_STRUCTURAL_FIELDS = frozenset(
     {
-        "id",
-        "pk",
         "project",
         "project_id",
         "project_version",
         "project_version_id",
         "trace",
         "trace_id",
-        "parent_span_id",
-        "observation_type",
-        "operation_name",
-        "start_time",
-        "end_time",
-        "model",
-        "provider",
-        "latency_ms",
-        "response_time",
-        "prompt_tokens",
-        "completion_tokens",
-        "total_tokens",
-        "cost",
-        "status",
-        "eval_status",
-        "org_id",
-        "org_user_id",
-        "eval_id",
         "custom_eval_config",
         "custom_eval_config_id",
         "end_user",
@@ -233,13 +219,25 @@ _SPAN_ROW_STRUCTURAL_FIELDS = frozenset(
         "prompt_version_id",
         "prompt_label",
         "prompt_label_id",
-        "semconv_source",
+        "org_id",
+        "org_user_id",
+        "start_time",
+        "end_time",
+        "latency_ms",
+        "response_time",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost",
         "created_at",
         "updated_at",
         "deleted",
         "deleted_at",
     }
 )
+# Fields kept as sent only when the value is one of the field's choices, or empty
+# where the field allows it; any other value refuses the request.
+_SPAN_ROW_CHOICE_FIELDS = ("observation_type", "status", "eval_status")
 # Span fields read by the batch scrubber, under the key it reads each one from,
 # with the type it scrubs. A value of another type is scrubbed whole instead.
 _SPAN_ROW_BATCH_FIELDS = (
@@ -250,9 +248,18 @@ _SPAN_ROW_BATCH_FIELDS = (
 # Attribute dicts the batch scrubber has no slot for, scrubbed by its content-key
 # rule. A value that is not a dict is scrubbed whole instead.
 _SPAN_ROW_ATTRIBUTE_FIELDS = frozenset({"eval_attributes"})
-# Content fields scrubbed whole. Any key not named above is scrubbed the same
-# way; this list documents the known ones.
+# Fields scrubbed whole. Any key not named above is scrubbed the same way; this
+# list documents the known ones.
 _SPAN_ROW_CONTENT_FIELDS = (
+    "id",
+    "pk",
+    "parent_span_id",
+    "eval_id",
+    "model",
+    "provider",
+    "operation_name",
+    "semconv_source",
+    "name",
     "input",
     "output",
     "metadata",
@@ -260,9 +267,46 @@ _SPAN_ROW_CONTENT_FIELDS = (
     "eval_input",
     "input_images",
     "status_message",
-    "name",
     "tags",
 )
+
+
+class SpanFieldValueError(ValueError):
+    """A span field holds a value outside its accepted set.
+
+    The message names the field, never the value, so the caller can answer with it.
+    """
+
+
+def _check_choice_fields(row: dict) -> None:
+    """Raise ``SpanFieldValueError`` unless each choice field of *row* is absent,
+    empty where the field allows it, or one of the field's choices."""
+    for field in _SPAN_ROW_CHOICE_FIELDS:
+        value = row.get(field)
+        model_field = ObservationSpan._meta.get_field(field)
+        if value is None or (value == "" and model_field.blank):
+            continue
+        accepted = {choice for choice, _label in model_field.flatchoices}
+        if not isinstance(value, str) or value not in accepted:
+            raise SpanFieldValueError(f"{field} is not one of its accepted values")
+
+
+def _column_length(field: str) -> int | None:
+    """The length limit of *field*'s column, or None when it has none."""
+    try:
+        return ObservationSpan._meta.get_field(field).max_length
+    except FieldDoesNotExist:
+        return None
+
+
+def _scrub_whole(field: str, value: object) -> object:
+    """*value* scrubbed strictly. Text that scrubbing changed is cut to the
+    column's length, since a token can be longer than the value it replaces."""
+    scrubbed = scrub_pii_in_value(value, strict=True)
+    if not isinstance(scrubbed, str) or scrubbed == value:
+        return scrubbed
+    limit = _column_length(field)
+    return scrubbed if limit is None else scrubbed[:limit]
 
 
 def _is_event(entry: object) -> bool:
@@ -270,12 +314,28 @@ def _is_event(entry: object) -> bool:
     return isinstance(entry, dict) and isinstance(entry.get("attributes"), dict)
 
 
+def _scrub_event(entry: object) -> object:
+    """An entry of ``span_events`` after the batch scrubber's pass.
+
+    The batch scrubber scrubbed an event's attribute values and kept the rest; its
+    other values (name, time, any other key) are scrubbed here, and every key is
+    kept. An entry that is not an event is scrubbed whole.
+    """
+    if not _is_event(entry):
+        return scrub_pii_in_value(entry, strict=True)
+    return {
+        key: item if key == "attributes" else scrub_pii_in_value(item, strict=True)
+        for key, item in entry.items()
+    }
+
+
 def _scrub_row_field(field: str, value: object, view: dict) -> object:
     """The value of *field* to store, given the batch scrubber's *view* of the row.
 
-    Called only after the batch scrubber has confirmed the engines are ready.
+    Called only after the batch scrubber has confirmed the engines are ready, and
+    after ``_check_choice_fields`` has checked the row.
     """
-    if field in _SPAN_ROW_STRUCTURAL_FIELDS:
+    if field in _SPAN_ROW_STRUCTURAL_FIELDS or field in _SPAN_ROW_CHOICE_FIELDS:
         return value
     for name, key, kind in _SPAN_ROW_BATCH_FIELDS:
         if field != name:
@@ -284,14 +344,10 @@ def _scrub_row_field(field: str, value: object, view: dict) -> object:
             return scrub_pii_in_value(value, strict=True)
         if field != "span_events":
             return view[key]
-        # The batch scrubber passes an entry that is not an event through as sent.
-        return [
-            entry if _is_event(entry) else scrub_pii_in_value(entry, strict=True)
-            for entry in view[key]
-        ]
+        return [_scrub_event(entry) for entry in view[key]]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
         return scrub_span_attributes(value, strict=True)
-    return scrub_pii_in_value(value, strict=True)
+    return _scrub_whole(field, value)
 
 
 def project_pii_redaction_enabled(project) -> bool:
@@ -327,22 +383,28 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
 
     Each row's ``project`` is the resolved ``Project``; rows of a project that
     redacts (``project_pii_redaction_enabled``) are scrubbed, strictly. Only the
-    structural fields (``_SPAN_ROW_STRUCTURAL_FIELDS``) are kept as sent:
+    typed structural fields (``_SPAN_ROW_STRUCTURAL_FIELDS``) and the choice
+    fields (``_SPAN_ROW_CHOICE_FIELDS``), once checked, are kept as sent:
 
     * ``span_attributes``, ``resource_attributes`` and ``span_events`` through the
       batch ingestion scrubber (content keys of the attributes, every attribute
-      value of each event), as the OTLP paths scrub them; an entry of
-      ``span_events`` that is not an event is scrubbed whole;
+      value of each event), as the OTLP paths scrub them; the other values of
+      each event are scrubbed too, and an entry of ``span_events`` that is not an
+      event is scrubbed whole;
     * ``eval_attributes`` by the same content-key rule;
     * every other field whole, as the Langfuse upsert scrubs input, output and
-      metadata, including a field this module does not name.
+      metadata, including the ids, the model and provider names and a field this
+      module does not name. Text that scrubbing changed is cut to its column's
+      length.
 
     A string that is wholly one base64 data URI of media (an inline image) keeps
     its payload; only its type and parameters are scanned.
 
-    Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
-    scrubbed; the caller must then store none of the rows. The error never carries
-    a value.
+    Raises ``SpanFieldValueError``, before anything is scrubbed, when a choice
+    field of such a row holds a value outside its choices. Raises
+    ``PIIScrubError`` when the engines are unavailable or a value cannot be
+    scrubbed. In both cases the caller must store none of the rows; neither error
+    ever carries a value.
     """
     decisions: dict = {}
     targets: list[dict] = []
@@ -354,6 +416,8 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
             targets.append(row)
     if not targets:
         return
+    for row in targets:
+        _check_choice_fields(row)
     try:
         # The batch scrubber groups by project name; the project id stands in for
         # it, so each project keeps its own results.

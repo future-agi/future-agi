@@ -207,6 +207,7 @@ from tracer.utils.bounded_csv import (
     bounded_page_csv_response,
 )
 from tracer.utils.create_otel_span import (
+    SpanFieldValueError,
     create_single_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
@@ -1854,6 +1855,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {message}"
             )
+        except SpanFieldValueError as e:
+            # Nothing was stored. The message names the field, never its value.
+            logger.warning("span_field_value_rejected", error_type=type(e).__name__)
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"Error in creating observation spans in bulk: {str(e)}")
             return self._gm.bad_request(

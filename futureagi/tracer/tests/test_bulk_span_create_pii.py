@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.db import models
 from structlog.testing import capture_logs
 
 from model_hub.models.ai_model import AIModel
@@ -136,22 +137,42 @@ def _redacted_content_fields() -> dict:
     }
 
 
-# Structural fields with values no other field of ``_span`` holds.
-STRUCTURAL_VALUES = {
-    "parent_span_id": "synthetic-parent-7",
-    "observation_type": "llm",
-    "operation_name": "image_generation",
-    "model": "synthetic-model-1",
-    "provider": "synthetic-provider",
+# Typed fields and checked choice fields, with values no other field of ``_span``
+# holds.
+KEPT_VALUES = {
+    "observation_type": "tool",
+    "status": "OK",
+    "eval_status": "Completed",
     "latency_ms": 120,
     "prompt_tokens": 10,
     "completion_tokens": 5,
     "total_tokens": 15,
     "response_time": 0.12,
-    "status": "OK",
-    "eval_id": "synthetic-eval-1",
-    "semconv_source": "otel_genai",
 }
+
+
+def _free_text_fields() -> dict:
+    """The text columns a client fills freely, each carrying ``EMAIL``."""
+    return {
+        "model": f"model for {EMAIL}",
+        "provider": f"provider for {EMAIL}",
+        "operation_name": f"operation for {EMAIL}",
+        "semconv_source": f"source {EMAIL}",
+        "eval_id": f"eval-{EMAIL}",
+        "parent_span_id": f"parent-{EMAIL}",
+    }
+
+
+def _redacted_free_text_fields() -> dict:
+    """``_free_text_fields`` as redaction stores them."""
+    return {
+        "model": f"model for {EMAIL_TOKEN}",
+        "provider": f"provider for {EMAIL_TOKEN}",
+        "operation_name": f"operation for {EMAIL_TOKEN}",
+        "semconv_source": f"source {EMAIL_TOKEN}",
+        "eval_id": f"eval-{EMAIL_TOKEN}",
+        "parent_span_id": f"parent-{EMAIL_TOKEN}",
+    }
 
 
 def _scanned_texts() -> list[str]:
@@ -362,21 +383,179 @@ def test_eval_attributes_served_back_as_span_attributes_are_redacted(
     }
 
 
-def test_structural_fields_are_kept_and_never_scanned(auth_client, project, trace):
+def test_typed_and_checked_fields_are_kept_and_never_scanned(
+    auth_client, project, trace
+):
     _redaction(project, True)
-    sent = {**_span(project, trace, "bulk-pii-structural"), **STRUCTURAL_VALUES}
+    sent = {**_span(project, trace, "bulk-pii-kept"), **KEPT_VALUES}
 
     response = _post(auth_client, [sent])
 
     assert response.status_code == 200, response.content
-    span = _stored("bulk-pii-structural")
+    span = _stored("bulk-pii-kept")
     assert span.project_id == project.id
     assert span.trace_id == trace.id
     scanned = _scanned_texts()
-    assert "bulk-pii-structural" not in scanned
-    for field, value in STRUCTURAL_VALUES.items():
+    for field, value in KEPT_VALUES.items():
         assert getattr(span, field) == value, field
         assert str(value) not in scanned, field
+
+
+def test_free_text_columns_are_redacted(auth_client, project, trace):
+    """Model, provider, operation and convention names and the eval and parent
+    ids are text a client fills freely, so they are scrubbed like content."""
+    _redaction(project, True)
+    sent = {**_span(project, trace, "bulk-pii-free"), **_free_text_fields()}
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-free")
+    for field, expected in _redacted_free_text_fields().items():
+        assert getattr(span, field) == expected, field
+
+
+def test_an_id_holding_pii_is_stored_redacted_and_the_parent_link_holds(
+    auth_client, project, trace
+):
+    """Ids are free-form text, so they are scrubbed: the stored id differs from
+    the one sent, and a child names its parent by the same redacted id."""
+    _redaction(project, True)
+    parent = _span(project, trace, f"span-{EMAIL}")
+    child = {**_span(project, trace, "bulk-pii-child"), "parent_span_id": parent["id"]}
+
+    response = _post(auth_client, [parent, child])
+
+    assert response.status_code == 200, response.content
+    redacted_id = f"span-{EMAIL_TOKEN}"
+    assert redacted_id in json.dumps(response.json())
+    assert EMAIL not in json.dumps(response.json())
+    assert _stored(redacted_id).parent_span_id is None
+    assert _stored("bulk-pii-child").parent_span_id == redacted_id
+
+
+@pytest.mark.parametrize(
+    "span_id",
+    [
+        "span_0123456789abcdef",
+        "00f067aa0ba902b7",
+        "4bf92f3577b34da6a3ce929d0e0e4736",
+        "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+        "api_journey_bulk_span_k3x9",
+    ],
+)
+def test_ordinary_ids_are_stored_as_sent(auth_client, project, trace, span_id):
+    _redaction(project, True)
+
+    response = _post(auth_client, [_span(project, trace, span_id)])
+
+    assert response.status_code == 200, response.content
+    assert _stored(span_id).id == span_id
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("status", "DONE"),
+        ("status", {"code": "OK"}),
+        ("observation_type", f"call for {EMAIL}"),
+        ("eval_status", "finished"),
+    ],
+)
+def test_a_choice_field_outside_its_choices_is_refused(
+    auth_client, project, trace, field, value
+):
+    _redaction(project, True)
+    sent = {**_span(project, trace, "bulk-pii-choice"), field: value}
+
+    with capture_logs() as logs:
+        response = _post(auth_client, [sent])
+
+    assert response.status_code == 400
+    body = json.dumps(response.json())
+    assert field in body
+    assert EMAIL not in body
+    assert not ObservationSpan.no_workspace_objects.filter(
+        id="bulk-pii-choice"
+    ).exists()
+    rejected = [e for e in logs if e["event"] == "span_field_value_rejected"]
+    assert len(rejected) == 1
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("status", "ERROR"),
+        ("status", ""),
+        ("eval_status", "NotStarted"),
+        ("observation_type", "conversation"),
+    ],
+)
+def test_a_choice_field_within_its_choices_is_kept(
+    auth_client, project, trace, field, value
+):
+    _redaction(project, True)
+    sent = {**_span(project, trace, "bulk-pii-choice-ok"), field: value}
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    assert getattr(_stored("bulk-pii-choice-ok"), field) == value
+
+
+def test_a_name_that_scrubbing_lengthens_is_cut_to_its_column(
+    auth_client, project, trace
+):
+    """A token can be longer than the value it replaces; the stored text is cut to
+    the column's length instead of refusing the request."""
+    _redaction(project, True)
+    long_token = EMAIL_TOKEN * 10
+
+    def anonymize(*, text, **_kwargs):
+        return SimpleNamespace(text=text.replace(EMAIL, long_token))
+
+    pii_scrubber._anonymizer.anonymize.side_effect = anonymize
+    sent = {
+        **_span(project, trace, "bulk-pii-long"),
+        "name": EMAIL * 60,
+        "operation_name": EMAIL * 3,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-long")
+    assert span.name == (long_token * 60)[:2000]
+    assert span.operation_name == (long_token * 3)[:100]
+
+
+def test_every_value_of_an_event_is_redacted_and_its_keys_kept(
+    auth_client, project, trace
+):
+    _redaction(project, True)
+    sent = _span(project, trace, "bulk-pii-event-values")
+    sent["span_events"] = [
+        {
+            "name": f"reply to {EMAIL}",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "note": f"card {CARD}",
+            "attributes": {"plain.key": f"write to {EMAIL}"},
+        }
+    ]
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    assert _stored("bulk-pii-event-values").span_events == [
+        {
+            "name": f"reply to {EMAIL_TOKEN}",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "note": f"card {CARD_TOKEN}",
+            "attributes": {"plain.key": f"write to {EMAIL_TOKEN}"},
+        }
+    ]
 
 
 def test_span_events_entries_that_are_not_events_are_redacted(
@@ -405,18 +584,20 @@ def test_a_field_without_a_classification_is_redacted():
     row = {
         "project": _redacting_project(),
         "synthetic_new_field": {"note": f"Write to {EMAIL}"},
-        "model": "synthetic-model-1",
+        "latency_ms": 120,
     }
 
     create_otel_span.scrub_pii_in_span_rows([row])
 
     assert row["synthetic_new_field"] == {"note": f"Write to {EMAIL_TOKEN}"}
-    assert row["model"] == "synthetic-model-1"
+    assert row["latency_ms"] == 120
 
 
 def test_every_model_field_is_classified():
-    """Each stored field is named as structural or as content, never both."""
+    """Each stored field is named once: as structural, as a checked choice field
+    or as content."""
     structural = create_otel_span._SPAN_ROW_STRUCTURAL_FIELDS
+    checked = set(create_otel_span._SPAN_ROW_CHOICE_FIELDS)
     content = {
         *(name for name, _key, _kind in create_otel_span._SPAN_ROW_BATCH_FIELDS),
         *create_otel_span._SPAN_ROW_ATTRIBUTE_FIELDS,
@@ -424,9 +605,35 @@ def test_every_model_field_is_classified():
     }
     fields = ObservationSpan._meta.concrete_fields
     names = {field.name for field in fields} | {field.attname for field in fields}
+    classified = structural | checked | content
 
-    assert names <= structural | content, names - structural - content
+    assert names <= classified, names - classified
     assert not structural & content
+    assert not checked & (structural | content)
+
+
+def test_no_kept_field_is_a_free_text_column():
+    """A field kept as sent is typed (a uuid reference, a number, a timestamp or a
+    flag); the only kept text columns are the choice fields, which are checked."""
+    for name in create_otel_span._SPAN_ROW_STRUCTURAL_FIELDS:
+        field = ObservationSpan._meta.get_field(name)
+        column = field.target_field if field.is_relation else field
+        assert not isinstance(column, (models.CharField, models.TextField)), name
+    for name in create_otel_span._SPAN_ROW_CHOICE_FIELDS:
+        assert ObservationSpan._meta.get_field(name).choices, name
+
+
+def test_a_choice_field_is_checked_before_anything_is_scrubbed(monkeypatch):
+    batch = mock.Mock()
+    monkeypatch.setattr(create_otel_span, "scrub_pii_in_span_batch", batch)
+    row = {"project": _redacting_project(), "status": f"done for {EMAIL}"}
+
+    with pytest.raises(create_otel_span.SpanFieldValueError) as raised:
+        create_otel_span.scrub_pii_in_span_rows([row])
+
+    assert "status" in str(raised.value)
+    assert EMAIL not in str(raised.value)
+    batch.assert_not_called()
 
 
 @pytest.mark.parametrize(
