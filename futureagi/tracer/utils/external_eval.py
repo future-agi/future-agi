@@ -4,7 +4,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
-from model_hub.utils.eval_usage_log_config import without_run_location_keys
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type, _is_jev_evaluator
 from tfc.constants.api_calls import APICallStatusChoices
@@ -53,11 +53,19 @@ def _run_external_platform_evaluation(
 def _log_and_deduct_cost_for_external_eval(
     config: ExternalEvalConfig, is_futureagi_eval: bool, emit_usage: bool = True
 ):
-    # The row's settings come from the SDK caller. The run location keys
-    # (trace_id, project_id) are written by the server, so they are not copied
-    # from them; every other key is.
-    log_config = without_run_location_keys(config.config)
-    log_config["is_futureagi_eval"] = is_futureagi_eval
+    # The row's settings come from the SDK caller. They are copied without the
+    # run location keys (trace_id, project_id), which are written by the
+    # server; the keys built here are written over them, so a setting with the
+    # same name does not replace the value built here. Settings named like
+    # keys the usage log reads (dataset_id for the eval dataset column,
+    # reference_id for the row's reference, input_tokens for its token count
+    # and cost, mappings for its audio check) are not recorded: this run
+    # builds none of them. Every other setting is kept.
+    log_config = merge_under_server_fields(
+        {"is_futureagi_eval": is_futureagi_eval, "source": "tracer"},
+        config.config,
+        server_only_keys=("dataset_id", "reference_id", "input_tokens", "mappings"),
+    )
 
     api_call_type = _get_api_call_type(
         config.model, template=config.eval_template, runtime_config=config.config

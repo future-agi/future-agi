@@ -213,3 +213,82 @@ def test_run_eval_func_does_not_record_trace_or_project_from_caller_config(
     assert saved["reference_id"] == str(template.id)
 
     assert caller == before
+
+
+def test_run_eval_func_records_its_own_fields_over_caller_keys(
+    template, organization, workspace, fake_evaluator, monkeypatch
+):
+    """Keys ``run_eval_func`` builds itself (source, reference_id, mappings,
+    required_keys, ...) are written over the caller's runtime config, so a
+    caller key with the same name does not replace them. A caller's
+    ``dataset_id`` and ``input_tokens`` are not recorded. Other caller keys
+    are still recorded."""
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    logged_configs = []
+    rows = []
+
+    def _recording_log_and_deduct(organization, api_call_type, config=None, **_kw):
+        logged_configs.append(copy.deepcopy(config))
+        row = SimpleNamespace(
+            log_id="log-003",
+            config=json.dumps(config or {}),
+            status=APICallStatusChoices.PROCESSING.value,
+            input_token_count=0,
+            save=MagicMock(),
+        )
+        rows.append(row)
+        return row
+
+    monkeypatch.setattr(
+        evals_module,
+        "log_and_deduct_cost_for_api_request",
+        _recording_log_and_deduct,
+    )
+    caller = {
+        "config": {},
+        "run_config": {"temperature": 0},
+        "dataset_id": "33333333-3333-4333-8333-333333333333",
+        "input_tokens": 987654,
+        "source": "caller-source",
+        "reference_id": "caller-reference",
+        "is_futureagi_eval": "caller-flag",
+        "mappings": {"input": "caller-mapping"},
+        "required_keys": ["caller-key"],
+        "error_localizer": "caller-value",
+        "trace_id": "11111111-1111-4111-8111-111111111111",
+        "project_id": "22222222-2222-4222-8222-222222222222",
+        "custom_setting": "kept",
+    }
+    before = copy.deepcopy(caller)
+
+    evals_module.run_eval_func(
+        caller, {"input": "x"}, template, organization, workspace=workspace
+    )
+
+    [logged] = logged_configs
+    assert logged["source"] == "eval_playground"
+    assert logged["reference_id"] == str(template.id)
+    assert isinstance(logged["is_futureagi_eval"], bool)
+    assert logged["mappings"] == {"input": "x"}
+    assert logged["required_keys"] == ["input"]
+    assert logged["error_localizer"] is False
+    assert "dataset_id" not in logged
+    assert "input_tokens" not in logged
+    assert "trace_id" not in logged
+    assert "project_id" not in logged
+    assert logged["custom_setting"] == "kept"
+    assert logged["run_config"] == {"temperature": 0}
+
+    [row] = rows
+    assert row.status == APICallStatusChoices.SUCCESS.value
+    saved = json.loads(row.config)
+    assert saved["source"] == "eval_playground"
+    assert saved["reference_id"] == str(template.id)
+    assert "dataset_id" not in saved
+    assert "input_tokens" not in saved
+    assert "trace_id" not in saved
+    assert "project_id" not in saved
+    assert saved["custom_setting"] == "kept"
+
+    assert caller == before
