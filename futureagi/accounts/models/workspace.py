@@ -18,8 +18,14 @@ class Workspace(BaseModel):
     )
     is_active = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False)
+    # Deleting the account that created a workspace keeps the workspace and
+    # everyone's memberships in it; only this link is cleared.
     created_by = models.ForeignKey(
-        "accounts.User", on_delete=models.CASCADE, related_name="created_workspaces"
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_workspaces",
     )
 
     class Meta:

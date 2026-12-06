@@ -152,6 +152,37 @@ class TestDeletingAnAccount:
         member.refresh_from_db()
         assert member.organization_id == home.pk
 
+    def test_workspaces_it_created_stay(self):
+        organization = Organization.objects.create(name="Creator Org")
+        creator = _account(
+            "creator",
+            organization=organization,
+            organization_role=OrganizationRoles.ADMIN,
+        )
+        workspace = Workspace.objects.create(
+            name="Created Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=creator,
+        )
+        member = _account(
+            "colleague",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        org_membership = _org_member(member, organization)
+        ws_membership = _workspace_member(member, workspace, org_membership)
+
+        creator.delete()
+
+        workspace.refresh_from_db()
+        assert workspace.created_by_id is None
+        assert workspace.is_active is True
+        ws_membership.refresh_from_db()
+        assert ws_membership.is_active is True
+        assert ws_membership.deleted is False
+
 
 @pytest.mark.django_db
 class TestDeletingAnOrganization:
@@ -254,6 +285,7 @@ class TestMigration:
             ("user", "organization"),
             ("organizationmembership", "invited_by"),
             ("workspacemembership", "invited_by"),
+            ("workspace", "created_by"),
         }
         for field in altered.values():
             assert field.remote_field.on_delete is models.SET_NULL
@@ -263,6 +295,7 @@ class TestMigration:
             (User, "organization"),
             (OrganizationMembership, "invited_by"),
             (WorkspaceMembership, "invited_by"),
+            (Workspace, "created_by"),
         ):
             field = model._meta.get_field(name)
             assert field.remote_field.on_delete is models.SET_NULL
