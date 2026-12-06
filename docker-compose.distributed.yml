@@ -378,6 +378,9 @@ services:
       GRANIAN_THREADS: ${GRANIAN_THREADS:-2}
       ENABLE_HTTP: ${ENABLE_HTTP:-true}
       ENABLE_GRPC: ${ENABLE_GRPC:-true}
+    # default: the data stores and Temporal. executor: code-executor, which
+    # only the API and the Temporal workers join.
+    networks: [default, executor]
     depends_on:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
@@ -415,6 +418,8 @@ services:
       TEMPORAL_EXCLUDED_QUEUES: ${TEMPORAL_EXCLUDED_QUEUES:-simulation_runner}
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-50}
       TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: ${TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS:-50}
+    # Workers run code evals on code-executor (see backend).
+    networks: [default, executor]
     depends_on:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
@@ -439,6 +444,8 @@ services:
       env_file:
         - path: .env
           required: false
+      # Every per-queue worker can run code evals (see backend).
+      networks: [default, executor]
       depends_on:
         clickhouse-cdc-bootstrap:
           condition: service_completed_successfully
@@ -656,12 +663,24 @@ services:
 
   # Requires privileged: true for nsjail namespaces — won't run on Fargate /
   # managed platforms that disallow privileged containers. It runs whatever
-  # code it is sent, without authentication, so only this host reaches it
-  # (the backend and workers use the compose network).
+  # code it is sent, without authentication, so only this host reaches it.
+  # It is on the executor network alone: the backend and Temporal workers join
+  # that network to call it, while Temporal, the data stores and every other
+  # service are only on default. The executor network is not internal: code
+  # evals may fetch URLs, and the loopback host port needs it.
+  # A service added in docker-compose.override.yml that calls code-executor
+  # must list both networks: [default, executor].
   code-executor:
     image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
+    networks: [executor]
+    # On Docker Desktop and Colima, host.docker.internal forwards to the host,
+    # where Temporal and the data stores listen on loopback. Point the name at
+    # the container itself so evaluation code cannot use it to reach them.
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"
+      - "gateway.docker.internal:127.0.0.1"
     privileged: true
     deploy:
       resources:
@@ -1320,3 +1339,8 @@ volumes:
 # Compose auto-names the default network ${PROJECT_NAME}_default
 # (i.e. `futureagi_default`). Don't pin a custom name — it collides
 # with networks left over from older project-name configurations.
+
+networks:
+  # code-executor's own network (${PROJECT_NAME}_executor); only the backend
+  # and the Temporal workers join it besides the executor. See code-executor.
+  executor: {}
