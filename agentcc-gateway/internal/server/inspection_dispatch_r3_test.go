@@ -229,7 +229,7 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 	// Removing the current policy takes effect without touching the stored body.
 	srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{}})
 	reloadGuardrails("org-runtime")
-	status, body =inspectionR3HTTP(t, gateway, "GET", "/v1/responses/r3-stored", "", inspectionR3Headers("a"))
+	status, body = inspectionR3HTTP(t, gateway, "GET", "/v1/responses/r3-stored", "", inspectionR3Headers("a"))
 	if status != 200 || !strings.Contains(body, "historical-sensitive-content") {
 		t.Fatalf("policy removed status=%d body=%s", status, body)
 	}

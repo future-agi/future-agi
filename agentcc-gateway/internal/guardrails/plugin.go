@@ -47,11 +47,13 @@ type GuardrailPlugin struct {
 
 	// Background rebuild schedule (org_snapshot.go); zero values use the
 	// defaults there. rebuildDone, if set, is called when a background
-	// rebuild worker exits. All are set before the plugin serves requests.
+	// rebuild worker exits, and rebuildSleep, if set, replaces time.Sleep
+	// for its waits. All are set before the plugin serves requests.
 	retryFirst    time.Duration
 	retryMax      time.Duration
 	retryAttempts int
 	rebuildDone   func(orgID string)
+	rebuildSleep  func(time.Duration)
 }
 
 // NewPlugin creates a new guardrail pipeline plugin.

@@ -31,6 +31,17 @@ func (p *GuardrailPlugin) selectedConfig(rc *models.RequestContext) (string, str
 	return orgID, keyID, p.orgSnapshotFor(rc, orgID).guardrailConfig()
 }
 
+// SelectsKeyPolicies reports whether the request's snapshot of its principal
+// org selects any key policy for its key, so whether this request runs
+// pre-stage key-policy checks, Monitor ones included. It reads the snapshot
+// selectedConfig reads, and takes it for the request if the request holds
+// none yet, so the response cache, which runs before this plugin, decides
+// from the revision every guardrail stage of the request then uses.
+func (p *GuardrailPlugin) SelectsKeyPolicies(rc *models.RequestContext) bool {
+	_, keyID, cfg := p.selectedConfig(rc)
+	return len(cfg.KeyPoliciesFor(keyID)) > 0
+}
+
 // selectedCheckStage keeps unavailable checks applicable to the content an
 // operation actually serves. An unknown implementation historically defaults to
 // PRE; on an exact input-N/A stored read that default must not discard its only

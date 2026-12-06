@@ -247,6 +247,75 @@ func TestOrgReloadOrgDeleteReplacesSnapshot(t *testing.T) {
 	}
 }
 
+// A background worker belongs to one slot. If its org is deleted and
+// recreated while it sleeps, and a request builds the recreated org's new
+// slot, the worker exits without building: the new slot is built once, by
+// its request, and its published snapshot is not replaced.
+func TestOrgReloadWorkerOfDeletedSlotLeavesTheNewSlotAlone(t *testing.T) {
+	f := newRebuildFactory("", "", 0)
+	store := tenant.NewStore()
+	store.Set("org", rebuildGen("1"))
+	p := NewPlugin(nil, nil, f.build, nil, store)
+	done := fastRebuilds(p, 3, time.Hour)
+	// The worker's first wait lasts until wake; later waits do not block.
+	asleep, wake := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	p.rebuildSleep = func(time.Duration) {
+		once.Do(func() {
+			close(asleep)
+			<-wake
+		})
+	}
+	if got := servedGen(t, p); got != "gen-1" {
+		t.Fatalf("first revision not serving: %q", got)
+	}
+	old := p.slotFor("org")
+
+	// A change without the callback: the request is served the published
+	// snapshot and starts the worker, which sleeps.
+	store.Set("org", rebuildGen("2"))
+	if got := servedGen(t, p); got != "gen-1" {
+		t.Fatalf("request waited for the rebuild: %q", got)
+	}
+	select {
+	case <-asleep:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background worker did not start")
+	}
+
+	// The org is deleted, then recreated, and a request builds its new slot.
+	store.Delete("org")
+	p.InvalidateDynamicCache("org")
+	if p.slotFor("org") != nil {
+		close(wake)
+		t.Fatal("deleted org kept its slot")
+	}
+	store.Set("org", rebuildGen("3"))
+	p.InvalidateDynamicCache("org")
+	if got := servedGen(t, p); got != "gen-3" {
+		close(wake)
+		t.Fatalf("recreated org not served its new config: %q", got)
+	}
+	replacement := p.slotFor("org")
+	published := p.publishedOrgSnapshot("org")
+	if replacement == nil || replacement == old || published == nil {
+		close(wake)
+		t.Fatal("recreated org did not get a new slot")
+	}
+
+	close(wake)
+	waitRebuild(t, done)
+	if n := f.count("3"); n != 1 {
+		t.Fatalf("recreated org's config built %d times, want 1", n)
+	}
+	if p.slotFor("org") != replacement || p.publishedOrgSnapshot("org") != published {
+		t.Fatal("the deleted slot's worker replaced the new slot's snapshot")
+	}
+	if replacement.rebuilding.Load() {
+		t.Fatal("a worker runs for the new slot")
+	}
+}
+
 // A config change that reached the store without the callback is rebuilt in
 // the background once, however many requests see the older snapshot, and
 // none of them waits for it.

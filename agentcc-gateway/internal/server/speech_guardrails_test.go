@@ -42,6 +42,7 @@ type speechFixture struct {
 	mu       sync.Mutex
 	received []string
 	dials    int
+	orgs     *tenant.Store // the gateway's org configs; writes fire no change callback
 }
 
 // All upstream traffic terminates at an owned loopback HTTP/WebSocket recorder.
@@ -92,6 +93,7 @@ func newSpeechFixture(t *testing.T, vendor, stage, source, action string, replie
 	keys := auth.NewKeyStore(cfg.Auth)
 	policies := policy.NewStore()
 	tenants := tenant.NewStore()
+	f.orgs = tenants
 	gstage := guardrails.StagePre
 	if stage == "post" {
 		gstage = guardrails.StagePost

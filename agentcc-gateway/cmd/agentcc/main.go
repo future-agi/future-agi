@@ -416,6 +416,11 @@ func main() {
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
 		// Requests on keys with guardrail key policies get their own entries.
 		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			// Key policies are also read from the org revision the
+			// guardrails serve each request, which can lag the store.
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)

@@ -50,6 +50,13 @@ type cacheGateFixture struct {
 // real exact cache. Only the provider and webhook are synthetic loopback servers.
 func newCacheGateFixture(t *testing.T, settings *tenant.GuardrailConfig) cacheGateFixture {
 	t.Helper()
+	return newCacheGateFixtureWith(t, settings, nil)
+}
+
+// newCacheGateFixtureWith is newCacheGateFixture with the guardrail factory
+// passed through wrap, if set.
+func newCacheGateFixtureWith(t *testing.T, settings *tenant.GuardrailConfig, wrap func(guardrails.DynamicFactory) guardrails.DynamicFactory) cacheGateFixture {
+	t.Helper()
 	up := &dialectUpstream{reply: "safe reply"}
 	upstream := httptest.NewServer(up)
 	t.Cleanup(upstream.Close)
@@ -65,11 +72,14 @@ func newCacheGateFixture(t *testing.T, settings *tenant.GuardrailConfig) cacheGa
 	tenants.Set("cache-gate-org", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: settings})
 	registry := map[string]guardrails.Guardrail{}
 	engine := guardrails.NewEngine(cfg.Guardrails, registry)
-	factory := func(name string, cfg map[string]interface{}) guardrails.Guardrail {
+	var factory guardrails.DynamicFactory = func(name string, cfg map[string]interface{}) guardrails.Guardrail {
 		if expression.IsExpressionConfig(cfg) {
 			return expression.New(name, cfg)
 		}
 		return webhook.New(name, cfg)
+	}
+	if wrap != nil {
+		factory = wrap(factory)
 	}
 	providersRegistry, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -80,6 +90,7 @@ func newCacheGateFixture(t *testing.T, settings *tenant.GuardrailConfig) cacheGa
 	cached := cacheplugin.New(backend, time.Minute)
 	cached.SetTenantStore(tenants)
 	guardrailPlugin := guardrails.NewPlugin(engine, registry, factory, nil, tenants)
+	cached.SetKeyPolicySelection(guardrailPlugin) // as cmd/agentcc/main.go wires it
 	plugins := pipeline.NewEngine(authplugin.New(keys, true), cached, guardrailPlugin)
 	srv := New(cfg, "", providersRegistry, plugins, keys, engine, nil, nil, testModelDBPtr(), tenants, nil)
 	srv.ready.Store(true)

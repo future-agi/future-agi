@@ -24,6 +24,14 @@ type Plugin struct {
 	edgeHandler   *EdgeCacheHandler
 	defaultTTL    time.Duration
 	tenantStore   *tenant.Store // nil-safe; bypasses caching for selected key policies
+	keyPolicies   KeyPolicySelection
+}
+
+// KeyPolicySelection answers, for a request, whether the guardrails select
+// key policies for its key in the org revision they serve it
+// (guardrails.GuardrailPlugin.SelectsKeyPolicies).
+type KeyPolicySelection interface {
+	SelectsKeyPolicies(rc *models.RequestContext) bool
 }
 
 // New creates a new cache plugin with a pluggable backend.
@@ -57,6 +65,15 @@ func (p *Plugin) SetSemanticStoreFromConcrete(s *cache.SemanticStore) {
 // including Monitor policies whose checks must observe each request.
 func (p *Plugin) SetTenantStore(s *tenant.Store) {
 	p.tenantStore = s
+}
+
+// SetKeyPolicySelection lets the cache see the key policies of the org
+// revision the guardrails serve each request. The guardrails serve a request
+// the revision they last published, which can still select a policy the
+// store has already dropped while its replacement builds; a hit would then
+// skip that policy's pre-stage checks.
+func (p *Plugin) SetKeyPolicySelection(s KeyPolicySelection) {
+	p.keyPolicies = s
 }
 
 // SetEdgeHandler configures edge (CDN) caching support.
@@ -363,7 +380,15 @@ func skipKeyPolicyCache(rc *models.RequestContext) {
 // bypassed. Matching alone is sufficient, even for Monitor or disabled checks:
 // neither identical input nor a configuration fingerprint proves that skipping
 // admission (which can read context or call a webhook) is safe.
+//
+// A key is selected if either the guardrails' revision for the request
+// (keyPolicies) or the store's current config selects it: the first is what
+// the request's checks run from, the second also refuses a policy added
+// since that revision was published.
 func (p *Plugin) keyPolicyCacheState(rc *models.RequestContext) (string, bool) {
+	if p.keyPolicies != nil && p.keyPolicies.SelectsKeyPolicies(rc) {
+		return "", true
+	}
 	if p.tenantStore == nil {
 		return "", false
 	}

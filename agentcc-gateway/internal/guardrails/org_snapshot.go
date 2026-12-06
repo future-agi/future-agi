@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -161,10 +162,28 @@ func (p *GuardrailPlugin) ReloadOrg(orgID string) error {
 // request has used yet is left alone: its first request builds from the
 // config current at that time.
 func (p *GuardrailPlugin) reloadOrg(orgID string, create bool) (*orgSnapshot, error) {
+	return p.reloadSlot(orgID, create, nil)
+}
+
+// errSlotReplaced reports that a background worker's slot is no longer its
+// org's: the org was deleted, and its slot dropped, while the worker slept.
+var errSlotReplaced = errors.New("guardrail snapshot slot is no longer the org's")
+
+// reloadSlot does reloadOrg's work. With owned set (a background worker's
+// slot), it rebuilds only that slot: if owned is no longer the org's slot
+// when the revision would be taken, it builds nothing, and if it stops being
+// the org's slot during the build, it publishes nothing. Either way it
+// returns errSlotReplaced, and the org's current slot, if any, is left to its
+// own requests and worker.
+func (p *GuardrailPlugin) reloadSlot(orgID string, create bool, owned *orgSlot) (*orgSnapshot, error) {
 	// The revision is taken and the config read under one lock, so a higher
 	// revision always holds a config read no earlier than a lower one.
 	p.snapshotMu.Lock()
 	slot := p.orgSlots[orgID]
+	if owned != nil && slot != owned {
+		p.snapshotMu.Unlock()
+		return nil, errSlotReplaced
+	}
 	if slot == nil {
 		if !create {
 			p.snapshotMu.Unlock()
@@ -198,6 +217,9 @@ func (p *GuardrailPlugin) reloadOrg(orgID string, create bool) (*orgSnapshot, er
 		// published snapshot, whose requests build their own.
 		p.startRebuild(orgID, slot)
 		return built, err
+	}
+	if owned != nil && p.slotFor(orgID) != owned {
+		return built, errSlotReplaced
 	}
 	for {
 		cur := slot.current.Load()
@@ -339,6 +361,9 @@ func (p *GuardrailPlugin) startRebuild(orgID string, slot *orgSlot) {
 // rebuildBehind is the org's background rebuild worker. It runs until the
 // published snapshot matches the store's config or its retries end; the
 // schedule and the bound it gives are described above rebuildFirstDelay.
+// It works on slot only: once slot is no longer the org's (the org was
+// deleted, and maybe given a new slot, while it slept), it exits without
+// building, so a recreated org's slot is never rebuilt by an older worker.
 func (p *GuardrailPlugin) rebuildBehind(orgID string, slot *orgSlot) {
 	defer func() {
 		slot.rebuilding.Store(false)
@@ -347,12 +372,19 @@ func (p *GuardrailPlugin) rebuildBehind(orgID string, slot *orgSlot) {
 		}
 	}()
 	first, maxDelay, attempts := p.rebuildSchedule()
+	sleep := time.Sleep
+	if p.rebuildSleep != nil {
+		sleep = p.rebuildSleep
+	}
 	delay := first
 	failures := 0
 	var failedHash [32]byte
 	warned := false
 	for {
-		time.Sleep(delay)
+		sleep(delay)
+		if p.slotFor(orgID) != slot {
+			return
+		}
 		cur := slot.current.Load()
 		if !p.behindStore(cur) {
 			slot.roundEnded.Store(0)
@@ -366,8 +398,8 @@ func (p *GuardrailPlugin) rebuildBehind(orgID string, slot *orgSlot) {
 				"snapshot_age", time.Since(cur.builtAt).Round(time.Millisecond),
 			)
 		}
-		built, err := p.reloadOrg(orgID, false)
-		if err == nil {
+		built, err := p.reloadSlot(orgID, false, slot)
+		if err == nil || errors.Is(err, errSlotReplaced) {
 			slot.roundEnded.Store(0)
 			return
 		}
