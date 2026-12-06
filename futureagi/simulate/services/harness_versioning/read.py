@@ -275,6 +275,16 @@ def in_workspace(job: HostedHarnessJob) -> Q:
     return Q(workspace_id=job.workspace_id) | Q(workspace__isnull=True)
 
 
+def version_in_scope(job: HostedHarnessJob, agent_version_id: Any) -> bool:
+    """Whether ``agent_version_id`` is an agent version of the environment's
+    organization and workspace."""
+    if not agent_version_id:
+        return False
+    return AgentVersion.no_workspace_objects.filter(
+        in_workspace(job), id=agent_version_id, organization_id=job.organization_id
+    ).exists()
+
+
 def agent_in_lineage(job: HostedHarnessJob, agent_id: Any) -> bool:
     """Whether ``agent_id`` is a version of the environment's agent, in its workspace and organization, and, for an
     agent environments share, one this environment made or asked for. Every path that takes an agent version id

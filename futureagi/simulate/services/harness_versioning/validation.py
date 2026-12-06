@@ -14,7 +14,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Final, Literal, TypedDict
+from typing import Any, Final, Literal, NotRequired, TypedDict
 
 import structlog
 from django.conf import settings
@@ -233,6 +233,11 @@ class AgentMove(TypedDict):
     # A landing's default environment version before it landed, put back if the
     # move fails.
     from_environment_version_id: str | None
+    # A follower's move to production: it waits on production staying this version.
+    # Missing on moves stored before it was kept.
+    production: NotRequired[bool]
+    # A production move that changes only the environment's values.
+    quiet: NotRequired[bool]
 
 
 class ValidationView(TypedDict):
@@ -427,6 +432,8 @@ def agent_move(
     nudge: HarnessNudge | None = None,
     explicit: bool = False,
     from_environment_version_id: Any = None,
+    production: bool = False,
+    quiet: bool = False,
 ) -> AgentMove:
     """The move to make once the pairing of ``version`` with the defaults validates."""
     return {
@@ -443,6 +450,8 @@ def agent_move(
         "from_environment_version_id": (
             str(from_environment_version_id) if from_environment_version_id else None
         ),
+        "production": production,
+        "quiet": quiet,
     }
 
 
@@ -558,7 +567,7 @@ def start_validation(
     with transaction.atomic():
         locked = lock_environment(environment)
         if move is not None:
-            drop_waiting_moves(locked, move["agent_version_id"])
+            drop_waiting_moves(locked, move["agent_version_id"], by_hand=False)
         runtime = effective_runtime(
             locked,
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -728,23 +737,24 @@ def _set_move(job: HostedHarnessJob, move: AgentMove | None) -> None:
     job.save(update_fields=["payload", "updated_at"])
 
 
-def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
+def drop_waiting_moves(
+    locked: HostedHarnessJob, agent_version_id: Any, *, by_hand: bool = True
+) -> None:
     """A move to ``agent_version_id`` was asked for on the locked environment: every
     move to another version still waiting on a validation never lands."""
-    from simulate.services.harness_agent_versions import _record_activation
-
     waiting = HostedHarnessJob.no_workspace_objects.select_for_update().filter(
         validation_jobs(),
         environment_id=locked.id,
         state__in=_LIVE_STATES,
         payload__metadata__validation_move__isnull=False,
     )
+    held = by_hand and values_move_waiting(locked)
     for job in waiting:
         dropped = (job.payload.get("metadata") or {}).get("validation_move")
         if not dropped or dropped["agent_version_id"] == str(agent_version_id):
             continue
         _set_move(job, None)
-        _record_activation(dropped["agent_version_id"], {str(locked.id): "superseded"})
+        _record_dropped(locked, dropped, agent_version_id)
         purpose = (job.payload.get("metadata") or {}).get("validation_purpose")
         if purpose == "agent_move":
             # Nobody else waits on a move's check: stop its sandbox rather than run it out.
@@ -772,9 +782,7 @@ def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
         job.payload = {**job.payload, "metadata": metadata}
         job.save(update_fields=["payload", "updated_at"])
         if replaced["agent_version_id"] != str(agent_version_id):
-            _record_activation(
-                replaced["agent_version_id"], {str(locked.id): "superseded"}
-            )
+            _record_dropped(locked, replaced, agent_version_id)
         logger.info(
             "harness_pair_validation_move_replaced",
             environment_id=str(locked.id),
@@ -782,6 +790,33 @@ def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
             agent_version_id=replaced["agent_version_id"],
             by_agent_version_id=str(agent_version_id),
         )
+    if held and not values_move_waiting(locked):
+        _check_held_landing(locked)
+
+
+def _record_dropped(locked: HostedHarnessJob, move: Any, agent_version_id: Any) -> None:
+    """Record that a move was dropped for one to ``agent_version_id``. Where that is the
+    default kept, production's values are not made, so they are offered."""
+    from simulate.services.harness_agent_versions import _record_activation
+    from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+    kept = str(locked.agent_version_id) == str(agent_version_id)
+    offered = kept and move.get("quiet")
+    outcome = "not_requested" if offered else "superseded"
+    _record_activation(move["agent_version_id"], {str(locked.id): outcome})
+    if offered:
+        schedule_reconcile(locked.id)
+
+
+def values_move_waiting(locked: HostedHarnessJob) -> bool:
+    """Whether a move to production that changes only the environment's values waits on
+    a check, or is still to be made after one."""
+    moves = HostedHarnessJob.no_workspace_objects.filter(
+        validation_jobs(),
+        environment_id=locked.id,
+        payload__metadata__validation_move__quiet=True,
+    )
+    return moves.exclude(payload__metadata__has_key=MOVE_RESULT).exists()
 
 
 def _create_job(
@@ -1001,6 +1036,9 @@ def _finish_move(job_id: Any) -> None:
             metadata[MOVE_RESULT] = result
         job.payload = {**(job.payload or {}), "metadata": metadata}
         job.save(update_fields=["payload", "updated_at"])
+        quiet = metadata["validation_move"].get("quiet")
+        if quiet and not again and result not in ("activated", "validating"):
+            _check_held_landing(job.environment)
 
 
 def _unmade(jobs: Any) -> Any:
@@ -1158,6 +1196,9 @@ def _after_move_validated(
     if result != "activated" and (tries == 1 or result == "failed"):
         # A move's own replayed steps record its activation.
         _record_activation(move["agent_version_id"], {str(job.environment_id): result})
+    by_hand = move["caller"] == "hand" or move["explicit"]
+    if environment and not by_hand and result in ("pair_failed", "validation_retry"):
+        _offer_production(environment, job.agent_version)
     logger.info(
         "harness_pair_validation_move",
         **{**_check_log(job), "agent_version_id": move["agent_version_id"]},
@@ -1168,6 +1209,48 @@ def _after_move_validated(
         tries=tries,
     )
     return result, again
+
+
+def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
+    """A check ended without its move, and nobody picked that version: production's,
+    whose own move it was or was dropped for it, is offered."""
+    from simulate.services.harness_agent_versions import (
+        _record_activation,
+        _side_row,
+        production_of,
+    )
+    from simulate.services.harness_versioning import read as reads
+    from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+    production = production_of(version.agent_definition_id)
+    if production is None:
+        return
+    report = getattr(_side_row(production.id), "preflight_report", None)
+    outcome = reads._activation_outcome(report, environment.id)
+    if outcome == "superseded" and production.id != version.id:
+        _record_activation(production.id, {str(environment.id): "not_requested"})
+    schedule_reconcile(environment.id)
+
+
+def _check_held_landing(environment: HostedHarnessJob | None) -> None:
+    """A values move was not made: the default's rebuild that landed under it, whose
+    check would have dropped it, is checked now."""
+    from simulate.services.harness_versioning.versions import lock_environment
+
+    if environment is None or environment.deleted:
+        return
+    locked = lock_environment(environment)
+    default, landed = locked.agent_version, locked.environment_version
+    nudge = landed.nudge if landed is not None else None
+    if default and landed and nudge and nudge.trigger_agent_version_id == default.id:
+        gate_agent_move(
+            "land",
+            locked,
+            default,
+            user=nudge.answered_by,
+            nudge=nudge,
+            from_environment_version_id=landed.parent_id,
+        )
 
 
 def _restart(
@@ -1244,10 +1327,19 @@ def complete_move(
     outcome.
     """
     from simulate.services.harness_agent_versions import (
+        POLICY_FOLLOW,
         _busy,
         _side_row,
         _turned_down,
+        environment_policy,
         hand_move,
+        lock_agent_production,
+        takes_values_back,
+    )
+    from simulate.services.harness_versioning.nudges import (
+        replace_offer,
+        schedule_environment_nudge,
+        schedule_reconcile,
     )
     from simulate.services.harness_versioning.versions import (
         lock_environment,
@@ -1269,8 +1361,28 @@ def complete_move(
         if _busy(locked):
             return "environment_busy"
         current = str(locked.agent_version_id) if locked.agent_version_id else None
-        if current != move["from_agent_version_id"]:
+        landing = move["caller"] in ("land", "no_change")
+        if current != move["from_agent_version_id"] or (
+            landing and takes_values_back(locked, version)
+        ):
             return "superseded"
+        if move.get("production"):
+            # As at the activation: still following, and the version still
+            # production.
+            if environment_policy(locked) != POLICY_FOLLOW:
+                replace_offer(locked.id, version)
+                if not move.get("quiet"):
+                    schedule_environment_nudge(
+                        locked.id, version.id, default_moved=False
+                    )
+                return "pinned"
+            lock_agent_production(version.agent_definition_id)
+            if not AgentVersion._base_manager.filter(
+                id=version.id,
+                status=AgentVersion.StatusChoices.ACTIVE,
+                deleted=False,
+            ).exists():
+                return "superseded"
         if move["caller"] == "activation" and not move["explicit"]:
             runtime = _side_row(version.id)
             reason = (
@@ -1279,7 +1391,12 @@ def complete_move(
             if reason is not None:
                 return reason
         if (locked.environment_version_id, locked.suite_version_id) != tuple(pair):
-            return _revalidate(locked, version, move)
+            result = _revalidate(locked, version, move)
+            if result == "superseded" and move.get("quiet"):
+                # Nobody chose this: production's version is offered.
+                schedule_reconcile(locked.id)
+                return "not_requested"
+            return result
         outgoing = locked.agent_version_id
         hand = move["caller"] in ("hand", "no_change") or move["explicit"]
         try:
@@ -1331,15 +1448,12 @@ def _replay_after_move(
 ) -> None:
     """The steps each caller takes after a move of its own."""
     from simulate.services.harness_agent_versions import _record_activation
-    from simulate.services.harness_versioning.nudges import schedule_environment_nudge
+    from simulate.services.harness_versioning.nudges import nudge_after_move
 
     caller = move["caller"]
     if caller in ("activation", "hand"):
-        schedule_environment_nudge(
-            locked.id,
-            version.id,
-            default_moved=True,
-            outgoing_agent_version_id=outgoing,
+        nudge_after_move(
+            locked, version, outgoing=outgoing, quiet=bool(move.get("quiet"))
         )
     if caller == "land":
         from simulate.services.harness_versioning.rebuild import _record_agent_move

@@ -66,9 +66,14 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.hosted_harness import (
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.selectors.runs import user_executions
 from simulate.services.call_provider import call_agent_provider_expression
+from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.harness_scenarios import GROUP_BY as SCENARIO_GROUP_BY
 from simulate.services.harness_scenarios import (
     NO_CALL_ACTOR,
@@ -109,8 +114,10 @@ from simulate.services.run_results_v3_scoring import (
     UNMEASURED_EVAL_STATUSES,
     EvalScoringSpec,
     LiveEvals,
+    judged_by_required_evals,
     live_eval_specs,
     live_eval_specs_by_run_test,
+    required_eval_rule_on,
     resolve_eval_scoring_spec,
     score_tokens,
 )
@@ -752,55 +759,19 @@ class _NativeHarnessVerdict(Func):
         return sql, [*source_params, *source_params, *ids_params, *verdict_params]
 
 
-def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q]:
-    live_evals.warn_invalid_thresholds()
-    failed_eval = Q(pk__in=[])
-    passed_eval = Q(pk__in=[])
-    errored_eval = Q(pk__in=[])
-    for eval_id, live in live_evals.items():
-        _, passed_q, failed_q = _configured_eval_verdict(
-            eval_id, live.config, live.spec
-        )
-        failed_eval |= failed_q
-        passed_eval |= passed_q
-        errored_eval |= _eval_errored_q(eval_id)
-
-    configured_ids = list(live_evals)
-    failed_eval |= Q(_NativeHarnessVerdict(configured_ids, "failed"))
-    passed_eval |= Q(_NativeHarnessVerdict(configured_ids, "passed"))
-    errored_eval |= Q(_NativeHarnessVerdict(configured_ids, "error"))
-    return failed_eval, passed_eval, errored_eval
-
-
-# Twin: ``_outcome`` in run_results_v3_scan; change both. Guarded by
-# test_every_stored_entry_shape_scores_like_the_sql_read_model.
-def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
-    return Case(
-        When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
-        When(status__in=list(IN_PROGRESS_CALL_STATUSES), then=Value("in_progress")),
-        # A skipped scenario is stored cancelled but nobody stopped it: an error.
-        When(
-            status__in=list(CANCELLED_CALL_STATUSES),
-            call_metadata__harness_outcome_status__in=list(SKIPPED_HARNESS_STATUSES),
-            then=Value("error"),
-        ),
-        When(status__in=list(CANCELLED_CALL_STATUSES), then=Value("cancelled")),
-        # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
-        When(
-            Q(call_metadata__harness_outcome_status__in=list(HARNESS_ERROR))
-            & Q(call_metadata__hosted_harness_receipt__failure__domain="agent"),
-            then=Value("failed"),
-        ),
-        When(
-            call_metadata__harness_outcome_status__in=list(HARNESS_ERROR),
-            then=Value("error"),
-        ),
-        When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
-        When(~Q(status="completed"), then=Value("inconclusive")),
-        When(
-            call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
-            then=Value("failed"),
-        ),
+def _completed_outcome_whens(
+    failed_eval: Q,
+    passed_eval: Q,
+    errored_eval: Q,
+    failed_required_eval: Q,
+    errored_required_eval: Q,
+    judged: Q,
+) -> list[When]:
+    harness_failed = When(
+        call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
+        then=Value("failed"),
+    )
+    by_evals = [
         When(failed_eval, then=Value("failed")),
         When(
             Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
@@ -817,6 +788,149 @@ def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
             then=Value("passed"),
         ),
         When(passed_eval, then=Value("passed")),
+    ]
+    if not required_eval_rule_on():
+        return [harness_failed, *by_evals]
+    return [
+        harness_failed,
+        When(
+            judged
+            & Q(
+                call_metadata__harness_outcome_status__in=[
+                    *HARNESS_NO_SCORE,
+                    *HARNESS_INCONCLUSIVE,
+                    *HARNESS_PASSED,
+                ]
+            )
+            & failed_required_eval,
+            then=Value("failed"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE)),
+            then=Value("no_score"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE)),
+            then=Value("inconclusive"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
+            & errored_required_eval,
+            then=Value("inconclusive"),
+        ),
+        When(
+            judged & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED)),
+            then=Value("passed"),
+        ),
+        *by_evals,
+    ]
+
+
+def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q]:
+    live_evals.warn_invalid_thresholds()
+    failed_eval = Q(pk__in=[])
+    passed_eval = Q(pk__in=[])
+    errored_eval = Q(pk__in=[])
+    failed_required_eval = Q(pk__in=[])
+    errored_required_eval = Q(pk__in=[])
+    required_ids = live_evals.required_ids()
+    for eval_id, live in live_evals.items():
+        _, passed_q, failed_q = _configured_eval_verdict(
+            eval_id, live.config, live.spec
+        )
+        errored_q = _eval_errored_q(eval_id)
+        failed_eval |= failed_q
+        if eval_id in required_ids:
+            failed_required_eval |= failed_q
+            errored_required_eval |= errored_q
+        passed_eval |= passed_q
+        errored_eval |= errored_q
+
+    configured_ids = list(live_evals)
+    failed_eval |= Q(_NativeHarnessVerdict(configured_ids, "failed"))
+    passed_eval |= Q(_NativeHarnessVerdict(configured_ids, "passed"))
+    errored_eval |= Q(_NativeHarnessVerdict(configured_ids, "error"))
+    return (
+        failed_eval,
+        passed_eval,
+        errored_eval,
+        failed_required_eval,
+        errored_required_eval,
+        Q(pk__isnull=False) if judged_by_required_evals(required_ids) else Q(pk__in=[]),
+    )
+
+
+def _harness_error_conditions() -> tuple[Q, Q]:
+    harness_error = Q(call_metadata__harness_outcome_status__in=HARNESS_ERROR)
+    agent_harness_error = harness_error & Q(
+        call_metadata__hosted_harness_receipt__failure__domain="agent"
+    )
+    return harness_error, agent_harness_error
+
+
+# Shared by the Debug KPI and the failure breakdown. The public outcome itself
+# remains a health/lifecycle bucket, not a grading decision.
+GRADED_FAILURE = Q(
+    result_outcome__in=("failed", "error"), result_environment_error=False
+)
+
+
+def _environment_error():
+    # Metadata is also present on imported/non-hosted calls. Qualify this exact
+    # call against a live registration or trial allocation in its own run.
+    membership = {
+        "call_execution_id": OuterRef("pk"),
+        "job__test_execution_id": OuterRef("test_execution_id"),
+        "job__deleted": False,
+    }
+    hosted = Exists(
+        HostedHarnessScenario.no_workspace_objects.filter(**membership)
+    ) | Exists(HostedHarnessExecution.no_workspace_objects.filter(**membership))
+    harness_error, agent_error = _harness_error_conditions()
+    return Case(
+        When(agent_error, then=Value(False)),
+        When(Q(result_outcome="error") & harness_error & hosted, then=Value(True)),
+        default=Value(False),
+    )
+
+
+# Twin: ``_outcome`` in run_results_v3_scan; change both. Guarded by
+# test_every_stored_entry_shape_scores_like_the_sql_read_model.
+def _call_outcome(
+    failed_eval: Q,
+    passed_eval: Q,
+    errored_eval: Q,
+    failed_required_eval: Q,
+    errored_required_eval: Q,
+    judged: Q,
+) -> Case:
+    harness_error, agent_harness_error = _harness_error_conditions()
+    return Case(
+        When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
+        When(status__in=list(IN_PROGRESS_CALL_STATUSES), then=Value("in_progress")),
+        # A skipped scenario is stored cancelled but nobody stopped it: an error.
+        When(
+            status__in=list(CANCELLED_CALL_STATUSES),
+            call_metadata__harness_outcome_status__in=list(SKIPPED_HARNESS_STATUSES),
+            then=Value("error"),
+        ),
+        When(status__in=list(CANCELLED_CALL_STATUSES), then=Value("cancelled")),
+        # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
+        When(agent_harness_error, then=Value("failed")),
+        When(harness_error, then=Value("error")),
+        When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
+        When(~Q(status="completed"), then=Value("inconclusive")),
+        *_completed_outcome_whens(
+            failed_eval,
+            passed_eval,
+            errored_eval,
+            failed_required_eval,
+            errored_required_eval,
+            judged,
+        ),
         default=Value("inconclusive"),
         output_field=CharField(),
     )
@@ -841,7 +955,9 @@ def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
         default=_call_outcome(*_eval_verdicts(LiveEvals())),
         output_field=CharField(),
     )
-    scored: QuerySet = calls.annotate(result_outcome=outcome)
+    scored: QuerySet = calls.annotate(result_outcome=outcome).alias(
+        result_environment_error=_environment_error()
+    )
     return scored
 
 
@@ -855,18 +971,38 @@ def run_calls_queryset(
     if live_evals_by_run_test is None:
         if live_evals is None:
             live_evals = live_eval_specs(execution.run_test_id)
-        failed_eval, passed_eval, errored_eval = _eval_verdicts(live_evals)
+        (
+            failed_eval,
+            passed_eval,
+            errored_eval,
+            failed_required_eval,
+            errored_required_eval,
+            judged,
+        ) = _eval_verdicts(live_evals)
     else:
         # Runs of several run tests: each call is graded by its own run test's evals.
         failed_eval = Q(pk__in=[])
         passed_eval = Q(pk__in=[])
         errored_eval = Q(pk__in=[])
+        failed_required_eval = Q(pk__in=[])
+        errored_required_eval = Q(pk__in=[])
+        judged = Q(pk__in=[])
         for run_test_id, evals in live_evals_by_run_test.items():
             own = Q(test_execution__run_test_id=run_test_id)
-            failed_q, passed_q, errored_q = _eval_verdicts(evals)
+            (
+                failed_q,
+                passed_q,
+                errored_q,
+                failed_required_q,
+                errored_required_q,
+                judged_q,
+            ) = _eval_verdicts(evals)
             failed_eval |= own & failed_q
             passed_eval |= own & passed_q
             errored_eval |= own & errored_q
+            failed_required_eval |= own & failed_required_q
+            errored_required_eval |= own & errored_required_q
+            judged |= own & judged_q
 
     # The common hosted-harness fields live in JSONB today. These annotations
     # keep filtering, grouping, ordering and aggregation inside PostgreSQL while
@@ -1042,7 +1178,19 @@ def run_calls_queryset(
             F("scenario__name"),
             output_field=CharField(),
         ),
-        result_outcome=_call_outcome(failed_eval, passed_eval, errored_eval),
+        result_outcome=_call_outcome(
+            failed_eval,
+            passed_eval,
+            errored_eval,
+            failed_required_eval,
+            errored_required_eval,
+            judged,
+        ),
+        result_required_rule=Case(
+            When(judged, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
         result_latency_ms=Coalesce(
             Cast("avg_agent_latency_ms", FloatField()),
             _safe_json_float("conversation_metrics_data", "avg_latency_ms"),
@@ -1089,9 +1237,10 @@ def run_calls_queryset(
             output_field=FloatField(),
         ),
     )
-    return project_annotation(queryset, "result_outcome").select_related(
-        "scenario", "test_execution__agent_definition"
-    )
+    projected: QuerySet[CallExecution] = project_annotation(
+        queryset, "result_outcome"
+    ).alias(result_environment_error=_environment_error())
+    return projected.select_related("scenario", "test_execution__agent_definition")
 
 
 def run_call_rows_queryset(queryset: QuerySet) -> QuerySet:
@@ -1255,7 +1404,12 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
 def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
     expressions: dict[str, Any] = {
         "total": Count("id"),
+        # Keep raw error counts for the public outcome buckets, while retaining
+        # the health-error count needed to build the graded denominator.
         "measured": Count("id", filter=Q(result_outcome__in=EVALUATED_OUTCOMES)),
+        "environment_errors": Count(
+            "id", filter=Q(result_outcome="error", result_environment_error=True)
+        ),
         "tokens_total_value": Sum("result_tokens"),
         "cost_cents_total_value": Sum("result_cost_cents"),
         "csat_average": Avg("result_csat"),
@@ -1283,8 +1437,12 @@ def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
 
 def _summary_from_values(values: dict[str, Any]) -> dict[str, Any]:
     total = values.get("total") or 0
-    measured = values.get("measured") or 0
     outcomes = {outcome: values.get(f"outcome_{outcome}") or 0 for outcome in OUTCOMES}
+    # `error` is a raw public bucket. Only proven hosted health errors are
+    # outside grading; an ordinary transport/evaluation error is a failure.
+    environment_errors = values.get("environment_errors") or 0
+    graded_failed = outcomes["failed"] + max(outcomes["error"] - environment_errors, 0)
+    measured = outcomes["passed"] + graded_failed
 
     def stats(name: str) -> dict[str, Any]:
         return {
@@ -1625,6 +1783,7 @@ def build_run_comparison(
                 "result_harness_status",
                 "result_unverified",
                 "result_failure_domain",
+                "result_required_rule",
             ]
         for scenario_key, scenario_label, outcome, *trial in calls.values_list(
             *fields
@@ -1636,9 +1795,14 @@ def build_run_comparison(
             elif outcome == "failed":
                 counts[key][1] += 1
             if trial:
-                eval_outcome, sub_goals, harness_status, unverified, failure_domain = (
-                    trial
-                )
+                (
+                    eval_outcome,
+                    sub_goals,
+                    harness_status,
+                    unverified,
+                    failure_domain,
+                    required_rule,
+                ) = trial
                 trials.setdefault(key, run_compare.ScenarioTrials(labels[key])).add(
                     (
                         graded_sub_goals(sub_goals, unverified or [])
@@ -1649,6 +1813,7 @@ def build_run_comparison(
                     outcome,
                     eval_outcome,
                     {"domain": failure_domain} if failure_domain else None,
+                    judged=bool(required_rule),
                 )
         return (
             {
@@ -1886,7 +2051,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         cost_expressions[f"{key}_total"] = Sum(field)
         cost_expressions[f"{key}_measured"] = Count(field)
     evaluation_values = queryset.aggregate(
-        **_aggregate_expressions(), **evaluation_expressions, **cost_expressions
+        **_aggregate_expressions(),
+        **evaluation_expressions,
+        **cost_expressions,
     )
     summary = _summary_from_values(evaluation_values)
     evaluations = []
@@ -1908,13 +2075,20 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                 "missing": summary["total"] - present,
                 "pass_rate": round(passed / measured * 100, 2) if measured else None,
                 "average_score": evaluation_values.get(f"score_{eval_id}"),
+                "required": eval_id in live_evals
+                and is_required(live_evals[eval_id].config),
             }
         )
 
     failure_rows = (
-        queryset.filter(result_outcome__in=["failed", "error"])
+        queryset.filter(GRADED_FAILURE)
         .annotate(
             failure_reason=Case(
+                When(
+                    Q(result_outcome="failed")
+                    & Q(call_metadata__harness_outcome_status__in=list(HARNESS_FAILED)),
+                    then=Value("Task checks failed"),
+                ),
                 When(result_outcome="failed", then=Value("Evaluation failure")),
                 default=Coalesce(
                     NullIf(F("ended_reason"), Value("")),
@@ -1998,7 +2172,11 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             **run_trials,
             # The run's verdict from its calls, by the rule the runs list reads.
             "outcome_status": run_outcome(
-                status=execution.status, counts=call_outcome_counts(summary["outcomes"])
+                status=execution.status,
+                counts=call_outcome_counts(
+                    summary["outcomes"],
+                    environment_errors=evaluation_values["environment_errors"],
+                ),
             )["outcome_status"],
         },
         "scenario_risk": risk,

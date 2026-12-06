@@ -1443,9 +1443,9 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
         read_only=True,
         allow_null=True,
         help_text=(
-            "Calls whose outcome is failed or error, as Debug failures counts "
-            "them. Null until the run finishes. Unlike failed_calls, it counts "
-            "a completed call that failed its evals."
+            "Calls whose outcome is failed or error, excluding hosted harness errors "
+            "not attributed to the agent. Null until the run finishes. Unlike "
+            "failed_calls, it counts a completed call that failed its evals."
         ),
     )
     has_debug_failures_analysis = serializers.BooleanField(

@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 183
+expected_tool_count: 184
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -461,6 +461,12 @@ tools:
     access: write
     open_world: true
   # simulation
+  - name: create_environment_build
+    group: simulation
+    description: Start an environment builder job. Supply agent, artifacts and a fresh Idempotency-Key UUID for this build; reuse the key only for a retry of the same build. May incur usage charges. Poll get_harness_environment with the returned job.job_id.
+    operation: {method: POST, path: "/simulate/api/harness-jobs/"}
+    access: write
+    open_world: true
   - name: get_scenario
     group: simulation
     description: Return a simulation scenario by its identifier.
@@ -601,7 +607,7 @@ tools:
     access: read
   - name: run_environment
     group: simulation
-    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Check get_environment_run_plan first; read each trial with get_call_execution.
+    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. For saved simulation tests use run_simulation. Check get_environment_run_plan first; read each trial with get_call_execution.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/run/"}
     access: write
     open_world: true

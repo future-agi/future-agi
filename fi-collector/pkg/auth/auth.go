@@ -104,6 +104,14 @@ type typedProjectResolver interface {
 	ResolveProjectsWithTypes(context.Context, string, string, []string) (map[string]ResolvedProject, error)
 }
 
+// piiProjectCreator is a projectResolver whose auto-create also reads the PII
+// redaction setting of the project it returns (PGResolver does). With a
+// resolver that does not, an auto-created project has no recorded setting,
+// so reading it fails closed.
+type piiProjectCreator interface {
+	GetOrCreateProjectWithPIIRedaction(context.Context, string, string, string, string) (string, bool, error)
+}
+
 // ProjectTypeObserve is tracer_project.trace_type for an Observe project, the
 // type the collector auto-creates projects with.
 const ProjectTypeObserve = "observe"
@@ -356,11 +364,16 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 	}
 
 	// Batch resolve from PG read pool
-	resolved, types, err := resolveProjectsTyped(ctx, resolver, result.OrgID, result.WorkspaceID, missing)
+	resolved, types, piiRedaction, err := resolveProjectsTyped(ctx, resolver, result.OrgID, result.WorkspaceID, missing)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
 	}
 
+	// Settings go in before the names, so a project id found through the map
+	// already has its setting.
+	if !a.recordProjectPIIRedaction(cacheKey, result, piiRedaction) {
+		return &ProjectAuthChangedError{}
+	}
 	if !a.cache.addProjectsScoped(cacheKey, result, resolved) {
 		return &ProjectAuthChangedError{}
 	}
@@ -383,7 +396,7 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 			[]string{cacheKey, fmt.Sprintf("%p", result), result.OrgID, result.WorkspaceID, name, ProjectTypeObserve}, "\x00",
 		)
 		val, err, _ := a.sfProj.Do(sfKey, func() (any, error) {
-			return resolver.GetOrCreateProject(ctx, result.OrgID, result.WorkspaceID, name, ProjectTypeObserve)
+			return getOrCreateObserveProject(ctx, resolver, result.OrgID, result.WorkspaceID, name)
 		})
 		// A stale authentication result must not acknowledge a permanent drop
 		// either. Retry under the current key scope before classifying the name.
@@ -402,7 +415,11 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 			}
 			return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
 		}
-		id := val.(string)
+		project := val.(createdProject)
+		id := project.id
+		if project.piiKnown && !a.recordProjectPIIRedaction(cacheKey, result, map[string]bool{id: project.piiRedaction}) {
+			return &ProjectAuthChangedError{}
+		}
 		created := map[string]string{name: id}
 		if !a.cache.addProjectsScoped(cacheKey, result, created) {
 			return &ProjectAuthChangedError{}
@@ -415,28 +432,68 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 	return nil
 }
 
+// createdProject is the project an auto-create returned, new or existing, and
+// its PII redaction setting. piiKnown is false when the resolver could not
+// read the setting; piiRedaction is then meaningless and nothing is recorded.
+type createdProject struct {
+	id           string
+	piiRedaction bool
+	piiKnown     bool
+}
+
+// getOrCreateObserveProject auto-creates name as an Observe project. When the
+// insert meets an existing row (a concurrent create, or a row the read pool
+// did not see yet), the setting read is that row's own. A resolver that cannot
+// read the setting reports it unknown rather than guessing off: the returned
+// id may be an existing row with redaction on, so its setting stays unrecorded
+// and reading it fails closed.
+func getOrCreateObserveProject(
+	ctx context.Context, resolver projectResolver, orgID, workspaceID, name string,
+) (createdProject, error) {
+	if creator, ok := resolver.(piiProjectCreator); ok {
+		id, enabled, err := creator.GetOrCreateProjectWithPIIRedaction(ctx, orgID, workspaceID, name, ProjectTypeObserve)
+		return createdProject{id: id, piiRedaction: enabled, piiKnown: true}, err
+	}
+	id, err := resolver.GetOrCreateProject(ctx, orgID, workspaceID, name, ProjectTypeObserve)
+	return createdProject{id: id}, err
+}
+
 // resolveProjectsTyped looks names up through resolver, reading their
-// trace_types too when the resolver can. types maps project id → trace_type
-// and is nil when the resolver cannot read them.
+// trace_types and PII redaction settings too when the resolver can. types
+// maps project id → trace_type and piiRedaction maps project id → setting;
+// both are nil when the resolver cannot read them.
 func resolveProjectsTyped(
 	ctx context.Context, resolver projectResolver, orgID, workspaceID string, names []string,
-) (ids, types map[string]string, err error) {
+) (ids, types map[string]string, piiRedaction map[string]bool, err error) {
 	typed, ok := resolver.(typedProjectResolver)
 	if !ok {
 		ids, err = resolver.ResolveProjects(ctx, orgID, workspaceID, names)
-		return ids, nil, err
+		return ids, nil, nil, err
 	}
 	found, err := typed.ResolveProjectsWithTypes(ctx, orgID, workspaceID, names)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ids = make(map[string]string, len(found))
 	types = make(map[string]string, len(found))
+	piiRedaction = make(map[string]bool, len(found))
 	for name, p := range found {
 		ids[name] = p.ID
 		types[p.ID] = p.TraceType
+		piiRedaction[p.ID] = p.PIIRedaction
 	}
-	return ids, types, nil
+	return ids, types, piiRedaction, nil
+}
+
+// recordProjectPIIRedaction keeps the PII redaction settings of resolved
+// projects on the request's result and its cache entry. Unlike a trace_type,
+// a setting is required, so failing to keep one fails the request as a
+// retryable change of authentication.
+func (a *Authenticator) recordProjectPIIRedaction(cacheKey string, result *ResolveResult, settings map[string]bool) bool {
+	if len(settings) == 0 {
+		return true
+	}
+	return a.cache.addProjectPIIRedactionScoped(cacheKey, result, settings)
 }
 
 // recordProjectTypes keeps the trace_types of resolved projects on the

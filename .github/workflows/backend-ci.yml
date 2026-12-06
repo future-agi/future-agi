@@ -619,6 +619,9 @@ jobs:
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
+            --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
+            --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
+            --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
             --splits "$SUITE_SPLITS" --group "${{ matrix.group }}" \
             --splitting-algorithm least_duration \

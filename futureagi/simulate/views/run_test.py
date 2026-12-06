@@ -110,6 +110,7 @@ from simulate.serializers.response.run_test_evals import (
 from simulate.serializers.response.test_execution import (
     CancelTestExecutionResponseSerializer,
     ErrorResponseSerializer,
+    ExecutionStatusOnlySerializer,
     RerunCallsResponseSerializer,
 )
 from simulate.serializers.run_test import (
@@ -2093,7 +2094,7 @@ class RunTestKPIsView(APIView):
                 name = metric_name.lower().replace(" ", "_")
                 if output_type in ("Pass/Fail", "score"):
                     eval_metrics[f"avg_{name}", metric_id, "score"] = (
-                        float(avg_value) if avg_value else 0
+                        float(avg_value) if avg_value is not None else None
                     )
                 elif output_type == "choices":
                     if choice_value is None and avg_value is not None:
@@ -2619,6 +2620,33 @@ class RunTestCallExecutionsView(APIView):
                     eval_data["removed"] = True
             marked[eval_id] = eval_data
         return marked
+
+
+class ExecutionStatusOnlyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={200: ExecutionStatusOnlySerializer, 404: ErrorResponseSerializer}
+    )
+    def get(self, request, test_execution_id):
+        """Read this execution's grading status without loading call results."""
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        if not organization:
+            return _gm.not_found("Organization not found for the user.")
+
+        try:
+            execution = get_object_or_404(
+                user_executions().only("status"),
+                run_test_workspace_filter(request, "run_test"),
+                pk=test_execution_id,
+                run_test__organization=organization,
+                run_test__deleted=False,
+            )
+        except Http404:
+            return _gm.not_found("Test execution not found")
+        return Response({"status": execution.status})
 
 
 class TestExecutionDetailView(APIView):

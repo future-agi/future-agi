@@ -661,18 +661,18 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         2,
         {"id": str(environment.id), "name": "env-1"},
     )
-    # outcome_failed counts failed plus errored receipts, as on dev; outcome_errored says how many errored.
+    # Infrastructure errors are reported separately from genuine failures and excluded from scoring.
     assert (
         runs[1]["outcome_passed"],
         runs[1]["outcome_failed"],
         runs[1]["outcome_errored"],
         runs[1]["outcome_skipped"],
-    ) == (2, 2, 1, 1)
-    # The verdict and rate come with the run: anything errored fails it, and the rate is 2 of 5, as on dev.
+    ) == (2, 1, 1, 1)
+    # The failed receipt makes the verdict failed; the skipped receipt remains in the base.
     assert (runs[1]["outcome_status"], runs[1]["pass_rate"], runs[1]["scored"]) == (
         "failed",
-        40,
-        5,
+        50,
+        4,
     )
     assert (runs[2]["run_number"], runs[2]["agent_version"]) == (
         1,

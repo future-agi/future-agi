@@ -281,6 +281,12 @@ func TestExtractSpan50TurnAgentLoopCompression(t *testing.T) {
 	}
 }
 
+// miniredis does not expose used_memory in INFO memory. Tests of shared
+// dedup supply a healthy budget sample without stubbing the seen-key I/O.
+func seenTestMemoryProbe(context.Context) (int64, int64, error) {
+	return 1 << 20, 128 << 20, nil
+}
+
 func TestSeenStoreTwoPodsSharedRedis(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -288,6 +294,7 @@ func TestSeenStoreTwoPodsSharedRedis(t *testing.T) {
 
 	podA := NewSeenStore(rdb, 1000, time.Hour, 24*time.Hour)
 	podB := NewSeenStore(rdb, 1000, time.Hour, 24*time.Hour)
+	podA.memProbe, podB.memProbe = seenTestMemoryProbe, seenTestMemoryProbe
 	ctx := context.Background()
 	tok1, tok2 := SeenCommitterToken("trace-turn-1"), SeenCommitterToken("trace-turn-2")
 
@@ -507,6 +514,7 @@ func TestSeenStoreCheckNewIsReadOnlyUntilMarkCommitted(t *testing.T) {
 
 	podA := NewSeenStore(rdb, 1000, time.Hour, 24*time.Hour)
 	podB := NewSeenStore(rdb, 1000, time.Hour, 24*time.Hour)
+	podA.memProbe, podB.memProbe = seenTestMemoryProbe, seenTestMemoryProbe
 	ctx := context.Background()
 	tokA, tokB := SeenCommitterToken("trace-A"), SeenCommitterToken("trace-B")
 

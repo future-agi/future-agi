@@ -1081,19 +1081,21 @@ describe("useRunDetail", () => {
         execution: {
           id: "ex-counts",
           status: "completed",
-          connected_calls: 14,
-          summary: { total: 16, outcomes: { failed: 2, error: 1 } },
+          connected_calls: 15,
+          summary: { total: 15, outcomes: { passed: 14, error: 1 } },
         },
       },
     });
+    axios.get.mockResolvedValueOnce({ data: { failing_calls: 0 } });
     const { result } = renderHook(() => useRunDetail("rt1", "ex-counts"), {
       wrapper: makeWrapper(),
     });
 
     await waitFor(() => expect(result.current.identity).not.toBeNull());
 
-    expect(result.current.stats.connected).toBe(14);
-    expect(result.current.stats.failed).toBe(3);
+    expect(result.current.stats.connected).toBe(15);
+    expect(result.current.stats.failed).toBe(1);
+    await waitFor(() => expect(result.current.stats.failingCalls).toBe(0));
   });
 
   it("reads no connected count from a backend that sends none", async () => {
