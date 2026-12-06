@@ -112,6 +112,20 @@ class MCPConnectorAdmin(admin.ModelAdmin):
     list_filter = ("transport", "auth_type", "is_active", "is_verified", "created_at")
     search_fields = ("name", "server_url")
     readonly_fields = ("id", "created_at", "updated_at")
+    # Credentials and the OAuth registration are only ever set by the sign-in
+    # flow and the connector API: left out of the form, so they are neither
+    # typed in nor shown here.
+    exclude = (
+        "auth_header_value",
+        "oauth_access_token",
+        "oauth_refresh_token",
+        "oauth_token_expires_at",
+        "oauth_client_id",
+        "oauth_client_secret",
+        "oauth_server_metadata",
+        "oauth_code_verifier",
+        "oauth_state",
+    )
 
     def save_model(self, request, obj, form, change):
         # A new server never inherits the old server's credentials or tools.

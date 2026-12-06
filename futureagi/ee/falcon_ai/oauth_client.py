@@ -17,6 +17,7 @@ import structlog
 from django.utils import timezone
 
 from ee.falcon_ai import outbound
+from ee.falcon_ai.models import ConnectorChanged
 
 logger = structlog.get_logger(__name__)
 
@@ -208,20 +209,53 @@ def generate_pkce() -> dict:
     }
 
 
+def _authorization_server_changed(previous: dict, current: dict) -> bool:
+    """Whether ``current`` metadata names another authorization server than
+    ``previous``: a different issuer or token endpoint."""
+    return any(
+        previous.get(key) != current.get(key) for key in ("issuer", "token_endpoint")
+    )
+
+
 def build_authorization_url(connector, redirect_uri: str) -> str:
     """Build the full OAuth authorization URL with PKCE.
 
     Discovers metadata if needed, registers client if needed, generates
     PKCE parameters, and saves state to the connector.
 
-    Returns the authorization URL to redirect the user to.
+    Returns the authorization URL to redirect the user to. Raises
+    ``ConnectorChanged``, saving nothing, if the connector was pointed at
+    another server while this ran.
     """
+    loaded_target = (connector.server_url, connector.transport)
+    fields = [
+        "oauth_server_metadata",
+        "oauth_client_id",
+        "oauth_client_secret",
+        "oauth_code_verifier",
+        "oauth_state",
+    ]
+
     # Step 1: Discover metadata if not cached. Metadata cached before its
     # endpoints were checked is discovered again, and checked.
     metadata = connector.oauth_server_metadata
     if not _metadata_endpoints_allowed(metadata):
+        previous = metadata if isinstance(metadata, dict) else {}
         metadata = discover_oauth_metadata(connector.server_url)
         connector.oauth_server_metadata = metadata
+        if _authorization_server_changed(previous, metadata):
+            # A different authorization server: the client registration and
+            # any grant came from the previous one, so start both again.
+            connector.oauth_client_id = ""
+            connector.oauth_client_secret = ""
+            connector.oauth_access_token = ""
+            connector.oauth_refresh_token = ""
+            connector.oauth_token_expires_at = None
+            fields += [
+                "oauth_access_token",
+                "oauth_refresh_token",
+                "oauth_token_expires_at",
+            ]
 
     # Step 2: Register client if no client_id
     if not connector.oauth_client_id:
@@ -238,17 +272,9 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
     state = secrets.token_urlsafe(32)
     connector.oauth_state = state
 
-    # Step 5: Save connector
-    connector.save(
-        update_fields=[
-            "oauth_server_metadata",
-            "oauth_client_id",
-            "oauth_client_secret",
-            "oauth_code_verifier",
-            "oauth_state",
-            "updated_at",
-        ]
-    )
+    # Step 5: Save connector, unless it was pointed elsewhere meanwhile
+    if not connector.save_if_target_unchanged(loaded_target, fields):
+        raise ConnectorChanged()
 
     # Step 6: Build the URL
     authorization_endpoint = _endpoint(metadata, "authorization_endpoint")
@@ -276,7 +302,12 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
 
     Posts to the token endpoint with the code and PKCE verifier.
     Saves the tokens to the connector and returns the token response.
+    Raises ``ConnectorChanged``, saving nothing, if the connector was pointed
+    at another server, or a newer sign-in replaced this one's state, while
+    the request ran.
     """
+    loaded_target = (connector.server_url, connector.transport)
+    loaded_state = connector.oauth_state
     token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     payload = {
@@ -319,8 +350,9 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     connector.is_verified = True
     connector.last_error = ""
 
-    connector.save(
-        update_fields=[
+    saved = connector.save_if_target_unchanged(
+        loaded_target,
+        [
             "oauth_access_token",
             "oauth_refresh_token",
             "oauth_token_expires_at",
@@ -328,9 +360,11 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
             "oauth_state",
             "is_verified",
             "last_error",
-            "updated_at",
-        ]
+        ],
+        expected={"oauth_state": loaded_state},
     )
+    if not saved:
+        raise ConnectorChanged()
 
     logger.info(
         "oauth_tokens_exchanged",
@@ -343,8 +377,11 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
 def refresh_access_token(connector) -> dict:
     """Refresh an expired access token using the refresh token.
 
-    Returns the new token response dict.
+    Returns the new token response dict. Raises ``ConnectorChanged``, saving
+    nothing, if the connector was pointed at another server while the request
+    ran.
     """
+    loaded_target = (connector.server_url, connector.transport)
     token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     refresh_token = _decode_token(connector.oauth_refresh_token)
@@ -386,15 +423,17 @@ def refresh_access_token(connector) -> dict:
         connector.oauth_token_expires_at = None
 
     connector.last_error = ""
-    connector.save(
-        update_fields=[
+    saved = connector.save_if_target_unchanged(
+        loaded_target,
+        [
             "oauth_access_token",
             "oauth_refresh_token",
             "oauth_token_expires_at",
             "last_error",
-            "updated_at",
-        ]
+        ],
     )
+    if not saved:
+        raise ConnectorChanged()
 
     logger.info("oauth_token_refreshed", connector=connector.name)
     return token_data
