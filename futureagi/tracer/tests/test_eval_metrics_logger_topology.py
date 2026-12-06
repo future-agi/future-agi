@@ -306,7 +306,9 @@ def test_v1_default_hourly_sql_and_binds(output_type, value_sql):
 
     query, params = builder.build()
 
-    assert query == f"""
+    assert (
+        query
+        == f"""
         SELECT
             toStartOfDay(hour) AS time_bucket,
             {value_sql}
@@ -318,6 +320,7 @@ def test_v1_default_hourly_sql_and_binds(output_type, value_sql):
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
+    )
     assert params == {
         "project_id": PROJECT_ID,
         "eval_config_id": EVAL_CONFIG_ID,
