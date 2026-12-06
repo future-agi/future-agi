@@ -52,6 +52,15 @@ if (args.includes('exec') && args.some(arg => arg.includes('tracer.services.clic
 } else if (args.includes('up')) {
   record({ kind: 'up', args });
   if (process.env.FAIL_AT === 'up') process.exit(43);
+} else if (args.includes('ps')) {
+  // The boot-failure report lists the containers: here only the Standalone app.
+  record({ kind: 'ps', args });
+  console.log('app-id');
+} else if (args[0] === 'inspect' && args[1] === '--format' && args[2].includes('RestartCount')) {
+  // An application container: the report prints its state line and reads no
+  // logs, so a later \`docker logs\` lands in unexpected-docker.
+  record({ kind: 'inspect', args });
+  console.log('app /futureagi-e2e-standalone-app-1 restarting 1 1 unhealthy false');
 } else {
   record({ kind: 'unexpected-docker', args });
   process.exit(99);
@@ -107,7 +116,7 @@ test('standalone up streams the guarded bootstrap once, after health/schema and 
 });
 
 for (const [failure, status, expectedCalls] of [
-  ['up', 43, ['up']],
+  ['up', 43, ['up', 'ps', 'inspect']],
   ['spans', 1, ['up', 'backend', 'spans']],
   ['indexes', 1, ['up', 'backend', 'spans', 'indexes']],
   ['sql', 42, ['up', 'backend', 'spans', 'indexes', 'sql']],
