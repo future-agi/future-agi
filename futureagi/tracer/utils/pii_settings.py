@@ -5,16 +5,18 @@ The setting is name-wide: a name is redacted when any live project with that
 name in the same organization and workspace has redaction on, whatever its
 trace type. A batch without a workspace is resolved in the organization's
 default workspace. A stored project without a workspace is resolved among the
-other projects without one (see ``project_workspace``).
+other projects without one and in the default workspace (see
+``project_workspace``), so it is never redacted less than before.
 
-The collector resolves a name the same way. It also reads a hidden simulation
-project's setting from its agent's production and provider projects. That rule
-is not needed here because no backend ingest path writes spans into a hidden
-simulation project: ``get_or_create_project`` refuses reserved simulation
-names, every ingest path resolves projects through the managers that leave
-simulation projects out, and the keys that send simulation spans (``ingest``
-and ``platform_emit``) are refused by the API. Simulation spans reach storage
-only through the collector.
+The collector resolves a name the same way, except that for a project without
+a workspace it reads only the other projects without one. It also reads a
+hidden simulation project's setting from its agent's production and provider
+projects. That rule is not needed here because no backend ingest path writes
+spans into a hidden simulation project: ``get_or_create_project`` refuses
+reserved simulation names, every ingest path resolves projects through the
+managers that leave simulation projects out, and the keys that send simulation
+spans (``ingest`` and ``platform_emit``) are refused by the API. Simulation
+spans reach storage only through the collector.
 
 If lookup fails, redact projects whose settings could not be resolved.
 """
@@ -27,6 +29,7 @@ from uuid import UUID
 import structlog
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 
 from tracer.models.project import PROJECT_TYPES, Project
 
@@ -48,7 +51,8 @@ class _NullWorkspace(Enum):
 
 
 # The workspace of a stored project that has none (a legacy organization-wide
-# row). Its name is read among the projects without a workspace.
+# row). Its name is read among the projects without a workspace and in the
+# default workspace.
 NULL_WORKSPACE: Final = _NullWorkspace.NULL
 
 
@@ -80,7 +84,7 @@ def project_workspace(project: Project) -> UUID | str | _NullWorkspace:
     """The workspace to resolve a stored project's setting in.
 
     A project without a workspace is resolved among the other projects without
-    one, not in the organization's default workspace.
+    one and in the organization's default workspace.
     """
     workspace_id = project.workspace_id
     return workspace_id if workspace_id else NULL_WORKSPACE
@@ -99,7 +103,13 @@ def _lookup(
         organization_id=org_id,
     )
     if workspace_id is NULL_WORKSPACE:
-        rows = rows.filter(workspace__isnull=True)
+        # A project without a workspace belongs to the default workspace as well,
+        # so a name redacted there or among the other projects without one is
+        # redacted. This never redacts less than reading the default workspace.
+        rows = rows.filter(
+            Q(workspace__isnull=True)
+            | Q(workspace__is_default=True, workspace__is_active=True)
+        )
     elif workspace_id:
         rows = rows.filter(workspace_id=workspace_id)
     else:
@@ -126,7 +136,8 @@ def get_pii_settings_for_projects(
 
     *projects* holds the batch's (project_name, project_type) pairs and
     *workspace_id* its workspace (``None`` is the organization's default one,
-    ``NULL_WORKSPACE`` the projects without a workspace).
+    ``NULL_WORKSPACE`` the projects without a workspace together with the
+    default one).
     The project type does not decide: a name is redacted when any live project
     with that name in the organization and workspace has redaction on, of any
     trace type.
@@ -175,17 +186,20 @@ def invalidate_pii_cache(
 ) -> None:
     """Invalidate cached PII settings for every project with this name.
 
-    Clears the name's entry in *workspace_id* and in the default-workspace entry,
-    which batches sent without a workspace use, along with the per-type and
-    name-only entries older workers use. With no *workspace_id* (a project
-    without a workspace) it also clears the entry for projects without one.
+    Clears the name's entry in *workspace_id*, the default-workspace entry, which
+    batches sent without a workspace use, and the entry for projects without a
+    workspace, which also reads the default workspace, along with the per-type
+    and name-only entries older workers use.
     """
     workspaces = [_DEFAULT_WORKSPACE]
     if workspace_id:
         workspaces.append(str(workspace_id))
-    keys = [_legacy_cache_key(org_id, project_name)]
-    if not workspace_id:
-        keys.append(_cache_key(org_id, _NULL_WORKSPACE_KEY, project_name))
+    # Always cleared: the no-workspace entry also depends on the default
+    # workspace, and a project's workspace may or may not be the default one.
+    keys = [
+        _legacy_cache_key(org_id, project_name),
+        _cache_key(org_id, _NULL_WORKSPACE_KEY, project_name),
+    ]
     for workspace in workspaces:
         keys.append(_cache_key(org_id, workspace, project_name))
         for trace_type in _TRACE_TYPES:

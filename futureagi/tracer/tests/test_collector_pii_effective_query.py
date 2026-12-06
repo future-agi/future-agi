@@ -289,16 +289,20 @@ def test_the_python_resolver_matches_the_collector_name_wide_rule(
     assert python_decisions(subject.name, organization, home) == {collector}
 
 
+@pytest.mark.parametrize("other_type", ["observe", "experiment"])
 @pytest.mark.parametrize(
-    ("other_has_no_workspace", "expected"), [(True, True), (False, False)]
+    ("other_has_no_workspace", "collector_redacts"), [(True, True), (False, False)]
 )
-def test_a_project_without_a_workspace_matches_the_collector_name_wide_rule(
-    organization, workspace, other_has_no_workspace, expected
+def test_a_project_without_a_workspace_redacts_at_least_as_the_collector(
+    organization, workspace, other_has_no_workspace, collector_redacts, other_type
 ):
-    # Off on its own row; a project of another type with the name is on.
+    # ``workspace`` is the organization's default workspace. The subject is off
+    # on its own row; a project with the name is on, either without a workspace
+    # too or in the default workspace.
+    assert workspace.is_default
     subject = make_project(organization, workspace, PII_OFF)
     other = make_project(
-        organization, workspace, PII_ON, name=subject.name, trace_type="experiment"
+        organization, workspace, PII_ON, name=subject.name, trace_type=other_type
     )
     moved = [subject, other] if other_has_no_workspace else [subject]
     for project in moved:
@@ -311,7 +315,7 @@ def test_a_project_without_a_workspace_matches_the_collector_name_wide_rule(
 
     collector = read_effective(subject)[str(subject.id)]
 
-    assert collector is expected
+    assert collector is collector_redacts
     # As the per-project paths ask: the stored project's own workspace.
     cache.clear()
     settings = get_pii_settings_for_projects(
@@ -320,7 +324,11 @@ def test_a_project_without_a_workspace_matches_the_collector_name_wide_rule(
         project_workspace(subject),
     )
     cache.clear()
-    assert settings[subject.name] is collector
+    # The backend never redacts less than the collector. It also reads the
+    # default workspace for a project without one, as it did before, so it
+    # redacts in both cases.
+    assert settings[subject.name] or not collector
+    assert settings[subject.name] is True
 
 
 def test_a_hidden_project_with_the_name_counts_as_the_collector_counts_it(

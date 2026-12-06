@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 from django.core.cache import cache
+from django.db.models import Q
 from django.utils import timezone
 
 MANAGER = "tracer.models.project.Project.with_simulation"
@@ -68,7 +69,14 @@ class TestGetPiiSettingsForProjects:
                 {"workspace__is_default": True, "workspace__is_active": True},
                 "default",
             ),
-            ("null_workspace", {"workspace__isnull": True}, "null"),
+            (
+                "null_workspace",
+                (
+                    Q(workspace__isnull=True)
+                    | Q(workspace__is_default=True, workspace__is_active=True)
+                ),
+                "null",
+            ),
         ],
     )
     def test_lookup_is_scoped_to_the_batch_workspace(
@@ -91,7 +99,10 @@ class TestGetPiiSettingsForProjects:
         projects.filter.assert_called_once_with(
             deleted=False, name__in={"proj-a"}, organization_id="org1"
         )
-        projects.filter.return_value.filter.assert_called_once_with(**scope)
+        if isinstance(scope, Q):
+            projects.filter.return_value.filter.assert_called_once_with(scope)
+        else:
+            projects.filter.return_value.filter.assert_called_once_with(**scope)
         assert cache.get(_key("proj-a", workspace=cached_as)) is False
 
     @pytest.mark.parametrize(
@@ -329,6 +340,32 @@ class TestSameNamedProjects:
             assert _redacts({("support", "observe")}, org_id, workspace_id) is False
             assert _redacts({("support", "experiment")}, org_id, workspace_id) is False
 
+    @pytest.mark.parametrize("other_type", ["observe", "experiment"])
+    def test_a_project_without_a_workspace_reads_the_default_workspace(
+        self, organization, workspace, other_workspace, other_type
+    ):
+        from tracer.models.project import Project
+        from tracer.utils.pii_settings import (
+            get_pii_settings_for_projects,
+            project_workspace,
+        )
+
+        # ``workspace`` is the default workspace. A legacy project without a
+        # workspace is redacted when the name is on there, as before.
+        assert workspace.is_default
+        legacy = _project(organization, other_workspace, "observe", False, newer=True)
+        Project.no_workspace_objects.filter(pk=legacy.pk).update(workspace=None)
+        legacy = Project.no_workspace_objects.get(pk=legacy.pk)
+        assert legacy.workspace_id is None
+        _project(organization, workspace, other_type, True, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+        for _ in range(2):  # the second pass is served from the cache
+            settings = get_pii_settings_for_projects(
+                batch, org_id, project_workspace(legacy)
+            )
+            assert settings["support"] is True
+
     def test_disabled_only_name_stays_disabled(
         self, organization, workspace, other_workspace
     ):
@@ -480,11 +517,12 @@ class TestInvalidatePiiCache:
             _typed_key("proj-a", "experiment"),
             _typed_key("proj-a", workspace="ws1"),
             _typed_key("proj-a", "experiment", workspace="ws1"),
+            # The no-workspace entry also reads the default workspace.
+            _key("proj-a", workspace="null"),
         ]
         kept = [
             _key("proj-b"),
             _key("proj-a", workspace="ws2"),
-            _key("proj-a", workspace="null"),
             _key("proj-a", org="org2"),
             _typed_key("proj-a", workspace="ws2"),
         ]
