@@ -1125,8 +1125,9 @@ def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocke
         for i, sql in enumerate(sqls)
         if memberships in sql and sql.startswith("SELECT") and "FOR UPDATE" in sql
     ]
-    # The pending invite is inserted first, empty, and later updated with
-    # the level read; that update is the write checked here.
+    # The pending invite is inserted empty, after the account lock, and
+    # later updated with the level read; that update is the write checked
+    # here.
     invite_writes = [
         i
         for i, sql in enumerate(sqls)
@@ -1145,7 +1146,9 @@ def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocke
     assert membership_locks[0] < invite_writes[0], sqls
 
 
-def test_an_invite_locks_a_pending_invite_before_the_membership(tool_context, mocker):
+def test_an_invite_locks_the_account_then_the_pending_invite_then_the_membership(
+    tool_context, mocker
+):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -1205,18 +1208,19 @@ def test_an_invite_locks_a_pending_invite_before_the_membership(tool_context, mo
     assert membership_locks, sqls
     assert seat_locks, sqls
     assert level_reads, sqls
-    # The pending invite before the membership, as a Members page invite
-    # takes them, so two invites for one address never each hold a lock the
-    # other waits on. The account lock between them is the tool's own.
-    assert invite_locks[0] < user_locks[0], sqls
-    assert user_locks[0] < membership_locks[0], sqls
+    # The account first, as the role tool, the role service, Reactivate,
+    # Deactivate and the invite link's accept take it, so this tool and
+    # those meet on the account row. Then the pending invite before the
+    # membership, as a Members page invite takes them.
+    assert user_locks[0] < invite_locks[0], sqls
+    assert invite_locks[0] < membership_locks[0], sqls
     # The workspace seats after the membership, and all of them before any
     # level is read from them.
     assert membership_locks[0] < seat_locks[0], sqls
     assert seat_locks[0] < level_reads[0], sqls
 
 
-def test_an_invite_with_none_pending_writes_the_invite_before_the_membership(
+def test_an_invite_with_none_pending_locks_the_account_then_writes_the_invite(
     tool_context, mocker
 ):
     from django.db import connection
@@ -1278,15 +1282,15 @@ def test_an_invite_with_none_pending_writes_the_invite_before_the_membership(
     assert seat_locks, sqls
     assert membership_writes, sqls
     assert level_reads, sqls
-    # With no invite pending, the invite is still written before anything
-    # of the membership is taken, as a Members page invite writes them: the
-    # invite, then the membership. The two meet on the one pending invite,
-    # never on the membership first.
+    # With an account and no invite pending, the account is still locked
+    # first, then the invite is looked up and written, before anything of
+    # the membership is taken, as a Members page invite writes them: the
+    # invite, then the membership.
+    assert user_locks[0] < invite_locks[0], sqls
     assert invite_locks[0] < invite_inserts[0], sqls
-    assert invite_inserts[0] < user_locks[0], sqls
     assert invite_inserts[0] < membership_locks[0], sqls
     assert invite_inserts[0] < membership_writes[0], sqls
-    assert user_locks[0] < membership_locks[0] < seat_locks[0], sqls
+    assert membership_locks[0] < seat_locks[0], sqls
     assert seat_locks[0] < level_reads[0], sqls
     # One invite row only, the one written first, now carrying what was
     # accepted.
@@ -1304,6 +1308,134 @@ def test_an_invite_with_none_pending_writes_the_invite_before_the_membership(
             "level": Level.WORKSPACE_MEMBER,
         }
     ]
+
+
+def test_an_invite_for_a_new_address_writes_the_invite_before_the_account(
+    tool_context,
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+
+    email = f"new-{uuid.uuid4().hex[:8]}@example.com"
+    assert not User.objects.filter(email=email).exists()
+    invites = f'"{OrganizationInvite._meta.db_table}"'
+    users = f'"{User._meta.db_table}"'
+    memberships = f'"{OrganizationMembership._meta.db_table}"'
+    seats = f'"{WorkspaceMembership._meta.db_table}"'
+
+    with CaptureQueriesContext(connection) as queries:
+        result = run_tool("invite_users", {"emails": [email]}, tool_context)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    sqls = [q["sql"] for q in queries.captured_queries]
+
+    def indexes(table, start, clause=""):
+        return [
+            i
+            for i, sql in enumerate(sqls)
+            if table in sql and sql.startswith(start) and clause in sql
+        ]
+
+    invite_locks = indexes(invites, "SELECT", "FOR UPDATE")
+    invite_inserts = indexes(invites, "INSERT")
+    user_inserts = indexes(users, "INSERT")
+    user_locks = indexes(users, "SELECT", "FOR NO KEY UPDATE")
+    membership_locks = indexes(memberships, "SELECT", "FOR UPDATE")
+    seat_locks = indexes(seats, "SELECT", "FOR UPDATE")
+    assert invite_locks, sqls
+    assert invite_inserts, sqls
+    assert user_inserts, sqls
+    assert user_locks, sqls
+    assert membership_locks, sqls
+    assert seat_locks, sqls
+    # No account yet, so no account row to contend on: the invite is looked
+    # up and written first, then the account is made and locked, then its
+    # membership rows, then its seats.
+    assert invite_locks[0] < invite_inserts[0] < user_inserts[0], sqls
+    assert user_inserts[0] < user_locks[0] < membership_locks[0], sqls
+    assert membership_locks[0] < seat_locks[0], sqls
+
+
+def _first_lock_order(sqls, tables):
+    """The names in ``tables`` (quoted table name to name), in the order a
+    run first locks a row of each: a SELECT ... FOR UPDATE or FOR NO KEY
+    UPDATE, or an UPDATE, which locks the rows it writes."""
+    order = []
+    for sql in sqls:
+        locking_select = sql.startswith("SELECT") and (
+            "FOR UPDATE" in sql or "FOR NO KEY UPDATE" in sql
+        )
+        if not (locking_select or sql.startswith("UPDATE")):
+            continue
+        for table, name in tables.items():
+            if table in sql and name not in order:
+                order.append(name)
+    return order
+
+
+def test_the_invite_and_role_tools_lock_an_account_and_its_invite_in_one_order(
+    tool_context,
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    tables = {
+        f'"{User._meta.db_table}"': "account",
+        f'"{OrganizationInvite._meta.db_table}"': "invite",
+        f'"{OrganizationMembership._meta.db_table}"': "membership",
+        f'"{WorkspaceMembership._meta.db_table}"': "seat",
+    }
+    # Two accounts here, each with a pending invite the Owner sent, so each
+    # tool runs on an existing account with an invite to lock.
+    invited, promoted = (
+        _member_in_the_organization(tool_context),
+        _member_in_the_organization(tool_context),
+    )
+    for account in (invited, promoted):
+        _pending_invite_for(
+            tool_context,
+            account,
+            level=Level.MEMBER,
+            seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+            invited_by=tool_context.user,
+        )
+
+    with CaptureQueriesContext(connection) as invite_queries:
+        invite_result = run_tool(
+            "invite_users", {"emails": [invited.email], "role": "Member"}, tool_context
+        )
+    with CaptureQueriesContext(connection) as role_queries:
+        role_result = run_tool(
+            "update_user_role",
+            {"user_id": str(promoted.id), "new_role": "Admin", "level": "org"},
+            tool_context,
+        )
+
+    assert not invite_result.is_error, invite_result.content
+    assert invite_result.data["errors"] == [], invite_result.content
+    assert not role_result.is_error, role_result.content
+    invite_sqls = [q["sql"] for q in invite_queries.captured_queries]
+    role_sqls = [q["sql"] for q in role_queries.captured_queries]
+    invite_order = _first_lock_order(invite_sqls, tables)
+    role_order = _first_lock_order(role_sqls, tables)
+    # Both take the account first, then its pending invite, then the
+    # membership, then the seats, so neither holds a row the other locks
+    # first while waiting on one the other holds.
+    assert invite_order == ["account", "invite", "membership", "seat"], invite_sqls
+    assert role_order == ["account", "invite", "membership", "seat"], role_sqls
+    assert invite_order == role_order
 
 
 def test_an_invite_naming_a_workspace_of_another_organization_is_refused(
@@ -2482,6 +2614,91 @@ def test_a_role_change_records_the_actor_only_on_the_invites_it_weighed(
     # Written after the check, never weighed: its inviter is left as it was.
     late[0].refresh_from_db()
     assert (late[0].status, late[0].invited_by_id) == (InviteStatus.PENDING, owner.id)
+
+
+def test_a_role_change_keeps_nothing_of_an_invite_written_before_its_rewrite(
+    tool_context, mocker
+):
+    from django.db.models.query import QuerySet
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from ai_tools.tools.users import update_user_role as role_tool
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    owner = tool_context.user
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+        invited_by=owner,
+    )
+    # Pending, but for another address until the run moves it to this one,
+    # so the weigh does not see it.
+    late = OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=f"elsewhere-{uuid.uuid4().hex[:8]}@example.com",
+        level=Level.VIEWER,
+        workspace_access=[],
+        invited_by=owner,
+    )
+
+    def snapshot(invite):
+        invite.refresh_from_db()
+        return (
+            invite.target_email,
+            invite.status,
+            invite.level,
+            invite.workspace_access,
+            invite.invited_by_id,
+        )
+
+    late_before = snapshot(late)
+    pending_before = snapshot(pending)
+    apply = role_tool._apply
+    update = QuerySet.update
+    written = []
+    stamped = []
+
+    def write_then_apply(*args, **kwargs):
+        # After the weigh, before the service rewrites the pending invites:
+        # another pending invite for the address, in another case, appears.
+        OrganizationInvite.objects.filter(pk=late.pk).update(
+            target_email=account.email.upper()
+        )
+        written.append(True)
+        return apply(*args, **kwargs)
+
+    def update_and_record(queryset, **kwargs):
+        if queryset.model is OrganizationInvite and "invited_by" in kwargs:
+            stamped.extend(queryset.values_list("pk", flat=True))
+        return update(queryset, **kwargs)
+
+    mocker.patch.object(role_tool, "_apply", side_effect=write_then_apply)
+    mocker.patch.object(QuerySet, "update", update_and_record)
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(account.id), "new_role": "Viewer", "level": "org"},
+        actor,
+    )
+
+    assert written, "the late invite was never written"
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    assert "pending invite" in result.content
+    # Never weighed: the stamp, scoped to the weighed invites' ids, never
+    # names it, and the service's rewrite of it is not kept.
+    assert late.pk not in stamped
+    assert snapshot(late) == late_before
+    assert late_before[1] == InviteStatus.PENDING
+    # Nothing else the refused change wrote is kept either.
+    assert snapshot(pending) == pending_before
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, False)
+    account.refresh_from_db()
+    assert account.organization_role == "Member"
 
 
 # ===================================================================

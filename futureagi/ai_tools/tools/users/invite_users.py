@@ -194,19 +194,35 @@ class InviteUsersTool(BaseTool):
                 # written for the address before it, an account or the
                 # pending invite written first included, is kept.
                 with transaction.atomic():
-                    # The pending invite for the address is taken first,
-                    # before the membership, as a Members page invite takes
-                    # them: it writes the invite, then the membership. When
-                    # none is pending, one is written here and filled in
-                    # below; a refusal rolls it back. Both writes then meet
-                    # on the one pending invite an address may have, and
-                    # neither holds the membership while waiting on it.
-                    # The account and seat locks after it are this tool's
-                    # own; nothing on the Members page takes them.
-                    # A pending invite is found whatever the case of its
-                    # address, as invite lookups elsewhere match it; one is
-                    # written, at the lowercased address the Members page
-                    # writes, only when none is found. So the address never
+                    # Lock order. When the address already has an account
+                    # here, its row is locked first, then the pending
+                    # invite, then its membership rows, then its workspace
+                    # seats. The role tool, the role service, Reactivate,
+                    # Deactivate and the invite link's accept take the
+                    # account row first too, so this tool and any of them
+                    # meet on the account row, and neither holds the invite
+                    # or a membership while waiting on the other. A Members
+                    # page invite takes no account lock and takes the
+                    # invite, then the membership, the order used here.
+                    # When the address has no account yet there is no
+                    # account row to contend on: the pending invite is
+                    # locked, or written, first, then the account made for
+                    # it, its membership rows and its seats, the order a
+                    # Members page invite writes them in.
+                    try:
+                        found_user = User.objects.get(email=email, organization=org)
+                    except User.DoesNotExist:
+                        found_user = None
+                    if found_user is not None:
+                        found_user = User.objects.select_for_update(
+                            no_key=True
+                        ).get(pk=found_user.pk)
+
+                    # Then the pending invite. One is found whatever the case
+                    # of its address, as invite lookups elsewhere match it;
+                    # one is written, at the lowercased address the Members
+                    # page writes, only when none is found, and filled in
+                    # below; a refusal rolls it back. So the address never
                     # gets a second pending invite that differs in case only.
                     locked_invites = OrganizationInvite.objects.select_for_update()
                     held_invite = locked_invites.filter(
@@ -255,11 +271,11 @@ class InviteUsersTool(BaseTool):
                             "Members page."
                         )
 
-                    # Check if user exists in organization
-                    try:
-                        target_user = User.objects.get(email=email, organization=org)
+                    if found_user is not None:
+                        # The account here, locked above before the invite.
+                        target_user = found_user
                         status = "existing"
-                    except User.DoesNotExist:
+                    else:
                         # Check if user exists in another org
                         existing_user = (
                             User.objects.filter(email=email, is_active=True)
@@ -273,7 +289,7 @@ class InviteUsersTool(BaseTool):
 
                         # Create new user
                         password = generate_password()
-                        target_user = User.objects.create_user(
+                        created_user = User.objects.create_user(
                             email=email,
                             password=password,
                             name=email.split("@")[0],
@@ -285,16 +301,20 @@ class InviteUsersTool(BaseTool):
                             ),
                             invited_by=inviter,
                         )
+                        # Locked as an existing account is, here after the
+                        # pending invite; no other transaction sees the new
+                        # row before this one ends.
+                        target_user = User.objects.select_for_update(
+                            no_key=True
+                        ).get(pk=created_user.pk)
                         status = "created"
 
-                    # The account, its membership rows here and its
-                    # workspace seats here are read locked, so a role
-                    # change, removal or seat change running at the same
-                    # time waits, or is seen, before the levels below are
-                    # worked out from them.
-                    target_user = User.objects.select_for_update(
-                        no_key=True
-                    ).get(pk=target_user.pk)
+                    # After the account and the pending invite, its
+                    # membership rows here and then its workspace seats
+                    # here are read locked, so a role change, removal or
+                    # seat change running at the same time waits, or is
+                    # seen, before the levels below are worked out from
+                    # them.
                     membership_rows = list(
                         OrganizationMembership._base_manager.select_for_update()
                         .filter(user=target_user, organization=org)

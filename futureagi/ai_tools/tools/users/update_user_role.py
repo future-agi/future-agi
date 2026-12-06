@@ -72,9 +72,15 @@ def _apply_org_level(org, actor, target_user, org_level) -> ToolResult | None:
     invite the actor writes does, so its accept writes the memberships as
     invited by them.
 
-    The account, then its pending invites, are locked before the invites are
-    weighed, the order the service locks the account and writes the invites
-    in, so a change to either at the same time waits or is seen."""
+    Lock order: the account, then its pending invites, both before the
+    invites are weighed; then the service writes the membership and the
+    workspace seats, and rewrites the invites already held. That is the
+    order the invite tool takes for an address with an account (the
+    account, the pending invite, the membership, the seats), so the two
+    meet on the account row first and never wait on each other in a
+    cycle. The service alone takes the account, the membership, the seats,
+    then the invites; it takes the account first as well, so it and this
+    tool also meet there first."""
     from django.db import transaction
 
     from accounts.models.organization_invite import (
@@ -112,7 +118,9 @@ def _apply_org_level(org, actor, target_user, org_level) -> ToolResult | None:
             if refused is not None:
                 raise _Refused(refused)
             weighed_pks = [invite.pk for invite in weighed]
-            # One written since the lock was not weighed; nothing is kept.
+            # One written since the lock was not weighed. The service above
+            # rewrites every pending invite for the address, that one too,
+            # so the change is refused and nothing of it is kept.
             if pending_invites().exclude(pk__in=weighed_pks).exists():
                 raise _Refused(
                     ToolResult.error(
