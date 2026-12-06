@@ -35,6 +35,10 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -81,7 +85,11 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
-from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _without_unconfigured_jev_label,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
@@ -876,7 +884,25 @@ def process_mapping(
     return required_field, mapping
 
 
+class FewShotExamples(list):
+    """Few-shot content blocks, with how many feedback examples they hold.
+
+    An example's label block cannot be told apart, by its text, from an input
+    that starts the same way, so the code that asks for the examples says how
+    many it got. A copy that loses this attribute (serialised, or built
+    elsewhere) leaves the reader to count the blocks itself.
+    """
+
+    def __init__(self, blocks=(), example_count: int = 0):
+        super().__init__(blocks)
+        self.example_count = example_count
+
+
 class EvaluationRunner:
+    # Few-shot examples from past feedback join the evaluator's message. A caller
+    # that measures that message before sending turns them off.
+    examples_from_feedback = True
+
     def __init__(
         self,
         user_eval_metric_id,
@@ -941,6 +967,11 @@ class EvaluationRunner:
         if not format_output:
             self._initialize_eval_metric(update_status=update_metric_status)
 
+    def _feedback_examples(self, mapping, required_field=None):
+        if not self.examples_from_feedback:
+            return []
+        return self.get_few_shot_examples(mapping, required_field)
+
     def get_few_shot_examples(self, mapping, required_field=None):
         """
         Get few-shot examples from existing feedback for an eval template using RAG
@@ -990,7 +1021,7 @@ class EvaluationRunner:
             embedding_manager.db_client.close()
             embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
 
-        all_examples = []
+        all_examples = FewShotExamples()
         try:
             if not organization_id:
                 logger.warning(
@@ -1027,6 +1058,11 @@ class EvaluationRunner:
                 f"process_examples query took {elapsed_time:.2f} seconds to execute"
             )
             all_examples.extend(dataset_few_shots)
+            # process_examples writes one labelled example per one it is given,
+            # so the retrieved examples are the count (it can be high only when
+            # formatting fails part-way, which process_examples logs).
+            if dataset_few_shots:
+                all_examples.example_count += len(examples or [])
 
         except Exception as e:
             logger.info(f"Error processing dataset {str(e)}")
@@ -1354,10 +1390,17 @@ class EvaluationRunner:
                 BillingEventType = None
 
             _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            column_model = self.user_eval_metric.model
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
                 if _is_code_eval and BillingEventType is not None
-                else _get_api_call_type(self.user_eval_metric.model)
+                # Can only remove the Jev label from what the column gives.
+                else _without_unconfigured_jev_label(
+                    _get_api_call_type(column_model),
+                    column_model,
+                    self.eval_template,
+                    getattr(self.user_eval_metric, "config", None),
+                )
             )
             if (
                 emit is not None
@@ -1564,7 +1607,14 @@ class EvaluationRunner:
             # are user-driven, not bugs; the row is persisted as a failed result
             # below. Downgrade only those to warning so genuine errors keep
             # creating Sentry issues.
-            if str(e).startswith("No input received") or str(e) == get_error_message(
+            refusal = input_too_large_refusal(e)
+            if refusal is not None:
+                # Refused before any model call: the input's size, not a bug.
+                logger.warning(
+                    "Error in evaluation of row: input too large to grade",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            elif str(e).startswith("No input received") or str(e) == get_error_message(
                 "EVALUATION_NOT_FOR_ERROR_CELL"
             ):
                 logger.warning(f"Error in evaluation of row: {str(e)}")
@@ -1593,14 +1643,18 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
+                    # A refusal says why; rerunning the same input cannot help.
+                    reason_text = (
+                        str(refusal)
+                        if refusal is not None
+                        else "No reasoning available. Please rerun the evaluation."
+                    )
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
                         row,
-                        {
-                            "reason": "No reasoning available. Please rerun the evaluation."
-                        },
-                        "No reasoning available. Please rerun the evaluation.",
+                        {"reason": reason_text},
+                        reason_text,
                         CellStatus.ERROR.value,
                     )
 
@@ -1630,13 +1684,15 @@ class EvaluationRunner:
             if self.user_eval_metric
             else ModelChoices.TURING_LARGE.value
         )
+        runtime_config = self.user_eval_metric.config if self.user_eval_metric else None
         api_call_type = _get_api_call_type(
-            model,
-            template=eval_template,
-            runtime_config=(
-                self.user_eval_metric.config if self.user_eval_metric else None
-            ),
+            model, template=eval_template, runtime_config=runtime_config
         )
+        if eval_template is None:
+            # Can only remove the Jev label: the main call hands no template.
+            api_call_type = _without_unconfigured_jev_label(
+                api_call_type, model, self.eval_template, runtime_config
+            )
 
         is_futureagi_eval = self.futureagi_eval
 
@@ -1867,7 +1923,7 @@ class EvaluationRunner:
                     required_field=required_field,
                 )
 
-            few_shot_examples = self.get_few_shot_examples(
+            few_shot_examples = self._feedback_examples(
                 final_mapping, final_required_field
             )
 
@@ -1933,7 +1989,7 @@ class EvaluationRunner:
                 else:
                     resolved_required_field = list(required_field)
                     resolved_mapping = list(mapping)
-                few_shot_examples = self.get_few_shot_examples(
+                few_shot_examples = self._feedback_examples(
                     resolved_mapping, resolved_required_field
                 )
                 required_field.append("few_shots")
@@ -3224,14 +3280,18 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
+                                refusal = input_too_large_refusal(e)
+                                reason_text = (
+                                    str(refusal)
+                                    if refusal is not None
+                                    else "No reasoning available. Please rerun the evaluation."
+                                )
                                 self._create_reason_cell(
                                     dataset,
                                     reason_column,
                                     row,
-                                    {
-                                        "reason": "No reasoning available. Please rerun the evaluation."
-                                    },
-                                    "No reasoning available. Please rerun the evaluation.",
+                                    {"reason": reason_text},
+                                    reason_text,
                                     CellStatus.ERROR.value,
                                 )
                     except Exception as cell_error:
@@ -3432,9 +3492,16 @@ class EvaluationRunner:
                     else ""
                 )
             )
-            api_call_type = _get_api_call_type(
+            column_model = (
                 getattr(self.user_eval_metric, "model", None)
                 or ModelChoices.TURING_LARGE.value
+            )
+            # Can only remove the Jev label from what the column gives.
+            api_call_type = _without_unconfigured_jev_label(
+                _get_api_call_type(column_model),
+                column_model,
+                getattr(self.user_eval_metric, "template", None),
+                getattr(self.user_eval_metric, "config", None),
             )
             if check_usage is not None:
                 usage_check = check_usage(org_id, api_call_type)
@@ -3585,6 +3652,7 @@ class CustomEvalTemplateCreateView(CreateAPIView):
                     user=request.user,
                     organization=organization,
                     workspace=getattr(eval_template, "workspace", None),
+                    make_default=True,
                 )
             except Exception as e:
                 logger.warning(f"Failed to create v0 for custom eval: {e}")
@@ -3637,6 +3705,7 @@ class EvalTemplateCreateView(CreateAPIView):
                 organization=organization,
                 workspace=workspace,
                 eval_tags=eval_template.eval_tags,
+                make_default=True,
             )
 
             return self._gm.success_response("success")

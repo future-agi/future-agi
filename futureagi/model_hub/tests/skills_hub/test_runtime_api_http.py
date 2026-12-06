@@ -1,16 +1,17 @@
 """Shared usage and comparison HTTP contracts against real ClickHouse."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.core import signing
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from model_hub.models.skills_hub import HubSkillLabelEvent
-from model_hub.services.skills_hub import runtime_api
+from model_hub.models.skills_hub import HubSkillLabelEvent, HubSkillUsageDaily
+from model_hub.services.skills_hub import runtime_api, runtime_reads
 from model_hub.tests.skills_hub.test_runtime_usage import END, START, span
 from model_hub.tests.skills_hub.test_runtime_usage import (
     runtime_ch as shared_runtime_ch,
@@ -97,6 +98,72 @@ def test_empty_usage(
         "denominator": 0,
     }
     assert result["diagnosis"]["state"] == "never_fetched"
+
+
+def fetch_bucket(skill, version, key, day, last_at):
+    return HubSkillUsageDaily.objects.create(
+        skill=skill,
+        version=version,
+        day=day,
+        channel="sdk",
+        consumer_key=f"credential:{key}",
+        consumer_label=f"{key} credential",
+        sdk_version="0.7.9",
+        sdk_language="python",
+        tracing_mode="on",
+        count=1,
+        last_at=last_at,
+    )
+
+
+def test_diagnosis_counts_only_fetches_inside_the_window(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    version = publish_skill(hub_skill).version
+    newer = publish_skill(
+        hub_skill,
+        files=make_skill_files(hub_skill.name, body="Second published contents."),
+    ).version
+    for key, row_version, day, last_at in (
+        ("inside", version, END.date(), END),
+        # The same consumer on another version is still one consumer.
+        ("inside", newer, END.date(), END - timedelta(minutes=5)),
+        # Same day as the window start, but every fetch came before it.
+        ("before-start", version, START.date(), START - timedelta(minutes=30)),
+        ("outside", version, START.date() - timedelta(days=30), END),
+    ):
+        fetch_bucket(hub_skill, row_version, key, day, last_at)
+    response = get(user, organization, workspace, params(hub_skill))
+    assert response.status_code == 200, response.data
+    diagnosis = response.data["result"]["diagnosis"]
+    assert diagnosis["state"] == "sdk_cannot_record"
+    assert len(diagnosis["consumers"]) == 1
+
+
+def test_fetches_only_before_the_window_are_not_never_fetched(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    version = publish_skill(hub_skill).version
+    day = START.date() - timedelta(days=10)
+    fetch_bucket(
+        hub_skill,
+        version,
+        "old-sdk",
+        day,
+        datetime.combine(day, time(9), tzinfo=UTC),
+    )
+    response = get(user, organization, workspace, params(hub_skill))
+    assert response.status_code == 200, response.data
+    diagnosis = response.data["result"]["diagnosis"]
+    assert diagnosis["state"] == "not_fetched_in_window"
+    assert diagnosis["consumers"] == []
 
 
 def test_live_usage_dedup_roots_and_costs(
@@ -293,6 +360,84 @@ def test_move_comparison_same_agent_adoption(
     assert result["adoption"][0]["not_moved_reason"] == "got_new"
     assert result["verdict"] == "not_enough_data"
     assert all(row["delta"] is None for row in result["same_agents"]["metrics"])
+
+
+def test_usage_and_comparison_exclude_denied_via(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+    settings,
+):
+    from accounts.models.workspace import Workspace
+
+    v1 = publish_skill(hub_skill).version
+    v2 = publish_skill(
+        hub_skill,
+        files=make_skill_files(
+            hub_skill.name, body="Updated instructions for the second version."
+        ),
+    ).version
+    event = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+    rows = [
+        load(project, v1, start_time=START - timedelta(minutes=5)),
+        load(project, v2),
+        # An old version after the move, reported only by the denied host.
+        load(project, v1),
+    ]
+    for row, via in zip(
+        rows, ["sdk.read_file", "sdk.read_file", "host.claude-code"], strict=True
+    ):
+        row["span_attributes"]["fi.skill.load.via"] = via
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    other_workspace = Workspace.objects.create(
+        organization=organization,
+        created_by=workspace.created_by,
+        name="other-runtime-via-workspace",
+    )
+
+    def observed():
+        usage = get(user, organization, workspace, params(hub_skill))
+        assert usage.status_code == 200, usage.data
+        comparison = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(hub_skill.pk),
+                "event_id": str(event.pk),
+                "window": "1h",
+            },
+            "comparison",
+        )
+        assert comparison.status_code == 200, comparison.data
+        result = comparison.data["result"]
+        (adoption,) = result["adoption"]
+        return (
+            usage.data["result"]["summary"]["loads"],
+            result["same_agents"]["agents"],
+            adoption["share"],
+            adoption["not_moved_reason"],
+        )
+
+    allowed = (2, 1, 0.5, "got_old_after_move")
+    denied = (1, 1, 1.0, "got_new")
+    for denylist, expected in (
+        ({}, allowed),
+        ({str(workspace.pk): ["host.claude-code"]}, denied),
+        ({"*": ["host.claude-code"]}, denied),
+        ({str(other_workspace.pk): ["host.claude-code"]}, allowed),
+        ({str(workspace.pk): ["host.codex"]}, allowed),
+    ):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        assert observed() == expected, denylist
 
 
 def test_comparison_rejects_foreign_event_and_bad_windows(
@@ -518,6 +663,259 @@ def test_completed_move_flags_same_agent_regression(
     )
 
 
+def rooted_loads(project, version, at, *, failed=0, agent="worker", count=30):
+    rows = []
+    for index in range(count):
+        row = load(project, version, start_time=at)
+        row["span_attributes"]["gen_ai.agent.name"] = agent
+        rows.extend(
+            [
+                row,
+                span(
+                    str(project.pk),
+                    row["trace_id"],
+                    id="root",
+                    parent_span_id="",
+                    name="request",
+                    span_attributes={},
+                    start_time=at - timedelta(seconds=1),
+                    status="ERROR" if index < failed else "OK",
+                    latency_ms=100,
+                ),
+            ]
+        )
+    return rows
+
+
+def moved_skill(hub_skill, publish_skill, make_skill_files):
+    v1 = publish_skill(hub_skill).version
+    v2 = publish_skill(
+        hub_skill,
+        files=make_skill_files(hub_skill.name, body="Second published instructions."),
+    ).version
+    event = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+    return v1, v2, event
+
+
+# The library move window is one day, so a library read ending here is complete.
+LIST_CLOSED = START + timedelta(days=1)
+# Verdicts a move with too few moved-to loads must never reach.
+TOO_FEW_FORBIDDEN = {"no_change", "worse", "worse_so_far"}
+
+
+def library_move(user, organization, workspace, hub_skill, to=END):
+    library_query = {
+        "from": (to - timedelta(days=7)).isoformat(),
+        "to": to.isoformat(),
+        "group_by": "skill",
+        "skill_ids": str(hub_skill.pk),
+    }
+    library = get(user, organization, workspace, library_query)
+    assert library.status_code == 200, library.data
+    return library.data["result"]["rows"][0]["runtime"]
+
+
+def test_move_verdict_excludes_agent_pinned_to_old_version(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    before, after = START - timedelta(minutes=30), START + timedelta(minutes=30)
+    rows = [
+        # The pinned agent keeps loading v1 after the move, with failures.
+        *rooted_loads(project, v1, before),
+        *rooted_loads(project, v1, after, failed=3),
+        *rooted_loads(project, v1, before, agent="mover"),
+        *rooted_loads(project, v2, after, agent="mover"),
+    ]
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    response = get(
+        user,
+        organization,
+        workspace,
+        {"resource_id": str(hub_skill.pk), "event_id": str(event.pk), "window": "1h"},
+        "comparison",
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"]
+    assert result["verdict"] == "no_change" and result["trigger"] is None
+    assert result["primary_action"] is None
+    assert result["same_agents"]["agents"] == 1
+    assert [row["agent"]["name"] for row in result["by_agent"]] == ["mover"]
+    pinned = next(row for row in result["adoption"] if row["agent"]["name"] == "worker")
+    assert pinned["share"] == 0
+    assert pinned["not_moved_reason"] == "got_old_after_move"
+    assert result["control"]["agents"] == 1
+    runtime = library_move(user, organization, workspace, hub_skill)
+    assert runtime["regression"] is False and runtime["move"]["verdict"] == "watching"
+    closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
+    assert closed["regression"] is False and closed["move"]["verdict"] == "no_change"
+
+
+def test_move_verdict_without_new_version_loads_is_watching(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, _, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    rows = [
+        *rooted_loads(project, v1, START - timedelta(minutes=30)),
+        *rooted_loads(project, v1, START + timedelta(minutes=30), failed=3),
+    ]
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    query = {
+        "resource_id": str(hub_skill.pk),
+        "event_id": str(event.pk),
+        "window": "1h",
+    }
+    collecting = get(
+        user,
+        organization,
+        workspace,
+        {**query, "as_of": (START + timedelta(minutes=45)).isoformat()},
+        "comparison",
+    )
+    assert collecting.status_code == 200, collecting.data
+    result = collecting.data["result"]
+    assert result["complete"] is False
+    assert result["verdict"] == "watching" and result["trigger"] is None
+    assert result["so_far"] is False and result["primary_action"] is None
+    assert result["same_agents"]["agents"] == 0 and result["by_agent"] == []
+    # A completed window with no moved-to loads stays not_enough_data.
+    completed = get(user, organization, workspace, query, "comparison")
+    assert completed.status_code == 200, completed.data
+    assert completed.data["result"]["verdict"] == "not_enough_data"
+    assert completed.data["result"]["primary_action"] is None
+    # The card names the short side from these pooled counts: before is full.
+    pooled = next(
+        row
+        for row in completed.data["result"]["all_agents"]["metrics"]
+        if row["metric"] == "traces"
+    )
+    assert pooled["before_traces"] == 30 and pooled["after_traces"] == 0
+    runtime = library_move(user, organization, workspace, hub_skill)
+    assert runtime["regression"] is False and runtime["move"]["verdict"] == "watching"
+    closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
+    assert closed["regression"] is False
+    assert closed["move"]["verdict"] not in TOO_FEW_FORBIDDEN
+
+
+def test_move_verdict_counts_only_new_version_loads_of_mixed_agent(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    after = START + timedelta(minutes=30)
+    old_after = rooted_loads(project, v1, after, failed=3)
+    new_after = rooted_loads(project, v2, after)
+    rows = [
+        *rooted_loads(project, v1, START - timedelta(minutes=30)),
+        *old_after,
+        *new_after,
+    ]
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    response = get(
+        user,
+        organization,
+        workspace,
+        {"resource_id": str(hub_skill.pk), "event_id": str(event.pk), "window": "1h"},
+        "comparison",
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"]
+    assert result["verdict"] == "no_change" and result["trigger"] is None
+    assert result["same_agents"]["agents"] == 1
+
+    def traces(metrics):
+        return next(row for row in metrics if row["metric"] == "traces")["after"]
+
+    assert traces(result["same_agents"]["metrics"]) == 30
+    assert traces(result["by_agent"][0]["metrics"]) == 30
+    same_source = result["same_agents"]["links"]["after"]["traces"]["source"]
+    agent_source = result["by_agent"][0]["links"]["after"]["traces"]["source"]
+    assert same_source["version_id"] == agent_source["version_id"] == str(v2.pk)
+    # Both after links open exactly the v2 traces, never the agent's v1 traces.
+    candidates = list(
+        dict.fromkeys(row["trace_id"] for row in [*old_after, *new_after])
+    )
+    expected = {row["trace_id"] for row in new_after}
+    assert len(candidates) == 60 and len(expected) == 30
+    same_link = result["same_agents"]["links"]["after"]["traces"]
+    agent_link = result["by_agent"][0]["links"]["after"]["traces"]
+    assert landing_ids(live_service, same_link, candidates) == expected
+    assert landing_ids(live_service, agent_link, candidates) == expected
+    # Adoption still reads every after-window load of the agent.
+    assert result["adoption"][0]["share"] == 0.5
+    runtime = library_move(user, organization, workspace, hub_skill)
+    assert runtime["regression"] is False and runtime["move"]["verdict"] == "watching"
+    # Closed, the old all-version count (60 traces, 3 failed) would read worse.
+    closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
+    assert closed["regression"] is False and closed["move"]["verdict"] == "no_change"
+
+
+def test_move_verdict_with_too_few_new_version_loads_is_watching(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    after = START + timedelta(minutes=30)
+    rows = [
+        *rooted_loads(project, v1, START - timedelta(minutes=30)),
+        # Counted with these v1 loads, the old all-version after side was eligible.
+        *rooted_loads(project, v1, after),
+        *rooted_loads(project, v2, after, failed=29, count=29),
+    ]
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    query = {
+        "resource_id": str(hub_skill.pk),
+        "event_id": str(event.pk),
+        "window": "1h",
+        "as_of": (START + timedelta(minutes=45)).isoformat(),
+    }
+    response = get(user, organization, workspace, query, "comparison")
+    assert response.status_code == 200, response.data
+    result = response.data["result"]
+    assert result["complete"] is False
+    assert result["verdict"] == "watching" and result["trigger"] is None
+    assert result["so_far"] is False and result["primary_action"] is None
+    assert result["same_agents"]["agents"] == 1 and len(result["by_agent"]) == 1
+    after_traces = next(
+        row for row in result["same_agents"]["metrics"] if row["metric"] == "traces"
+    )["after"]
+    assert after_traces == 29
+    runtime = library_move(user, organization, workspace, hub_skill)
+    assert runtime["regression"] is False and runtime["move"]["verdict"] == "watching"
+    closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
+    assert closed["regression"] is False
+    assert closed["move"]["verdict"] not in TOO_FEW_FORBIDDEN
+
+
 def test_context_usage_and_closure_comparison(
     user, organization, workspace, hub_skill, publish_skill, project, live_service
 ):
@@ -617,6 +1015,147 @@ def test_context_usage_and_closure_comparison(
             "change": "added",
         }
     ]
+
+
+def test_context_comparison_excludes_denied_via(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    project,
+    live_service,
+    settings,
+):
+    from model_hub.models.skills_hub import HubSkill, HubSkillVersion
+    from model_hub.models.skills_hub_v12 import HubSkillContextDependency
+
+    leaf = publish_skill(hub_skill).version
+    context = HubSkill.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="qa-via-context",
+        kind="agent_context",
+    )
+    _one, two = [
+        HubSkillVersion.objects.create(
+            skill=context,
+            number=n,
+            digest="sha256:" + str(n) * 64,
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+        for n in (1, 2)
+    ]
+    HubSkillContextDependency.objects.create(
+        organization=organization,
+        workspace=workspace,
+        parent_version=two,
+        child_version=leaf,
+        child_skill=hub_skill,
+        mount="skills/help-desk",
+        requested_selector={"version": 1},
+    )
+    context_attrs = {
+        "fi.context.id": str(context.pk),
+        "fi.context.version_id": str(two.pk),
+        "fi.context.digest": two.digest,
+    }
+    rows = [load(project, leaf), load(project, leaf)]
+    for row, via in zip(rows, ["sdk.read_file", "host.claude-code"], strict=True):
+        row["span_attributes"].update(context_attrs)
+        row["span_attributes"]["fi.skill.load.via"] = via
+    # context.load carries no via (''), which is never denied.
+    rows.append(
+        span(
+            str(project.pk),
+            str(uuid4()),
+            name="context.load",
+            span_attributes=context_attrs,
+        )
+    )
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    event = HubSkillLabelEvent.objects.create(
+        skill=context, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+
+    def after_traces():
+        compared = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(context.pk),
+                "kind": "agent_context",
+                "event_id": str(event.pk),
+                "window": "1h",
+            },
+            "comparison",
+        )
+        assert compared.status_code == 200, compared.data
+        traces = next(
+            row
+            for row in compared.data["result"]["all_agents"]["metrics"]
+            if row["metric"] == "traces"
+        )
+        return traces["after"]
+
+    # Cohort members: both leaf loads and the context.load, unless denied.
+    for denylist, expected in (
+        ({}, 3),
+        ({str(workspace.pk): ["host.claude-code"]}, 2),
+        ({"*": ["host.claude-code"]}, 2),
+        ({str(workspace.pk): ["host.codex"]}, 3),
+    ):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        assert after_traces() == expected, denylist
+
+
+def test_context_comparison_fallback_links_are_empty_cohorts():
+    from django.core.cache import cache
+
+    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+
+    project, second = str(uuid4()), str(uuid4())
+    facts = SimpleNamespace(
+        query={"_context_comparison": True},
+        resource=SimpleNamespace(pk=uuid4(), kind="agent_context"),
+        start=START,
+        end=END,
+        projects={project: "First", second: "Second"},
+        configs={},
+        evals=[],
+        metrics=lambda rows: {"traces": len(rows), "failed_requests": None},
+        root_failed=lambda project_id, trace_id: False,
+    )
+    latency = [_unix_microseconds(START), _unix_microseconds(END)]
+
+    def cohort(link):
+        (item,) = link["filters"]
+        assert item["column_id"] == "skill.trace_cohort"
+        return cache.get(f"runtime-cohort:{item['filter_config']['filter_value']}")
+
+    loads = [
+        {"project_id": project, "trace_id": str(uuid4())},
+        {"project_id": second, "trace_id": str(uuid4())},
+    ]
+    # No members, and the multi-project wrapper: neither may fall back to a
+    # raw fi.context.id filter, which the B7 denylist does not judge.
+    for rows in ([], loads):
+        links = runtime_api.RuntimeFacts.links(facts, rows)
+        assert links["project_id"] is None
+        for kind in ("all", "failed", "slowest"):
+            value = cohort(links[kind])
+            expected = latency if kind == "slowest" else None
+            assert value["traces"] == [] and value.get("latency_window") == expected
+    # Each project still gets its own members.
+    assert {
+        option["projectId"]: cohort(option["link"])["traces"]
+        for option in links["all"]["projects"]
+    } == {row["project_id"]: [row["trace_id"]] for row in loads}
 
 
 def landing_ids(client, link, candidates):
@@ -922,6 +1461,134 @@ def test_comparison_cursor_pins_as_of(
     assert (
         changed.status_code == 400 and changed.data["code"] == "invalid_runtime_query"
     )
+
+
+def two_agent_move(hub_skill, publish_skill, project, live_service):
+    version = publish_skill(hub_skill).version
+    first, second = load(project, version), load(project, version)
+    second["span_attributes"]["gen_ai.agent.name"] = "second-agent"
+    seed_ch_spans([first, second], client=live_service, version_from_created_at=True)
+    event = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=None, to_version=1
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+    return event
+
+
+def test_comparison_cursor_keeps_first_page_move(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    moved = two_agent_move(hub_skill, publish_skill, project, live_service)
+    query = {"resource_id": str(hub_skill.pk), "window": "1h", "limit": 1}
+    first_page = get(user, organization, workspace, query, "comparison")
+    assert first_page.status_code == 200, first_page.data
+    assert first_page.data["result"]["event_id"] == str(moved.pk)
+    cursor = first_page.data["result"]["next_cursor"]
+    assert cursor
+    # A newer move lands between the page reads, before the server's clock.
+    newer = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=1, to_version=None
+    )
+    HubSkillLabelEvent.objects.filter(pk=newer.pk).update(
+        created_at=START + timedelta(minutes=10)
+    )
+    second_page = get(
+        user, organization, workspace, {**query, "cursor": cursor}, "comparison"
+    )
+    assert second_page.status_code == 200, second_page.data
+    assert second_page.data["result"]["event_id"] == str(moved.pk)
+    assert second_page.data["result"]["next_cursor"] is None
+    assert (
+        first_page.data["result"]["adoption"][0]["agent"]["key"]
+        != second_page.data["result"]["adoption"][0]["agent"]["key"]
+    )
+    # Cursors issued before the pin existed keep per-page resolution.
+    payload = signing.loads(cursor, salt=runtime_reads.CURSOR_SALT)
+    assert payload.pop("pin")["event_id"] == str(moved.pk)
+    unpinned = signing.dumps(payload, salt=runtime_reads.CURSOR_SALT, compress=True)
+    old = get(
+        user, organization, workspace, {**query, "cursor": unpinned}, "comparison"
+    )
+    assert old.status_code == 200, old.data
+    assert old.data["result"]["event_id"] == str(newer.pk)
+    naive = signing.dumps(
+        {**payload, "pin": {"event_id": str(moved.pk), "now": "2026-11-01T12:20"}},
+        salt=runtime_reads.CURSOR_SALT,
+        compress=True,
+    )
+    rejected = get(
+        user, organization, workspace, {**query, "cursor": naive}, "comparison"
+    )
+    assert (
+        rejected.status_code == 400 and rejected.data["code"] == "invalid_runtime_query"
+    )
+    # A pinned move that no longer resolves never falls back to the latest move.
+    HubSkillLabelEvent.objects.filter(pk=moved.pk).delete()
+    deleted = get(
+        user, organization, workspace, {**query, "cursor": cursor}, "comparison"
+    )
+    assert deleted.status_code == 404, deleted.data
+    assert deleted.data["code"] == "runtime_event_not_found"
+
+
+def test_comparison_cursor_keeps_first_page_clock(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    project,
+    live_service,
+    monkeypatch,
+):
+    two_agent_move(hub_skill, publish_skill, project, live_service)
+    # This agent loads after page 1's clock but inside the after window, and its
+    # page key sorts after page 1's last row.
+    late_at = START + timedelta(minutes=30)
+    late = load(
+        project,
+        hub_skill.versions.latest("number"),
+        start_time=late_at,
+        end_time=late_at + timedelta(milliseconds=7),
+        created_at=late_at,
+    )
+    late["span_attributes"]["gen_ai.agent.name"] = "third-agent"
+    seed_ch_spans([late], client=live_service, version_from_created_at=True)
+    clock = [START + timedelta(minutes=20)]
+    monkeypatch.setattr(
+        runtime_api,
+        "timezone",
+        SimpleNamespace(now=lambda: clock[0], is_naive=timezone.is_naive),
+    )
+    query = {"resource_id": str(hub_skill.pk), "window": "1h", "limit": 1}
+    first_page = get(user, organization, workspace, query, "comparison")
+    assert first_page.status_code == 200, first_page.data
+    assert first_page.data["result"]["complete"] is False
+    assert first_page.data["result"]["collecting"] is not None
+    cursor = first_page.data["result"]["next_cursor"]
+    assert cursor
+    # Page 2 is read after the after window would have closed.
+    clock[0] = END + timedelta(minutes=5)
+    second_page = get(
+        user, organization, workspace, {**query, "cursor": cursor}, "comparison"
+    )
+    assert second_page.status_code == 200, second_page.data
+    assert second_page.data["result"]["complete"] is False
+    assert second_page.data["result"]["next_cursor"] is None
+    # The after window still ends at page 1's clock, START + 20 minutes.
+    collecting = second_page.data["result"]["collecting"]
+    assert collecting == first_page.data["result"]["collecting"]
+    assert collecting["hours_elapsed"] == pytest.approx(20 / 60)
+    assert (
+        second_page.data["result"]["all_agents"]["metrics"]
+        == first_page.data["result"]["all_agents"]["metrics"]
+    )
+    agents = {
+        row["agent"]["name"]
+        for page in (first_page, second_page)
+        for row in page.data["result"]["adoption"]
+    }
+    assert agents == {"second-agent", "worker"}
 
 
 def test_mult_project_usage_links_keep_verified_sets(

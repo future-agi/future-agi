@@ -34,7 +34,11 @@ from simulate.services.hosted_harness_gateway import (
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
-from simulate.services.run_compare import trial_passed, wilson_interval
+from simulate.services.run_compare import (
+    failed_by_required_eval,
+    trial_passed,
+    wilson_interval,
+)
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
@@ -230,6 +234,10 @@ CAUSE_WORDS = {
         "Stopped — the agent refused the connection. "
         "Check that it listens on the port it was given, then push a new agent version."
     ),
+    "chat_target_failed": (
+        "Stopped: your agent started but returned no reply to the test message. "
+        "Verify your entrypoint reads input and outputs a response locally, then retry."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
     "unknown": (
         "We couldn't run this agent version in its environment, and the run recorded no cause. "
@@ -363,11 +371,18 @@ def version_verify(
 
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
-    when every sub-goal held; one nothing decided counts as neither. The range is the
-    95% Wilson interval of the trial pass rate, once the run has finished. It says how
-    the cases were chosen: a verify that ran before its pair was locked held back a
-    sample, and stays one. On a lock it counts the test cases it left out because a
-    coding agent had read them, never naming one."""
+    when every sub-goal held and fails on a failed required eval; one nothing decided
+    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
+    once the run has finished. It says how the cases were chosen: a verify that ran
+    before its pair was locked held back a sample, and stays one. On a lock it counts
+    the test cases it left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scoring import (
+        LiveEvals,
+        judged_by_required_evals,
+        live_eval_specs,
+    )
+
     metadata = (run.payload or {}).get("metadata") or {}
     locked_version_id = metadata.get(VERIFY_LOCKED_VERSION_KEY)
     lock = (
@@ -378,16 +393,36 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         else None
     )
     cases = len(metadata.get("selected_scenario_keys") or [])
+    live = live_eval_specs(run.run_test_id) if run.run_test_id else LiveEvals()
+    configs = {eval_id: one.config for eval_id, one in live.items()}
+    specs = {eval_id: one.spec for eval_id, one in live.items()}
+    judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
-    for call_metadata in HostedHarnessExecution.no_workspace_objects.filter(
-        job=run
-    ).values_list("call_execution__call_metadata", flat=True):
+    for execution in (
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("call_execution")
+        .only(
+            "call_execution",
+            "call_execution__status",
+            "call_execution__eval_outputs",
+            "call_execution__call_metadata",
+        )
+    ):
         total += 1
+        call = execution.call_execution
+        call_metadata = call.call_metadata or {}
         receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
         verdict = trial_passed(
-            receipt.get("sub_goals"), receipt.get("status"), receipt.get("failure")
+            receipt.get("sub_goals"),
+            receipt.get("status"),
+            receipt.get("failure"),
+            required_eval_failed=judged_by_required
+            and failed_by_required_eval(
+                call_metadata.get("harness_outcome_status"),
+                call_outcome(call, configs, specs),
+            ),
         )
         passed += verdict is True
         failed += verdict is False

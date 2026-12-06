@@ -4,6 +4,11 @@ from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion
+from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsSerializer,
+    AgentMustPassSummarySerializer,
+)
 from simulate.serializers.harness_environment import (
     HarnessRunSummarySerializer,
     RunEnvironmentRefSerializer,
@@ -13,6 +18,7 @@ from simulate.serializers.websocket_fields import (
     WebsocketUrlField,
 )
 from tfc.permissions.utils import cached_is_read_only_user
+from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 
 MASKED_CREDENTIAL_VALUE = "********"
 
@@ -40,6 +46,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Headers to be sent to the websocket server",
     )
+    epoch_constraints = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentDefinition
@@ -72,6 +79,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "epoch_constraints",
         ]
         read_only_fields = fields
 
@@ -159,15 +167,20 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         except ValueError:
             return MASKED_CREDENTIAL_VALUE
 
+    @swagger_serializer_method(serializer_or_field=AgentEpochConstraintsSerializer)
+    def get_epoch_constraints(self, obj):
+        return read_epoch_constraints(obj).model_dump(mode="json")
+
 
 class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
     """
     Response serializer for POST /agent-definitions/create/.
-    Shape: {"message": "...", "agent": {...}}
+    Shape: {"message": "...", "agent": {...}, "exists": bool}
     """
 
     message = serializers.CharField(read_only=True)
     agent = AgentDefinitionResponseSerializer(read_only=True)
+    exists = serializers.BooleanField(read_only=True)
 
 
 class AgentDefinitionEditResponseSerializer(serializers.Serializer):
@@ -183,6 +196,24 @@ class AgentDefinitionEditResponseSerializer(serializers.Serializer):
 class ObserveProjectRefSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
+
+
+class ObserveProjectDetailRefSerializer(ObserveProjectRefSerializer):
+    has_traces = serializers.BooleanField(read_only=True, allow_null=True)
+
+
+class ProductionProjectLinkedAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
+class ProductionProjectConflictResponseSerializer(
+    ApiErrorWithDetailsResponseSerializer
+):
+    linked_agent = ProductionProjectLinkedAgentSerializer(
+        required=False, allow_null=True, read_only=True
+    )
+    active_poller = serializers.BooleanField(required=False, read_only=True)
 
 
 class AgentFoundCheckSerializer(serializers.Serializer):
@@ -321,7 +352,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     environment_count = serializers.IntegerField(read_only=True)
     tested_by_environment = serializers.BooleanField(read_only=True)
     observability_enabled = serializers.BooleanField(read_only=True)
-    observe_project = ObserveProjectRefSerializer(read_only=True, allow_null=True)
+    observe_project = ObserveProjectDetailRefSerializer(read_only=True, allow_null=True)
     connected = serializers.BooleanField(read_only=True)
     managed_by = RunEnvironmentRefSerializer(read_only=True, allow_null=True)
     managed_by_environment = serializers.BooleanField(read_only=True)
@@ -330,6 +361,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     source_check_interval_seconds = serializers.IntegerField(
         read_only=True, allow_null=True
     )
+    must_pass_summary = AgentMustPassSummarySerializer(read_only=True, allow_null=True)
 
     class Meta(AgentDefinitionResponseSerializer.Meta):
         fields = [
@@ -349,6 +381,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
             "found_check",
             "source_checked_at",
             "source_check_interval_seconds",
+            "must_pass_summary",
         ]
         read_only_fields = fields
 

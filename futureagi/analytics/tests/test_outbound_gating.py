@@ -1,10 +1,11 @@
 """Server-side analytics and alert webhooks stay off the network without a key.
 
-Mixpanel (MIX_PANEL_TOKEN), PostHog (POSTHOG_API_KEY) and the internal-alert
-Slack webhook (ERROR_LOGS_WEBHOOK) all run inline on signup and login. A
-self-hosted install leaves every one of them empty, so each must then make no
-request and log nothing above debug; and each must still send once its key is
-set. No database or network needed.
+PostHog (POSTHOG_API_KEY), which also carries the product events that went to
+Mixpanel before TH-11673, and the internal-alert Slack webhook
+(ERROR_LOGS_WEBHOOK) run inline on signup and login. A self-hosted install
+leaves both empty, so each must then make no request and log nothing above
+debug; and each must still send once its key is set. No database or network
+needed.
 """
 
 from __future__ import annotations
@@ -45,18 +46,18 @@ def outbound_calls(monkeypatch):
 def _capturable_module_loggers(monkeypatch):
     """Give each module under test a fresh structlog proxy.
 
-    mixpanel_util and posthog_util build their tracker at import, which logs.
-    When a full session imports them during collection, structlog is still
-    configured to cache, so their module loggers keep the processors of that
-    moment and ``capture_logs()`` would see nothing they log afterwards.
+    posthog_util builds its tracker at import, which logs. When a full session
+    imports it during collection, structlog is still configured to cache, so
+    the module loggers keep the processors of that moment and
+    ``capture_logs()`` would see nothing they log afterwards.
     """
     import structlog
 
-    import analytics.mixpanel_util as mixpanel_util
     import analytics.posthog_util as posthog_util
+    import analytics.product_events as product_events
     import analytics.utils as analytics_utils
 
-    for module in (mixpanel_util, posthog_util, analytics_utils):
+    for module in (product_events, posthog_util, analytics_utils):
         monkeypatch.setattr(module, "logger", structlog.get_logger(module.__name__))
 
 
@@ -66,11 +67,9 @@ def _above_debug(records):
 
 @pytest.fixture
 def fresh_token_notice(monkeypatch):
-    """Let each tracker emit its one-time "no token" notice again."""
-    import analytics.mixpanel_util as mixpanel_util
+    """Let the tracker emit its one-time "no key" notice again."""
     import analytics.posthog_util as posthog_util
 
-    monkeypatch.setattr(mixpanel_util, "_token_warning_logged", False)
     monkeypatch.setattr(posthog_util, "_token_warning_logged", False)
 
 
@@ -85,94 +84,135 @@ def _user_and_org():
     return user, org
 
 
-class TestMixpanel:
-    def test_no_token_no_client_no_request_no_noise(
+class TestProductEvents:
+    """The server-side product events (formerly Mixpanel) ride on PostHog."""
+
+    def test_no_key_no_client_no_request_no_noise(
         self, monkeypatch, outbound_calls, fresh_token_notice
     ):
-        from analytics.mixpanel_util import MixpanelTracker
+        from analytics.posthog_util import PostHogTracker
+        from analytics.product_events import ProductEventTracker
 
-        monkeypatch.delenv("MIX_PANEL_TOKEN", raising=False)
+        monkeypatch.delenv("POSTHOG_API_KEY", raising=False)
         user, org = _user_and_org()
         with (
-            patch("analytics.mixpanel_util.Mixpanel") as client,
+            patch("analytics.posthog_util.Posthog") as client,
             capture_logs() as records,
         ):
-            tracker = MixpanelTracker()
+            tracker = ProductEventTracker(posthog=PostHogTracker())
             tracker.set_details(user)
             tracker.track_event("Login_clicked", {"$user_id": "user-1"})
-            tracker.update_org_details(org.id, org.display_name, "self-hosted")
+            tracker.update_org_details(
+                org.id, org.display_name, "self-hosted", user_id=user.id
+            )
 
         client.assert_not_called()
-        assert tracker.mp is None
+        assert tracker.client is None
         assert outbound_calls == []
         assert _above_debug(records) == []
 
-    def test_a_blank_token_counts_as_unset(self, monkeypatch, outbound_calls):
-        from analytics.mixpanel_util import MixpanelTracker
+    def test_a_blank_key_counts_as_unset(self, monkeypatch, outbound_calls):
+        from analytics.posthog_util import PostHogTracker
+        from analytics.product_events import ProductEventTracker
 
-        monkeypatch.setenv("MIX_PANEL_TOKEN", "   ")
-        tracker = MixpanelTracker()
-        tracker.track_event("Login_clicked", {"$user_id": "user-1"})
+        monkeypatch.setenv("POSTHOG_API_KEY", "   ")
+        with patch("analytics.posthog_util.Posthog") as client:
+            tracker = ProductEventTracker(posthog=PostHogTracker())
+            tracker.track_event("Login_clicked", {"$user_id": "user-1"})
 
-        assert tracker.mp is None
+        client.assert_not_called()
+        assert tracker.client is None
         assert outbound_calls == []
 
-    def test_with_a_token_events_are_sent_with_a_bounded_timeout(
-        self, monkeypatch, outbound_calls
-    ):
-        from analytics.mixpanel_util import (
-            MIXPANEL_REQUEST_TIMEOUT_SECONDS,
-            MixpanelTracker,
-        )
+    def test_a_mixpanel_token_alone_sends_nothing(self, monkeypatch, outbound_calls):
+        """MIX_PANEL_TOKEN is no longer read: only a PostHog key turns
+        server-side product events on."""
+        from analytics.posthog_util import PostHogTracker
+        from analytics.product_events import ProductEventTracker
 
+        monkeypatch.delenv("POSTHOG_API_KEY", raising=False)
         monkeypatch.setenv("MIX_PANEL_TOKEN", "mp-test-token")
-        tracker = MixpanelTracker()
-        tracker.track_event("Login_clicked", {"$user_id": "user-1"})
+        with patch("analytics.posthog_util.Posthog") as client:
+            tracker = ProductEventTracker(posthog=PostHogTracker())
+            tracker.track_event("Login_clicked", {"$user_id": "user-1"})
 
-        assert tracker.mp._consumer._request_timeout == (
-            MIXPANEL_REQUEST_TIMEOUT_SECONDS
+        client.assert_not_called()
+        assert outbound_calls == []
+
+    def test_with_a_key_events_go_to_the_posthog_client(self, monkeypatch):
+        from analytics.posthog_util import PostHogTracker
+        from analytics.product_events import ProductEventTracker
+
+        monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+        with patch("analytics.posthog_util.Posthog") as client:
+            tracker = ProductEventTracker(posthog=PostHogTracker())
+            tracker.track_event(
+                "Login_clicked",
+                {"$user_id": "user-1", "org_id": ["org-1"], "org_name": "Acme"},
+            )
+
+        client.return_value.capture.assert_called_once_with(
+            "Login_clicked",
+            distinct_id="user-1",
+            properties={"$user_id": "user-1", "org_id": ["org-1"], "org_name": "Acme"},
+            groups={"organization": "org-1"},
         )
-        assert outbound_calls == [
-            ("requests", "POST", "https://api.mixpanel.com/track")
-        ]
-
-    def test_an_unreachable_mixpanel_is_not_retried(self, monkeypatch):
-        """Login makes three calls inline; the client's default of four
-        retries turns each unreachable one into ~25s instead of 5."""
-        from analytics.mixpanel_util import MixpanelTracker
-
-        monkeypatch.setenv("MIX_PANEL_TOKEN", "mp-test-token")
-        tracker = MixpanelTracker()
-
-        adapter = tracker.mp._consumer._session.get_adapter("https://api.mixpanel.com")
-        assert adapter.max_retries.total == 0
 
     def test_set_details_never_fails_the_signup(self, monkeypatch):
-        """``first_signup`` calls this inline; a Mixpanel outage must not
+        """``first_signup`` calls this inline; an analytics fault must not
         turn into a failed signup."""
-        from mixpanel import MixpanelException
+        from analytics.posthog_util import PostHogTracker
+        from analytics.product_events import ProductEventTracker
 
-        from analytics.mixpanel_util import MixpanelTracker
-
-        monkeypatch.setenv("MIX_PANEL_TOKEN", "mp-test-token")
-        tracker = MixpanelTracker()
-        tracker.mp = MagicMock()
-        tracker.mp.group_set_once.side_effect = MixpanelException("503")
+        monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+        with patch("analytics.posthog_util.Posthog"):
+            tracker = ProductEventTracker(posthog=PostHogTracker())
+        tracker.client.group_identify.side_effect = RuntimeError("rejected")
         user, org = _user_and_org()
 
         with (
-            patch("analytics.mixpanel_util.get_current_organization", return_value=org),
-            patch("analytics.mixpanel_util.OrganizationSubscription", None),
+            patch(
+                "analytics.product_events.get_current_organization", return_value=org
+            ),
+            patch("analytics.product_events.OrganizationSubscription", None),
             capture_logs() as records,
         ):
             tracker.set_details(user)
 
         assert [r["event"] for r in records if r["log_level"] == "error"] == [
-            "mixpanel_set_details_failed"
+            "product_analytics_set_details_failed"
         ]
 
 
 class TestPostHog:
+    @pytest.mark.parametrize(
+        ("self_hosted", "do_not_track", "analytics", "expected"),
+        [
+            (True, "1", "on", False),
+            (True, "0", "off", False),
+            (True, "0", "on", True),
+            (False, "1", "on", True),
+        ],
+    )
+    def test_opt_out_only_disables_self_hosted_tracker(
+        self,
+        monkeypatch,
+        self_hosted,
+        do_not_track,
+        analytics,
+        expected,
+    ):
+        from analytics.posthog_util import posthog_tracker
+        from tfc.deployment_telemetry import config
+
+        monkeypatch.setattr(posthog_tracker, "client", object())
+        monkeypatch.setattr(config, "is_self_hosted_deployment", lambda: self_hosted)
+        monkeypatch.setenv("DO_NOT_TRACK", do_not_track)
+        monkeypatch.setenv("FUTURE_AGI_ANALYTICS", analytics)
+        monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+
+        assert posthog_tracker.is_enabled is expected
+
     def test_no_key_no_client_no_request_no_noise(
         self, monkeypatch, outbound_calls, fresh_token_notice
     ):
@@ -228,12 +268,16 @@ class TestPostHog:
 
 class TestTrackMixpanelEvent:
     def test_disabled_tracker_sends_nothing(self, outbound_calls):
-        from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.posthog_util import posthog_tracker
         from analytics.utils import track_mixpanel_event
 
-        with patch.object(mixpanel_tracker, "mp", None):
+        with (
+            patch.object(posthog_tracker, "client", None),
+            patch.object(posthog_tracker, "capture") as capture,
+        ):
             track_mixpanel_event("Signup_details_submitted", {"$user_id": "u"})
 
+        capture.assert_not_called()
         assert outbound_calls == []
 
 

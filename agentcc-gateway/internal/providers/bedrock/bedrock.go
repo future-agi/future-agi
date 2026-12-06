@@ -275,7 +275,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			chunk, done, err := state.parseStreamPayload(msg)
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
-					"error", err,
+					"error", models.RedactSecrets(err.Error()),
 					"provider", p.id,
 				)
 				// Bedrock exceptions are fatal.

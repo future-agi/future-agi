@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHarnessJob } from "src/api/harness/harness";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { getHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessDetailToEnvironment } from "src/api/simulate-environments/harnessDetail";
 import {
@@ -10,7 +14,11 @@ import {
   completedStageCount,
 } from "src/pages/dashboard/harness/harnessShared";
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  AWAITING_APPROVAL_STAGE,
+  ENV_STATUS,
+  PARKED_REFETCH_MS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 import {
   VOICE_CONNECTORS,
   buildStatusFor,
@@ -57,6 +65,11 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   }
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
+  if (
+    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
+    !data?.job?.metadata?.design
+  )
+    return PARKED_REFETCH_MS;
   return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
 };
 
@@ -253,6 +266,11 @@ export function harnessEnvState(item, world) {
   };
 }
 
+// A design is built by the builder with no agent; once an agent is connected onto it
+// (`release_composition`) it is a regular environment.
+export const designOf = (metadata) =>
+  (!metadata?.release_composition && metadata?.design) || null;
+
 // Map a harness job detail into the environment record the workspace reads. The
 // world fields are whatever the run's own stage outputs carry, and nothing else:
 // a real environment is never filled in from a fixture, so a field the run has
@@ -265,12 +283,15 @@ export function harnessJobToEnvironment(item) {
   const env = {
     id: job.job_id,
     supportsEvidenceImports: !(
-      job.metadata?.design || job.metadata?.adaptation
+      designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status),
+    status: jobStatusFor(status, job),
     buildStatus: buildStatusFor(status.stage),
+    awaitingApproval:
+      status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
+    designApproved: job.metadata?.design_review?.status === "approved",
     // The "whose fault" line for a failed build ({domain, stage, code, message},
     // see §7). Null unless the job stage is terminal-failed.
     buildError: status.failure || null,
@@ -285,7 +306,7 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
-    versioning: job.metadata?.design
+    versioning: designOf(job.metadata)
       ? { ...item?.versioning, enabled: false }
       : item?.versioning || null,
     tools: world.tools,
@@ -293,6 +314,12 @@ export function harnessJobToEnvironment(item) {
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(item?.benchmark_release
+      ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
+      : {}),
+    ...(item?.upstream_update
+      ? { upstreamUpdate: upstreamUpdateFromApi(item.upstream_update) }
+      : {}),
   };
 
   return { env, world };
@@ -316,6 +343,25 @@ const overlayDefined = (base, extra) => {
     if (value !== undefined) merged[key] = value;
   }
   return merged;
+};
+
+const EARLY_DETAIL_FIELDS = [
+  "testSubject",
+  "agentPolicy",
+  "source",
+  "agentMode",
+  "connector",
+  "benchmarkRelease",
+  "upstreamUpdate",
+];
+
+const withEarlyDetail = (env, detailEnv) => {
+  if (!env || !detailEnv || env === detailEnv) return env;
+  const early = {};
+  EARLY_DETAIL_FIELDS.forEach((key) => {
+    if (detailEnv[key] != null) early[key] = detailEnv[key];
+  });
+  return { ...env, ...early };
 };
 
 // A design draft's id opens the environment its approved build makes, read
@@ -489,7 +535,7 @@ export function useEnvironment(envId) {
     const base = harness?.env ?? {};
     const merged = detailReady
       ? overlayDefined(base, detail.env)
-      : harness?.env ?? detail?.env;
+      : withEarlyDetail(harness?.env ?? detail?.env, detail?.env);
     const env = base.status ? { ...merged, status: base.status } : merged;
 
     // Gate the bootstrap on the detail settling so a slightly-later §6 success is

@@ -74,21 +74,34 @@ def piece_side(files: Mapping[str, bytes], piece: str) -> dict[str, bytes]:
 def piece_files(
     environment: HostedHarnessJob, piece: str, version: Any
 ) -> dict[str, bytes]:
-    """A version's files; an environment with no version yet, or a backfilled version whose
-    archive is gone, reads the default pair's side instead."""
-    fallback = str(
-        ((environment.payload or {}).get("metadata") or {}).get("authoring_object_key")
-        or ""
+    """A version's files; an environment with no version yet or a backfilled version
+    without its own archive reads the default authoring archive (or returns ``{}``
+    when no version exists yet or for immutable locked public benchmark releases)."""
+    fallback = archives.own_authoring_key(environment)
+    archive_key = (
+        getattr(version, "archive_object_key", "") if version is not None else ""
     )
-    if version is None:
-        return (
-            piece_side(archives.read_archive(archives.get_archive(fallback)), piece)
-            if fallback
-            else {}
+    if not archive_key:
+        if fallback:
+            return piece_side(
+                archives.read_archive(archives.get_archive(fallback)), piece
+            )
+        if version is None:
+            return {}
+        from simulate.services.public_benchmarks import (
+            is_public_benchmark_environment,
+        )
+
+        if is_public_benchmark_environment(environment):
+            return {}
+        raise HostedHarnessError(
+            "version_archive_missing",
+            f"The {piece} version has no stored archive.",
+            status_code=409,
         )
     try:
         return piece_side(
-            archives.read_archive(archives.get_archive(version.archive_object_key)),
+            archives.read_archive(archives.get_archive(archive_key)),
             piece,
         )
     except (S3Error, HostedHarnessError):
