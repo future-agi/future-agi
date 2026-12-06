@@ -629,6 +629,12 @@ export const RUN_DIALOG_COPY = {
       "These versions are being checked together. Run them once the check ends.",
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
+    run_limit_over_policy:
+      "Run limit exceeds the workspace maximum credits per run.",
+    run_limit_unpriced:
+      "No price is set for this simulation, so a credit limit cannot be enforced.",
+    run_limit_unavailable:
+      "Run credit limits are only available with cloud billing.",
   },
   acceptVersions: "Use these versions",
   rerunFallback:

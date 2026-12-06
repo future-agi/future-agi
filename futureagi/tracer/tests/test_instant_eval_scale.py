@@ -3224,6 +3224,314 @@ def test_agent_text_follows_nested_fields_in_one_pass(monkeypatch):
     assert passes == [] and checks == []
 
 
+@pytest.mark.parametrize(
+    ("value", "reply"),
+    [
+        (
+            '{"input": "Q", "chat_history": [{"role": "user", "content": "Q"}],'
+            ' "output": null}',
+            "",
+        ),
+        (
+            '{"input": "Q", "output": {"history": [{"role": "user",'
+            ' "content": "Q"}], "score": 1}}',
+            '{"history": [], "score": 1}',
+        ),
+        (
+            '{"input": "Q", "state": {"memory": {"turns": [{"role": "user",'
+            ' "content": "Q"}]}}, "status": "ok"}',
+            '{"state": {"memory": {"turns": []}}, "status": "ok"}',
+        ),
+        (
+            '{"input": "Q", "state": {"memory": {"turns": [{"role": "user",'
+            ' "content": "Q"}, {"role": "assistant", "content": "A"},'
+            ' {"role": "tool", "content": "T"}]}}, "status": "ok"}',
+            '{"state": {"memory": {"turns": [{"role": "assistant", "content":'
+            ' "A"}, {"role": "tool", "content": "T"}]}}, "status": "ok"}',
+        ),
+        (
+            '{"input": "Q", "last": {"role": "user", "content": "Q"}, "score": 1}',
+            '{"score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": {"steps": [{"role": "user",'
+            ' "parts": [{"text": "Q"}]}]}, "score": 1}',
+            '{"trace": {"steps": []}, "score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": {"steps": [{"type": "human",'
+            ' "content": "Q"}]}, "score": 1}',
+            '{"trace": {"steps": []}, "score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": [{"lc": 1, "type": "constructor", "id":'
+            ' ["langchain", "schema", "messages", "HumanMessage"],'
+            ' "kwargs": {"content": "Q"}}], "score": 1}',
+            '{"trace": [], "score": 1}',
+        ),
+        (
+            '{"input": "Q", "team": [{"name": "Ada", "role": "User"}]}',
+            '{"team": [{"name": "Ada", "role": "User"}]}',
+        ),
+        (
+            '{"query": "show my account", "account": {"id": 12, "email":'
+            ' "ada@example.com", "role": "user"}}',
+            '{"account": {"id": 12, "email": "ada@example.com", "role": "user"}}',
+        ),
+        (
+            '{"query": "list members", "members": [{"email": "ada@example.com",'
+            ' "role": "user"}, {"email": "bo@example.com", "role": "admin"}]}',
+            '{"members": [{"email": "ada@example.com", "role": "user"},'
+            ' {"email": "bo@example.com", "role": "admin"}]}',
+        ),
+        (
+            '{"input": "Q", "thread": {"role": "user", "messages": [{"role":'
+            ' "assistant", "content": "A"}]}}',
+            '{"thread": {"role": "user", "messages": [{"role": "assistant",'
+            ' "content": "A"}]}}',
+        ),
+        (
+            '{"input": "Q", "thread": {"role": "user", "content": "Hi",'
+            ' "messages": [{"role": "assistant", "content": "A"}]}}',
+            '{"thread": {"role": "user", "content": "Hi", "messages": [{"role":'
+            ' "assistant", "content": "A"}]}}',
+        ),
+        (
+            '{"input": "Q", "trace": [{"lc": 1, "type": "constructor", "id":'
+            ' ["x"], "kwargs": {"type": "human", "content": "Q"}}], "score": 1}',
+            '{"trace": [], "score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": [{"lc": 1, "type": "constructor", "id":'
+            ' ["langchain", "schema", "messages", "ChatMessage"],'
+            ' "kwargs": {"role": "user", "content": "Q"}}], "score": 1}',
+            '{"trace": [], "score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": {"steps": [{"type": "HumanMessage",'
+            ' "content": "Q"}]}, "score": 1}',
+            '{"trace": {"steps": []}, "score": 1}',
+        ),
+        (
+            '{"input": "Q", "last": {"role": "human", "content": "Q"}, "score": 1}',
+            '{"score": 1}',
+        ),
+        (
+            '{"input": "Q", "last": {"role": "user", "text": "Q"}, "score": 1}',
+            '{"score": 1}',
+        ),
+    ],
+    ids=[
+        "question-beside-user-history",
+        "user-history-in-agent-field",
+        "user-message-three-levels-deep",
+        "agent-and-tool-messages-kept",
+        "user-message-as-a-field",
+        "user-message-with-parts",
+        "langchain-human-nested",
+        "constructor-human-nested",
+        "record-with-capitalised-user-role-kept",
+        "record-with-user-role-and-no-text-kept-as-a-field",
+        "record-with-user-role-and-no-text-kept-as-an-item",
+        "user-role-holding-messages-kept-and-walked",
+        "user-role-with-content-holding-messages-kept",
+        "constructor-human-by-kwargs-type-nested",
+        "chat-message-constructor-user-by-kwargs-role-nested",
+        "langchain-class-name-in-type-nested",
+        "human-role-nested",
+        "user-message-with-text-field-nested",
+    ],
+)
+def test_agent_text_raw_reply_drops_messages_from_the_user(value, reply):
+    """The JSON shown when nothing reads as the reply leaves out messages
+    from the user at any depth, under any key, matched exactly by their role
+    fields; one matched by ``role`` alone must also hold its text (content,
+    parts or a text field). Messages from the agent or a tool, an object
+    holding ``messages``, and a record whose ``role`` is not a message role
+    or that holds no text, are kept as written."""
+    found = rows_service.agent_text(value)
+
+    assert found == reply
+    assert "Q" not in found
+
+
+class _UnwrittenDict(dict):
+    """An object that fails the test when it is written out as text."""
+
+    def __repr__(self):
+        raise AssertionError("an object was written out as text")
+
+    __str__ = __repr__
+
+
+class _UnwrittenList(list):
+    """An array that fails the test when it is written out as text."""
+
+    def __repr__(self):
+        raise AssertionError("an array was written out as text")
+
+    __str__ = __repr__
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        {
+            "lc": 1,
+            "type": "constructor",
+            "id": ["x", "HumanMessage"],
+            "kwargs": {"type": _UnwrittenDict(role="user"), "content": "Q"},
+        },
+        {
+            "lc": 1,
+            "type": "constructor",
+            "id": ["x", "HumanMessage"],
+            "kwargs": {"type": _UnwrittenList(["human"]), "content": "Q"},
+        },
+        {
+            "lc": 1,
+            "type": "constructor",
+            "id": ["x", _UnwrittenDict(name="HumanMessage")],
+            "kwargs": {"content": "Q"},
+        },
+        {
+            "lc": 1,
+            "type": "constructor",
+            "id": ["x", _UnwrittenList(["HumanMessage"])],
+            "kwargs": {"content": "Q"},
+        },
+    ],
+    ids=["kwargs-type-object", "kwargs-type-array", "id-object", "id-array"],
+)
+def test_a_constructor_role_that_is_not_text_is_never_written_out(node):
+    """A constructor object whose ``kwargs.type`` or last ``id`` item is an
+    object or an array has no role, and that value is never written out as
+    text, so reading the role costs the same however much it holds."""
+    assert rows_service._from_user(node) is False
+    assert rows_service._single_message(node) is None
+
+
+def test_agent_text_shows_an_agent_message_holding_a_question_as_written():
+    """An agent message's content is its reply as written, even when it is
+    an object holding ``input``: only the raw fallback drops the question."""
+    value = '{"role": "assistant", "content": {"input": "Q", "output": "A"}}'
+
+    assert rows_service.agent_text(value) == '{"input": "Q", "output": "A"}'
+
+
+def test_agent_text_drops_user_messages_in_one_pass(monkeypatch):
+    """Dropping messages from the user reads each part of the output a fixed
+    number of times, by its role fields only, however deep the history and
+    the message parts nest; no part is read as a message by its content."""
+    history = {"role": "tool", "content": "T"}
+    for level in range(60):
+        key = "chat_history" if level % 2 else "history"
+        history = {key: [{"role": "user", "content": "Q"}, history]}
+    parts = [{"type": "text", "content": "A"}]
+    for _ in range(60):
+        parts = [{"role": "assistant", "parts": parts}]
+    output = json.dumps({"input": "Q", "trace": history, "steps": parts})
+    nodes, stack = 0, [json.loads(output)]
+    while stack:
+        item = stack.pop()
+        nodes += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    passes, checks, messages, parts_read = [], [], [], []
+    holding, from_user = rows_service._holding, rows_service._from_user
+    as_message, parts_content = rows_service._as_message, rows_service._parts_content
+
+    def counted_holding(root):
+        passes.append(1)
+        return holding(root)
+
+    def counted_from_user(node):
+        checks.append(1)
+        return from_user(node)
+
+    def counted_as_message(item):
+        messages.append(1)
+        return as_message(item)
+
+    def counted_parts_content(found):
+        parts_read.append(1)
+        return parts_content(found)
+
+    monkeypatch.setattr(rows_service, "_holding", counted_holding)
+    monkeypatch.setattr(rows_service, "_from_user", counted_from_user)
+    monkeypatch.setattr(rows_service, "_as_message", counted_as_message)
+    monkeypatch.setattr(rows_service, "_parts_content", counted_parts_content)
+
+    reply = rows_service.agent_text(output)
+
+    # A nested part dropped by mistake, or a walk too deep to finish, would
+    # lose the tool's and the agent's text.
+    assert "Q" not in reply
+    assert '"T"' in reply and '"A"' in reply
+    assert len(passes) == 1
+    # Each part is checked once while values are worked out and once while
+    # the JSON is written; a check per level of what lies below goes past
+    # that, and reading parts as messages goes past the fixed few reads.
+    assert len(checks) <= 2 * nodes
+    assert len(messages) < 10 and len(parts_read) < 10
+
+
+def test_agent_text_reads_nested_constructor_roles_in_one_pass(monkeypatch):
+    """Constructor objects nested through their ``kwargs.type`` or last
+    ``id`` item are each checked a fixed number of times, and no role field
+    that holds an object is written out as text, so the walk stays linear
+    however deep they nest; the whole chain is kept as written."""
+    chain = {"pad": "P" * 1000}
+    for level in range(60):
+        if level % 2:
+            chain = {"lc": 1, "type": "constructor", "id": ["x", chain], "kwargs": {}}
+        else:
+            chain = {
+                "lc": 1,
+                "type": "constructor",
+                "id": ["x"],
+                "kwargs": {"type": chain},
+            }
+    output = json.dumps({"input": "Q", "trace": chain})
+    nodes, stack = 0, [json.loads(output)]
+    while stack:
+        item = stack.pop()
+        nodes += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    passes, checks = [], []
+    holding, from_user = rows_service._holding, rows_service._from_user
+    loads = json.loads
+
+    def counted_holding(root):
+        passes.append(1)
+        return holding(root)
+
+    def counted_from_user(node):
+        checks.append(1)
+        return from_user(node)
+
+    with monkeypatch.context() as patched:
+        # Every object the output parses into fails the test if written out.
+        patched.setattr(
+            rows_service.json,
+            "loads",
+            lambda text: loads(text, object_hook=_UnwrittenDict),
+        )
+        patched.setattr(rows_service, "_holding", counted_holding)
+        patched.setattr(rows_service, "_from_user", counted_from_user)
+
+        reply = rows_service.agent_text(output)
+
+    assert reply == json.dumps({"trace": chain})
+    assert len(passes) == 1
+    assert len(checks) <= 2 * nodes
+
+
 @pytest.mark.django_db
 def test_history_counts_a_legacy_row_settled_only_once_every_question_answered(
     observe_project, yes_no, category

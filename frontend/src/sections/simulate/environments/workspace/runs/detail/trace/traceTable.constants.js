@@ -299,6 +299,24 @@ export function runOutcome(status) {
   };
 }
 
+// Calls refused by the per-run or workspace usage gate never started and are
+// not charged; render them as "Not started" rather than as an error or unmeasured.
+export const isCallNotStarted = (task) =>
+  task?.failureCode === "usage_exhausted";
+
+export function callRowOutcome(task) {
+  if (isCallNotStarted(task)) {
+    return {
+      status: "not_started",
+      label: STATUS_META.not_started.label,
+      role: STATUS_META.not_started.role,
+      color: `status.${STATUS_META.not_started.role}.fg`,
+    };
+  }
+  const outcome = runOutcome(task?.status);
+  return { ...outcome, status: task?.status };
+}
+
 export const REQUIRED_EVAL_COPY = {
   flag: (names) =>
     names.length === 1
