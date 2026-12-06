@@ -8,8 +8,13 @@ default workspace. A stored project without a workspace is resolved among the
 other projects without one (see ``project_workspace``).
 
 The collector resolves a name the same way. It also reads a hidden simulation
-project's setting from its agent's production and provider projects; that rule
-is not modelled here.
+project's setting from its agent's production and provider projects. That rule
+is not needed here because no backend ingest path writes spans into a hidden
+simulation project: ``get_or_create_project`` refuses reserved simulation
+names, every ingest path resolves projects through the managers that leave
+simulation projects out, and the keys that send simulation spans (``ingest``
+and ``platform_emit``) are refused by the API. Simulation spans reach storage
+only through the collector.
 
 If lookup fails, redact projects whose settings could not be resolved.
 """
