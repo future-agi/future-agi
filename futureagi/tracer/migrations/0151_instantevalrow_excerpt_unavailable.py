@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
     change; existing rows read false.
     """
 
-    dependencies = [("tracer", "0149_alert_when_db_default")]
+    dependencies = [("tracer", "0150_feed_issue_status_reopened")]
 
     operations = [
         migrations.AddField(
