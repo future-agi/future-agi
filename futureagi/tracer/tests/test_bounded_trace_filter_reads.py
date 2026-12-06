@@ -6454,6 +6454,10 @@ def test_task_create_prompt_slug_equals_uses_bounded_span_route_contract() -> No
     assert status == "ok"
     bounded_kwargs = bounded_read.call_args.kwargs
     assert isinstance(bounded_kwargs["builder"], SpanListQueryBuilderV2)
+    # Resumable-only acquisition (TH-8459) follows the cursor on a list page
+    # (a bounded export, which continues but cannot resume, never takes it).
+    resumable = bounded_kwargs["builder"]._bounded_resumable_read
+    assert resumable is bounded_kwargs["bounded_continuation"]
     assert bounded_kwargs["page_number"] == 0
     assert bounded_kwargs["page_size"] == 50
     assert bounded_kwargs["analytics"] is v2_analytics
@@ -6565,6 +6569,9 @@ def test_non_observe_span_list_uses_direct_v2_builder_without_dispatch() -> None
     assert payload["metadata"]["total_rows_is_lower_bound"] is True
     assert isinstance(bounded_read.call_args.kwargs["builder"], SpanListQueryBuilderV2)
     assert bounded_read.call_args.kwargs["analytics"] is analytics
+    # Numbered pages only: never built for resumable-only acquisition.
+    assert "bounded_continuation" not in bounded_read.call_args.kwargs
+    assert bounded_read.call_args.kwargs["builder"]._bounded_resumable_read is False
     dispatch.assert_not_called()
     service_remap.assert_not_called()
 

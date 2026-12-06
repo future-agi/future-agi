@@ -141,6 +141,13 @@ _TRAJECTORY_POINTER_REFERENCE_RE = re.compile(
     r"\b(" + "|".join(_TRAJECTORY_POINTER_COLUMNS) + r")\b"
 )
 
+# The only seed-predicate shape the post-collapse status lane admits: the
+# compiler's case-folded positive equality/IN on the native status column.
+# ``!=``, ``NOT IN``, ``IS [NOT] NULL`` and substring forms cannot match it.
+_POST_COLLAPSE_STATUS_SEED_RE = re.compile(
+    r"lowerUTF8\(toString\(status\)\) (?:=|IN) %\(latest_filter_param_\d+\)s"
+)
+
 
 class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
     """Drop-in v2 SpanList builder.
@@ -198,6 +205,17 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         compiler-proven necessary raw witnesses may narrow this proof;
         project-version, deletion and latest-state-only predicates must not.
         Positive Score seeds already cover their requested window efficiently.
+
+        THE STATUS LANE (TH-8459, ``_post_collapse_status_seed_lane``) issues no
+        proof at all. Its exact seed comes back empty over any status-free
+        stretch, but status has no raw witness, so the proof that empty slice
+        would arm is status-blind: it lands on the nearest span of ANY status
+        just below the boundary, costs one statement with no row budget, and
+        resets the row-budgeted seed width to one hour on every HTTP hop. The
+        seed's own row budget (``filter_seed_width_policy``, with its density
+        probe above the unprobed cap) crosses that stretch instead. Every
+        other lane keeps this gate unchanged, and so does a status read built
+        without ``bounded_resumable_read``: it is not the status lane.
         """
         start, end = self._bounded_request_window
         return bool(
@@ -205,6 +223,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             and not self._bounded_anchor_probe
             and not self.sort_params
             and not self.supports_filter_candidate_seed_page()
+            and not self._post_collapse_status_seed_lane()
         )
 
     def _filter_population_plans(self):
@@ -257,7 +276,10 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         of the coordinates the witness names, and whose absence proof carries
         that witness. A time-only list has no attribute predicate to be blind
         about; a native-column list's statements were never measured here.
-        Both keep the wall-clock schedule they ship with today.
+        Both keep the wall-clock schedule they ship with today - except the
+        native status equality/IN lane of a RESUMABLE read, whose SEED (not
+        its absence proof) takes the same budget through
+        ``_post_collapse_status_seed_lane``.
 
         A CANDIDATE-SEED (Score relation) LANE IS EXCLUDED even when it also
         carries an attribute leaf. That lane does not issue the raw seed this
@@ -274,6 +296,57 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             self._filter_population_plans()
             and not self.supports_filter_candidate_seed_page()
         )
+
+    def _post_collapse_status_seed_lane(self):
+        """Whether this read's ordinary seed compares status after collapse.
+
+        TH-8459. Admitting native status equality/IN into the ordinary seed
+        (``_filter_post_collapse_seed_plans``) makes that seed exact (barring
+        equal-``_version`` ties, see ``_status_post_collapse_seed_admissible``):
+        it returns only latest-state matches, so a sparse slice comes back short
+        and is exhausted, and an exhausted slice used to double blindly up to
+        the selector's two-day ceiling. Nothing narrows that statement's
+        collapse - status has no raw witness - so its cost is the rows of the
+        slice, which is exactly what the row budget models. This lane
+        therefore takes the SEED budget only, and issues no absence proof at
+        all: the proof is status-blind, so
+        ``supports_filter_population_time_discovery`` refuses it here
+        (``filter_population_discovery_width_policy`` stays on
+        ``_row_budgeted_span_lane``).
+
+        Decided once per read, at builder level, because the selector reads
+        the policy once per read rather than per seed. Lanes whose seeds are
+        never ordinary keep their schedule: graph anchors, sampled eval-task
+        resolution, custom sorts and the Score candidate relation. A lane that
+        already declares the typed-Map budget is left to it.
+
+        A read built without ``bounded_resumable_read`` is never this lane:
+        the admission itself is refused there (see
+        ``_filter_post_collapse_seed_plans``), because a row-budgeted walk
+        that may stop short is only safe where a cursor can resume it.
+
+        Only a lane whose seed the admission actually CHANGED is budgeted:
+        status must be what replaced ``1 = 1``. When any leaf passes
+        ``_plan_uses_indexed_anchor`` (status with ``latency_ms >``, say), the
+        ordinary seed already conjoined the status comparison through the raw
+        witness conjunction before TH-8459, its statement is byte-identical,
+        and it keeps the schedule it ships with. This is the same test
+        ``build_filter_seed_page`` uses to choose ``indexed_seed_plans``.
+        """
+
+        if (
+            not self._bounded_resumable_read
+            or self._bounded_anchor_probe
+            or self._bounded_sampling_rate is not None
+            or self.sort_params
+            or self.supports_filter_candidate_seed_page()
+            or self._filter_population_plans()
+        ):
+            return False
+        plans, _ = partition_span_filter_plans(self.filters)
+        if any(self._plan_uses_indexed_anchor(plan) for plan in plans):
+            return False
+        return bool(self._filter_post_collapse_seed_plans(plans, ordinary_seed=True))
 
     def filter_seed_width_policy(self):
         """Budget the span seed by the rows it reads, not by hours.
@@ -305,9 +378,23 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         half-open, predicates, ordering, the exact latest-state classifier and
         the signed cursor payload are untouched, and a narrower slice defers
         its older part to the next adjacent slice rather than skipping it.
+
+        THE STATUS LANE (TH-8459) takes the same policy object. Its seed is an
+        exact post-collapse status comparison whose collapse no witness
+        narrows, so its statement is linear in the rows of its slice too. The
+        target was calibrated on ``attrs_string`` seeds, which read fatter rows
+        than a status seed, so it errs toward narrower slices there. Status
+        beside an indexed native anchor is not this lane: that seed did not
+        change and keeps its schedule (see ``_post_collapse_status_seed_lane``).
+        Nor is a status read without ``bounded_resumable_read``: with no
+        checkpoint to resume from, the budget's unprobed cap would stop it
+        short of the window its ``1 = 1`` walk covers, so it declares no
+        policy here and keeps the selector's whole-window schedule.
         """
 
-        if not self._row_budgeted_span_lane():
+        if not (
+            self._row_budgeted_span_lane() or self._post_collapse_status_seed_lane()
+        ):
             return None
         hour = timedelta(hours=1)
         return FilterSeedWidthPolicy(
@@ -402,6 +489,11 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         so their index analysis prunes at least as much: the estimate stays an
         upper bound on the rows they read, and the error points at a NARROWER
         issued interval.
+
+        THE STATUS LANE CARRIES NO CONJUNCT, by design. Its seed collapses the
+        whole project/hour range before comparing status (status has no raw
+        witness), so the plain time-range estimate is exactly the population
+        that statement reads, not a wider one.
 
         DO NOT "IMPROVE" THE TIME PREDICATE INTO ``toStartOfHour(start_time)``.
         ``spans`` carries aggregate PROJECTIONs keyed on ``(project_id,
@@ -755,6 +847,62 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         if ordinary_seed and plan.post_final_scalar_seed_predicate is not None:
             return f"({plan.post_final_scalar_seed_predicate})"
         return super()._filter_seed_plan_predicate(plan, ordinary_seed=ordinary_seed)
+
+    def _filter_post_collapse_seed_plans(self, plans, *, ordinary_seed):
+        """Native status equality/IN, compared on the collapsed winner.
+
+        TH-8459. A status-only list used to seed ``1 = 1`` because the
+        case-folded comparison has no deployed index, so a sparse ERROR page
+        replayed every live span 26 at a time. The ordinary seed's FROM is the
+        ``argMax(tuple(...), _version)`` collapse and its outer WHERE already
+        applies ``is_deleted``, the slice, the keyset and LIMIT to the winner;
+        the classifier replays the same election and the same comparison
+        (equal-``_version`` ties aside, as for ``is_deleted``). So the
+        compiler-admitted comparison may join that outer WHERE exactly as it
+        already does whenever status accompanies an indexed anchor.
+
+        It adds nothing to the collapse scope: status carries no raw key
+        witness, so ``_filter_population_plan_predicate`` returns ``None``: no
+        population IN-subquery or discovery statement carries it, and the
+        density probe this lane now issues is the plain time range.
+        Non-ordinary seeds (graph anchors, sampled eval-task resolution,
+        newer/navigation, annotation-candidate and micro seeds) admit nothing.
+
+        Only ``equals``/``in`` are ever admitted; every negative, null and
+        substring form is refused here as well as in the compiler.
+
+        RESUMABLE READS ONLY. The admission is what makes this the status lane
+        (``_post_collapse_status_seed_lane``), and that lane trades the
+        selector's whole-window schedule for a row-budgeted walk that may stop
+        short and resume from its checkpoint. A read with nothing to resume
+        from - a legacy numbered list, the project-version list, span
+        navigation, a bounded span export, automation-rule selection and the
+        dataset select-all loop (cursor pages chained inside one request under
+        a page and wall cap) - would then fail closed where the ``1 = 1`` walk
+        completed (a 64-seed bulk read whose density probes the 128-statement
+        contract cannot buy stays pinned at the four-hour unprobed cap, 256
+        hours a page). So the admission requires the explicit
+        ``bounded_resumable_read`` flag, which only callers whose client gets
+        the cursor back pass (the Observe span-list cursor page and the
+        annotation-queue add-items span selection); ``bounded_continuation``
+        alone does not imply it. Without it this returns nothing, and the
+        seed, the width policy, the density probe and the population discovery
+        gate are all exactly the pre-TH-8459 ones.
+        """
+
+        if not ordinary_seed or not self._bounded_resumable_read:
+            return []
+        return [
+            plan
+            for plan in plans
+            if getattr(plan, "post_collapse_seed_admissible", False)
+            and plan.raw_key_witness_predicate is None
+            and plan.post_final_scalar_seed_predicate is None
+            and _POST_COLLAPSE_STATUS_SEED_RE.fullmatch(
+                " ".join(str(plan.seed_predicate or "").split())
+            )
+            and plan.raw_witness_predicate == plan.seed_predicate
+        ]
 
     def _filter_population_plan_predicate(self, plan, *, ordinary_seed):
         # Equality/IN already have a typed raw value witness. Other scalar

@@ -206,6 +206,66 @@ def test_span_list_cursor_page_acquires_at_the_span_page_wall(cursor_mode):
     assert expected in deadline.caps
     if cursor_mode:
         assert SPAN_LIST_CANDIDATE_DEADLINE_MS not in deadline.caps
+    # Resumable-only acquisition (the TH-8459 status seed) follows the cursor:
+    # a numbered page has no checkpoint to resume a short walk from.
+    bounded_kwargs = bounded_read.call_args.kwargs
+    assert bounded_kwargs["bounded_continuation"] is cursor_mode
+    assert bounded_kwargs["builder"]._bounded_resumable_read is cursor_mode
+
+
+@override_settings(CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "SPAN_LIST"})
+def test_span_export_is_cursor_mode_but_never_takes_resumable_only_acquisition():
+    """The bounded CSV export reads in cursor mode but cannot resume.
+
+    It takes no cursor and returns none (a short read writes a truncation
+    marker), so it keeps ``bounded_continuation`` and its candidate deadline
+    but never the TH-8459 status seed: ``bounded_resumable_read`` stays off.
+    """
+    from tracer.views.observation_span import (
+        SPAN_LIST_CANDIDATE_DEADLINE_MS,
+        ObservationSpanView,
+    )
+
+    view, request, organization = _view_and_request(ObservationSpanView)
+    deadline = _RecordingDeadline()
+    with (
+        mock.patch("tracer.views.observation_span.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.observation_span.get_annotation_labels_for_project",
+            return_value=[],
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=_empty_complete_page(),
+        ) as bounded_read,
+    ):
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        status_name, _payload = view._list_spans_clickhouse(
+            request,
+            project_id=PROJECT_ID,
+            validated_data={
+                "filters": [
+                    _time_filter(END - timedelta(minutes=30), END),
+                    _attribute_filter("final_status", "Rejected"),
+                ],
+                "page_number": 0,
+                "page_size": 25,
+                "cursor_mode": True,
+                "page_wall": False,
+                "allow_sampled": True,
+            },
+            analytics=mock.MagicMock(),
+            org_project_ids=None,
+            org=organization,
+            read_deadline=deadline,
+            bounded_export=True,
+        )
+
+    assert status_name == "ok"
+    bounded_kwargs = bounded_read.call_args.kwargs
+    assert bounded_kwargs["deadline_ms"] == SPAN_LIST_CANDIDATE_DEADLINE_MS
+    assert bounded_kwargs["bounded_continuation"] is True
+    assert bounded_kwargs["builder"]._bounded_resumable_read is False
 
 
 @override_settings(CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"})
