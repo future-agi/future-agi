@@ -325,6 +325,64 @@ class TestInitiateChat:
 
     @patch("simulate.services.chat_sim.ChatServiceManager")
     @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
+    def test_initiate_chat_insufficient_balance_under_a_claim(
+        self,
+        mock_check_balance,
+        mock_chat_service_manager,
+        call_execution,
+        organization,
+        workspace,
+    ):
+        """Under a start claim, the failure write after the balance FAILED is
+        fenced on that FAILED only: it lands on this initiate's own FAILED
+        instead of losing the claim to it."""
+        from simulate.services import chat_sim as chat_sim_service
+
+        balance_error = "Insufficient balance: current=5.0, required=10.0"
+        mock_check_balance.return_value = (False, 5.0, 10.0, balance_error)
+        # The claim as the initiate view writes it: a start, the status as read.
+        claimed_at = timezone.now()
+        CallExecution.objects.filter(id=call_execution.id).update(started_at=claimed_at)
+        call_execution.started_at = claimed_at
+
+        with patch(
+            "simulate.services.chat_sim._write_call_fields",
+            wraps=chat_sim_service._write_call_fields,
+        ) as write:
+            # Not ChatStartClaimLost: the failure write still matches the row.
+            with pytest.raises(ValueError, match="Error initiating chat"):
+                initiate_chat(
+                    call_execution, organization, workspace, claimed_at=claimed_at
+                )
+
+        # The balance write is fenced on the claimed status; the failure write
+        # after it only on this initiate's own FAILED, so it can move nothing
+        # else (a PENDING or ONGOING row no longer matches).
+        [balance_write, failure_write] = write.call_args_list
+        assert balance_write.args[1] == {
+            "started_at": claimed_at,
+            "status__in": [
+                CallExecution.CallStatus.PENDING,
+                CallExecution.CallStatus.ONGOING,
+            ],
+            "completed_at": None,
+        }
+        assert failure_write.args[1] == {
+            "started_at": claimed_at,
+            "status__in": [CallExecution.CallStatus.FAILED],
+            "completed_at": None,
+        }
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.ended_reason == (
+            f"Insufficient balance for call {call_execution.id}: {balance_error}"
+        )
+        assert call_execution.ended_at is not None
+        assert call_execution.started_at == claimed_at
+        mock_chat_service_manager.assert_not_called()
+
+    @patch("simulate.services.chat_sim.ChatServiceManager")
+    @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
     def test_initiate_chat_with_custom_initial_message(
         self,
         mock_check_balance,
@@ -3218,6 +3276,332 @@ class TestPromptChatTextCallUsageEvent:
             )
         )
 
+    @pytest.mark.parametrize("session_opens", [True, False], ids=["opens", "fails"])
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
+    def test_real_initiate_never_restarts_a_call_cancelled_meanwhile(
+        self,
+        mock_check_balance,
+        mock_deduct_cost,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        session_opens,
+    ):
+        """A user cancel lands while the real initiate_chat creates the chat
+        session, which the provider then opens or fails to open: the call
+        stays CANCELLED with its reason (never ONGOING again, never FAILED),
+        no conversation runs, and nothing is charged or sent to evals."""
+        cancelled_at = timezone.now()
+        claimed = {}
+
+        def cancel_while_creating_the_session(**_):
+            # After this attempt's claim: the start it holds.
+            claimed["started_at"] = CallExecution.objects.get(
+                id=ongoing_call_execution.id
+            ).started_at
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                status=CallExecution.CallStatus.CANCELLED,
+                ended_reason="Cancelled by user",
+                ended_at=cancelled_at,
+            )
+            if session_opens:
+                return CreateSessionResult(
+                    success=True, session_id="session-test-123", messages=[]
+                )
+            return CreateSessionResult(success=False, error="provider down")
+
+        mock_check_balance.return_value = (True, 100.0, 10.0, None)
+        chat_service = self._chat_service_for_real_initiate(
+            cancel_while_creating_the_session
+        )
+
+        ran = self._run_with_real_initiate(ongoing_call_execution, chat_service)
+        result, adapter, eval_dispatch, fail_unless_finished = ran
+
+        assert result is False
+        chat_service.create_assistant.assert_called_once()
+        chat_service.create_session.assert_called_once()
+        adapter.generate_response.assert_not_called()
+        chat_service.send_message.assert_not_called()
+        eval_dispatch.assert_not_called()
+        mock_deduct_cost.assert_not_called()
+        # Stopped by the claim-lost handler, not the generic failure path.
+        fail_unless_finished.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == CallExecution.CallStatus.CANCELLED
+        assert ongoing_call_execution.ended_reason == "Cancelled by user"
+        assert ongoing_call_execution.ended_at == cancelled_at
+        assert ongoing_call_execution.completed_at is None
+        # No new start, session or opening message: the claim's start stays.
+        assert claimed["started_at"] is not None
+        assert ongoing_call_execution.started_at == claimed["started_at"]
+        assert "chat_session_id" not in (ongoing_call_execution.call_metadata or {})
+        assert not ChatMessageModel.objects.filter(
+            call_execution=ongoing_call_execution
+        ).exists()
+        assert _text_call_events(usage_events) == []
+
+    @pytest.mark.parametrize("session_opens", [True, False], ids=["opens", "fails"])
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
+    def test_real_initiate_never_restarts_a_call_failed_from_outside_meanwhile(
+        self,
+        mock_check_balance,
+        mock_deduct_cost,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        session_opens,
+    ):
+        """The run's status endpoint (or a retry's usage-limit write) fails
+        the call, leaving its start and completed_at, while the real
+        initiate_chat creates the chat session: the call keeps that failure
+        and its reason (never ONGOING again, never this attempt's FAILED), no
+        conversation runs, and nothing is charged or sent to evals."""
+        failed_at = timezone.now()
+        claimed = {}
+
+        def fail_while_creating_the_session(**_):
+            claimed["started_at"] = CallExecution.objects.get(
+                id=ongoing_call_execution.id
+            ).started_at
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                status=CallExecution.CallStatus.FAILED,
+                ended_reason="Closed by client",
+                ended_at=failed_at,
+            )
+            if session_opens:
+                return CreateSessionResult(
+                    success=True, session_id="session-test-123", messages=[]
+                )
+            return CreateSessionResult(success=False, error="provider down")
+
+        mock_check_balance.return_value = (True, 100.0, 10.0, None)
+        chat_service = self._chat_service_for_real_initiate(
+            fail_while_creating_the_session
+        )
+
+        ran = self._run_with_real_initiate(ongoing_call_execution, chat_service)
+        result, adapter, eval_dispatch, fail_unless_finished = ran
+
+        assert result is False
+        chat_service.create_session.assert_called_once()
+        adapter.generate_response.assert_not_called()
+        chat_service.send_message.assert_not_called()
+        eval_dispatch.assert_not_called()
+        mock_deduct_cost.assert_not_called()
+        fail_unless_finished.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == CallExecution.CallStatus.FAILED
+        assert ongoing_call_execution.ended_reason == "Closed by client"
+        assert ongoing_call_execution.ended_at == failed_at
+        assert ongoing_call_execution.completed_at is None
+        assert claimed["started_at"] is not None
+        assert ongoing_call_execution.started_at == claimed["started_at"]
+        assert "chat_session_id" not in (ongoing_call_execution.call_metadata or {})
+        assert not ChatMessageModel.objects.filter(
+            call_execution=ongoing_call_execution
+        ).exists()
+        assert _text_call_events(usage_events) == []
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
+    def test_real_initiate_charges_nothing_for_a_call_another_attempt_took_over(
+        self,
+        mock_check_balance,
+        mock_deduct_cost,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        organization,
+        workspace,
+    ):
+        """A retry of the run claims the call (a new start, still ONGOING) and
+        stores a message while this attempt's real initiate_chat creates its
+        chat session: this attempt writes nothing, and charges nothing (the
+        message is the retry's, charged under the retry's own id)."""
+        claimed = {}
+
+        def take_over_while_creating_the_session(**_):
+            claimed["started_at"] = CallExecution.objects.get(
+                id=ongoing_call_execution.id
+            ).started_at
+            claimed["retry_start"] = timezone.now()
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                started_at=claimed["retry_start"]
+            )
+            _store_message(ongoing_call_execution, organization, workspace, tokens=5)
+            return CreateSessionResult(
+                success=True, session_id="session-test-123", messages=[]
+            )
+
+        mock_check_balance.return_value = (True, 100.0, 10.0, None)
+        chat_service = self._chat_service_for_real_initiate(
+            take_over_while_creating_the_session
+        )
+
+        ran = self._run_with_real_initiate(ongoing_call_execution, chat_service)
+        result, adapter, eval_dispatch, fail_unless_finished = ran
+
+        assert result is False
+        chat_service.create_session.assert_called_once()
+        adapter.generate_response.assert_not_called()
+        chat_service.send_message.assert_not_called()
+        eval_dispatch.assert_not_called()
+        mock_deduct_cost.assert_not_called()
+        fail_unless_finished.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == CallExecution.CallStatus.ONGOING
+        assert claimed["started_at"] is not None
+        assert ongoing_call_execution.started_at == claimed["retry_start"]
+        assert ongoing_call_execution.assistant_id != "asst-test-123"
+        assert "chat_session_id" not in (ongoing_call_execution.call_metadata or {})
+        # Only the retry's message: no opening message of this attempt.
+        stored = ChatMessageModel.objects.filter(call_execution=ongoing_call_execution)
+        assert stored.count() == 1
+        # Not under this attempt's claim, nor under any other id.
+        assert _text_call_events(usage_events) == []
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
+    def test_real_initiate_cancelled_after_its_start_charges_its_own_message(
+        self,
+        mock_check_balance,
+        mock_deduct_cost,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+    ):
+        """The real initiate_chat writes its own start and stores the opening
+        message; a user cancel lands, then a later step of it fails: the call
+        stays CANCELLED, and the attempt's own message is charged once, as
+        stopped, under the id keyed on initiate_chat's start."""
+        cancelled_at = timezone.now()
+        claimed = {}
+        updated = {}
+
+        def balance_ok(*_, **__):
+            # After the claim, before initiate_chat writes its own start.
+            claimed["started_at"] = CallExecution.objects.get(
+                id=ongoing_call_execution.id
+            ).started_at
+            return (True, 100.0, 10.0, None)
+
+        def cancel_then_fail(*_, **__):
+            # The token estimator may not be installed: give the stored
+            # opening message its tokens here.
+            updated["rows"] = ChatMessageModel.objects.filter(
+                call_execution=ongoing_call_execution
+            ).update(tokens=7)
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                status=CallExecution.CallStatus.CANCELLED,
+                ended_reason="Cancelled by user",
+                ended_at=cancelled_at,
+            )
+            raise RuntimeError("notify failed")
+
+        def open_session(**_):
+            return CreateSessionResult(
+                success=True, session_id="session-test-123", messages=[]
+            )
+
+        mock_check_balance.side_effect = balance_ok
+        chat_service = self._chat_service_for_real_initiate(open_session)
+
+        ran = self._run_with_real_initiate(
+            ongoing_call_execution, chat_service, notify=cancel_then_fail
+        )
+        result, adapter, eval_dispatch, fail_unless_finished = ran
+
+        assert result is False
+        assert updated == {"rows": 1}
+        adapter.generate_response.assert_not_called()
+        chat_service.send_message.assert_not_called()
+        eval_dispatch.assert_not_called()
+        mock_deduct_cost.assert_not_called()
+        fail_unless_finished.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == CallExecution.CallStatus.CANCELLED
+        assert ongoing_call_execution.ended_reason == "Cancelled by user"
+        assert ongoing_call_execution.ended_at == cancelled_at
+        assert claimed["started_at"] is not None
+        assert ongoing_call_execution.started_at != claimed["started_at"]
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == 7
+        assert text_calls[0].properties["outcome"] == "stopped"
+        # Keyed on the row's started_at as initiate_chat wrote it.
+        _assert_attempt_event_id(text_calls, ongoing_call_execution)
+
+    def _chat_service_for_real_initiate(self, create_session):
+        """A chat service whose session create runs ``create_session``. Were
+        the conversation to run, the simulator would end the chat at once,
+        and the chat-ended store would charge it and dispatch evals."""
+        chat_service = MagicMock()
+        chat_service.provider.value = "langgraph"
+        chat_service.create_assistant.return_value = CreateAssistantResult(
+            success=True, assistant_id="asst-test-123"
+        )
+        chat_service.create_session.side_effect = create_session
+        chat_service.get_session.return_value = GetSessionResult(
+            success=True, session_id="session-test-123", messages=[]
+        )
+        chat_service.send_message.return_value = self._simulator_reply(chat_ended=True)
+        return chat_service
+
+    @staticmethod
+    def _run_with_real_initiate(call_execution, chat_service, notify=None):
+        """Run the prompt chat with the real initiate_chat and conversation,
+        and only the provider, notifications and dispatches stubbed. Returns
+        the result, the prompt adapter, the eval dispatch, and the generic
+        failure write (a mock: any call to it means the run took the generic
+        failure path)."""
+        adapter = MagicMock()
+        adapter.generate_response.return_value = {
+            "content": "How can I help you today?",
+            "usage": {},
+            "latency_ms": 80,
+        }
+        with (
+            patch(
+                "simulate.services.chat_sim._get_chat_service",
+                return_value=chat_service,
+            ),
+            patch(
+                "simulate.services.prompt_based_agent_adapter.create_adapter_from_run_test",
+                return_value=adapter,
+            ),
+            patch(
+                "simulate.services.chat_sim.get_chat_initial_message",
+                return_value=("Hi!", "default"),
+            ),
+            patch(
+                "simulate.services.chat_sim.notify_simulation_update",
+                side_effect=notify,
+            ),
+            patch("simulate.tasks.chat_sim.notify_simulation_update"),
+            patch(
+                "simulate.services.test_executor._run_simulate_evaluations_task.apply_async"
+            ) as eval_dispatch,
+            patch(
+                "simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async"
+            ),
+            patch(
+                "simulate.services.chat_sim._fail_unless_finished"
+            ) as fail_unless_finished,
+        ):
+            result = run_single_prompt_chat(str(call_execution.id))
+        return result, adapter, eval_dispatch, fail_unless_finished
+
     def test_completed_prompt_chat_without_tokens_emits_no_event(
         self, conversation, usage_events, ongoing_call_execution
     ):
@@ -3628,6 +4012,135 @@ class TestPromptChatTextCallUsageEvent:
         assert ongoing_call_execution.status == CallExecution.CallStatus.ONGOING
         assert ongoing_call_execution.started_at == other_start
         assert _text_call_events(usage_events) == []
+
+    @staticmethod
+    def _another_runs_call(other_status):
+        """The row as another run left it: started again (a new start), its
+        chat ended (ANALYZING) or still running."""
+        other_start = timezone.now() + timedelta(minutes=1)
+        other_ended = other_status == CallExecution.CallStatus.ANALYZING
+        return {
+            "status": other_status,
+            "started_at": other_start,
+            "completed_at": other_start if other_ended else None,
+            "ended_reason": "customer-ended-chat" if other_ended else None,
+            "ended_at": None,
+        }
+
+    @pytest.mark.parametrize(
+        "other_status",
+        [CallExecution.CallStatus.ANALYZING, CallExecution.CallStatus.ONGOING],
+    )
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.initiate_chat")
+    def test_a_run_failing_before_its_claim_never_fails_another_runs_call(
+        self,
+        mock_initiate,
+        mock_conversation,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        other_status,
+    ):
+        """This run read the call, then fails before it claims it, while
+        another run started the call again: that run's call is kept."""
+        other_fields = self._another_runs_call(other_status)
+
+        def other_run_moves_on_then_fail(*_):
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                **other_fields
+            )
+            raise RuntimeError("catch-up charge failed")
+
+        with patch(
+            "simulate.tasks.chat_sim._charge_interrupted_prompt_chat",
+            side_effect=other_run_moves_on_then_fail,
+        ):
+            result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        mock_initiate.assert_not_called()
+        mock_conversation.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        for name, value in other_fields.items():
+            assert getattr(ongoing_call_execution, name) == value, name
+
+    @pytest.mark.parametrize(
+        "other_status",
+        [CallExecution.CallStatus.ANALYZING, CallExecution.CallStatus.ONGOING],
+    )
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.initiate_chat")
+    def test_a_run_failing_after_its_claim_never_fails_another_runs_call(
+        self,
+        mock_initiate,
+        mock_conversation,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        other_status,
+    ):
+        """This run claims the call, then its initiate fails while another
+        run started the call again: that run's call is kept."""
+        other_fields = self._another_runs_call(other_status)
+
+        def other_run_moves_on_then_fail(*_):
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                **other_fields
+            )
+            raise Exception("Error initiating chat: provider down")
+
+        mock_initiate.side_effect = other_run_moves_on_then_fail
+
+        result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        mock_initiate.assert_called_once()
+        mock_conversation.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        for name, value in other_fields.items():
+            assert getattr(ongoing_call_execution, name) == value, name
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.initiate_chat")
+    def test_a_usage_refusal_never_fails_a_chat_that_ended_meanwhile(
+        self,
+        mock_initiate,
+        mock_conversation,
+        mock_close_connections,
+        usage_events,
+        ongoing_call_execution,
+    ):
+        """This run's usage check refuses while the live run it replaced
+        ends its chat: the call stays ANALYZING, as that run left it."""
+        ended_at = timezone.now()
+
+        def chat_ends_then_refuse(*_):
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+                status=CallExecution.CallStatus.ANALYZING,
+                completed_at=ended_at,
+                ended_reason="customer-ended-chat",
+            )
+            return MagicMock(allowed=False, reason="Usage limit exceeded")
+
+        with patch(
+            "ee.usage.services.metering.check_usage",
+            side_effect=chat_ends_then_refuse,
+        ):
+            result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        mock_initiate.assert_not_called()
+        mock_conversation.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == CallExecution.CallStatus.ANALYZING
+        assert ongoing_call_execution.completed_at == ended_at
+        assert ongoing_call_execution.ended_reason == "customer-ended-chat"
 
     @patch(
         "simulate.services.test_executor.deduct_cost_for_request",
@@ -4519,12 +5032,204 @@ class TestChatSendMessageViewInitiateOnce:
 
         call_execution.refresh_from_db()
         assert call_execution.started_at is None
+        # A first start's claim is released as it was read: still PENDING.
+        assert call_execution.status == CallExecution.CallStatus.PENDING
 
         response = self._initiate(auth_client, call_execution)
 
         assert response.status_code == 200, response.content
         call_execution.refresh_from_db()
         assert call_execution.status == CallExecution.CallStatus.ONGOING
+
+    @staticmethod
+    def _fail_start(call_execution):
+        """The call as a failed start leaves it once its claim is released:
+        FAILED with its reason and end time, no start. It may be retried."""
+        failed_at = timezone.now() - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.FAILED,
+            started_at=None,
+            completed_at=None,
+            ended_reason="provider down",
+            ended_at=failed_at,
+        )
+        call_execution.refresh_from_db()
+        return failed_at
+
+    def test_a_retry_never_revives_a_call_the_client_failed_meanwhile(
+        self, auth_client, chat_service, call_execution
+    ):
+        failed_at = self._fail_start(call_execution)
+        during_claim = []
+
+        def failed_by_the_client(**kwargs):
+            # The client's status PATCH lands while the session is created,
+            # written as CallExecutionStatusUpdateView writes it: FAILED with
+            # its generic reason, the earlier end time kept. Recorded, not
+            # asserted here: initiate_chat would turn an assert into a failure.
+            row = CallExecution.objects.get(id=call_execution.id)
+            during_claim.append(row.status)
+            row.status = CallExecution.CallStatus.FAILED
+            row.ended_reason = "Error processing simulation"
+            row.save(update_fields=["status", "ended_at", "ended_reason"])
+            return CreateSessionResult(
+                success=True, session_id="session-view-123", messages=[]
+            )
+
+        chat_service.create_session.side_effect = failed_by_the_client
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        assert during_claim == [CallExecution.CallStatus.PENDING]
+        chat_service.create_session.assert_called_once()
+        call_execution.refresh_from_db()
+        # The client's FAILED stands: the start was not written over it.
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.ended_reason == "Error processing simulation"
+        assert call_execution.ended_at == failed_at
+        assert call_execution.started_at is None
+        assert call_execution.assistant_id is None
+        assert "chat_session_id" not in (call_execution.call_metadata or {})
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution
+        ).exists()
+
+    def test_a_released_retry_claim_restores_the_failed_start(
+        self, auth_client, chat_service, call_execution
+    ):
+        from simulate.views.chat_simulation import _is_retryable_failed_start
+
+        self._fail_start(call_execution)
+        during_claim = []
+
+        def claim_seen_then_stopped(**kwargs):
+            # initiate_chat stops before any write of its own.
+            row = CallExecution.objects.get(id=kwargs["call_execution"].id)
+            during_claim.append(
+                (row.status, row.started_at, kwargs["call_execution"].status)
+            )
+            during_claim.append(kwargs["claimed_at"])
+            raise RuntimeError("provider down again")
+
+        with patch(
+            "simulate.views.chat_simulation.initiate_chat",
+            side_effect=claim_seen_then_stopped,
+        ):
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 500, response.content
+        [(row_status, row_start, entry_status), claimed_at] = during_claim
+        # While claimed, the retried start is PENDING on the claim.
+        assert row_status == CallExecution.CallStatus.PENDING
+        assert entry_status == CallExecution.CallStatus.PENDING
+        assert row_start == claimed_at
+        call_execution.refresh_from_db()
+        # Released: the failed start as it was, so it may be retried again.
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.started_at is None
+        assert call_execution.completed_at is None
+        assert call_execution.ended_reason == "provider down"
+        assert _is_retryable_failed_start(call_execution)
+
+    def test_a_cancel_during_a_retry_claim_is_not_restored_to_failed(
+        self, auth_client, chat_service, call_execution
+    ):
+        self._fail_start(call_execution)
+
+        def cancelled_meanwhile(**kwargs):
+            # A user cancel of the run lands while the session is created.
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.CANCELLED,
+                ended_reason="Cancelled by user",
+            )
+            return CreateSessionResult(
+                success=True, session_id="session-view-123", messages=[]
+            )
+
+        chat_service.create_session.side_effect = cancelled_meanwhile
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.CANCELLED
+        assert call_execution.ended_reason == "Cancelled by user"
+        assert call_execution.started_at is None
+        assert "chat_session_id" not in (call_execution.call_metadata or {})
+
+    @pytest.mark.parametrize("retry_claim", [True, False])
+    def test_a_takeover_of_a_stranded_retry_claim_restores_the_failed_start(
+        self, auth_client, chat_service, call_execution, retry_claim
+    ):
+        # A retry's claim was left PENDING (its process died before its
+        # release). The takeover's release puts the failed start back. A plain
+        # first-start claim (no failure end kept) is released as PENDING.
+        from simulate.views.chat_simulation import (
+            CHAT_START_CLAIM_TIMEOUT,
+            _is_retryable_failed_start,
+        )
+
+        failed_at = self._fail_start(call_execution)
+        stranded_at = timezone.now() - CHAT_START_CLAIM_TIMEOUT - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.PENDING,
+            started_at=stranded_at,
+            ended_at=failed_at if retry_claim else None,
+        )
+
+        with patch(
+            "simulate.views.chat_simulation.initiate_chat",
+            side_effect=RuntimeError("provider down again"),
+        ) as initiate:
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 500, response.content
+        initiate.assert_called_once()
+        call_execution.refresh_from_db()
+        assert call_execution.started_at is None
+        assert call_execution.ended_reason == "provider down"
+        if retry_claim:
+            assert call_execution.status == CallExecution.CallStatus.FAILED
+            assert call_execution.ended_at == failed_at
+            assert _is_retryable_failed_start(call_execution)
+        else:
+            assert call_execution.status == CallExecution.CallStatus.PENDING
+
+    def test_a_send_during_a_retry_claim_is_refused_without_a_write(
+        self, auth_client, chat_service, call_execution
+    ):
+        # While a retry's claim holds the failed start PENDING, a send that
+        # does not initiate is refused as it was on the FAILED row.
+        from simulate.services.alk_simulate_ingestion import (
+            FINISHED_CALL_WRITE_REFUSAL,
+        )
+
+        failed_at = self._fail_start(call_execution)
+        claimed_at = timezone.now()
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.PENDING, started_at=claimed_at
+        )
+
+        response = auth_client.post(
+            f"/simulate/call-executions/{call_execution.id}/chat/send-message/",
+            {
+                "initiate_chat": False,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 409, response.content
+        assert FINISHED_CALL_WRITE_REFUSAL in str(response.content)
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+        assert call_execution.started_at == claimed_at
+        assert call_execution.ended_reason == "provider down"
+        assert call_execution.ended_at == failed_at
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution
+        ).exists()
 
     @requires_ee_usage
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
