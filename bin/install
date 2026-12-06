@@ -368,10 +368,15 @@ if [[ "$(env_value OSS_RETURN_PASSWORD_RESET_LINK "" | tr '[:upper:]' '[:lower:]
   warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md › Reset a password)."
 fi
 
+# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
 telemetry_is_off() {
-  local value
-  value=$(compose_env_value FUTURE_AGI_TELEMETRY_DISABLED)
-  [[ "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" =~ ^(1|true|yes|on)$ ]]
+  local dnt analytics disabled
+  dnt=$(compose_env_value DO_NOT_TRACK | tr -d '[:space:]')
+  analytics=$(compose_env_value FUTURE_AGI_ANALYTICS | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  disabled=$(compose_env_value FUTURE_AGI_TELEMETRY_DISABLED | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  [[ -n "$dnt" && "$dnt" != 0 ]] && return 0
+  [[ -n "$analytics" && ! "$analytics" =~ ^(1|true|yes|on)$ ]] && return 0
+  [[ "$disabled" =~ ^(1|true|yes|on)$ ]]
 }
 
 # What deployment telemetry sends, before any account (and so any admin

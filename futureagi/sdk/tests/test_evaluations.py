@@ -855,6 +855,13 @@ def held_mixpanel(monkeypatch):
         return state.sent
 
     state.drain = drain
+    # Analytics on, whatever off switch the shell or CI exports.
+    for name in (
+        "DO_NOT_TRACK",
+        "FUTURE_AGI_ANALYTICS",
+        "FUTURE_AGI_TELEMETRY_DISABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(posthog_tracker, "client", Mock())
     monkeypatch.setattr(mixpanel_tracker, "track_event", track_event)
     monkeypatch.setattr(views, "get_mixpanel_properties", spy_properties)
