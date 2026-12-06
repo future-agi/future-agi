@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -106,6 +108,52 @@ func TestGRPCNoCredentialsRefusalIsLogged(t *testing.T) {
 	}
 	if n := bytes.Count(mu.bytes(), []byte("reason=no_credentials")); n != 1 {
 		t.Errorf("logged %d lines for 3 refusals within a second, want 1 (sampled)", n)
+	}
+}
+
+// The tap handle's refusal for missing credentials also reaches the auth
+// refusal counters /metrics reads, because the interceptor never sees the
+// call. Its sampled line carries the presented key's fingerprint and whether
+// a project header was sent, never their values.
+func TestGRPCNoCredentialsRefusalCountsAuthRefusal(t *testing.T) {
+	var logs bytes.Buffer
+	var mu syncWriter
+	mu.w = &logs
+	authn := &auth.Authenticator{}
+	s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
+		s.requireCreds = true
+		s.auth = authn
+		s.log = slog.New(slog.NewTextHandler(&mu, nil))
+	})
+	const apiKey, project = "synthetic-api-key-only", "synthetic-project"
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-api-key", apiKey, "x-project-name", project)
+	for i := 0; i < 2; i++ {
+		if code := status.Code(exportRaw(conn, ctx, emptySpans(t, 1))); code != codes.Unauthenticated {
+			t.Fatalf("Export without a secret: %v, want UNAUTHENTICATED", code)
+		}
+	}
+	snap := authn.AuthSnapshot()
+	if snap.GRPC.MissingCredentials != 2 || snap.GRPC.InvalidKey != 0 || snap.HTTP != (auth.RefusalCounts{}) {
+		t.Errorf("auth refusals = %+v, want 2 gRPC missing credentials", snap)
+	}
+	if got := s.IngestStats().Rejected["grpc/no_credentials/Unauthenticated"]; got != 2 {
+		t.Errorf("counted %d, want 2", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !bytes.Contains(mu.bytes(), []byte("reason=no_credentials")) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	line := string(mu.bytes())
+	if !strings.Contains(line, "key_fp="+auth.KeyFingerprint(apiKey)) {
+		t.Error("missing or incorrect key_fp")
+	}
+	if !strings.Contains(line, "has_project_header=true") {
+		t.Error("missing or incorrect has_project_header")
+	}
+	for field, marker := range map[string]string{"api_key": apiKey, "project": project, "user_agent": "user_agent="} {
+		if strings.Contains(line, marker) {
+			t.Errorf("log exposes %s", field)
+		}
 	}
 }
 
