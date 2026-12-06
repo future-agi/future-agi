@@ -1,12 +1,13 @@
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from django.db.models import DecimalField, Sum, Value
+from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
+from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
-from agentcc.models import AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
@@ -52,7 +53,7 @@ class SpendSummaryView(APIView):
         "orgs": {
           "<org_id>": {
             "total_spend": 82.50,
-            "per_key": {"key-abc": 40.0, ...},
+            "per_key": {"build-service": 40.0, ...},
             "per_user": {"alice": 30.0, ...},
             "per_model": {"gpt-4o": 50.0, ...}
           }
@@ -103,17 +104,32 @@ class SpendSummaryView(APIView):
                     "per_model": {},
                 }
 
-            # Per-org, per-key spend
+            # The gateway charges the name at request time, even if the key is
+            # later renamed. For ID-only logs, resolve the name within the org.
+            stored_name = (
+                AgentccAPIKey.no_workspace_objects.filter(
+                    organization_id=OuterRef("organization_id"),
+                    gateway_key_id=OuterRef("api_key_id"),
+                )
+                .order_by()
+                .values("name")[:1]
+            )
             for row in (
-                logs.exclude(api_key_id__isnull=True)
-                .exclude(api_key_id="")
-                .values("organization_id", "api_key_id")
+                logs.exclude(api_key_id="")
+                .values(
+                    "organization_id",
+                    key_name=Coalesce(
+                        KeyTextTransform("auth_key_name", "metadata"),
+                        Subquery(stored_name),
+                        output_field=TextField(),
+                    ),
+                )
                 .annotate(total=cost_sum)
                 .filter(total__gt=0)
             ):
                 org_str = str(row["organization_id"])
-                if org_str in result:
-                    result[org_str]["per_key"][row["api_key_id"]] = float(row["total"])
+                if org_str in result and row["key_name"]:
+                    result[org_str]["per_key"][row["key_name"]] = float(row["total"])
 
             # Per-org, per-user spend
             for row in (

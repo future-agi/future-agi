@@ -435,6 +435,41 @@ func TestPerOrg_KeyLevelBlocks(t *testing.T) {
 	}
 }
 
+func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {
+	const orgID = "org-1"
+	store := testTenantStore(orgID, &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		Keys: map[string]*tenant.BudgetLevelConfig{
+			"build-service": {Limit: 15.75},
+			"batch-service": {Limit: 25},
+		},
+	})
+	p := New(nil, testPricing(), true, store)
+	p.SeedOrgSpend(orgID, OrgSpendSummary{
+		PerKey: map[string]float64{"build-service": 15.75, "batch-service": 24.25},
+	})
+
+	request := func(id, name string) *models.RequestContext {
+		return makeRC("test-model", "test-provider", map[string]string{
+			tenant.MetadataKeyOrgID: orgID,
+			"auth_key_id":           id,
+			"auth_key_name":         name,
+		})
+	}
+	result := p.ProcessRequest(context.Background(), request("key-1", "build-service"))
+	if result.Error == nil || result.Error.Status != 429 || result.Error.Code != "org_budget_exceeded" {
+		t.Fatalf("exhausted key: got %v, want a budget rejection", result.Error)
+	}
+	rc := request("key-2", "batch-service")
+	if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+		t.Fatalf("under-budget key: got %v, want continue", result)
+	}
+	if remaining := rc.Metadata["org_budget_remaining"]; remaining != "0.75" {
+		t.Errorf("under-budget key: got %q remaining, want 0.75", remaining)
+	}
+}
+
 func TestPerOrg_TagLevelBlocks(t *testing.T) {
 	store := testTenantStore("org-1", &tenant.BudgetsConfig{
 		Enabled:       true,
