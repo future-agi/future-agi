@@ -47,7 +47,9 @@ def test_stt_normalize_sends_audio_unconverted_and_says_why(no_ffmpeg):
     with (
         # Loading pads short clips with librosa (the `audio` extra); the
         # conversion step under test starts from the loaded bytes.
-        patch.object(audio_processor, "audio_bytes_from_url_or_base64", lambda a: wav),
+        patch.object(
+            audio_processor, "audio_bytes_from_url_or_base64", lambda a, **kwargs: wav
+        ),
         patch.object(audio_processor.logger, "warning") as warning,
     ):
         audio_bytes, ext = audio_processor.AudioProcessor.normalize_audio_for_stt(
@@ -67,6 +69,7 @@ def test_litellm_transcription_sends_audio_unconverted_and_says_why(no_ffmpeg):
     wav = _wav_bytes()
     run_prompt = SimpleNamespace(
         model="whisper-1",
+        organization_id=None,
         _get_input_audio_from_messages=lambda: base64.b64encode(wav).decode(),
     )
     sent = {}
@@ -80,7 +83,9 @@ def test_litellm_transcription_sends_audio_unconverted_and_says_why(no_ffmpeg):
         raise Stop  # the provider call is all this test needs
 
     with (
-        patch.object(litellm_response, "audio_bytes_from_url_or_base64", lambda a: wav),
+        patch.object(
+            litellm_response, "audio_bytes_from_url_or_base64", lambda a, **kwargs: wav
+        ),
         patch.object(litellm_response.logger, "warning") as warning,
         patch.object(litellm_response.litellm, "transcription", fake_transcription),
         pytest.raises(Stop),
@@ -101,7 +106,8 @@ def test_deepgram_without_ffmpeg_names_the_missing_tool(no_ffmpeg):
     )
 
     run_prompt = SimpleNamespace(
-        _get_input_audio_from_messages=lambda: base64.b64encode(_wav_bytes()).decode()
+        organization_id=None,
+        _get_input_audio_from_messages=lambda: base64.b64encode(_wav_bytes()).decode(),
     )
     with (
         patch("pydub.AudioSegment.from_file") as from_file,

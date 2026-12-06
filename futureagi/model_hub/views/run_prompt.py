@@ -1131,8 +1131,9 @@ class LitellmAPIView(CreateAPIView):
 
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
-                organization_id=getattr(request, "organization", None)
-                or request.user.organization.id,
+                organization_id=(
+                    getattr(request, "organization", None) or request.user.organization
+                ).id,
                 messages=messages,
                 temperature=validated_data.get("temperature"),
                 frequency_penalty=validated_data.get("frequency_penalty"),

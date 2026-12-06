@@ -14,7 +14,9 @@ URL routing:
 import ipaddress
 import json
 import os
-from urllib.parse import urlparse, urlsplit
+import re
+import socket
+from urllib.parse import SplitResult, unquote, urlparse, urlsplit
 
 import certifi
 import idna
@@ -61,7 +63,7 @@ def _parse_endpoint(raw_endpoint: str) -> tuple[str, bool | None]:
     after it (a trailing slash, a path prefix, a query or fragment) is
     ignored, as it always was. Minio addresses buckets at the endpoint's root,
     and generated object URLs are path-style at the root of MINIO_URL's
-    authority, the shape tfc.utils.storage.is_own_storage_url recognises.
+    authority, a shape own_bucket_path recognises.
     Reject what cannot name a usable authority (an empty host, credentials,
     a scheme other than HTTP(S), a bad port) rather than deferring it to the
     first network request. Never include configuration in the error.
@@ -103,11 +105,11 @@ def _parse_endpoint(raw_endpoint: str) -> tuple[str, bool | None]:
 def _configured_authority(raw_endpoint: str) -> tuple[str, bool | None]:
     """Validate like _parse_endpoint, but keep the host[:port] as configured.
 
-    Stored object URLs are recognised as first-party by comparing their host
-    with the raw MINIO_URL setting (tfc.utils.storage.is_own_storage_url), and
-    Falcon builds its upload URLs from that setting (public_base_url). An IDN MINIO_URL
-    must therefore stay in its configured (Unicode) form in generated URLs;
-    HTTP clients and browsers apply IDNA themselves when they connect.
+    Falcon builds its upload URLs from the MINIO_URL setting (public_base_url),
+    and stored URLs are matched to it with IDNA applied on both sides
+    (own_bucket_path), so either form of the host is recognised. Generated
+    URLs keep the configured (Unicode) form, as they always have; HTTP clients
+    and browsers apply IDNA themselves when they connect.
     """
     _, scheme_hint = _parse_endpoint(raw_endpoint)
     parsed, _ = _split_endpoint(raw_endpoint)
@@ -166,10 +168,13 @@ class _EnvironmentProxyPoolManager(urllib3.PoolManager):
         self._through: dict[str, urllib3.ProxyManager] = {}
 
     def urlopen(self, method, url, redirect=True, **kw):
+        # Storage answers are never followed elsewhere: a redirect comes back
+        # to the SDK as the response it is, whatever the caller asked for.
+        del redirect
         proxy = _environment_proxy(url)
         if proxy is None:
-            return super().urlopen(method, url, redirect=redirect, **kw)
-        return self._proxy_manager(proxy).urlopen(method, url, redirect=redirect, **kw)
+            return super().urlopen(method, url, redirect=False, **kw)
+        return self._proxy_manager(proxy).urlopen(method, url, redirect=False, **kw)
 
     def _proxy_manager(self, proxy: str) -> urllib3.ProxyManager:
         if proxy not in self._through:
@@ -301,16 +306,343 @@ def server_reachable_url(file_url: str) -> str:
     return parsed._replace(scheme=scheme, netloc=internal_host).geturl()
 
 
-def extract_object_key(file_url: str, bucket_name: str) -> str:
-    """Extract the object key from a storage URL (S3, GCS, or MinIO)."""
-    if "storage.googleapis.com" in file_url:
-        # GCS: https://storage.googleapis.com/{bucket}/{key}
-        return file_url.split(f"{bucket_name}/", 1)[1]
-    if "amazonaws.com" in file_url:
-        # S3: https://{bucket}.s3.{region}.amazonaws.com/{key}
-        return file_url.split(".amazonaws.com/", 1)[1]
-    # MinIO / custom: http://host:port/{bucket}/{key}
-    return file_url.split(f"{bucket_name}/", 1)[1]
+# What follows the bucket in an S3 host: <bucket>.s3[.<region>].amazonaws.com.
+_S3_VIRTUAL_HOST = r"\.s3(?:\.[a-z0-9-]+)?\.amazonaws\.com"
+# A slash, backslash or dot written percent-encoded inside a key.
+_ENCODED_SEPARATORS = ("%2f", "%5c", "%2e")
+# The port a URL of each scheme has when it names none.
+_DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
+# MINIO_URL where the environment does not set it (get_object_url,
+# server_reachable_url).
+_MINIO_URL_DEFAULT = "http://localhost:9005"
+# An IP address value (_address_value).
+_Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _endpoint_settings() -> tuple[tuple[str, bool], ...]:
+    """The MinIO / S3-compatible endpoint settings our object URLs are made
+    on, each with whether the storage client connects to it: MINIO_URL as
+    get_object_url reads it (the environment, with its default), MINIO_URL as
+    tfc.settings.settings holds it (Falcon builds its upload URLs from it,
+    with a default of its own), S3_ENDPOINT_URL and S3_ENDPOINT. When
+    MINIO_URL is not set the two defaults differ, and URLs on either are
+    ours."""
+    try:
+        from tfc.settings import settings as app_settings
+    except ImportError:
+        app_settings = None
+    settings_minio_url: object = getattr(app_settings, "MINIO_URL", "")
+    return (
+        (os.getenv("MINIO_URL", _MINIO_URL_DEFAULT), False),
+        (settings_minio_url if isinstance(settings_minio_url, str) else "", False),
+        (os.getenv("S3_ENDPOINT_URL", ""), True),
+        (os.getenv("S3_ENDPOINT", ""), True),
+    )
+
+
+def _address_value(address: object) -> _Address | None:
+    """An IP address as one value however it is written: an IPv6 address in
+    any spelling and without a zone, an IPv4-mapped IPv6 address as its IPv4
+    address. None when ``address`` is not an IP address."""
+    try:
+        value = ipaddress.ip_address(str(address).split("%", 1)[0])
+    except ValueError:
+        return None
+    if isinstance(value, ipaddress.IPv6Address) and value.ipv4_mapped is not None:
+        return value.ipv4_mapped
+    return value
+
+
+def _host_form(host: str | None) -> str | None:
+    """``host`` as one spelling: lowercase and IDNA for a name, as
+    _parse_endpoint writes it, without a trailing dot; an IP address in its
+    canonical form (_address_value), IPv6 in brackets. None when it is not a
+    usable host."""
+    if not host:
+        return None
+    if ":" in host:
+        address = _address_value(host)
+        if address is None:
+            return None
+        return f"[{address}]" if address.version == 6 else str(address)
+    try:
+        name: str = _parse_endpoint(host)[0].rstrip(".")
+    except ValueError:
+        return None
+    address = _address_value(name)
+    return name if address is None else str(address)
+
+
+def _effective_port(parsed: SplitResult) -> int | None:
+    """The port a URL connects to: the one it names, else its scheme's
+    default. None when it names something that is not a port: not a number,
+    0, or above 65535."""
+    try:
+        port: int | None = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        return _DEFAULT_PORTS.get(parsed.scheme.lower())
+    return port or None
+
+
+def names_valid_port(url: object) -> bool:
+    """False when ``url`` names a port that is not one (not a number, 0, or
+    above 65535) or does not parse; True otherwise, including when it names
+    no port."""
+    try:
+        parsed: SplitResult = urlsplit(str(url))
+        port: int | None = parsed.port
+    except ValueError:
+        return False
+    return port != 0
+
+
+def _client_scheme(has_scheme: bool, scheme: str) -> str:
+    """The scheme the storage client connects to an S3 endpoint setting with
+    (get_storage_client): S3_SECURE when it is set, else the setting's own
+    scheme, else HTTPS on S3 and HTTP otherwise."""
+    secure_env: str | None = os.getenv("S3_SECURE")
+    if secure_env is not None:
+        secure: bool = secure_env.lower() == "true"
+    elif has_scheme:
+        secure = scheme == "https"
+    else:
+        secure = STORAGE_BACKEND == "s3"
+    return "https" if secure else "http"
+
+
+def _own_endpoints() -> list[tuple[str, frozenset[tuple[str, int]], str]]:
+    """(host, listeners, path prefix) of each endpoint setting
+    (_endpoint_settings) that names a usable authority. The host is in
+    _host_form. The listeners are the (scheme, port) pairs URLs on the
+    setting use, each port a number (a scheme's default filled in): the
+    setting's own scheme (HTTP without one, as get_object_url and
+    server_reachable_url write it) and, for a setting the storage client
+    connects to, the scheme it connects with (_client_scheme). The prefix is
+    the setting's path as public_base_url keeps it, "" for none."""
+    endpoints: list[tuple[str, frozenset[tuple[str, int]], str]] = []
+    for raw, client_endpoint in _endpoint_settings():
+        try:
+            _parse_endpoint(raw)
+            parsed, has_scheme = _split_endpoint(raw)
+            port: int | None = parsed.port
+        except ValueError:
+            continue
+        host: str | None = _host_form(parsed.hostname)
+        if host is None:
+            continue
+        written: str = parsed.scheme.lower() if has_scheme else "http"
+        schemes: set[str] = {written}
+        if client_endpoint:
+            schemes.add(_client_scheme(has_scheme, written))
+        listeners: frozenset[tuple[str, int]] = frozenset(
+            (scheme, _DEFAULT_PORTS[scheme] if port is None else port)
+            for scheme in schemes
+        )
+        endpoints.append((host, listeners, parsed.path.rstrip("/")))
+    return endpoints
+
+
+def _after_bucket(path: str, prefix: str, bucket_name: str) -> str | None:
+    """The rest of ``path`` after ``<prefix>/<bucket>/``, "" for the bucket
+    itself, or None when the path does not name the bucket there."""
+    base: str = f"{prefix}/{bucket_name}"
+    if path.startswith(base + "/"):
+        return path[len(base) + 1 :]
+    if path == base or path.startswith(base + "#"):
+        return ""
+    return None
+
+
+def own_bucket_path(
+    file_url: object, bucket_name: str, *, any_port: bool = False
+) -> tuple[str, bool] | None:
+    """Where ``file_url`` names ``bucket_name`` on our own storage: (the rest
+    of its path after the bucket, whether the URL is in a shape our URLs are
+    made in), else None.
+
+    This is the one reading of a storage URL that routing
+    (tfc.utils.storage.is_own_storage_url) and key extraction
+    (extract_object_key) share:
+
+    - ``<bucket>.s3.<...>.amazonaws.com`` with any path, and
+      ``storage.googleapis.com/<bucket>/...``, on any port; in shape only
+      without a port and, on S3, as ``<bucket>.s3[.<region>].amazonaws.com``.
+    - An endpoint setting (_own_endpoints) with the same host (IDNA applied,
+      an IP address in its canonical form) and the same scheme and numeric
+      port (a scheme's default filled in), with the bucket right after the
+      setting's own path prefix (Falcon's upload URLs keep MINIO_URL's
+      prefix) or first in the path. The prefix is tried first, so a prefix
+      named like the bucket still gives the key. With ``any_port`` the scheme
+      and port are not compared, and a URL on another one is not in shape.
+      A port that is not one (0, above 65535, not a number) is never in
+      shape.
+
+    A user name, password or query does not change the answer here;
+    extract_object_key refuses each of them."""
+    if not isinstance(file_url, str) or not bucket_name:
+        return None
+    try:
+        parsed: SplitResult = urlsplit(file_url, allow_fragments=False)
+    except ValueError:
+        return None
+    scheme: str = parsed.scheme.lower()
+    host: str | None = _host_form(parsed.hostname)
+    if scheme not in _DEFAULT_PORTS or host is None:
+        return None
+    port: int | None = _effective_port(parsed)
+    # parsed.port reads only once _effective_port has found a port.
+    no_port_named: bool = port is not None and parsed.port is None
+    path: str = parsed.path
+    bucket: str = bucket_name.lower()
+    if host == f"{bucket}.s3.amazonaws.com" or (
+        host.startswith(f"{bucket}.s3.") and host.endswith(".amazonaws.com")
+    ):
+        s3_host: str = re.escape(bucket) + _S3_VIRTUAL_HOST
+        in_shape: bool = no_port_named and bool(re.fullmatch(s3_host, host))
+        return path.removeprefix("/"), in_shape
+    if host == "storage.googleapis.com":
+        rest: str | None = _after_bucket(path, "", bucket_name)
+        return None if rest is None else (rest, no_port_named)
+    found: tuple[str, bool] | None = None
+    for own_host, listeners, prefix in _own_endpoints():
+        same_port: bool = port is not None and (scheme, port) in listeners
+        if own_host != host or not (same_port or any_port):
+            continue
+        for own_prefix in dict.fromkeys((prefix, "")):
+            rest = _after_bucket(path, own_prefix, bucket_name)
+            if rest is None:
+                continue
+            if same_port:
+                return rest, True
+            found = found or (rest, False)
+            break
+    return found
+
+
+# Layers of percent-encoding read from a path on our storage host
+# (on_own_storage_host). Generated URLs carry none.
+_PATH_DECODE_ROUNDS: int = 4
+
+
+def on_own_storage_host(url: object, bucket_name: str) -> bool:
+    """Whether ``url`` names ``bucket_name`` on one of our storage hosts, on
+    any port (own_bucket_path with ``any_port``), whether or not an object
+    key parses from it. The path is also read as an HTTP client or a reverse
+    proxy may send it: percent-decoded, with ``.``, ``..`` and empty
+    segments collapsed. Such a URL is read only with the storage client, and
+    only when its key parses (extract_object_key); it is never downloaded
+    over HTTP as an external URL.
+
+    Only a host of ours is decoded, and at most ``_PATH_DECODE_ROUNDS``
+    times: a path on our host still encoded after that counts as ours."""
+    if not isinstance(url, str) or not bucket_name:
+        return False
+    if own_bucket_path(url, bucket_name, any_port=True) is not None:
+        return True
+    try:
+        parsed: SplitResult = urlsplit(url)
+    except ValueError:
+        return False
+    bucket_root: str = parsed._replace(
+        path=f"/{bucket_name}/", query="", fragment=""
+    ).geturl()
+    if own_bucket_path(bucket_root, bucket_name, any_port=True) is None:
+        return False
+    path: str = parsed.path
+    decoded: str = unquote(path)
+    rounds: int = 1
+    while decoded != path:
+        if rounds > _PATH_DECODE_ROUNDS:
+            return True
+        path, decoded = decoded, unquote(decoded)
+        rounds += 1
+    segments: list[str] = []
+    for part in path.replace("\\", "/").split("/"):
+        if part == "..":
+            if segments:
+                segments.pop()
+        elif part not in ("", "."):
+            segments.append(part)
+    collapsed: str = parsed._replace(path="/" + "/".join(segments)).geturl()
+    return own_bucket_path(collapsed, bucket_name, any_port=True) is not None
+
+
+def _shared_provider_host(host: str) -> bool:
+    """Whether ``host`` serves every customer's buckets of a cloud provider
+    (AWS S3, GCS): its addresses are not ours alone."""
+    if host in ("amazonaws.com", "storage.googleapis.com"):
+        return True
+    return host.endswith(".amazonaws.com")
+
+
+def _storage_endpoint_addresses() -> set[tuple[_Address, int]]:
+    """(address, port) of every listener of every endpoint setting
+    (_own_endpoints): each address its host resolves to now, on each port
+    URLs on it use. A host that does not resolve adds none. Hosts of a cloud
+    provider shared by every customer (_shared_provider_host) are left out."""
+    addresses: set[tuple[_Address, int]] = set()
+    for host, listeners, _ in _own_endpoints():
+        if _shared_provider_host(host):
+            continue
+        try:
+            answers = socket.getaddrinfo(host.strip("[]"), None)
+        except (OSError, UnicodeError):
+            continue
+        for answer in answers:
+            address = _address_value(answer[4][0])
+            if address is None:
+                continue
+            addresses.update((address, port) for _, port in listeners)
+    return addresses
+
+
+def storage_endpoint_address(address: str, port: int) -> bool:
+    """Whether ``address`` on ``port`` is where a configured storage endpoint
+    listens (_storage_endpoint_addresses), comparing addresses as values
+    (_address_value). A download made on a URL's say-so is refused there
+    (tfc.utils.ssrf_guard.safe_fetch ``refuse_address``), so a spelling of a
+    storage address that own_bucket_path does not read as ours (another
+    name, an IP literal) is not fetched over HTTP either."""
+    value = _address_value(address)
+    if value is None:
+        return False
+    return (value, port) in _storage_endpoint_addresses()
+
+
+def extract_object_key(file_url: str, bucket_name: str) -> str | None:
+    """The object key of a URL into ``bucket_name`` on our own storage, else None.
+
+    Only URLs own_bucket_path finds in shape are read, and the key comes from
+    the parsed path alone: ``<bucket>.s3[.<region>].amazonaws.com/<key>``,
+    ``storage.googleapis.com/<bucket>/<key>``, or ``<endpoint>/<bucket>/<key>``
+    on MINIO_URL, S3_ENDPOINT_URL or S3_ENDPOINT (same host, scheme and
+    port), also after the endpoint's own path prefix. None for a user name or
+    password, a port the shape does not carry, a query string, a backslash,
+    an encoded slash, backslash or dot, an empty, ``.`` or ``..`` segment, and
+    a bucket named anywhere else in the path. A ``#`` stays in the key: generated keys
+    keep an uploaded file's name unencoded.
+    """
+    if not isinstance(file_url, str) or not bucket_name:
+        return None
+    if "?" in file_url or "\\" in file_url:
+        return None
+    try:
+        parsed: SplitResult = urlsplit(file_url, allow_fragments=False)
+    except ValueError:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    location: tuple[str, bool] | None = own_bucket_path(file_url, bucket_name)
+    if location is None or not location[1]:
+        return None
+    key: str = location[0]
+    if any(code in key.lower() for code in _ENCODED_SEPARATORS):
+        return None
+    if any(part in ("", ".", "..") for part in key.split("/")):
+        return None
+    return key
 
 
 ANONYMOUS_READ_ACTION = "s3:GetObject"
