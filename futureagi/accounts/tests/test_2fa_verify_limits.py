@@ -15,7 +15,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 
 from accounts.authentication import generate_encrypted_message
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
 from accounts.services import two_factor_challenge
 from accounts.services.recovery_service import generate_recovery_codes
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
@@ -163,7 +163,11 @@ def test_a_completed_password_reset_clears_the_account_limits(api_client, user):
         last_used_at=timezone.now(),
     )
     reset_token = generate_encrypted_message(
-        {"user_id": str(user.id), "id": str(reset_row.id)}
+        {
+            "user_id": str(user.id),
+            "id": str(reset_row.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
     )
     uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
     new_password = "BrandNewPass123!"

@@ -37,6 +37,7 @@ from accounts.authentication import (
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
 )
@@ -827,7 +828,11 @@ def initiate_password_reset(request):
                     last_used_at=timezone.now(),
                 )
                 token = generate_encrypted_message(
-                    {"user_id": str(user.id), "id": str(access_token.id)}
+                    {
+                        "user_id": str(user.id),
+                        "id": str(access_token.id),
+                        "purpose": PASSWORD_RESET_PURPOSE,
+                    }
                 )
 
                 # Generate uidb64
@@ -928,6 +933,12 @@ def reset_password_confirm(request, uidb64, token):
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
 
+        # Only a token minted for a reset link sets a password here. A sign-in
+        # access or refresh token, or a link minted before links carried a
+        # purpose, gets the same answer as a token that does not decrypt.
+        if decrypted_token_obj.get("purpose") != PASSWORD_RESET_PURPOSE:
+            return _gm.bad_request("Invalid token.")
+
         if not user_id or not token_id:
             return _gm.bad_request("Invalid token.")
 
@@ -978,6 +989,14 @@ def reset_password_confirm(request, uidb64, token):
                 return _gm.bad_request(
                     "New password cannot be the same as the old password."
                 )
+
+            # The link sets a password once. Two uses of it are ordered by the
+            # account lock above; only the first still finds its row active.
+            consumed: int = AuthToken.objects.filter(
+                id=auth_token_obj.id, is_active=True
+            ).update(is_active=False)
+            if consumed != 1:
+                return _gm.forbidden_response("Token has expired.")
 
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)

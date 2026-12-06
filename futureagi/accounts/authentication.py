@@ -1336,6 +1336,10 @@ def decode_token(token: str, *, transport: str = "http"):
         token_id = decrypted_token_obj.get("id")
         if not user_id:
             raise AuthenticationFailed("Invalid user id")
+        # A token minted for one purpose, such as a password reset link, is
+        # not a sign-in and never authenticates a request.
+        if decrypted_token_obj.get("purpose") is not None:
+            raise AuthenticationFailed("Invalid auth token")
 
         now = timezone.now()
         cache_key = f"access_token_{token_id}"

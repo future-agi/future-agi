@@ -1118,6 +1118,19 @@ class TestActivateAccountAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
+def _reset_token(user_id: str, token_id: str) -> str:
+    """A reset link token shaped as ``initiate_password_reset`` mints it."""
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+    payload: dict[str, str] = {
+        "user_id": user_id,
+        "id": token_id,
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    return generate_encrypted_message(payload)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestPasswordResetConfirmHappyPath:
@@ -1130,7 +1143,6 @@ class TestPasswordResetConfirmHappyPath:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1139,9 +1151,7 @@ class TestPasswordResetConfirmHappyPath:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         new_password = "BrandNewPass123!"
 
@@ -1156,6 +1166,150 @@ class TestPasswordResetConfirmHappyPath:
         assert check_password(new_password, user.password)
         access.refresh_from_db()
         assert access.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPasswordResetConfirmAcceptsOnlyResetLinks:
+    """Only a token minted for a reset link sets a password, and only once."""
+
+    NEW_PASSWORD = "Fresh-Synthetic-Pass-4821!"
+    OLD_PASSWORD = "testpassword123"
+
+    @staticmethod
+    def _reset_row(user):
+        from django.utils import timezone
+
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        return AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+
+    def _confirm(self, api_client, user, token: str, password: str | None = None):
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+        chosen: str = password or self.NEW_PASSWORD
+        body: dict[str, str] = {"new_password": chosen, "repeat_password": chosen}
+        url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+        return api_client.post(url, body, format="json")
+
+    def _assert_refused_like_an_unreadable_token(self, api_client, user, response):
+        from django.contrib.auth.hashers import check_password
+
+        unreadable = self._confirm(api_client, user, "not-a-fernet-token")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json() == unreadable.json()
+        user.refresh_from_db()
+        assert check_password(self.OLD_PASSWORD, user.password)
+
+    @pytest.mark.parametrize("kind", ["access", "refresh"])
+    def test_a_sign_in_token_is_refused(self, api_client, user, kind):
+        from accounts.services.token_service import issue_tokens
+
+        session: dict[str, str] = issue_tokens(user)
+
+        response = self._confirm(api_client, user, session[kind])
+
+        self._assert_refused_like_an_unreadable_token(api_client, user, response)
+
+    @pytest.mark.parametrize(
+        "extra",
+        [{}, {"purpose": None}, {"purpose": "synthetic_other_purpose"}],
+        ids=["no-purpose", "null-purpose", "other-purpose"],
+    )
+    def test_a_link_without_the_reset_purpose_is_refused(self, api_client, user, extra):
+        from accounts.authentication import generate_encrypted_message
+
+        reset_row = self._reset_row(user)
+        payload: dict[str, str | None] = {
+            "user_id": str(user.id),
+            "id": str(reset_row.id),
+            **extra,
+        }
+        token: str = generate_encrypted_message(payload)
+
+        response = self._confirm(api_client, user, token)
+
+        self._assert_refused_like_an_unreadable_token(api_client, user, response)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is True
+
+    def test_an_issued_reset_link_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+        from django.core.cache import cache
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        token: str = mail.call_args[0][2]["token"]
+        assert decrypt_message(token)["purpose"] == PASSWORD_RESET_PURPOSE
+
+        first = self._confirm(api_client, user, token)
+        second = self._confirm(api_client, user, token, "Second-Synthetic-Pass-7314!")
+
+        assert first.status_code == status.HTTP_200_OK, first.content
+        assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
+        user.refresh_from_db()
+        assert check_password(self.NEW_PASSWORD, user.password)
+
+    def test_a_reset_link_never_signs_a_request_in(self, api_client, user):
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        response = api_client.get(
+            "/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is True
+
+    def test_a_reset_ends_every_earlier_session(self, api_client, user):
+        from accounts.services.token_service import issue_tokens
+
+        session: dict[str, str] = issue_tokens(user)
+        bearer: str = f"Bearer {session['access']}"
+        before = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+        assert before.status_code == status.HTTP_200_OK, before.content
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        confirmed = self._confirm(api_client, user, token)
+
+        assert confirmed.status_code == status.HTTP_200_OK, confirmed.content
+        after = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+        assert after.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            refreshed = api_client.post(
+                "/accounts/token/refresh/",
+                {"refresh": session["refresh"]},
+                format="json",
+            )
+        assert refreshed.status_code == status.HTTP_400_BAD_REQUEST
 
 
 @pytest.mark.integration
@@ -1516,7 +1670,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1525,9 +1678,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=False,  # Inactive token
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1546,7 +1697,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1556,9 +1706,7 @@ class TestPasswordResetConfirmEdgeCases:
             last_used_at=timezone.now()
             - timedelta(days=3),  # 3 days ago (exceeds 2-day limit)
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1575,7 +1723,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models import User
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
@@ -1592,9 +1739,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(other_user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(other_user.id), str(access.id))
 
         # But URL uidb64 is for `user`
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
@@ -1614,10 +1759,8 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
-
         fake_id = str(uuid.uuid4())
-        token = generate_encrypted_message({"user_id": str(user.id), "id": fake_id})
+        token = _reset_token(str(user.id), fake_id)
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1634,7 +1777,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1643,9 +1785,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         # Try to set the password to the same value
@@ -1662,7 +1802,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         reset_row = AuthToken.objects.create(
@@ -1671,9 +1810,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(reset_row.id)}
-        )
+        token = _reset_token(str(user.id), str(reset_row.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         return reset_row, f"/accounts/password-reset-confirm/{uidb64}/{token}/"
 
