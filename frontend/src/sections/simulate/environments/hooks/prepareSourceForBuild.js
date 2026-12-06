@@ -59,8 +59,11 @@ function collectCredentialValues(source) {
   });
   if (source?.envText) Object.assign(values, parseDotEnv(source.envText));
   Object.entries(source?.envValues || {}).forEach(([alias, value]) => {
-    const text = typeof value === "string" ? value.trim() : "";
-    if (alias && text) values[alias] = text;
+    if (!alias || typeof value !== "string" || !value.trim()) return;
+    // A value field typed by hand is one line, so stray spaces are trimmed. A
+    // value with a line break can only come from a parsed .env (a PEM, say) and
+    // is sent as parsed, final newline included.
+    values[alias] = /[\r\n]/.test(value) ? value : value.trim();
   });
   return Object.fromEntries(
     Object.entries(values).filter(([, value]) => value !== ""),
