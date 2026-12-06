@@ -154,6 +154,7 @@ jobs:
         # doubt passes. Merge groups only: a pull request's backend clash is
         # Backend CI's to report.
         if: github.event_name == 'merge_group'
+        timeout-minutes: 4
         env:
           BASE_SHA: ${{ steps.landed.outputs.result }}
         run: |
@@ -163,12 +164,22 @@ jobs:
             echo "::notice title=Migration check::The landed base has no migration check; Backend CI decides."
             exit 0
           fi
-          # Blobs come on demand from this blobless checkout. A failed read
-          # leaves nothing to judge, and a doubt passes.
+          # Blobs come on demand from this blobless checkout, about 830 of
+          # them, which takes seconds. A failed read leaves nothing to judge,
+          # and a doubt passes. A read that is still going after 90 seconds
+          # is stopped and fails this job with its own message: a slow read
+          # must not hold the job, and must not pass as if it had been read.
           mkdir "$RUNNER_TEMP/candidate"
-          if ! git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" ||
-            ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
-              tar -x -C "$RUNNER_TEMP/candidate"; then
+          status=0
+          timeout 90 git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" &&
+            timeout 90 git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' \
+              > "$RUNNER_TEMP/candidate.tar" &&
+            tar -x -C "$RUNNER_TEMP/candidate" -f "$RUNNER_TEMP/candidate.tar" ||
+            status=$?
+          if [[ $status == 124 ]]; then
+            echo "::error title=Migration check::Reading the migration files out of Git took over 90 seconds and was stopped, so this merge group was not checked. Re-run the failed jobs; Backend CI still decides."
+            exit 1
+          elif [[ $status != 0 ]]; then
             echo "::warning title=Migration check::Could not read the migration files out of Git; Backend CI decides."
             exit 0
           fi
