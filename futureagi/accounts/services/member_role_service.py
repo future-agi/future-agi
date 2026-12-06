@@ -759,6 +759,16 @@ def _lock_and_reread_target(
         | {ws_id for _, ws_id in seats_now}
     )
     scope = _reread_actor_scope(organization, actor, reach)
+    # The seat read and the scope read are two statements. Read the rows
+    # once more: if they changed in between (a row granted, restored,
+    # removed or turned off), the two reads may not describe one moment, so
+    # answer with the retryable conflict before any write.
+    if revokes and set(
+        _target_seats_outside(organization, target_user_id, named_ws_ids)
+    ) != set(seats_now):
+        raise MemberRoleUpdateError(
+            ROLE_UPDATE_CONFLICT_RETRY, status_code=409, retryable=True
+        )
     revocable_seat_pks = {row.pk for row in target_ws_rows if row.pk in revocable}
     # A row the pick would take now that is not among the rows locked as
     # ones the revoke may take: refuse before any write rather than leave it
@@ -807,17 +817,19 @@ def _revocable_seat_pks(
 def _target_seats_outside(
     organization: Organization, target_user_id: UUID, named_ws_ids: set[UUID]
 ) -> list[tuple[UUID, UUID]]:
-    """``(pk, workspace_id)`` of the target's active workspace rows in the
-    organization outside ``named_ws_ids``: the rows a revoke may take before
-    its scope filter. A new plain query on ``default`` (no row lock), made
-    by ``_revocable_seat_pks`` before the lock and by
-    ``_lock_and_reread_target`` again after it."""
+    """``(pk, workspace_id)`` of the target's usable (on and not removed)
+    workspace rows in the organization outside ``named_ws_ids``: the rows a
+    revoke may take before its scope filter. A new plain query on
+    ``default`` (no row lock), made by ``_revocable_seat_pks`` before the
+    lock and by ``_lock_and_reread_target`` twice after it, around the
+    actor's scope read."""
     return list(
         WorkspaceMembership._base_manager.using("default")
         .filter(
             user_id=target_user_id,
             workspace__organization=organization,
             is_active=True,
+            deleted=False,
         )
         .exclude(workspace_id__in=named_ws_ids)
         .values_list("pk", "workspace_id")
