@@ -45,6 +45,9 @@ func TestDrainRecordsSeenAtPersistedAt(t *testing.T) {
 	seen := trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{
 		LRUSize: 10_000, MaxReuseAge: reuseAge, Logger: log,
 		Now: func() time.Time { return time.Now().Add(skew) },
+		// miniredis has no INFO memory section; shared seen writes need a
+		// validated sample (as newMiniRedisSeenStore supplies).
+		MemoryProbe: func(context.Context) (int64, int64, error) { return 1 << 20, 128 << 20, nil },
 	})
 	cfg := trajectory.Config{Mode: trajectory.ModeOn, PreviewMaxBytes: 128}.Normalize()
 	srv := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, NoopUsageEmitter{}, NoopMetering{},

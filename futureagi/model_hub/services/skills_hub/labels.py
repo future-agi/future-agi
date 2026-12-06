@@ -8,7 +8,13 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from model_hub.models.skills_hub import HubSkill, HubSkillLabel, HubSkillLabelEvent
+from model_hub.models.skills_hub import (
+    HubSkill,
+    HubSkillLabel,
+    HubSkillLabelEvent,
+    HubSkillVersion,
+)
+from model_hub.models.skills_hub_v11 import HubSkillJob, HubSkillTestRun
 from model_hub.selectors.skills_hub import scoped_skill
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.limits import LABEL_RE, MAX_LABELS, RESERVED_LABELS
@@ -58,6 +64,7 @@ def set_label(
     expected_release_revision: object = MISSING,
     expected_digest: str | None = None,
     evidence_run_id=None,
+    require_note_without_evidence: bool = False,
 ) -> HubSkillLabel:
     """Move one pointer with optional compare-and-swap, recording the change."""
     _validate_name(name)
@@ -84,7 +91,19 @@ def set_label(
         note=note,
         expected_digest=expected_digest,
         evidence_run_id=evidence_run_id,
+        require_evidence_or_note=require_note_without_evidence,
     )
+
+
+def _version_has_test_run(skill: HubSkill, version: HubSkillVersion) -> bool:
+    """Whether at least one completed test run exists for this skill version's exact digest."""
+    return HubSkillTestRun.objects.filter(
+        job__skill=skill,
+        job__organization_id=skill.organization_id,
+        job__workspace_id=skill.workspace_id,
+        job__status=HubSkillJob.Status.COMPLETED,
+        candidate_digest=version.digest,
+    ).exists()
 
 
 def _set_label_locked(
@@ -97,6 +116,7 @@ def _set_label_locked(
     expected_digest=None,
     evidence_run_id=None,
     evidence_currentness: dict | None = None,
+    require_evidence_or_note: bool = False,
 ) -> HubSkillLabel:
     """Private mutation seam: caller holds the skill lock and has authorized all moves."""
     _validate_name(name)
@@ -140,6 +160,18 @@ def _set_label_locked(
             )
         current.skill = skill
         return current
+    cleaned_note = (note or "").strip()
+    if (
+        require_evidence_or_note
+        and evidence_run_id is None
+        and not cleaned_note
+        and not _version_has_test_run(skill, version)
+    ):
+        raise SkillsHubError(
+            "label_note_required",
+            "Add a note explaining why you are moving this label without test evidence.",
+            status=400,
+        )
     if current is None:
         current = HubSkillLabel(skill=skill, name=name)
     current.version = version
@@ -154,7 +186,7 @@ def _set_label_locked(
         release_revision=advance_release_revision_locked(skill=skill),
         actor=actor.user,
         actor_api_key=actor.api_key,
-        note=note,
+        note=cleaned_note,
     )
     if evidence_run_id is not None:
         attach_test_evidence_locked(

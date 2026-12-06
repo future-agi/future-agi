@@ -279,12 +279,37 @@ def _canonical_json(value: Any) -> str:
     )
 
 
+# B7 (SKILLS_LOAD_VIA_DENYLIST) is applied in the SQL, which only runs on a
+# miss. An identity that can read skill loads (a SKILL filter item, a
+# skill.* column, a skill-version split) therefore keys on the active
+# denylist, so a change reads as a miss rather than serving loads it now
+# denies. The match is deliberately broad: a false positive only costs one
+# recompute after a denylist change. Other identities, and every identity
+# while the denylist is empty, keep their keys byte for byte. A worker whose
+# denylist differs mid-restart computes other lock keys, so its refresh is
+# fenced out at activation and cannot publish under this key.
+_SKILL_IDENTITY_MARKER = "skill"
+
+
+def _skill_load_via_key_suffix() -> str:
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_load_via_denylist_fingerprint,
+    )
+
+    fingerprint = skill_load_via_denylist_fingerprint()
+    # Canonical JSON escapes control characters, so no identity ends in "\n".
+    return f"\nskill-load-via-denylist:{fingerprint}" if fingerprint else ""
+
+
 def snapshot_cache_key(namespace: str, identity: Any) -> str:
     """Return a tenant-safe fixed-width key for one normalized query."""
 
     if not namespace:
         raise ValueError("snapshot namespace is required")
-    digest = hashlib.sha256(_canonical_json(identity).encode("utf-8")).hexdigest()
+    canonical = _canonical_json(identity)
+    if _SKILL_IDENTITY_MARKER in canonical.lower():
+        canonical += _skill_load_via_key_suffix()
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return f"exact-aggregation:v{_CACHE_VERSION}:{namespace}:{digest}"
 
 
@@ -1875,10 +1900,13 @@ def read_or_schedule_exact_snapshot(
             return None
         return snapshot
 
+    # State before snapshot, for the same reason as the re-read below: a
+    # publish between the reads is then seen as running or as the new snapshot,
+    # never as an older snapshot with no refresh in progress.
+    state = exact_refresh_state(namespace, normalized_identity)
     previous = read_servable(normalized_identity)
     if previous is None and stale_identity is not None:
         previous = read_servable(stale_identity)
-    state = exact_refresh_state(namespace, normalized_identity)
     if (
         revalidate_open_window
         and previous is not None
@@ -1966,8 +1994,12 @@ def read_or_schedule_exact_snapshot(
     # Eager test execution (or an exceptionally fast worker) may have already
     # published before enqueue returned. Re-read once; production requests do
     # not wait or poll here.
-    current = read_servable(normalized_identity)
+    # Read the refresh state before the snapshot. A worker publishes the
+    # snapshot and clears the state in one fenced step; reading the snapshot
+    # first could miss a publish that lands between the two reads and then
+    # find no state, which reads as a refresh that was never queued.
     current_state = exact_refresh_state(namespace, normalized_identity)
+    current = read_servable(normalized_identity)
     if current is not None:
         return _decorate_refresh_state(current, current_state)
     if previous is not None:

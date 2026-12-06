@@ -936,6 +936,67 @@ class TestAdaptationReplay:
             organization=organization
         ).exists()
 
+    def test_an_agent_connected_on_the_agents_page_is_adapted_as_imported(
+        self, submit, auth_client, retail, organization, workspace, settings
+    ):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.services.agent_versions import connected_payload
+        from simulate.services.harness_agent_versions import create_agent_version
+        from simulate.tests.test_harness_agent_versions import _passing, _preflight
+
+        settings.HARNESS_VERSIONING_ENABLED = True
+        definition = AgentDefinition.no_workspace_objects.create(
+            agent_name="Harbor",
+            agent_type="text",
+            provider="retell",
+            assistant_id="agent_harbor",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+            description="",
+        )
+        connected = create_agent_version(
+            definition,
+            parent=None,
+            env=None,
+            source={"kind": "provider"},
+            agent_payload=connected_payload(
+                "retell_chat", target="agent_harbor", inbound=True, speaks_first=None
+            ),
+            secret_values={"RETELL_API_KEY": "val-retell-1"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+        with patch(
+            "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+        ):
+            _preflight(connected)
+
+        with ExitStack() as stack:
+            for stub in _passing():
+                stack.enter_context(stub)
+            response = auth_client.post(
+                f"{ADAPTATIONS}/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(connected.id),
+                    "name": "Retail",
+                    "idempotency_key": "adapt-once",
+                },
+                format="json",
+            )
+
+        assert response.status_code == 202, response.content
+        job = HostedHarnessJob.no_workspace_objects.get(idempotency_key="adapt-once")
+        agent = job.payload["agent"]
+        assert (agent["connector"], agent["mode"]) == ("retell_chat", "provider_import")
+        assert agent["config"] == {"agent_id": "agent_harbor"}
+        assert job.payload["metadata"]["adaptation"]["agent_version_id"] == str(
+            connected.id
+        )
+
 
 @pytest.mark.django_db(transaction=True)
 def test_review_the_design_reads_the_ready_world_and_the_pairing(

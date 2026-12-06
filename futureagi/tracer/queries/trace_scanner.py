@@ -171,6 +171,7 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         content_unavailable_sides,
     )
+    from tracer.services.simulation_visibility import is_marked_span_attributes
 
     if not trace_ids:
         return []
@@ -180,6 +181,7 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
             [str(t) for t in trace_ids],
             project_id=str(project_id),
             include_heavy=False,
+            include_simulation_mark=True,
         )
 
     # Group CH spans by trace_id while preserving CH's start_time order.
@@ -195,6 +197,18 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
         ch_spans = by_trace.get(str(trace_id))
         if not ch_spans:
             continue
+
+        # Defense in depth: never feed marked simulated traces into Error Feed
+        # scanner passes even if a trace_id was enqueued directly.
+        if any(
+            is_marked_span_attributes(
+                getattr(span, "attrs_string", None),
+                _parse_resource_attrs(getattr(span, "resource_attrs", None)),
+            )
+            for span in ch_spans
+        ):
+            continue
+
         unavailable = [s.id for s in ch_spans if content_unavailable_sides(s)]
         if unavailable:
             # A preview is not the span's content: the trace is not scanned.
@@ -224,6 +238,18 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
         traces.append(TraceData(trace_id=str(trace_id), spans=root_spans))
 
     return traces
+
+
+def _parse_resource_attrs(raw: object) -> dict | None:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except (ValueError, TypeError):
+            return None
+    return None
 
 
 def _ch_span_to_span(span) -> SpanData:

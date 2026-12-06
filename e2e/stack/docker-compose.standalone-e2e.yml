@@ -44,11 +44,15 @@ services:
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
+      # Drafting starts a hosted builder turn, which needs an https callback URL (SIM-E2E-054).
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
       # Freeze pricing to the image's pinned LiteLLM catalog; no live GitHub fetch.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      # The app and seed/worker processes must share one key to decrypt stored credentials (see docker-compose.e2e.yml).
+      INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       # Native guest access is enabled only by the explicit native overlay.
       SKILLS_NATIVE_RUNTIME_URL: ""
       SKILLS_NATIVE_CALLBACK_URL: ""

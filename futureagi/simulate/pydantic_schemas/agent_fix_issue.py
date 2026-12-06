@@ -62,6 +62,8 @@ class IssueLaunch(BaseModel):
     reply_latency_margin_pct: int | None = Field(default=None, ge=0, le=MARGIN_PCT_MAX)
     cost_margin_pct: int | None = Field(default=None, ge=0, le=MARGIN_PCT_MAX)
     cost_limit_usd: float | None = Field(default=None, gt=0)
+    diagnosis_override: str | None = Field(default=None, max_length=4000)
+    notify_user_ids: list[str] = Field(default_factory=list)
 
 
 class IssueJobPhase(StrEnum):

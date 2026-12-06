@@ -29,6 +29,15 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 )
 
+// newMiniRedisSeenStore supplies the INFO memory sample that miniredis lacks
+// while keeping the Redis seen-key reads and writes real within the fixture.
+func newMiniRedisSeenStore(rdb *redis.Client, capacity int) *trajectory.SeenStore {
+	return trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{
+		LRUSize: capacity, MaxReuseAge: time.Hour, ProjectMaxReuseAge: time.Hour,
+		MemoryProbe: func(context.Context) (int64, int64, error) { return 1 << 20, 128 << 20, nil },
+	})
+}
+
 type recordedCHInsert struct {
 	Table string
 	Rows  []map[string]any
@@ -314,7 +323,7 @@ func TestServerTrajectoryItemFirstAndFallback(t *testing.T) {
 	defer rdb.Close()
 
 	cfg := trajectory.Config{Mode: trajectory.ModeOn, PreviewMaxBytes: 128}.Normalize()
-	seen := trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)
+	seen := newMiniRedisSeenStore(rdb, 10_000)
 	clock := newTestClock()
 	gate := newTestGate(t, writer, rdb, clock, nil, true)
 	srv := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, NoopUsageEmitter{}, NoopMetering{},
@@ -467,10 +476,10 @@ func TestServerCrossPodDedupBillingShadowAndLive(t *testing.T) {
 			clock := newTestClock()
 			// Two completely separate collector pods sharing ONLY Redis!
 			podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 			podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 			// Turn 10 lands on Pod A and commits durably to ClickHouse.
@@ -570,10 +579,10 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 
 	clock := newTestClock()
 	podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 	podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 	msgs := []map[string]any{
@@ -808,7 +817,7 @@ func newTrajFixture(t *testing.T, cfg trajectory.Config, ch *fakeTrajectoryCH, w
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.gate = newTestGate(t, f.writer, f.rdb, f.clock, log, wantOpen)
 	f.srv = New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, f.writer, nil, NoopUsageEmitter{}, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(f.rdb, 10_000, time.Hour, time.Hour)), WithTrajectoryGate(f.gate))
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(f.rdb, 10_000)), WithTrajectoryGate(f.gate))
 	return f
 }
 
@@ -1105,6 +1114,53 @@ func TestItemsV1BatchRefusedResendFailureDeadLettersInline(t *testing.T) {
 	}
 }
 
+// When the inline resend of a refused pointer batch fails, the drain's
+// writer-error line reports the resend's outcome: its ClickHouse status when
+// the rows were dead-lettered, the lost rows when the dead-letter write failed
+// too. The resend's own line gives that reason, not the error's text.
+func TestRefusedResendFailureLogsItsReason(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		dlFails bool
+		reason  string
+		lost    uint64
+	}{
+		{"dead-lettered", false, "clickhouse_error", 0},
+		{"dead-letter write failed", true, "dead_letter_write_failed", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := &fakeTrajectoryCH{
+				strictSpansError: "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)",
+				failInlineSpans:  true,
+			}
+			f := newTrajFixture(t, trajectory.Config{Mode: trajectory.ModeOn}, ch, true)
+			if tc.dlFails {
+				// A directory cannot be opened as the dead-letter file.
+				if err := os.Mkdir(f.dlq, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			postTrajOTLP(t, f.srv, trajTestOID, trajTestPID, agentTurn(t, 1))
+			f.srv.drainNow(context.Background())
+			logs := f.logs.String()
+			lines := logEvents(t, logs, "drain_write_error")
+			if len(lines) != 1 || lines[0]["reason"] != tc.reason || lines[0]["rows"] != 1.0 {
+				t.Fatalf("drain_write_error lines %v, want one with reason %s and 1 row", lines, tc.reason)
+			}
+			if !tc.dlFails && lines[0]["status"] != 500.0 {
+				t.Errorf("line %v, want the resend's status 500, not the refusal's", lines[0])
+			}
+			resend := logEvents(t, logs, "trajectory_spans_inline_resend_failed")
+			if len(resend) != 1 || resend[0]["reason"] != tc.reason || resend[0]["err"] != nil {
+				t.Errorf("resend lines %v, want one with reason %s and no error text", resend, tc.reason)
+			}
+			if got := f.writer.Snapshot().RowsLost; got != tc.lost {
+				t.Errorf("RowsLost = %d, want %d", got, tc.lost)
+			}
+		})
+	}
+}
+
 // TestDrainItemsFailureUsesOneShortBudget: trajectory_items gets
 // items_max_retries+1 = 2 attempts per drain (not the spans writer's 6), with
 // the quorum settings on its URL, then the drain falls back inline.
@@ -1212,7 +1268,7 @@ func TestBillFlagAloneEmitsLegacyEvent(t *testing.T) {
 	for name, opts := range map[string][]Option{
 		"bill flag, dedup off": {WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil)},
 		"bill flag, dedup on, gate closed": {
-			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, trajectory.NewSeenStore(rdb, 100, time.Hour, time.Hour)),
+			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, newMiniRedisSeenStore(rdb, 100)),
 			WithTrajectoryGate(closedGate),
 		},
 		"dedup on, no gate": {WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn}, nil)},

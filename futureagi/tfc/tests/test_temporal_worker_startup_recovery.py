@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -177,6 +178,84 @@ def test_fatal_worker_failure_reaches_supervisor_instead_of_silent_idle(worker_c
         run()
     assert any(isinstance(exc, ValueError) for exc in caught.value.exceptions)
     assert namespace.exits == [1]
+
+
+def test_queued_product_events_are_flushed_before_the_forced_exit(
+    worker_command, monkeypatch
+):
+    """os._exit skips atexit, so the PostHog client's queue must be flushed
+    by the command itself, before it exits."""
+    from analytics.posthog_util import posthog_tracker
+
+    namespace, run = worker_command
+    exits_seen_by_flush = []
+
+    def shutdown():
+        exits_seen_by_flush.append(list(namespace.exits))
+
+    monkeypatch.setattr(posthog_tracker, "shutdown", shutdown)
+    run()
+    assert exits_seen_by_flush == [[]]
+    assert namespace.exits == [0]
+
+
+def test_a_failed_flush_neither_blocks_exit_nor_hides_the_worker_error(
+    worker_command, monkeypatch
+):
+    from analytics.posthog_util import posthog_tracker
+
+    namespace, run = worker_command
+    namespace.fatal = True
+    shutdown = Mock(side_effect=RuntimeError("synthetic flush failure"))
+    monkeypatch.setattr(posthog_tracker, "shutdown", shutdown)
+    with pytest.raises(ExceptionGroup) as caught:
+        run()
+    assert any(isinstance(exc, ValueError) for exc in caught.value.exceptions)
+    shutdown.assert_called_once_with()
+    assert namespace.exits == [1]
+
+
+@pytest.mark.parametrize("fatal,expected", [(False, 0), (True, 1)])
+def test_an_error_raised_by_the_flush_helper_still_forces_the_exit(
+    worker_command, monkeypatch, fatal, expected
+):
+    """A second signal during the flush can raise out of the helper itself
+    (its handler runs on the closed runner); the forced exit must still run
+    with the status the worker earned."""
+    namespace, run = worker_command
+    namespace.fatal = fatal
+
+    def raising_helper(log):
+        raise RuntimeError("Runner is closed")
+
+    monkeypatch.setattr(command, "_flush_product_analytics", raising_helper)
+    with pytest.raises((RuntimeError, ExceptionGroup)):
+        run()
+    assert namespace.exits == [expected]
+
+
+def test_a_slow_flush_is_cut_off_and_the_worker_still_exits(
+    worker_command, monkeypatch
+):
+    """An unreachable PostHog must not hold the worker past the flush limit."""
+    from analytics.posthog_util import posthog_tracker
+
+    namespace, run = worker_command
+    started = threading.Event()
+    release = threading.Event()
+
+    def shutdown():
+        started.set()
+        release.wait()
+
+    monkeypatch.setattr(posthog_tracker, "shutdown", shutdown)
+    monkeypatch.setattr(command, "_ANALYTICS_FLUSH_TIMEOUT_SECONDS", 0.05)
+    try:
+        run()
+        assert started.wait(timeout=5)
+        assert namespace.exits == [0]
+    finally:
+        release.set()
 
 
 @pytest.mark.slow

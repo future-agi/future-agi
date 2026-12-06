@@ -88,15 +88,6 @@ const (
 	MinItemsInsertTimeout = 2 * time.Second
 	MaxItemsInsertTimeout = 60 * time.Second
 
-	// DefaultSeenRedisMaxMB is the default absolute Redis memory cap of the
-	// shared seen store: 0, no absolute cap. The cap is compared with the
-	// whole instance's used_memory (the same Redis holds billing streams and
-	// quota counters), so a fixed default would stop the store on any busy
-	// instance. The store is bounded by SeenDefaultRedisMaxFraction of
-	// maxmemory instead; seen_redis_max_mb adds an absolute cap only when it
-	// is set.
-	DefaultSeenRedisMaxMB = 0
-
 	// SeenRedisOn and SeenRedisOff are the values of seen_redis.
 	SeenRedisOn  = "on"
 	SeenRedisOff = "off"
@@ -159,9 +150,8 @@ type Config struct {
 	// SeenRedis is "on" (default) or "off". Off keeps the seen store in the
 	// pod-local LRU only (single-collector installs).
 	SeenRedis string `yaml:"seen_redis"`
-	// SeenRedisMaxMB, when positive, is an absolute cap on Redis used_memory
-	// (the whole instance) above which the shared seen store stops writing
-	// (0 -> no absolute cap; the maxmemory fraction always applies).
+	// SeenRedisMaxMB optionally caps shared seen-store reservations in MiB.
+	// Zero uses only the fraction of Redis maxmemory, which must be configured.
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
 
 	normalized bool
@@ -201,9 +191,6 @@ func (c Config) Normalize() Config {
 	c.SeenRedis = strings.ToLower(strings.TrimSpace(c.SeenRedis))
 	if c.SeenRedis == "" {
 		c.SeenRedis = SeenRedisOn
-	}
-	if c.SeenRedisMaxMB <= 0 {
-		c.SeenRedisMaxMB = DefaultSeenRedisMaxMB
 	}
 	projects := make(map[string]struct{}, len(c.CanaryProjectList)+len(c.CanaryProjects))
 	for p := range c.CanaryProjects {
@@ -331,9 +318,11 @@ func (c Config) SeenRedisEnabled() bool {
 //
 // max_reuse_age bounds the reuse age of every scope; session_ttl and
 // project_ttl can only lower it for their scope, so no setting lets a copy be
-// reused for longer than max_reuse_age. seen_redis_max_mb is the store's
-// absolute Redis memory cap (SeenOptions.RedisMaxBytes; 0: none, only the
-// maxmemory fraction applies).
+// reused for longer than max_reuse_age. seen_redis_max_mb is an optional
+// absolute cap on the store's own accounted reservations
+// (SeenOptions.RedisMaxBytes); 0 sets no absolute cap, and the fraction of
+// Redis maxmemory applies either way (the smaller wins). It is never compared
+// with the instance's used_memory.
 func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
 	cfg = cfg.Normalize()
 	if !cfg.SeenRedisEnabled() {
@@ -416,8 +405,8 @@ func ConfigFromEnv(base Config, getenv func(string) string) (Config, error) {
 	}
 	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_SEEN_REDIS_MAX_MB")); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_MAX_MB must be a positive integer")
+		if err != nil || n < 0 {
+			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_MAX_MB must be a non-negative integer")
 		}
 		cfg.SeenRedisMaxMB = n
 	}
