@@ -176,10 +176,56 @@ def _key_cases():
 
 @pytest.mark.parametrize("key, names", _key_cases())
 def test_a_roles_key_names_the_file_alk_reads_it_as(key, names):
-    """The shared fixture agent-learning-kit tests its reader against: both read every key the same way."""
+    """ALK's cases, read with no sealed rule: the platform's copy reads every key as ALK does."""
     from simulate.services.harness_actor_rules import knowledge_role_key
 
     assert knowledge_role_key(key) == names
+
+
+def test_a_key_with_an_empty_or_dot_part_names_no_file_with_no_sealed_rule():
+    files = {
+        harness_actor_rules.KNOWLEDGE_ROLES: json.dumps(
+            {
+                "knowledge/folder/": "policy",
+                "knowledge//x.md": "evaluator_only",
+                "knowledge/./y.md": "policy",
+                "knowledge/z.md": "policy",
+            }
+        ).encode()
+    }
+
+    roles = harness_actor_rules.knowledge_sources(files, {}, [])["roles"]
+
+    assert roles == {"knowledge/z.md": "policy"}
+
+
+def _sealed_without_dot_slash(roles: dict[str, str]) -> dict[str, bytes]:
+    """Files sealed by a release whose rule keeps a leading `./`, so `./knowledge/...` names no file."""
+    sealed = {**harness_actor_rules.KNOWLEDGE_ROLE_KEYS, "drop_prefix": ""}
+    return {
+        harness_actor_rules.ACTOR_RULES_FILE: json.dumps(
+            {"knowledge_roles": sealed}
+        ).encode(),
+        harness_actor_rules.KNOWLEDGE_ROLES: json.dumps(roles).encode(),
+    }
+
+
+def test_the_roles_shown_and_rewritten_are_read_by_the_sealed_rule():
+    from simulate.services.harness_file_roles import with_role
+
+    files = _sealed_without_dot_slash(
+        {"./knowledge/a.md": "evaluator_only", "knowledge/b.md": "policy"}
+    )
+    rules = harness_actor_rules.actor_rules(files)
+
+    shown = harness_actor_rules.knowledge_sources(files, rules, [])["roles"]
+    written = with_role(files, "knowledge/c.md", "seed_records")
+
+    assert shown == {"knowledge/b.md": "policy"}
+    assert json.loads(written[harness_actor_rules.KNOWLEDGE_ROLES]) == {
+        "knowledge/b.md": "policy",
+        "knowledge/c.md": "seed_records",
+    }
 
 
 def test_a_dot_slash_evaluator_only_key_is_hidden_and_the_sealed_rule_is_the_one_applied():

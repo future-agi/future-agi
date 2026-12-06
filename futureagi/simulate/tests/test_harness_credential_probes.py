@@ -689,6 +689,93 @@ def test_a_failure_names_the_variable_at_fault(
     assert result.aliases == at_fault
 
 
+ELEVENLABS_NO_USER_READ = {
+    "detail": {
+        "status": "missing_permissions",
+        "message": "The API key you used is missing the permission user_read",
+    }
+}
+OPENAI_NO_MODEL_READ = {
+    "error": {
+        "message": "Insufficient permissions. Missing scopes: api.model.read.",
+        "type": "invalid_request_error",
+    }
+}
+DEEPGRAM_NO_PROJECT_READ = {
+    "err_code": "FORBIDDEN",
+    "err_msg": "Insufficient permissions.",
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias", "status", "body"),
+    [
+        ("elevenlabs", "ELEVENLABS_API_KEY", 401, ELEVENLABS_NO_USER_READ),
+        ("openai", "OPENAI_API_KEY", 401, OPENAI_NO_MODEL_READ),
+        ("openai", "OPENAI_API_KEY", 403, OPENAI_NO_MODEL_READ),
+        ("deepgram", "DEEPGRAM_API_KEY", 403, DEEPGRAM_NO_PROJECT_READ),
+    ],
+)
+def test_a_scope_limited_key_is_not_reported_as_rejected(
+    provider_request, provider, alias, status, body
+):
+    provider_request.return_value = Mock(
+        status_code=status, content=jsonlib.dumps(body).encode()
+    )
+
+    result = probe(provider, {alias: "k"})
+
+    assert result.ok is True
+    assert "rejected" not in result.message
+    assert f"lacks permission for this check (HTTP {status})" in result.message
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias", "body"),
+    [
+        (
+            "elevenlabs",
+            "ELEVENLABS_API_KEY",
+            {"detail": {"status": "invalid_api_key", "message": "Invalid API key"}},
+        ),
+        ("openai", "OPENAI_API_KEY", {"error": {"code": "invalid_api_key"}}),
+        (
+            "deepgram",
+            "DEEPGRAM_API_KEY",
+            {"err_code": "INVALID_AUTH", "err_msg": "Invalid credentials."},
+        ),
+    ],
+)
+def test_an_invalid_key_is_still_rejected(provider_request, provider, alias, body):
+    provider_request.return_value = Mock(
+        status_code=401, content=jsonlib.dumps(body).encode()
+    )
+
+    result = probe(provider, {alias: "k"})
+
+    assert result.ok is False
+    assert result.message.endswith(f"rejected {alias} (HTTP 401)")
+
+
+def test_a_scope_limited_key_passes_the_credentials_check(provider_request):
+    provider_request.return_value = Mock(
+        status_code=401, content=jsonlib.dumps(ELEVENLABS_NO_USER_READ).encode()
+    )
+    payload = {
+        "source": {"kind": "github"},
+        "agent": {"connector": "auto", "config": {}},
+        "credential_values": {"ELEVENLABS_API_KEY": "k"},
+    }
+
+    probe_results = _preflight_credential_probe(payload)
+    checks = {
+        check["id"]: check
+        for check in _preflight_checks("github", None, 3, [], [], probe_results)
+    }
+
+    assert checks["credentials_valid"]["status"] == "passed"
+
+
 NUMBER = "+14844815043"
 CALLER = "+13125557682"
 ROUTING_VALUES = {**LIVEKIT_VALUES, "LIVEKIT_AGENT_NAME": "Morgan-467"}
