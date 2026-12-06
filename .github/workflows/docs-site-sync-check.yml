@@ -36,8 +36,9 @@ on:
 permissions:
   contents: read
 
+# A manual run gets its own group, so a main push cannot cancel it.
 concurrency:
-  group: docs-site-sync-check-${{ github.ref }}
+  group: docs-site-sync-check-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
