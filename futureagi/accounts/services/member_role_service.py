@@ -63,6 +63,18 @@ def update_member_role(
     _validate_workspace_access_in_org(workspace_access, organization)
     if ws_level is not None and workspace_id is not None:
         _validate_workspace_in_org(workspace_id, organization)
+    _check_workspace_access_in_actor_scope(
+        workspace_access, organization, actor, target_user_id
+    )
+    _check_sub_admin_level_change(
+        organization=organization,
+        actor=actor,
+        target_user_id=target_user_id,
+        target_membership=target_membership,
+        org_level=org_level,
+        ws_level=ws_level,
+        workspace_id=workspace_id,
+    )
 
     changes: dict[str, Any] = {}
 
@@ -140,6 +152,95 @@ def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -
         id=workspace_id, organization=organization
     ).exists():
         raise MemberRoleUpdateError("WS_NOT_IN_ORG")
+
+
+def _check_workspace_access_in_actor_scope(
+    workspace_access: list[dict] | None,
+    organization: Organization,
+    actor: User,
+    target_user_id: UUID,
+) -> None:
+    """Below org Admin, ``workspace_access`` may only name workspaces the actor
+    administers, at a level below Workspace Admin (the cap
+    ``WorkspaceMemberRoleUpdateAPIView`` applies), and never a workspace where
+    the target is a Workspace Admin. Anything else refuses the whole request
+    before any write, active membership and pending invite alike.
+    """
+    if not workspace_access:
+        return
+    scope = _revocable_workspace_ids(organization, actor)
+    if scope is None:
+        return
+    scope_strs = {str(ws_id) for ws_id in scope}
+    named_ws_ids = []
+    for entry in workspace_access:
+        ws_id = entry.get("workspace_id")
+        if not ws_id:
+            continue
+        if str(ws_id) not in scope_strs:
+            raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+        if entry.get("level", Level.WORKSPACE_VIEWER) >= Level.WORKSPACE_ADMIN:
+            raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
+        named_ws_ids.append(ws_id)
+    _refuse_peer_workspace_admin_rows(target_user_id, named_ws_ids)
+
+
+def _refuse_peer_workspace_admin_rows(target_user_id: UUID, ws_ids: list) -> None:
+    """Refuse when the target's stored row in any of ``ws_ids`` is at
+    Workspace Admin, active or not: a peer Workspace Admin removed from a
+    workspace is still one, and only an org Admin or Owner changes them."""
+    rows = WorkspaceMembership._base_manager.filter(
+        workspace_id__in=ws_ids, user_id=target_user_id, deleted=False
+    ).only("level", "role")
+    if any(row.level_or_legacy >= Level.WORKSPACE_ADMIN for row in rows):
+        raise MemberRoleUpdateError("WS_ROLE_MODIFY_FORBIDDEN", status_code=403)
+
+
+def _check_sub_admin_level_change(
+    *,
+    organization: Organization,
+    actor: User,
+    target_user_id: UUID,
+    target_membership: OrganizationMembership,
+    org_level: int | None,
+    ws_level: int | None,
+    workspace_id: UUID | None,
+) -> None:
+    """Below org Admin, nobody's organization level changes: ``org_level`` may
+    only repeat the target's current level, and that of any invite pending for
+    them. A single workspace level (``ws_level`` + ``workspace_id``) is set only
+    in a workspace the actor administers, below Workspace Admin, and never on
+    a member who is a Workspace Admin there. Anything else refuses the whole
+    request before any write.
+    """
+    scope = _revocable_workspace_ids(organization, actor)
+    if scope is None:
+        return
+
+    if org_level is not None:
+        target_user = User.objects.filter(id=target_user_id).first()
+        invite_levels = (
+            OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_user.email,
+                status=InviteStatus.PENDING,
+            ).values_list("level", flat=True)
+            if target_user
+            else []
+        )
+        level_changes = target_membership.level_or_legacy != org_level or any(
+            level != org_level for level in invite_levels
+        )
+        if level_changes:
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+    if ws_level is None or workspace_id is None:
+        return
+    if str(workspace_id) not in {str(ws_id) for ws_id in scope}:
+        raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+    if ws_level >= Level.WORKSPACE_ADMIN:
+        raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
+    _refuse_peer_workspace_admin_rows(target_user_id, [workspace_id])
 
 
 def _invite_workspace_access(
@@ -405,6 +506,20 @@ def _apply_workspace_access(
     revoke_scope = _revocable_workspace_ids(organization, actor)
     if revoke_scope is not None:
         revoke_qs = revoke_qs.filter(workspace_id__in=revoke_scope)
+        revoking = set(revoke_qs.values_list("workspace_id", flat=True))
+        # Below org Admin, the revoke may not take a workspace where the
+        # target is a Workspace Admin, nor the target's last active workspace
+        # (as in the scoped members/remove). The ws_level workspace is turned
+        # on after this, so it counts as kept.
+        _refuse_peer_workspace_admin_rows(target_user_id, list(revoking))
+        kept = WorkspaceMembership._base_manager.filter(
+            user_id=target_user_id,
+            workspace__organization=organization,
+            is_active=True,
+            deleted=False,
+        ).exclude(workspace_id__in=revoking)
+        if revoking and also_keep_ws_id is None and not kept.exists():
+            raise MemberRoleUpdateError("CANNOT_REMOVE_LAST_WS")
 
     revoked = revoke_qs.update(is_active=False, deleted=True, deleted_at=timezone.now())
     if revoked:
@@ -421,13 +536,17 @@ def _revocable_workspace_ids(
       limited to managing members/viewers by ``CanManageTargetUser``).
     - Everyone else (an org member/viewer who happens to be a workspace admin)
       may revoke only within the workspaces they themselves administer.
+
+    Read with ``no_workspace_objects``: the default manager narrows to the
+    request's workspace, which would drop the other workspaces the actor
+    administers.
     """
     actor_membership = get_org_membership(actor)
     actor_level = actor_membership.level_or_legacy if actor_membership else 0
     if actor_level >= Level.ADMIN:
         return None
 
-    memberships = WorkspaceMembership.objects.filter(
+    memberships = WorkspaceMembership.no_workspace_objects.filter(
         user=actor,
         workspace__organization=organization,
         is_active=True,
