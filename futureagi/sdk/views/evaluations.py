@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -294,6 +295,14 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
+        except UpstreamUnavailableError:
+            # The model gateway gave no response: retryable, not a server bug.
+            logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
+            return self._gm.custom_error_response(
+                503,
+                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception(f"Error in running standalone eval: {str(e)}")
             return self._gm.internal_server_error_response(

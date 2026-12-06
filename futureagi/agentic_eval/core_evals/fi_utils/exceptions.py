@@ -38,6 +38,13 @@ class EvalConfigError(ValueError):
     so callers may show it to users."""
 
 
+class UpstreamUnavailableError(ValueError):
+    """Raised when the model gateway gave no response to an evaluation call.
+
+    The request itself was not at fault and may be retried. A ValueError, so
+    callers that already catch ValueError keep handling it as before."""
+
+
 class CodeEvalSetupError(ValueError):
     """Raised when this install cannot run a code eval at all: no code
     executor, or no Node.js for a JavaScript eval. Its message is always one of

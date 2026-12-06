@@ -215,7 +215,14 @@ def get_logging_config(base_dir: str) -> dict:
             "httpx": {"level": "WARNING", "propagate": False},
             "httpcore": {"level": "WARNING", "propagate": False},
             "urllib3": {"level": "WARNING", "propagate": False},
-            "opentelemetry": {"level": "WARNING", "propagate": False},
+            # Its warnings and errors (e.g. a context it failed to detach) go
+            # to the structured console, not Python's plain last-resort
+            # stderr. No propagation, so a root log exporter cannot loop.
+            "opentelemetry": {
+                "handlers": ["console"],
+                "level": "WARNING",
+                "propagate": False,
+            },
             "openai": {"level": "WARNING", "propagate": False},
             "anthropic": {"level": "WARNING", "propagate": False},
             "LiteLLM": {"level": "WARNING", "propagate": False},

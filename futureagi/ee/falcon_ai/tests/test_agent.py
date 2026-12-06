@@ -8,8 +8,11 @@ Tests cover:
 - Agent run with mocked LLM
 """
 
+import asyncio
+import contextvars
 import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,6 +20,35 @@ from asgiref.sync import sync_to_async
 
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.modes import CORE_TOOLS
+
+_stream_context = contextvars.ContextVar("test_agent_stream_context", default=None)
+
+
+def _model_stream(*turns):
+    """A model stream with one list of chunks per call.
+
+    Each stream sets a context variable when it opens and resets it when it
+    closes, recording that it closed and any failure to reset (as when the
+    event loop's async-generator finalizer closes it later, in another task
+    and context).
+    """
+    streams = []
+
+    async def stream(messages, tools=None):
+        state = SimpleNamespace(closed=False, errors=[])
+        streams.append(state)
+        token = _stream_context.set(len(streams))
+        try:
+            for chunk in turns[len(streams) - 1]:
+                yield chunk
+        finally:
+            state.closed = True
+            try:
+                _stream_context.reset(token)
+            except ValueError as exc:
+                state.errors.append(exc)
+
+    return stream, streams
 
 
 @pytest.mark.django_db
@@ -251,6 +283,62 @@ class TestAgentRun:
         assert result["input_tokens"] == 16
         assert result["output_tokens"] == 6
         assert result["title"] == "Short Title"
+
+    @pytest.mark.asyncio
+    async def test_a_failing_callback_closes_the_model_stream_in_its_task(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        text = {
+            "choices": [{"delta": {"content": "Hi"}, "finish_reason": None}],
+            "model": "test-model",
+        }
+        stream, streams = _model_stream([text, text])
+        agent.llm_client.stream_completion = stream
+        closed_when_reported = []
+
+        async def send_callback(event):
+            if event["type"] == "text_delta":
+                raise RuntimeError("client went away")
+            if event["type"] == "error":
+                closed_when_reported.append(streams[0].closed)
+
+        await agent.run("Hi", [], send_callback)
+        # Closed as the loop exits, not on a later turn of the event loop.
+        closed = [s.closed for s in streams]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert closed_when_reported == [True]
+        assert closed == [True]
+        assert [s.errors for s in streams] == [[]]
+
+    @pytest.mark.asyncio
+    async def test_a_failing_title_chunk_closes_the_title_stream_in_its_task(
+        self, falcon_context, conversation
+    ):
+        conversation.title = "New conversation"
+        agent = AgentLoop(falcon_context, conversation)
+        agent._save_conversation_title = AsyncMock()
+        answer = {
+            "choices": [{"delta": {"content": "Answer"}, "finish_reason": "stop"}],
+            "model": "test-model",
+        }
+        # A malformed usage count raises in the title loop's body.
+        bad_usage = {"choices": [], "usage": {"prompt_tokens": None}}
+        stream, streams = _model_stream([answer], [bad_usage, answer])
+        agent.llm_client.stream_completion = stream
+
+        result = await agent.run("Hi", [], AsyncMock())
+        # Closed as the loop exits, not on a later turn of the event loop.
+        closed = [s.closed for s in streams]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert result["title"] is None
+        assert closed == [True, True]
+        assert [s.errors for s in streams] == [[], []]
+        agent._save_conversation_title.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_max_iterations_constant(self):

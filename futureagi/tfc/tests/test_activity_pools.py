@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
@@ -16,14 +17,30 @@ from tfc.temporal.common.activity_pools import PoolSpec
 
 pytestmark = pytest.mark.unit
 
-# Kept before the autouse fixture below replaces it.
+# Kept before the autouse fixtures below replace them.
 _real_activity_type = ap._activity_type
+_real_admission_info = ap._admission_info
+
+
+def _admission(queue="q", attempt=1, max_attempts=0, is_local=False, non_retryable=()):
+    return ap._Admission(
+        task_queue=queue,
+        attempt=attempt,
+        max_attempts=max_attempts,
+        is_local=is_local,
+        non_retryable_types=tuple(non_retryable),
+    )
 
 
 @pytest.fixture(autouse=True)
 def activity_type_from_input(monkeypatch):
     # Outside a worker there is no activity context; name the call directly.
     monkeypatch.setattr(ap, "_activity_type", lambda input: input.name)
+    monkeypatch.setattr(
+        ap,
+        "_admission_info",
+        lambda input: getattr(input, "admission", None) or _admission(),
+    )
 
 
 class _Next:
@@ -41,8 +58,8 @@ class _AsgirefNext:
         return await sync_to_async(input.work, thread_sensitive=False)()
 
 
-def _call(name, work):
-    return SimpleNamespace(name=name, work=work)
+def _call(name, work, admission=None):
+    return SimpleNamespace(name=name, work=work, admission=admission)
 
 
 async def _until(predicate, seconds=5.0):
@@ -571,3 +588,264 @@ def test_a_pool_full_at_capacity_with_nothing_waiting_is_not_warned_about():
     assert snapshots[0]["in_flight"] == snapshots[0]["threads"] == 1
     assert snapshots[0]["queued"] == 0
     assert [r["event"] for r in records] == ["activity_pool_occupancy"]
+
+
+def test_without_a_default_cap_unlisted_activities_skip_admission(monkeypatch):
+    def no_activity_info(_input):
+        raise AssertionError("admission read without a default cap")
+
+    monkeypatch.setattr(ap, "_admission_info", no_activity_info)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install(loop, specs=dict(ap.POOLS), default_max_workers=2)
+        inbound = interceptor.intercept_activity(_Next())
+        result = await inbound.execute_activity(_call("unlisted", lambda: "ok"))
+        return result, interceptor.default.snapshot()
+
+    result, snapshot = asyncio.run(run())
+    assert result == "ok"
+    assert snapshot["admission_cap"] is None
+    assert snapshot["admitted"] == snapshot["rejected_total"] == 0
+
+
+def test_unlisted_activities_over_the_default_cap_are_rejected_per_queue():
+    from structlog.testing import capture_logs
+
+    release = threading.Event()
+    ran = []
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install(
+            loop, specs=dict(ap.POOLS), default_max_workers=4, default_cap=2
+        )
+        inbound = interceptor.intercept_activity(_Next())
+        blocked = [
+            asyncio.ensure_future(
+                inbound.execute_activity(_call("unlisted", release.wait))
+            )
+            for _ in range(2)
+        ]
+        try:
+            assert await _until(lambda: interceptor.default_admitted == {"q": 2})
+            with pytest.raises(ApplicationError) as caught:
+                await inbound.execute_activity(_call("unlisted", lambda: ran.append(1)))
+            started = time.perf_counter()
+            control = await asyncio.wait_for(
+                inbound.execute_activity(
+                    _call("get_eval_task_state_activity", lambda: "ok")
+                ),
+                timeout=5,
+            )
+            elapsed = time.perf_counter() - started
+            other_queue = await asyncio.wait_for(
+                inbound.execute_activity(
+                    _call("unlisted", lambda: "other", _admission(queue="other"))
+                ),
+                timeout=5,
+            )
+            busy = interceptor.default.snapshot()
+        finally:
+            release.set()
+            await asyncio.gather(*blocked)
+        return SimpleNamespace(
+            error=caught.value,
+            control=control,
+            elapsed=elapsed,
+            other_queue=other_queue,
+            busy=busy,
+            counts=dict(interceptor.default_admitted),
+            admitted=interceptor.default.admitted,
+        )
+
+    try:
+        with capture_logs() as records:
+            outcome = asyncio.run(run())
+    finally:
+        release.set()
+    assert outcome.error.type == ap.SATURATED_ERROR_TYPE
+    assert outcome.error.non_retryable is False
+    assert ran == []
+    # Eval control steps and other queues are not held back by the cap.
+    assert outcome.control == "ok"
+    assert outcome.elapsed < 1
+    assert outcome.other_queue == "other"
+    assert outcome.busy["admission_cap"] == 2
+    assert outcome.busy["admitted"] == 2
+    assert outcome.busy["rejected_total"] == 1
+    assert outcome.counts == {}
+    assert outcome.admitted == 0
+    rejected = [
+        (r["pool"], r["task_queue"], r["activity_type"])
+        for r in records
+        if r["event"] == "activity_pool_rejected"
+    ]
+    assert rejected == [("default", "q", "unlisted")]
+
+
+@pytest.mark.parametrize(
+    "admission",
+    [
+        _admission(attempt=3, max_attempts=3),
+        _admission(is_local=True),
+        _admission(max_attempts=None),
+        _admission(non_retryable=[ap.SATURATED_ERROR_TYPE]),
+    ],
+    ids=["last-attempt", "local", "no-retry-policy", "saturation-not-retryable"],
+)
+def test_an_activity_a_rejection_would_end_is_admitted_over_the_cap(admission):
+    release = threading.Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install(
+            loop, specs=dict(ap.POOLS), default_max_workers=2, default_cap=1
+        )
+        inbound = interceptor.intercept_activity(_Next())
+        blocked = asyncio.ensure_future(
+            inbound.execute_activity(_call("unlisted", release.wait))
+        )
+        try:
+            assert await _until(lambda: interceptor.default_admitted == {"q": 1})
+            result = await asyncio.wait_for(
+                inbound.execute_activity(_call("unlisted", lambda: "ran", admission)),
+                timeout=5,
+            )
+            after = dict(interceptor.default_admitted)
+        finally:
+            release.set()
+            await blocked
+        return result, after, interceptor.default.rejected_total
+
+    try:
+        result, after, rejected = asyncio.run(run())
+    finally:
+        release.set()
+    assert result == "ran"
+    assert after == {"q": 1}
+    assert rejected == 0
+
+
+def test_a_cancelled_unlisted_activity_gives_back_its_admission():
+    release = threading.Event()
+    running = threading.Event()
+
+    def work():
+        running.set()
+        release.wait()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install(
+            loop, specs=dict(ap.POOLS), default_max_workers=2, default_cap=1
+        )
+        inbound = interceptor.intercept_activity(_Next())
+        task = asyncio.ensure_future(inbound.execute_activity(_call("unlisted", work)))
+        try:
+            assert await _until(running.is_set)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            counts = dict(interceptor.default_admitted)
+            admitted = interceptor.default.admitted
+            # The cap counts slots, not threads: the orphaned thread does not
+            # hold the next activity back.
+            result = await asyncio.wait_for(
+                inbound.execute_activity(_call("unlisted", lambda: "next")),
+                timeout=5,
+            )
+        finally:
+            release.set()
+        return counts, admitted, result
+
+    try:
+        counts, admitted, result = asyncio.run(run())
+    finally:
+        release.set()
+    assert counts == {}
+    assert admitted == 0
+    assert result == "next"
+
+
+def test_the_default_cap_follows_env():
+    assert ap.default_cap({}) is None
+    assert ap.default_cap({ap.DEFAULT_CAP_SETTING: ""}) is None
+    assert ap.default_cap({ap.DEFAULT_CAP_SETTING: " 3 "}) == 3
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-1"])
+def test_a_malformed_default_cap_is_logged_and_leaves_no_cap(bad):
+    from structlog.testing import capture_logs
+
+    with capture_logs() as records:
+        assert ap.default_cap({ap.DEFAULT_CAP_SETTING: bad}) is None
+    assert [
+        r["setting"] for r in records if r["event"] == "activity_pools_setting_invalid"
+    ] == [ap.DEFAULT_CAP_SETTING]
+
+
+@pytest.mark.parametrize(
+    ("env", "cap"), [({}, None), ({"TEMPORAL_POOL_DEFAULT_CAP": "5"}, 5)]
+)
+def test_the_worker_default_pool_reports_its_cap(env, cap):
+    loop = _SpyLoop()
+    interceptor = ap.install_from_env(loop, env=env)
+    try:
+        assert interceptor is not None
+        assert interceptor.default.snapshot()["admission_cap"] == cap
+    finally:
+        loop.installed[0].shutdown(wait=False)
+
+
+@pytest.mark.parametrize(
+    ("info", "expected"),
+    [
+        (
+            SimpleNamespace(
+                task_queue="tasks_s",
+                attempt=2,
+                is_local=False,
+                retry_policy=SimpleNamespace(
+                    maximum_attempts=3, non_retryable_error_types=["SomeError"]
+                ),
+            ),
+            ap._Admission("tasks_s", 2, 3, False, ("SomeError",)),
+        ),
+        (
+            SimpleNamespace(
+                task_queue="tasks_s",
+                attempt=1,
+                is_local=True,
+                retry_policy=SimpleNamespace(
+                    maximum_attempts=0, non_retryable_error_types=None
+                ),
+            ),
+            ap._Admission("tasks_s", 1, 0, True, ()),
+        ),
+        (
+            SimpleNamespace(task_queue="tasks_s", attempt=1, retry_policy=None),
+            ap._Admission("tasks_s", 1, None, False, ()),
+        ),
+    ],
+    ids=["policy", "local-unlimited", "no-policy"],
+)
+def test_admission_is_read_from_the_activity_info(monkeypatch, info, expected):
+    monkeypatch.setattr(ap, "activity", SimpleNamespace(info=lambda: info))
+    assert _real_admission_info(None) == expected
+
+
+def test_admission_reads_fields_the_real_activity_info_has():
+    # dataclasses.replace raises TypeError on a field temporalio's Info lacks,
+    # so this pins the field names to the installed temporalio.
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(
+        env.info,
+        task_queue="tasks_s",
+        attempt=2,
+        retry_policy=RetryPolicy(maximum_attempts=3, non_retryable_error_types=["X"]),
+    )
+    assert env.info.is_local is False
+    assert env.run(_real_admission_info, None) == ap._Admission(
+        "tasks_s", 2, 3, False, ("X",)
+    )

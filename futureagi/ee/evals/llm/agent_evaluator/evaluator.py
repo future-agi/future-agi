@@ -21,6 +21,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import aclosing
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any, Optional
@@ -98,6 +99,7 @@ from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.exceptions import (  # noqa: E402
     EvalConfigError,
     MediaNotAccessibleError,
+    UpstreamUnavailableError,
 )
 
 # ── User-facing error message ────────────────────────────────────────────
@@ -1583,7 +1585,7 @@ class AgentEvaluator:
         )
 
         if response is None:
-            raise ValueError(
+            raise UpstreamUnavailableError(
                 "Protect evaluation failed: gateway unavailable or returned no response."
             )
 
@@ -2548,16 +2550,21 @@ class AgentEvaluator:
                 # Keep the configured response schema on the recovery call.
                 # It is the last attempt even if its transport fails.
                 final_text = ""
-                async for chunk in agent.llm_client.stream_completion(
-                    clean_messages, tools=None
-                ):
-                    usage = chunk.get("usage") or {}
-                    agent.total_input_tokens += usage.get("prompt_tokens", 0)
-                    agent.total_output_tokens += usage.get("completion_tokens", 0)
-                    for choice in chunk.get("choices", []) or []:
-                        final_text += (choice.get("delta") or {}).get("content") or ""
-                        if choice.get("finish_reason"):
-                            agent_result["finish_reason"] = choice["finish_reason"]
+                # Close the stream in this task, not later from the loop's
+                # async-generator finalizer, so a cancelled call's tracing
+                # context is detached in the context that attached it.
+                async with aclosing(
+                    agent.llm_client.stream_completion(clean_messages, tools=None)
+                ) as stream:
+                    async for chunk in stream:
+                        usage = chunk.get("usage") or {}
+                        agent.total_input_tokens += usage.get("prompt_tokens", 0)
+                        agent.total_output_tokens += usage.get("completion_tokens", 0)
+                        for choice in chunk.get("choices", []) or []:
+                            delta = choice.get("delta") or {}
+                            final_text += delta.get("content") or ""
+                            if choice.get("finish_reason"):
+                                agent_result["finish_reason"] = choice["finish_reason"]
                 agent_result["content"] = final_text
                 agent_result["input_tokens"] = agent.total_input_tokens
                 agent_result["output_tokens"] = agent.total_output_tokens

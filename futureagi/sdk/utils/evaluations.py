@@ -4,6 +4,7 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -619,7 +620,12 @@ def _run_protect(
                 )
             )
         except Exception as e:
-            logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
+            if isinstance(e, UpstreamUnavailableError):
+                # The gateway gave no response: not a server bug, so no
+                # error-level log (and no error alert) for it.
+                logger.warning("protect_eval_upstream_unavailable", user_id=user.id)
+            else:
+                logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
 
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -632,6 +638,9 @@ def _run_protect(
                 api_call_log_row.config = json.dumps(config_dict)
                 api_call_log_row.save()
 
+            if isinstance(e, UpstreamUnavailableError):
+                # Kept as is: the view answers 503, not a server error.
+                raise
             raise StandaloneEvaluationError(e)  # noqa: B904
 
         formatted = {
@@ -729,7 +738,7 @@ def _run_protect(
 
         logger.info(f"Protect Eval | Completed: user: {user.id}")
         return formatted
-    except EvaluationDenied:
+    except (EvaluationDenied, UpstreamUnavailableError):
         raise
     except Exception as e:
         logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")

@@ -293,6 +293,9 @@ err_dict = {
     "FAILED_TO_RUN_STANDALONE_EVAL": [
         "Unable to run standalone evaluation. Please try again."
     ],
+    "PROTECT_UPSTREAM_UNAVAILABLE": [
+        "The evaluation model is temporarily unavailable. Please try again."
+    ],
     "FAILED_CREATION_OBSERVATION_SPAN": [
         "Unable to create observation span. Please try again."
     ],

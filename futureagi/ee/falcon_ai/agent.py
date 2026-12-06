@@ -3,6 +3,7 @@ import json
 import re
 import traceback
 import uuid
+from contextlib import aclosing
 
 import structlog
 from channels.db import database_sync_to_async
@@ -397,70 +398,78 @@ class AgentLoop:
                 )
 
             try:
-                async for chunk in self.llm_client.stream_with_retry(
-                    messages, openai_tools if openai_tools else None
-                ):
-                    choices = chunk.get("choices", [])
-                    if not choices:
-                        # Track token usage from chunk
+                # Close the stream here, in this task, on any early exit; left
+                # to the async-generator finalizer it is closed in another
+                # task and context.
+                async with aclosing(
+                    self.llm_client.stream_with_retry(
+                        messages, openai_tools if openai_tools else None
+                    )
+                ) as stream:
+                    async for chunk in stream:
+                        choices = chunk.get("choices", [])
+                        if not choices:
+                            # Track token usage from chunk
+                            usage = chunk.get("usage")
+                            if usage:
+                                self.total_input_tokens += usage.get("prompt_tokens", 0)
+                                self.total_output_tokens += usage.get(
+                                    "completion_tokens", 0
+                                )
+                            continue
+                        delta = choices[0].get("delta", {})
+                        finish_reason = choices[0].get("finish_reason")
+                        model_used = chunk.get("model", model_used)
+
+                        # Track usage if present in chunk
                         usage = chunk.get("usage")
                         if usage:
                             self.total_input_tokens += usage.get("prompt_tokens", 0)
                             self.total_output_tokens += usage.get(
                                 "completion_tokens", 0
                             )
-                        continue
-                    delta = choices[0].get("delta", {})
-                    finish_reason = choices[0].get("finish_reason")
-                    model_used = chunk.get("model", model_used)
 
-                    # Track usage if present in chunk
-                    usage = chunk.get("usage")
-                    if usage:
-                        self.total_input_tokens += usage.get("prompt_tokens", 0)
-                        self.total_output_tokens += usage.get("completion_tokens", 0)
-
-                    # Handle text content
-                    if delta.get("content"):
-                        text = delta["content"]
-                        current_content += text
-                        await send_callback(
-                            {
-                                "type": "text_delta",
-                                "data": {
-                                    "delta": text,
-                                    "message_id": assistant_message_id,
-                                },
-                            }
-                        )
-
-                    # Handle tool calls
-                    if delta.get("tool_calls"):
-                        for tc in delta["tool_calls"]:
-                            idx = tc.get("index", 0)
-                            if idx not in tool_calls_accumulator:
-                                tool_calls_accumulator[idx] = {
-                                    "id": tc.get("id", ""),
-                                    "name": "",
-                                    "arguments": "",
+                        # Handle text content
+                        if delta.get("content"):
+                            text = delta["content"]
+                            current_content += text
+                            await send_callback(
+                                {
+                                    "type": "text_delta",
+                                    "data": {
+                                        "delta": text,
+                                        "message_id": assistant_message_id,
+                                    },
                                 }
-                            if tc.get("function", {}).get("name"):
-                                tool_calls_accumulator[idx]["name"] = tc["function"][
-                                    "name"
-                                ]
-                            if tc.get("function", {}).get("arguments"):
-                                tool_calls_accumulator[idx]["arguments"] += tc[
-                                    "function"
-                                ]["arguments"]
+                            )
 
-                    # Drain trailing usage chunks before starting tool execution.
-                    if finish_reason == "tool_calls":
-                        continue
-                    # stop / end_turn / max_tokens — continue draining
-                    # the stream so we capture the trailing usage chunk
-                    # (sent by stream_options.include_usage).
-                    if finish_reason in ("stop", "end_turn", "max_tokens"):
-                        continue
+                        # Handle tool calls
+                        if delta.get("tool_calls"):
+                            for tc in delta["tool_calls"]:
+                                idx = tc.get("index", 0)
+                                if idx not in tool_calls_accumulator:
+                                    tool_calls_accumulator[idx] = {
+                                        "id": tc.get("id", ""),
+                                        "name": "",
+                                        "arguments": "",
+                                    }
+                                if tc.get("function", {}).get("name"):
+                                    tool_calls_accumulator[idx]["name"] = tc[
+                                        "function"
+                                    ]["name"]
+                                if tc.get("function", {}).get("arguments"):
+                                    tool_calls_accumulator[idx]["arguments"] += tc[
+                                        "function"
+                                    ]["arguments"]
+
+                        # Drain trailing usage chunks before starting tool execution.
+                        if finish_reason == "tool_calls":
+                            continue
+                        # stop / end_turn / max_tokens — continue draining
+                        # the stream so we capture the trailing usage chunk
+                        # (sent by stream_options.include_usage).
+                        if finish_reason in ("stop", "end_turn", "max_tokens"):
+                            continue
             except ManagedServiceError:
                 raise
             except Exception as e:
@@ -840,19 +849,22 @@ class AgentLoop:
                 },
             ]
             title_parts = []
-            async for chunk in self.llm_client.stream_with_retry(
-                title_messages, tools=None, max_retries=1
-            ):
-                usage = chunk.get("usage")
-                if usage:
-                    self.total_input_tokens += usage.get("prompt_tokens", 0)
-                    self.total_output_tokens += usage.get("completion_tokens", 0)
+            async with aclosing(
+                self.llm_client.stream_with_retry(
+                    title_messages, tools=None, max_retries=1
+                )
+            ) as stream:
+                async for chunk in stream:
+                    usage = chunk.get("usage")
+                    if usage:
+                        self.total_input_tokens += usage.get("prompt_tokens", 0)
+                        self.total_output_tokens += usage.get("completion_tokens", 0)
 
-                choices = chunk.get("choices", [])
-                if choices:
-                    delta = choices[0].get("delta", {})
-                    if delta.get("content"):
-                        title_parts.append(delta["content"])
+                    choices = chunk.get("choices", [])
+                    if choices:
+                        delta = choices[0].get("delta", {})
+                        if delta.get("content"):
+                            title_parts.append(delta["content"])
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:

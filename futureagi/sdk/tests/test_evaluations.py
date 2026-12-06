@@ -395,6 +395,75 @@ class TestStandaloneEvalCostLogging:
         assert log_row.status == APICallStatusChoices.SUCCESS.value
         log_row.save.assert_called_once_with()
 
+    @pytest.mark.parametrize("upstream_unavailable", [True, False])
+    def test_protect_keeps_an_upstream_unavailable_error_and_logs_it(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+        upstream_unavailable,
+    ):
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        log_row = Mock(
+            status=APICallStatusChoices.PROCESSING.value,
+            config=json.dumps({"source": "standalone_v2"}),
+        )
+        bill = Mock(return_value=log_row)
+        monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", bill)
+        error = (
+            UpstreamUnavailableError("gateway gave no response")
+            if upstream_unavailable
+            else RuntimeError("Evaluation engine failed")
+        )
+        expected = (UpstreamUnavailableError, evaluations.StandaloneEvaluationError)
+
+        from structlog.testing import capture_logs
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=error),
+        ):
+            with pytest.raises(expected) as raised:
+                evaluations._run_protect(
+                    {"input": "test input"},
+                    {},
+                    False,
+                    eval_template.eval_id,
+                    user,
+                    "sdk-eval-id",
+                    workspace=workspace,
+                )
+
+        errors = [e for e in logs if e["log_level"] in ("error", "critical")]
+        if upstream_unavailable:
+            # Not wrapped, so the view can answer 503 instead of 500.
+            assert raised.value is error
+            # No response from the gateway is not a server bug: a warning,
+            # never an error-level record that alerts like one.
+            assert errors == []
+            assert [
+                e["log_level"]
+                for e in logs
+                if e["event"] == "protect_eval_upstream_unavailable"
+            ] == ["warning"]
+        else:
+            assert type(raised.value) is evaluations.StandaloneEvaluationError
+            assert raised.value.args == (error,)
+            assert any(e["event"].startswith("Protect Eval | Failed") for e in errors)
+        assert log_row.status == APICallStatusChoices.ERROR.value
+        assert json.loads(log_row.config)["output"] == {
+            "output": None,
+            "reason": str(error),
+        }
+        log_row.save.assert_called_once_with()
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -551,6 +620,40 @@ class TestStandaloneEvalV1API:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.parametrize(
+        ("upstream_unavailable", "expected_status", "expected_code"),
+        [
+            (True, status.HTTP_503_SERVICE_UNAVAILABLE, "service_unavailable"),
+            (False, status.HTTP_500_INTERNAL_SERVER_ERROR, "server_error"),
+        ],
+    )
+    def test_protect_upstream_unavailable_is_503_and_other_errors_stay_500(
+        self, sdk_client, upstream_unavailable, expected_status, expected_code
+    ):
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+
+        error = (
+            UpstreamUnavailableError("gateway gave no response")
+            if upstream_unavailable
+            else RuntimeError("Evaluation engine failed")
+        )
+        with (
+            patch("sdk.views.evaluations._run_protect", side_effect=error),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/eval/",
+                {"inputs": [{"input": "hello"}], "config": {"7": {}}},
+                format="json",
+            )
+
+        assert response.status_code == expected_status, response.data
+        assert response.data["code"] == expected_code
+        # The internal error text is never sent to the caller.
+        assert str(error) not in str(response.data)
 
 
 @pytest.mark.integration

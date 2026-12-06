@@ -16,6 +16,14 @@ once with a retryable ``ActivityPoolSaturated`` error, instead of holding a
 Temporal slot in a queue. Activities not listed here keep using the default
 pool, sized as before. Same routing mechanism as
 ``tfc.temporal.embedded._QueueRoutingExecutor``.
+
+The default pool has no admission cap unless ``TEMPORAL_POOL_DEFAULT_CAP`` is
+set. With it set, unlisted activities running at once are counted per task
+queue (each queue's worker has its own activity slots), and one over the cap
+fails with the same retryable error. An activity that the rejection would end
+rather than delay is always admitted: a local activity, one with no retry
+policy, one on its last attempt, or one whose policy makes that error
+non-retryable.
 """
 
 import asyncio
@@ -226,6 +234,7 @@ class CountingPool(concurrent.futures.ThreadPoolExecutor):
                 "in_flight": self._in_flight,
                 "running": self._running,
                 "queued": len(self._waiting_since),
+                "admission_cap": self.spec.admission_cap,
                 "admitted": self.admitted,
                 "rejected_total": self.rejected_total,
                 "max_wait_s": round(max_wait, 3),
@@ -240,13 +249,19 @@ class RoutingExecutor(CountingPool):
     activity's pool; anything else (unlisted activities, SDK internals,
     registration, a nested call of a pooled activity) runs on this executor's
     own threads, which are counted and reported as the ``default`` pool.
+    ``admission_cap`` None (the default) never rejects an unlisted activity.
     """
 
-    def __init__(self, pools: dict[str, CountingPool], max_workers: int | None):
+    def __init__(
+        self,
+        pools: dict[str, CountingPool],
+        max_workers: int | None,
+        admission_cap: int | None = None,
+    ):
         super().__init__(
             "default",
             # None keeps the stdlib default; CountingPool resolves it.
-            PoolSpec(cast(int, max_workers), None),
+            PoolSpec(cast(int, max_workers), admission_cap),
             thread_name_prefix="asyncio",
         )
         self.pools = pools
@@ -274,16 +289,55 @@ def _activity_type(_input: ExecuteActivityInput) -> str:
     return activity.info().activity_type
 
 
+class _Admission(NamedTuple):
+    task_queue: str
+    attempt: int
+    # None: the activity has no retry policy. 0: attempts are unlimited.
+    max_attempts: int | None
+    is_local: bool
+    non_retryable_types: tuple[str, ...]
+
+
+def _admission_info(_input: ExecuteActivityInput) -> _Admission:
+    # Read only when the default pool has a cap.
+    info = activity.info()
+    policy = getattr(info, "retry_policy", None)
+    return _Admission(
+        task_queue=info.task_queue,
+        attempt=info.attempt,
+        max_attempts=None if policy is None else policy.maximum_attempts,
+        is_local=bool(getattr(info, "is_local", False)),
+        non_retryable_types=tuple(
+            getattr(policy, "non_retryable_error_types", None) or ()
+        ),
+    )
+
+
+def _must_admit(admission: _Admission) -> bool:
+    """Whether a rejection would end this activity instead of delaying it."""
+    if admission.is_local or admission.max_attempts is None:
+        return True
+    if 0 < admission.max_attempts <= admission.attempt:
+        return True
+    return SATURATED_ERROR_TYPE in admission.non_retryable_types
+
+
 class PoolInbound(ActivityInboundInterceptor):
-    def __init__(self, next: ActivityInboundInterceptor, pools: dict):
+    def __init__(
+        self,
+        next: ActivityInboundInterceptor,
+        pools: dict,
+        interceptor: "PoolInterceptor | None" = None,
+    ):
         super().__init__(next)
         self._pools = pools
+        self._interceptor = interceptor
 
     async def execute_activity(self, input: ExecuteActivityInput):
         name = _activity_type(input)
         pool = self._pools.get(ACTIVITY_POOL.get(name, ""))
         if pool is None:
-            return await super().execute_activity(input)
+            return await self._execute_unlisted(name, input)
         cap = pool.spec.admission_cap
         # ``admitted`` covers activities admitted but not yet submitted;
         # ``in_flight`` covers threads that outlive a timed-out activity.
@@ -308,6 +362,41 @@ class PoolInbound(ActivityInboundInterceptor):
             _current_route.reset(token)
             pool.admitted -= 1
 
+    async def _execute_unlisted(self, name: str, input: ExecuteActivityInput):
+        """An unlisted activity runs on the default pool, as before; with a
+        default cap it is also admitted per task queue."""
+        interceptor = self._interceptor
+        default = None if interceptor is None else interceptor.default
+        cap = None if default is None else default.spec.admission_cap
+        if interceptor is None or default is None or cap is None:
+            return await super().execute_activity(input)
+        admission = _admission_info(input)
+        queue = admission.task_queue
+        counts = interceptor.default_admitted
+        if counts.get(queue, 0) >= cap and not _must_admit(admission):
+            default.rejected_total += 1
+            logger.warning(
+                "activity_pool_rejected",
+                pool=default.name,
+                task_queue=queue,
+                activity_type=name,
+                admission_cap=cap,
+                rejected_total=default.rejected_total,
+            )
+            raise ApplicationError(
+                f"activity pool {default.name} saturated", type=SATURATED_ERROR_TYPE
+            )
+        # Only the worker loop changes these counts, as with ``pool.admitted``.
+        counts[queue] = counts.get(queue, 0) + 1
+        default.admitted += 1
+        try:
+            return await super().execute_activity(input)
+        finally:
+            default.admitted -= 1
+            counts[queue] -= 1
+            if not counts[queue]:
+                del counts[queue]
+
 
 class PoolInterceptor(Interceptor):
     def __init__(
@@ -315,11 +404,16 @@ class PoolInterceptor(Interceptor):
     ):
         self.pools = pools
         self.default = default
+        # Unlisted activities running under the default pool's cap, per task
+        # queue. One interceptor serves every queue's worker, and each worker
+        # has its own activity slots. temporalio builds a new inbound chain
+        # for every activity, so the counts live here.
+        self.default_admitted: dict[str, int] = {}
         # The running occupancy reporter, held so it is not collected.
         self.reporter: asyncio.Task | None = None
 
     def intercept_activity(self, next):
-        return PoolInbound(next, self.pools)
+        return PoolInbound(next, self.pools, self)
 
     def report(self, saturated_after: float) -> list[dict]:
         """Log one ``activity_pool_occupancy`` line per pool, the default
@@ -425,6 +519,17 @@ def default_threads(env=None) -> int | None:
     return _env_count(env, "TEMPORAL_DEFAULT_ACTIVITY_THREADS", None)
 
 
+DEFAULT_CAP_SETTING = "TEMPORAL_POOL_DEFAULT_CAP"
+
+
+def default_cap(env=None) -> int | None:
+    """Unlisted activities admitted at once per task queue. None, the
+    default, never rejects one; so does a value that cannot be read. Set it
+    below the worker's activity slot limit."""
+    env = os.environ if env is None else env
+    return _env_count(env, DEFAULT_CAP_SETTING, None)
+
+
 ENABLED_SETTING = "TEMPORAL_ACTIVITY_POOLS_ENABLED"
 _OFF = frozenset({"0", "false", "no", "off"})
 _ON = frozenset({"1", "true", "yes", "on"})
@@ -456,7 +561,10 @@ def install_from_env(loop, env=None) -> "PoolInterceptor | None":
         return None
     try:
         interceptor = install(
-            loop, specs=load_specs(env), default_max_workers=default_threads(env)
+            loop,
+            specs=load_specs(env),
+            default_max_workers=default_threads(env),
+            default_cap=default_cap(env),
         )
     except Exception:
         logger.exception("activity_pools_install_failed")
@@ -482,19 +590,24 @@ def install(
     *,
     specs: dict[str, PoolSpec] | None = None,
     default_max_workers: int | None = None,
+    default_cap: int | None = None,
 ) -> PoolInterceptor:
-    """Give ``loop`` the routing default executor; return the interceptor."""
+    """Give ``loop`` the routing default executor; return the interceptor.
+
+    ``default_cap`` None leaves unlisted activities uncapped; only
+    ``install_from_env`` reads it from the environment."""
     specs = load_specs() if specs is None else specs
     if default_max_workers is None:
         default_max_workers = default_threads()
     pools = {name: CountingPool(name, spec) for name, spec in specs.items()}
-    executor = RoutingExecutor(pools, default_max_workers)
+    executor = RoutingExecutor(pools, default_max_workers, default_cap)
     interceptor = PoolInterceptor(pools, default=executor)
     # Last, so a failure above leaves the stock executor in place.
     loop.set_default_executor(executor)
     logger.info(
         "activity_pools_installed",
         default_threads=default_max_workers,
+        default_cap=default_cap,
         pools={name: spec._asdict() for name, spec in specs.items()},
     )
     return interceptor

@@ -1024,11 +1024,13 @@ def test_flash_structured_verdict_sdk_labels(sdk_protect_post, content, label):
 
 
 @pytest.mark.parametrize("protect_flash", [False, True])
-def test_protect_sdk_runtime_gateway_unavailable_still_errors(
+def test_protect_sdk_runtime_gateway_unavailable_returns_503(
     sdk_protect_post, protect_flash
 ):
+    """No gateway response is retryable and not a verdict, nor a server bug."""
     response = sdk_protect_post(None, protect_flash=protect_flash, unavailable=True)
-    assert response.status_code == 500
+    assert response.status_code == 503
+    assert response.data["code"] == "service_unavailable"
 
 
 @pytest.mark.parametrize(
