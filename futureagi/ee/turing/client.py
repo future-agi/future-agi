@@ -37,7 +37,9 @@ class TuringClient:
     and model upgrades for audio/pdf inputs.
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self, *, is_judge: bool = False, **kwargs):
+        # A judge refuses an empty reply, so that reply records no usage.
+        self.is_judge = is_judge
         self._usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         self._cost = {"prompt_cost": 0.0, "completion_cost": 0.0, "total_cost": 0.0}
 
@@ -221,10 +223,11 @@ class TuringClient:
             }
         )
 
-        self._accumulate_response_usage(response)
         from ee.licensing.managed_ai import response_content
 
         content = response_content(response)
+        if content or not self.is_judge:
+            self._accumulate_response_usage(response)
 
         logger.debug(
             "turing_client_response",

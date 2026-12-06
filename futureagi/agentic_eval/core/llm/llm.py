@@ -1428,7 +1428,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1463,7 +1464,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
@@ -1912,7 +1914,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1947,7 +1950,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")

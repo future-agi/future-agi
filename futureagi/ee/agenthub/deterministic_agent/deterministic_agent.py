@@ -194,7 +194,7 @@ class DeterministicAgent:
         self.llm: Optional[LLM] = None
 
         if self.is_turing_model:
-            self.turing_client = TuringClient()
+            self.turing_client = TuringClient(is_judge=True)
         else:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
@@ -290,10 +290,11 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
-        except EmptyCompletionError:
-            if not retry_empty:
+        except EmptyCompletionError as empty:
+            # Only validation retries an empty reply, and only one from the
+            # selected judge: an empty fallback reply must not rerun it.
+            if not retry_empty or empty.from_fallback:
                 raise
-            # Only validation retries an empty reply with the same judge.
             return ""
         except Exception as e:
             self._raise_user_facing_error(
@@ -939,6 +940,9 @@ Return ONLY the fixed JSON, nothing else.""",
             )
             return parsed_response
 
+        except EmptyCompletionError:
+            # An empty fallback reply in a parse retry is not a parse failure.
+            raise
         except Exception as e:
             # Attempt one JSON-repair pass if parsing fails.
             logger.exception(

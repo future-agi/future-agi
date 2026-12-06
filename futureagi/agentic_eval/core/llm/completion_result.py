@@ -1,6 +1,8 @@
 class EmptyCompletionError(ValueError):
-    def __init__(self):
+    def __init__(self, *, from_fallback: bool = False):
         super().__init__("Empty response from model")
+        # True when a fallback model replied empty, not the selected judge.
+        self.from_fallback = from_fallback
 
 
 def is_blank(content) -> bool:
