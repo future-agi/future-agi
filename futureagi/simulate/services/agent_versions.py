@@ -26,6 +26,7 @@ from simulate.models import (
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+from simulate.services.connected_agent_config import runtime_connection
 from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
@@ -1465,6 +1466,11 @@ def build_preflight(
         else:
             version_message = f"{label} was {runtime.preflight_status}"
         check("version", ready, version_message)
+    if runtime is not None:
+        try:
+            runtime_connection(runtime, runtime.agent_payload or {})
+        except HostedHarnessError as exc:
+            check(exc.code, False, exc.message)
     if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
         source = runtime.source or {}
         stored = CodeArchive.no_workspace_objects.filter(

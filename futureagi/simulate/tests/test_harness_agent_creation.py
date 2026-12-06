@@ -842,6 +842,7 @@ class TestSerializer:
         overlap["source"]["environment_values"] = {"DB_URL": "plain"}
         assert self._errors(overlap)
         for name in (
+            "admitted_agent_version_id",
             "agent_definition_owner",
             "build_agent_version_id",
             "requested_agent_definition_id",
@@ -2300,6 +2301,10 @@ class TestOneLiveKitAgentPerNameAndUrl:
         first = _agents_page_livekit(auth_client)
         again = _agents_page_livekit(auth_client)
         elsewhere = _agents_page_livekit(auth_client, url="wss://other.example.test")
+        # The connected version is built once its check passed.
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=first.json()["agent"]["id"]
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
 
         job = _job(_post(client, workspace, _livekit()))
 
@@ -2312,3 +2317,88 @@ class TestOneLiveKitAgentPerNameAndUrl:
         assert elsewhere.json()["agent"]["id"] != agent_id
         assert str(job.agent_version.agent_definition_id) == agent_id
         assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+
+    def test_a_build_never_reuses_a_livekit_version_whose_check_is_pending(
+        self, auth_client, client, user, workspace, gates
+    ):
+        connected = _agents_page_livekit(auth_client)
+        assert connected.status_code == 201, connected.content
+        agent_id = connected.json()["agent"]["id"]
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_definition_id=agent_id
+        )
+        assert (
+            runtime.preflight_status
+            == HarnessAgentVersionRuntime.PreflightStatus.PENDING
+        )
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        refused = _post(client, workspace, _livekit())
+
+        assert refused.status_code == 409, refused.content
+        assert refused.json()["error"] == "version_not_ready"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        gates.start.assert_not_called()
+        assert AgentVersion.objects.filter(agent_definition_id=agent_id).count() == 1
+
+    def test_the_binder_refuses_a_livekit_version_whose_check_is_pending(
+        self, auth_client, client, user, workspace, gates
+    ):
+        # Connected after admission found nothing to reuse: the bind itself refuses.
+        connected = _agents_page_livekit(auth_client)
+        agent_id = connected.json()["agent"]["id"]
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        with patch.object(service, "reused_agent_runtime", return_value=None):
+            refused = _post(client, workspace, _livekit())
+
+        assert refused.status_code == 409, refused.content
+        assert refused.json()["error"] == "version_not_ready"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        gates.start.assert_not_called()
+        assert AgentVersion.objects.filter(agent_definition_id=agent_id).count() == 1
+
+    def test_the_preflight_lists_a_livekit_version_whose_check_is_pending(
+        self, auth_client, client, user, workspace, gates
+    ):
+        connected = _agents_page_livekit(auth_client)
+        assert connected.status_code == 201, connected.content
+
+        response = client.post(
+            PREFLIGHT_URL,
+            _livekit(),
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["ready_to_submit"] is False
+        version = next(check for check in body["checks"] if check["id"] == "version")
+        assert version["status"] == "failed"
+        assert version["reason_code"] == "version_not_ready"
+        assert "still being checked" in version["detail"]
+
+    def test_the_binder_refuses_a_livekit_version_with_no_stored_settings(
+        self, auth_client, client, user, workspace, gates
+    ):
+        connected = _agents_page_livekit(auth_client)
+        agent_id = connected.json()["agent"]["id"]
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=agent_id
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+        # Production moves to a version saved with nothing stored to build from.
+        bare = AgentDefinition.no_workspace_objects.get(id=agent_id).create_version(
+            description="Greet callers.", commit_message="v2", status="active"
+        )
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=bare.id
+        ).exists()
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        refused = _post(client, workspace, _livekit())
+
+        assert refused.status_code == 409, refused.content
+        assert refused.json()["error"] == "version_not_buildable"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        gates.start.assert_not_called()

@@ -22,6 +22,7 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_reading_sandbox import ReadOutcome, read_version
 from simulate.services.agent_setup import AgentStoreError, store_agent, stored_agent
+from simulate.services.connected_agent_config import CONNECTION_ERRORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     _side_row,
@@ -452,6 +453,7 @@ _SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
 
 _NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
     {
+        *CONNECTION_ERRORS,
         "github_repository_invalid",
         "github_ref_invalid",
         "github_ref_not_found",
@@ -471,6 +473,7 @@ _NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
 _REPORT_ERROR_MESSAGES: dict[str, str] = {
     "preflight_error": "The agent check couldn't complete. Retry the check.",
     **_SOURCE_REPORT_ERROR_MESSAGES,
+    **CONNECTION_ERRORS,
 }
 
 

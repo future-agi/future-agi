@@ -11,6 +11,7 @@ candidate can read them and speak them into a transcript the key reads. The OS-u
 split follow-up closes that.
 """
 
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -279,10 +280,26 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
     return _FAILURE_LABELS.get(code, f"The run failed ({code})")
 
 
-def person_failure_message(failure: Mapping[str, Any]) -> str:
+_VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
+
+
+def person_failure_message(
+    failure: Mapping[str, Any], *, connectors: Collection[str] = ()
+) -> str:
     """A failure's message on a person's own run: the same words, and, when the failure has a
     cause, what the stored message adds to its label after them. A person may read what their
     agent printed, and it names which crash it was; a coding agent never reads a person's run."""
+    if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
+        match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
+        if match:
+            location, reason = match.groups()
+            if location == "agent" and "livekit" in connectors:
+                remedy = "This LiveKit agent needs an agent name and a prompt"
+            elif location == "agent" and "phone" in connectors:
+                remedy = "This phone agent needs an E.164 phone number and a prompt"
+            else:
+                remedy = f"Check the {location} field in the job"
+            return f"{remedy} before building the environment ({location}: {reason})."
     if failure_cause(failure) is None:
         if failure.get("code") == START_TIMEOUT_CODE:
             return START_TIMEOUT_LINE

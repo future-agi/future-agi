@@ -271,13 +271,41 @@ def begin_design_review(
     if contract is None or runtime is None:
         contract = None
         if runtime is None or not getattr(runtime, "agent_version_id", None):
+            named = str(
+                ((job.payload or {}).get("metadata") or {}).get("agent_version_id")
+                or ""
+            )
+            if named and job.agent_version_id and named != str(job.agent_version_id):
+                # The build named a version it couldn't find: read that one or
+                # none, never the job's own in its place.
+                _close_reading(
+                    job,
+                    {"agent_version_id": named},
+                    code="version_not_readable",
+                    message=(
+                        "The agent version this build names couldn't be read. "
+                        "Pick the version again, or another version, and build again."
+                    ),
+                    retryable=False,
+                )
+                return
             runtime = _side_row(job.agent_version_id) if job.agent_version_id else None
         if runtime is None or not review_applies(runtime):
             job.state = HostedHarnessJob.State.QUEUED
             job.current_stage = "queued"
             job.save(update_fields=["state", "current_stage", "updated_at"])
             return
-    _build_as_read(job, runtime)
+    try:
+        _build_as_read(job, runtime)
+    except HostedHarnessError as exc:
+        _close_reading(
+            job,
+            {"agent_version_id": str(runtime.agent_version_id)},
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        )
+        return
     if contract is None:
         contract = stored_read_contract(runtime.agent_version_id)
     if contract is not None:
@@ -347,10 +375,14 @@ def refreshed_agent(
 
 
 def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
+    from simulate.services.harness_agent_versions import ADMITTED_VERSION_KEY
+
     metadata = dict((job.payload or {}).get("metadata") or {})
     metadata[BUILD_PIN_KEY] = str(runtime.agent_version_id)
-    if metadata.get("agent_version_id"):
-        metadata["agent_version_id"] = str(runtime.agent_version_id)
+    # The version reviewed and built is the one the job says it was admitted with.
+    for key in ("agent_version_id", ADMITTED_VERSION_KEY):
+        if metadata.get(key):
+            metadata[key] = str(runtime.agent_version_id)
     job.agent_version = runtime.agent_version
     job.payload = {**(job.payload or {}), "metadata": metadata}
     job.save(update_fields=["agent_version", "payload", "updated_at"])

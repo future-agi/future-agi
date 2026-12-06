@@ -7,6 +7,7 @@ import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { LabeledField } from "./bits";
 import CurrentVersionShell from "./CurrentVersionShell";
+import SavedVersionChoice from "./SavedVersionChoice";
 import {
   PROMPT_HELP,
   PROMPT_MAX,
@@ -57,9 +58,7 @@ SpeaksFirst.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-function SyncForm({ agent, kind, start, onClose }) {
-  const { enqueueSnackbar } = useSnackbar();
-  const change = useChangeVersion(agent.id);
+function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
   const [values, setValues] = useState(start);
   const [touched, setTouched] = useState({});
   const set = (name) => (value) => setValues((v) => ({ ...v, [name]: value }));
@@ -79,26 +78,14 @@ function SyncForm({ agent, kind, start, onClose }) {
   const submit = () => {
     setTouched({ prompt: true, phoneNumber: true, agentName: true });
     if (!valid || !changed) return;
-    change.mutate(body, {
-      onSuccess: (data) => {
-        onClose();
-        const label = data.version.version_name_display;
-        enqueueSnackbar(
-          data.up_to_date
-            ? `${label} already matches your agent`
-            : `${label} created; environments using this agent will offer a rebuild`,
-          { variant: data.up_to_date ? "info" : "success" },
-        );
-      },
-      onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
-    });
+    onSave(body);
   };
 
   return (
     <ModalWrapper
       open
       onClose={onClose}
-      isLoading={change.isPending}
+      isLoading={saving}
       title={`Add version ${next}`}
       actionBtnTitle={`Save as ${next}`}
       isValid={changed && valid}
@@ -186,11 +173,48 @@ SyncForm.propTypes = {
   agent: PropTypes.object.isRequired,
   kind: PropTypes.oneOf(["phone", "livekit"]).isRequired,
   start: PropTypes.object.isRequired,
+  saving: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  onSave: PropTypes.func.isRequired,
 };
 
 export default function SyncAgentDialog({ agent, onClose }) {
+  const { enqueueSnackbar } = useSnackbar();
+  // The save and the saved version are held here, not in the form: the form
+  // and its loading state start again when production changes, even while a
+  // save is under way, and what follows a save must not be lost with it.
+  const change = useChangeVersion(agent.id);
+  const [saved, setSaved] = useState(null);
   const version = useAgentVersion(agent.id, agent.activeVersionId);
+
+  const save = (body) =>
+    change.mutate(body, {
+      onSuccess: (data) => {
+        const label = data.version.version_name_display;
+        enqueueSnackbar(
+          data.up_to_date
+            ? `${label} already matches your agent`
+            : `${label} created; environments using this agent will offer a rebuild`,
+          { variant: data.up_to_date ? "info" : "success" },
+        );
+        // A version that is not production is offered for builds next, once
+        // its check passed; production only changes when the person asks.
+        if (data.version.is_active || !data.version.id) onClose();
+        else setSaved({ id: data.version.id, label });
+      },
+      onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+    });
+
+  if (saved) {
+    return (
+      <SavedVersionChoice
+        key={saved.id}
+        agentId={agent.id}
+        saved={saved}
+        onClose={onClose}
+      />
+    );
+  }
   if (version.isLoading || version.isError) {
     return (
       <CurrentVersionShell
@@ -206,7 +230,9 @@ export default function SyncAgentDialog({ agent, onClose }) {
       agent={agent}
       kind={agent.source}
       start={initialValues(version.data?.config)}
+      saving={change.isPending}
       onClose={onClose}
+      onSave={save}
     />
   );
 }

@@ -41,6 +41,12 @@ from simulate.serializers.harness_job import (
     SETTLED_PROVIDER_CONNECTORS,
     present_provider_aliases,
 )
+from simulate.services.connected_agent_config import (
+    CONFIGURED_CONNECTORS,
+    complete_connection,
+    configured_runtime,
+    runtime_connection,
+)
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
     ANY_WORKSPACE,
     agent_version_secret_ref,
@@ -574,7 +580,7 @@ def apply_agent_version(
         name: agent_version_secret_ref(name)
         for name in version_credential_names(runtime)
     }
-    payload["agent"] = agent
+    payload["agent"] = runtime_connection(runtime, agent)
     if runtime.source_kind not in _RUN_SOURCE_KINDS:
         return
     current = payload.get("source") or {}
@@ -1417,6 +1423,42 @@ def create_agent_version(
             not source
             and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )
+        # A legacy parent's description may be another environment's prompt.
+        own_prompt = prompt or (
+            configured_prompt(env.payload) if legacy_parent and env is not None else ""
+        )
+        description = own_prompt or (parent.description if parent else "") or ""
+        # A new LiveKit or phone agent's first version is checked before credentials
+        # or deduplication. Missing mode on a connected configured agent predates
+        # explicit modes; a LiveKit transport on a code agent is not itself a
+        # connected agent. A later version of an existing agent is saved as it is,
+        # and refused when a build or reading of it is asked for.
+        if (
+            parent is None
+            and connector in CONFIGURED_CONNECTORS
+            and env is None
+            and not is_code
+            and built_from not in {"github", "archive", "remote"}
+            and not payload.get("mode")
+        ):
+            payload["mode"] = "connect_only"
+        if (
+            parent is None
+            and connector in CONFIGURED_CONNECTORS
+            and payload.get("mode") == "connect_only"
+        ):
+            if prompt is None:
+                description = description or definition.description or ""
+            config = payload.get("config") or {}
+            if trigger == Trigger.PROMPT and prompt is not None:
+                payload["config"] = {**config, "target_system_prompt": prompt}
+            payload = complete_connection(
+                payload,
+                version=None,
+                source=getattr(parent_facts, "source", None) or {},
+                description=description if prompt is None else prompt,
+                inherit_name=False,
+            )
         voice = None if is_code else _voice_parent(definition, parent, connector)
         voice_family = None
         if voice is not None:
@@ -1557,12 +1599,7 @@ def create_agent_version(
             payload["created_for_environment"] = str(env.id)
         else:
             payload.setdefault("definition_owner", CONNECTED_OWNER)
-        # A legacy parent's description may be another environment's prompt.
-        own_prompt = prompt or (
-            configured_prompt(env.payload) if legacy_parent and env is not None else ""
-        )
-        description = own_prompt or (parent.description if parent else "") or ""
-        if description and not own_prompt:
+        if parent is not None and description and not own_prompt:
             payload["prompt_from_parent"] = True
         prompt_hash = (
             parent_runtime.prompt_hash
@@ -1949,7 +1986,7 @@ def _preflight_payload(
     secret_set: CredentialSet,
     provider_secrets: Mapping[str, str],
 ) -> dict[str, Any]:
-    agent = runtime.agent_payload or {}
+    agent = runtime_connection(runtime, runtime.agent_payload or {})
     names = sorted({*secret_set.names(), *provider_secrets})
     connector = _normalized_runtime_connector(
         runtime, str(agent.get("connector") or "auto")
@@ -2239,6 +2276,8 @@ def preflight_agent_version(
                 _parent_scan(runtime),
                 workspace_id=runtime.workspace_id,
             )
+        except HostedHarnessError as exc:
+            passed, report = False, _report([], [], [], exc.code)
         except Exception as exc:  # noqa: BLE001 - its text may carry a value
             logger.warning(
                 "harness_agent_version_preflight_error version=%s error=%s",
@@ -4189,8 +4228,15 @@ def _provider_identifiers(connector: str, config: Mapping[str, Any]):
     )
 
 
+# The version a creation's admission resolved when it named none: its review
+# reads that version, so the bind builds it too. Written by the server only.
+ADMITTED_VERSION_KEY = "admitted_agent_version_id"
+
+
 def _named_version(
-    definition: AgentDefinition, metadata: dict[str, Any]
+    definition: AgentDefinition,
+    metadata: dict[str, Any],
+    key: str = "agent_version_id",
 ) -> AgentVersion | None:
     if not (
         AgentDefinition._base_manager.select_for_update()
@@ -4200,7 +4246,7 @@ def _named_version(
         raise HostedHarnessError(
             "agent_not_found", "that agent no longer exists", status_code=404
         )
-    requested = metadata.get("agent_version_id")
+    requested = metadata.get(key)
     if not requested:
         return None
     version = AgentVersion.no_workspace_objects.filter(
@@ -4253,7 +4299,8 @@ def _bind_environment_agent(
             "that version is not one of this agent's",
             status_code=404,
         )
-    runtime = _side_row(version.id)
+    # Held until the pin is saved, so a discard of the version waits for it.
+    runtime = _side_row(version.id, lock=True)
     if runtime is None:
         raise HostedHarnessError(
             "version_not_buildable",
@@ -4289,18 +4336,26 @@ def _bind_connected_agent(
     reused: bool = False,
 ) -> AgentVersion:
     """Pin a new environment to a connected agent's version: the one the creation
-    names, else production. The environment takes the version's source and
-    credential names and writes nothing to the agent; it stays pinned unless the
-    creation asks to follow production. A reused agent whose check passed, is
-    legacy, or is still pending is bound; failed or discarded versions are
-    refused. Either way, a version whose legacy row lists credential names but
-    holds no values of its own is refused."""
+    names (or the one its admission resolved), else production. The environment
+    takes the version's source and credential names and writes nothing to the
+    agent; it stays pinned unless the creation asks to follow production. A reused
+    agent whose check passed, is legacy, or is still pending is bound, except a
+    LiveKit or phone version, which is bound only once its check passed (or it is
+    legacy), and never when it has no stored settings; failed or discarded versions
+    are refused. A LiveKit or phone version with no stored settings is refused too,
+    named or not and however its agent was made. Either way, a version whose legacy
+    row lists credential names but holds no values of its own is refused."""
     payload = job.payload
     agent = dict(payload.get("agent") or {})
-    version = _named_version(definition, metadata) or (
-        _production_version(definition.id)
-        if reused
-        else definition.active_version or definition.latest_version
+    # Never production again once admission resolved it: it may have moved since.
+    version = (
+        _named_version(definition, metadata)
+        or _named_version(definition, metadata, ADMITTED_VERSION_KEY)
+        or (
+            _production_version(definition.id)
+            if reused
+            else definition.active_version or definition.latest_version
+        )
     )
     if version is None:
         raise HostedHarnessError(
@@ -4309,15 +4364,27 @@ def _bind_connected_agent(
             status_code=409,
         )
     from simulate.services.agent_connect import require_found_check
+    from simulate.services.hosted_harness_gateway import _effective_connector
 
-    runtime = _side_row(version.id)
+    # Held until the pin is saved, so a discard of the version waits for it.
+    runtime = _side_row(version.id, lock=True)
+    # Read as the launch reads it: `auto` with a LiveKit URL is LiveKit.
+    connector = _effective_connector(payload, agent.get("secret_refs") or {})
+    if runtime is None and connector in CONFIGURED_CONNECTORS:
+        from simulate.services.harness_provider import _named_version_unbuildable
+
+        # Nothing stored for the version's worker or number: the request's own
+        # settings never stand in for it. Refused as the checks refuse it.
+        raise _named_version_unbuildable(version, VERSION_UNCHECKED)
     if not reused:
         require_found_check(definition)
         _require_ready(runtime)
-    elif runtime is not None and runtime.preflight_status in (
-        Status.FAILED,
-        Status.DISCARDED,
+    elif runtime is not None and (
+        runtime.preflight_status in (Status.FAILED, Status.DISCARDED)
+        or configured_runtime(runtime)
     ):
+        # A LiveKit or phone build dispatches straight to the version's worker or
+        # number, so its check must have passed first, never still be pending.
         _require_ready(runtime)
     names = names_without_values(runtime)
     if names:
@@ -4345,6 +4412,11 @@ def _bind_connected_agent(
         }
     names = version_credential_names(runtime) if runtime is not None else []
     stored = (runtime.agent_payload or {}) if runtime is not None else {}
+    if runtime is not None and runtime.source_kind in CONFIGURED_CONNECTORS:
+        # Bind the selected version's block, even if production moved after admission.
+        bound_payload = dict(payload)
+        apply_agent_version(bound_payload, runtime)
+        agent = bound_payload["agent"]
     stored_connector = str(stored.get("connector") or "")
     if (
         str(agent.get("connector") or "auto").strip().lower() == "auto"
@@ -4484,6 +4556,25 @@ def reused_agent_runtime(
     """The version a creation naming no agent builds because its source or assistant
     already has a connected agent: production, else the latest. None when it has
     none, or when the agent there was made by environments."""
+    definition = reused_agent_definition(organization_id, workspace_id, payload)
+    if definition is None:
+        return None
+    version = _production_version(definition.id)
+    runtime = _side_row(version.id) if version is not None else None
+    if runtime is not None and runtime.preflight_status in (
+        Status.FAILED,
+        Status.DISCARDED,
+    ):
+        return None
+    return runtime if version_build_refusal(definition.id, runtime) is None else None
+
+
+def reused_agent_definition(
+    organization_id: Any, workspace_id: Any, payload: Mapping[str, Any]
+) -> AgentDefinition | None:
+    """The connected agent a creation naming no agent reuses because its source or
+    assistant already has one. None when it has none, or when the agent there was
+    made by environments."""
     from simulate.services.agent_connect import (
         build_connect_source,
         existing_connected_agent,
@@ -4512,16 +4603,7 @@ def reused_agent_runtime(
             else None
         )
         definition = found_pair[0] if found_pair is not None else None
-    if definition is None:
-        return None
-    version = _production_version(definition.id)
-    runtime = _side_row(version.id) if version is not None else None
-    if runtime is not None and runtime.preflight_status in (
-        Status.FAILED,
-        Status.DISCARDED,
-    ):
-        return None
-    return runtime if version_build_refusal(definition.id, runtime) is None else None
+    return definition
 
 
 def _production_version(definition_id: Any) -> AgentVersion | None:
@@ -4670,6 +4752,21 @@ def ensure_environment_agent(
                 reason,
                 getattr(found, "id", None),
             )
+            selected = metadata.get("agent_version_id") or metadata.get(
+                ADMITTED_VERSION_KEY
+            )
+            if selected:
+                # Admission read and pinned a version of this agent, which can't
+                # be bound now (gone, or of another type): build that version or
+                # nothing, never an agent made here.
+                raise HostedHarnessError(
+                    "version_not_readable",
+                    "The agent version this build names couldn't be read, so"
+                    " nothing was built. Pick the version again, or another"
+                    " version, and build again.",
+                    status_code=409,
+                    details={"agent_version_id": str(selected)},
+                )
             requested_id = str(raw_id)
     if definition is None and key is not None:
         definition = _shared_definition(job, key)

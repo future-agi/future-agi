@@ -44,6 +44,7 @@ import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/fo
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
+import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
@@ -56,6 +57,15 @@ const DEFAULT_PARALLELISM = 1;
 const SPENT_KEY_TEXT =
   "This build was already sent with different settings. Press Build environment again to send it as a new build.";
 const LOAD_OLDER = "load-older-versions";
+// Preflight checks of a version that lacks what a LiveKit or phone agent needs,
+// and what the Build button says about each.
+const VERSION_MISSING_CHECKS = {
+  agent_prompt_missing: "Pick a version that has a prompt",
+  agent_prompt_too_long: `Pick a version whose prompt is within ${AGENT_PROMPT_MAX_CHARS.toLocaleString("en-US")} characters`,
+  livekit_agent_name_missing: "Pick a version that has a dispatch agent name",
+};
+const versionMissingCheck = (check) =>
+  Object.keys(VERSION_MISSING_CHECKS).includes(check.name);
 
 const refusedKeysOf = (e) => {
   const body = e?.response?.data || e;
@@ -152,7 +162,10 @@ function PreflightCard({ preflight, warned }) {
 
   if (!preflight.data) return null;
 
-  const checks = preflight.data.checks ?? [];
+  // What a version lacks is said once, in the warning above this card.
+  const checks = (preflight.data.checks ?? []).filter(
+    (check) => !versionMissingCheck(check),
+  );
   const ok = Boolean(preflight.data.ok);
   const failedCount = checks.filter(
     (c) => c.status !== "ok" && c.status !== "warning",
@@ -351,6 +364,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     enabled: !!chosen || !list.isLoading,
   });
   const blocked = !preflight.data?.ok;
+  // A LiveKit or phone version without its prompt or dispatch name can't be
+  // built; the preflight names it and says what to pick instead.
+  const versionMissing =
+    (preflight.data?.checks ?? []).find(versionMissingCheck) ?? null;
   const rejectedKeys =
     refusedAtBuild?.versionId === chosen
       ? refusedAtBuild.names
@@ -361,6 +378,14 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     preflight.data?.credential_files ?? [],
   );
   const production = versions.find((v) => v.isActive);
+  // Which version this build uses, and whether it is the production one.
+  const versionUsed = !version
+    ? ""
+    : version.isActive
+      ? `This build uses ${version.label}, the production version.`
+      : production
+        ? `This build uses ${version.label}, which is not the production version (${production.label} is).`
+        : `This build uses ${version.label}, which is not the production version.`;
   const savesOn =
     version && !version.isActive && production
       ? `Paste new values. They are saved on production (${production.label}) as a new version, and this build then uses that new version instead of ${version.label}.`
@@ -402,21 +427,24 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
             : !version
               ? "Pick a version to build from"
-              : preflight.isLoading
-                ? "Checking the version"
-                : preflight.isError
-                  ? errorMessage(preflight.error)
-                  : rejectedKeys.length
-                    ? "Replace the rejected keys first"
-                    : preflight.data && !preflight.data.ok
-                      ? "Fix what the preflight found first"
-                      : "";
+              : versionMissing
+                ? VERSION_MISSING_CHECKS[versionMissing.name]
+                : preflight.isLoading
+                  ? "Checking the version"
+                  : preflight.isError
+                    ? errorMessage(preflight.error)
+                    : rejectedKeys.length
+                      ? "Replace the rejected keys first"
+                      : preflight.data && !preflight.data.ok
+                        ? "Fix what the preflight found first"
+                        : "";
   const canBuild =
     canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&
     !blocked &&
+    !versionMissing &&
     !rejectedKeys.length &&
     !sources.blocked;
 
@@ -594,6 +622,21 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               />
             </LabeledField>
           </Stack>
+
+          {version && (
+            <Typography
+              data-testid="build-env-version-used"
+              sx={{ typography: "s3", color: "text.secondary", mt: -1 }}
+            >
+              {versionUsed}
+            </Typography>
+          )}
+
+          {versionMissing && (
+            <Alert severity="warning" data-testid="build-env-version-warning">
+              {versionMissing.message}
+            </Alert>
+          )}
 
           <BuildSourceFields sources={sources} disabled={building} />
 

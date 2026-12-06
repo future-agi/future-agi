@@ -1243,9 +1243,9 @@ def test_reentry_off_livekit_save_keeps_server_and_dispatch_name(
     response = getattr(auth_client, method)(url, values, format="json")
 
     assert response.status_code == 200, response.content
+    assert_livekit_row(row, "rotated-example-key")
     assert agent.versions.count() == 1
     assert ProviderCredentials.objects.filter(agent_version=version).count() == 1
-    assert_livekit_row(row, "rotated-example-key")
     version.refresh_from_db()
     assert MARKER not in version.configuration_snapshot
 

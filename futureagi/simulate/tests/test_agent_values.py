@@ -646,6 +646,8 @@ def test_a_build_with_a_value_the_environment_makes_is_refused_before_any_job(
 
     _runtime(production, credential_names=["AGENT_API_TOKEN", "DB_URL"])
     payload = _v1_payload()
+    # A text agent's build: LiveKit names would make it a LiveKit one.
+    payload["agent"]["secret_refs"] = {}
     payload["metadata"] = {"agent_definition_id": str(agent.id)}
     before = HostedHarnessJob.no_workspace_objects.count()
 
@@ -675,6 +677,8 @@ def _build_with(auth_client, agent, workspace, key, *, source=None, **body):
     from simulate.tests.test_harness_provider import _v1_payload
 
     payload = _v1_payload()
+    # A text agent's build: LiveKit names would make it a LiveKit one.
+    payload["agent"]["secret_refs"] = {}
     payload["metadata"] = {"agent_definition_id": str(agent.id)}
     payload["source"] = {**payload["source"], **(source or {})}
     payload.update(body)

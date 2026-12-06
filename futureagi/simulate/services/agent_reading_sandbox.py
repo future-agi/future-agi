@@ -37,6 +37,7 @@ from simulate.services.agent_setup import (
     store_agent,
     store_setup_failure,
 )
+from simulate.services.connected_agent_config import runtime_connection
 from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.services.harness_usage import (
     record_agent_reading_usage,
@@ -557,6 +558,7 @@ def read_version(
     definition = runtime.agent_definition
     try:
         require_harness_authoring(str(runtime.organization_id))
+        job_document = reading_job_document(runtime.agent_definition, runtime)
     except HostedHarnessError as exc:
         return ReadOutcome("failed", code=exc.code, message=exc.message)
     source_archive, _commit = acquire_source_archive(
@@ -569,8 +571,6 @@ def read_version(
         "futureagi.agent_version": str(version_id),
         "futureagi.reading": "agent",
     }
-
-    job_document = reading_job_document(definition, runtime)
 
     def _collect_with_diagnostics(run: SandboxRun):
         meta = _persist_reading_diagnostics(
@@ -621,25 +621,21 @@ def _collected(
 def hosted_reading_agent(
     runtime: HarnessAgentVersionRuntime, agent: dict[str, Any]
 ) -> dict[str, Any]:
-    if runtime.source_kind not in PROFILE_KINDS:
+    agent = runtime_connection(runtime, agent, hosted=True)
+    if runtime.source_kind != SourceKind.PROVIDER or agent.get("connector") in (
+        "phone",
+        "livekit",
+    ):
         return agent
     config = dict(agent.get("config") or {})
     source = runtime.source or {}
     connector = str(agent.get("connector") or "")
     if connector in ("", "auto"):
         connector = str(source.get("provider") or runtime.source_kind)
-    if runtime.source_kind == SourceKind.PROVIDER:
-        key = "assistant_id" if connector == "vapi" else "agent_id"
-        config[key] = str(
-            config.get(key)
-            or config.get("assistant_id")
-            or source.get("assistant_id")
-            or ""
-        )
-    elif not str(config.get("target_system_prompt") or "").strip():
-        config["target_system_prompt"] = str(
-            runtime.agent_version.description or ""
-        ).strip()
+    key = "assistant_id" if connector == "vapi" else "agent_id"
+    config[key] = str(
+        config.get(key) or config.get("assistant_id") or source.get("assistant_id") or ""
+    )
     return {
         **agent,
         "connector": connector,
@@ -732,6 +728,7 @@ def read_version_contract(
         return ReadOutcome("skipped", code="not_found")
     try:
         require_harness_authoring(str(runtime.organization_id))
+        job_document = reading_job_document(runtime.agent_definition, runtime)
     except HostedHarnessError as exc:
         return ReadOutcome("failed", code=exc.code, message=exc.message)
     hosted = runtime.source_kind in PROFILE_KINDS
@@ -755,7 +752,6 @@ def read_version_contract(
         {"kind": "provider"} if hosted else version_source(runtime),
         label=str(version_id),
     )
-    job_document = reading_job_document(runtime.agent_definition, runtime)
     source = job_document["source"]
     if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
         job_document["source"] = {**source, "commit_sha": commit_sha}
@@ -922,6 +918,13 @@ def _store_reading(
         )
     channel = _channel(document)
     with transaction.atomic():
+        # The agent before its version's row, the order a bind takes them in:
+        # the reading may write the agent's type below.
+        list(
+            AgentDefinition._base_manager.select_for_update()
+            .filter(id=definition.id)
+            .values_list("id", flat=True)
+        )
         locked = (
             HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
             .defer("credential_blob")
