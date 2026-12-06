@@ -157,12 +157,14 @@ def hydration_page(request):
                 client.execute("SYSTEM START MERGES spans")
 
 
-def test_max_page_reuses_admitted_project_sessions(hydration_page, record_property):
+
+def _run_max_page_hydration(hydration_page):
     client, builder, ids = hydration_page
     sql, params = builder.build_page_hydration_query([str(value) for value in ids])
     measurements = []
-    # Three predetermined measurements, not retries: retain per-run timings
-    # for CI diagnostics. The first execution uses a newly seeded DB.
+
+    # Three predetermined measurements, not retries.
+    # The first execution uses a newly seeded DB.
     for ordinal in range(3):
         query_id = f"session-hydration-scope-{uuid4()}"
         started = time.monotonic()
@@ -180,12 +182,16 @@ def test_max_page_reuses_admitted_project_sessions(hydration_page, record_proper
         measurements.append(
             {"ordinal": ordinal, "query_id": query_id, "ms": elapsed_ms}
         )
+
         records = {
-            str(row[0]): dict(zip([name for name, _type in columns], row, strict=True))
+            str(row[0]): dict(
+                zip([name for name, _type in columns], row, strict=True)
+            )
             for row in raw
         }
         assert len(raw) == len(records) == PAGE_SIZE
         assert set(records) == {str(value) for value in ids}
+
         for index, session in enumerate(ids):
             row = records[str(session)]
             assert row["total_cost"] == 1.75
@@ -193,10 +199,24 @@ def test_max_page_reuses_admitted_project_sessions(hydration_page, record_proper
             assert row["traces_count"] == 2
             assert row["first_message"] == _message(index, 0)
             assert row["last_message"] == _message(index, 1)
+
         attributes = builder.expand_page_attribute_rows(list(records.values()))
         assert len(attributes) == PAGE_SIZE * 2
         attrs_column = builder._COST_ATTRIBUTE_MAP
+
         for row in attributes:
             index = ids.index(UUID(str(row["session_id"])))
             assert row[attrs_column] == {"marker": str(index)}
+
+    return measurements
+
+
+def test_max_page_reuses_admitted_project_sessions(hydration_page, record_property):
+    measurements = _run_max_page_hydration(hydration_page)
     record_property("hydration_measurements", json.dumps(measurements))
+
+
+@pytest.mark.benchmark
+def test_max_page_hydration_within_budget(hydration_page):
+    measurements = _run_max_page_hydration(hydration_page)
+    assert max(sample["ms"] for sample in measurements) < 2000
