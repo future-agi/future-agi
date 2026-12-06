@@ -637,9 +637,7 @@ class TestToolSelection:
         assert resp.status_code == 502, resp.content
         _assert_row_keeps_the_repoint(connector)
 
-    def test_with_no_repoint_the_selection_is_saved(
-        self, auth_client, user, workspace
-    ):
+    def test_with_no_repoint_the_selection_is_saved(self, auth_client, user, workspace):
         connector = _connector(
             user,
             workspace,

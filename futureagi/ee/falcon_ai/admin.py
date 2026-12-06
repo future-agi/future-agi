@@ -135,12 +135,12 @@ class MCPConnectorAdminForm(forms.ModelForm):
             self.fields[PAGE_VERSION_FIELD].initial = self._stored_version
 
     def clean(self):
-        cleaned_data = super().clean()
+        super().clean()
         if self._adding:
-            return cleaned_data
-        if cleaned_data.get(PAGE_VERSION_FIELD) != self._stored_version:
+            return self.cleaned_data
+        if self.cleaned_data.get(PAGE_VERSION_FIELD) != self._stored_version:
             raise forms.ValidationError(CONNECTOR_PAGE_STALE)
-        return cleaned_data
+        return self.cleaned_data
 
 
 @admin.register(MCPConnector)
