@@ -307,7 +307,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
                 deleted=False,
-            ).select_for_update(of=("self",))
+            )
         )
 
         try:
