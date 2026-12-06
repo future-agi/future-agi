@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <!-- Normalize sign-in callback URLs before other resources or analytics load.
-         Only the address changes; nothing is captured or stored here.
+         Keep only a document-local boolean, never the callback values.
          Callbacks without a saml_code parameter keep their existing flow. -->
     <meta name="referrer" content="no-referrer" />
     <!-- GTM here and GA4 in the app use both the arrival decision and the live
@@ -77,6 +77,7 @@
         });
         var url = new URL(window.location.href);
         if (!scrubCodeUrl(url)) return;
+        window.__FAGI_TOKEN_LANDING__ = true;
         try { window.history.replaceState(window.history.state, "", url.href); }
         catch (error) {
           // Record the failed update; entry.js then does not load the app.

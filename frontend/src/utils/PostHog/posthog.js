@@ -1,4 +1,5 @@
 import posthog from "posthog-js";
+import { buildNetworkRequestOptions } from "posthog-js/lib/src/extensions/replay/external/config";
 import logger from "../logger";
 import {
   CURRENT_ENVIRONMENT,
@@ -7,14 +8,139 @@ import {
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
 import {
+  exitReloadKey,
+  redactEventUrls,
+  redactTokenUrl,
+  registerTokenLanding,
+  tokenLanding,
+} from "./tokenUrls";
+import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
   markOrganizationFlagsPending,
 } from "./organizationFlags";
 
+const exitHistoryStateKey = `${exitReloadKey}.historyState`;
 let initialized = false;
 
+function beforeSend(event, blockSnapshots = false) {
+  try {
+    return blockSnapshots && event.event === "$snapshot" ? null : redactEventUrls(event);
+  } catch {
+    return null;
+  }
+}
+
+// Merge after the session-replay blocklist change that blocks /auth and /shared.
+// /flags/ builds its own body, without before_send. Resume only in a fresh document.
+const tokenRouteConfig = {
+  persistence: "memory",
+  advanced_disable_flags: true,
+  disable_session_recording: true,
+  // stopSessionRecording can flush snapshots buffered by a late-starting recorder.
+  before_send: (event) => beforeSend(event, true),
+};
+
+function guardTokenNavigations(ph, initialUrl) {
+  let lastUrl = initialUrl;
+  let replayCheck;
+  function checkLocation() {
+    const { href } = window.location;
+    if (href === lastUrl) return;
+    lastUrl = href;
+    if (ph.config.persistence === "memory") {
+      // document.referrer belongs to the old landing, not the SPA destination.
+      if (redactTokenUrl(href) === href) {
+        clearInterval(replayCheck);
+        try {
+          const storage = window.sessionStorage;
+          if (storage.getItem(exitReloadKey) !== null) return;
+          const destination = new URL(href);
+          // An empty query field changes the document URL, not the parameters or fragment.
+          if (href.includes("#")) destination.search += "&";
+          let record;
+          try {
+            record = JSON.stringify({ url: destination.href, state: window.history.state });
+          } catch {
+            // History supports values such as cycles that JSON cannot represent.
+          }
+          try {
+            storage.setItem(exitReloadKey, "1");
+            if (storage.getItem(exitReloadKey) !== "1") throw new Error("Exit marker not saved");
+            if (record !== undefined) {
+              storage.setItem(exitHistoryStateKey, record);
+              if (storage.getItem(exitHistoryStateKey) !== record) throw new Error("Router state not saved");
+            }
+            window.location.replace(destination.href);
+          } catch {
+            // Keep this document in memory mode, but allow a fresh landing to exit.
+            storage.removeItem(exitReloadKey);
+            storage.removeItem(exitHistoryStateKey);
+          }
+        } catch {
+          // Without a working reload guard, keep this document in memory mode.
+        }
+      }
+      return;
+    }
+    const landing = tokenLanding();
+    if (landing) {
+      // The SDK migrates the active store and removes its old durable entry.
+      ph.set_config(tokenRouteConfig);
+      ph.stopSessionRecording();
+      // A pending recorder import can start after stop. There is no public start event.
+      let checks = 0;
+      replayCheck = setInterval(() => {
+        if (++checks === 20) clearInterval(replayCheck);
+        if (ph.sessionRecordingStarted()) ph.stopSessionRecording();
+      }, 500);
+      registerTokenLanding(ph, landing);
+    }
+  }
+  checkLocation();
+
+  if (window.navigation) {
+    window.navigation.addEventListener("currententrychange", checkLocation);
+    return;
+  }
+
+  // Fallback for browsers without the synchronous currententrychange event.
+  // A history wrapper may capture before pushState returns, and a capture can
+  // run immediately after location.hash changes, before hashchange fires.
+  const capture = ph.capture;
+  ph.capture = function (...args) {
+    checkLocation();
+    return capture.apply(this, args);
+  };
+  for (const method of ["pushState", "replaceState"]) {
+    const original = window.history[method];
+    window.history[method] = function (...args) {
+      const result = original.apply(this, args);
+      checkLocation();
+      return result;
+    };
+  }
+  window.addEventListener("popstate", checkLocation, true);
+  window.addEventListener("hashchange", checkLocation, true);
+}
+
 export const initPostHog = () => {
+  // Restore the destination entry before the router reads its navigation state.
+  try {
+    const record = window.sessionStorage.getItem(exitHistoryStateKey);
+    if (record !== null) {
+      window.sessionStorage.removeItem(exitHistoryStateKey);
+      const saved = JSON.parse(record);
+      if (saved?.url === window.location.href && Object.hasOwn(saved, "state")) {
+        window.history.replaceState(saved.state, "", saved.url);
+      } else {
+        // That exit never landed here, so it must not block a later exit in this tab.
+        window.sessionStorage.removeItem(exitReloadKey);
+      }
+    }
+  } catch {
+    // Unavailable storage or an unreadable entry must not block initialization.
+  }
   if (initialized || !POSTHOG_KEY) {
     if (!POSTHOG_KEY) {
       logger.debug(
@@ -25,8 +151,32 @@ export const initPostHog = () => {
   }
 
   try {
+    const initialUrl = window.location.href;
+    const landing = tokenLanding();
+    if (!landing) {
+      try {
+        window.sessionStorage.removeItem(exitReloadKey);
+      } catch {
+        // Storage can be unavailable; no exit reload is possible in that case.
+      }
+    }
+    const apiHost = POSTHOG_HOST || "https://us.i.posthog.com";
+    // A custom replay mask replaces the SDK's default body scrubber. Keep
+    // that scrubber for requests with bodies without changing what is collected.
+    const { maskRequestFn: scrubNetworkPayload } = buildNetworkRequestOptions(
+      { api_host: apiHost, session_recording: {} },
+      {},
+    );
+    // Two cases still need a PostHog-side transform: the 1000-character session-entry
+    // URL can end mid-escape after a nested token, preventing decoding; a session ID
+    // lookup just after a hash change can start a session before persistence switches.
+    // Accepted residuals: twice-encoded campaign values may not be recognised, and
+    // values cached by earlier builds in the analytics record are not rewritten.
     posthog.init(POSTHOG_KEY, {
-      api_host: POSTHOG_HOST || "https://us.i.posthog.com",
+      api_host: apiHost,
+      // Pause the SDK's first-touch writers until the safe values are in place.
+      ...(landing && { save_campaign_params: false, save_referrer: false }),
+      before_send: beforeSend,
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
       cross_subdomain_cookie: true,
       cookie_domain: ".futureagi.com",
@@ -35,6 +185,18 @@ export const initPostHog = () => {
       autocapture: true,
       // Session replay
       session_recording: {
+        maskCapturedNetworkRequestFn: (request) => {
+          const clean =
+            request.requestBody != null || request.responseBody != null
+              ? scrubNetworkPayload(request)
+              : request;
+          if (!clean) return undefined;
+          return {
+            ...clean,
+            name: redactTokenUrl(clean.name),
+            ...(clean.url !== undefined && { url: redactTokenUrl(clean.url) }),
+          };
+        },
         maskAllInputs: false,
         maskInputOptions: {
           password: true,
@@ -49,17 +211,22 @@ export const initPostHog = () => {
       capture_pageleave: true,
       // SPA: capture pageview on history change (pushState/replaceState)
       capture_pageview: "history_change",
-      // Feature flags — load on init
+      // Feature flags load on init except on protected landings.
       advanced_disable_feature_flags: false,
-      // Disable in local dev
+      // Local dev and tokenRouteConfig both use the SDK's disable_session_recording.
       disable_session_recording: CURRENT_ENVIRONMENT === "local",
       loaded: (ph) => {
+        if (landing && ph.is_capturing()) {
+          registerTokenLanding(ph, landing);
+          ph.set_config({ save_campaign_params: true, save_referrer: true });
+        }
+        guardTokenNavigations(ph, initialUrl);
         // Debug mode in non-production
         if (CURRENT_ENVIRONMENT !== "production") {
           ph.debug();
         }
       },
-      persistence: "localStorage+cookie",
+      ...(landing ? tokenRouteConfig : { persistence: "localStorage+cookie" }),
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
     });
@@ -109,17 +276,20 @@ export const identifyPostHogUser = (userData = {}) => {
       );
     }
 
-    // Identify user
+    // The flags cache receives both sets of identify properties without running before_send.
     posthog.identify(
       id,
-      {
-        email,
-        name,
-        workspace_id: default_workspace_id,
-        workspace_role: default_workspace_role,
-        organization_role,
-      },
-      Object.keys(setOnce).length ? setOnce : undefined,
+      redactEventUrls(
+        {
+          email,
+          name,
+          workspace_id: default_workspace_id,
+          workspace_role: default_workspace_role,
+          organization_role,
+        },
+        true,
+      ),
+      Object.keys(setOnce).length ? redactEventUrls(setOnce, true) : undefined,
     );
 
     // Group: Organization (type 0). A rename sets only display_name, so it
@@ -155,6 +325,7 @@ export const resetPostHogUser = () => {
   clearOrganizationFlagsPending();
   try {
     posthog.reset();
+    registerTokenLanding(posthog, tokenLanding());
   } catch (error) {
     logger.error("PostHog reset error:", error);
   }
@@ -166,7 +337,12 @@ export const resetPostHogUser = () => {
 export const trackPostHogEvent = (eventName, properties = {}) => {
   if (!initialized) return;
   try {
-    posthog.capture(eventName, properties);
+    // capture caches $set for feature flags before invoking before_send.
+    const set = properties?.$set;
+    posthog.capture(
+      eventName,
+      set ? { ...properties, $set: redactEventUrls(set) } : properties,
+    );
   } catch (error) {
     logger.error("PostHog track error:", error);
   }

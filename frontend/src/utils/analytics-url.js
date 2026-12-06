@@ -18,12 +18,10 @@ const ONE_TIME_PARAMS = new Set([
   "sso_token",
   "access_token",
   "refresh_token",
-  "is_new_user",
   "saml_code",
   "oauth_code",
   "onboarding_token",
   "onboarding_gcp_token",
-  "code_challenge",
   "samlresponse",
   "samlrequest",
   "relaystate",
@@ -84,7 +82,7 @@ const PAGE_PARAMS = [
   },
 ];
 
-const removedParams = (pathname) => {
+export const tokenParamNames = (pathname) => {
   const segments = pathSegments(pathname);
   const names = new Set(ONE_TIME_PARAMS);
   PAGE_PARAMS.forEach(({ matches, params }) => {
@@ -93,15 +91,16 @@ const removedParams = (pathname) => {
   return names;
 };
 
-export const pageViewPath = (pathname = "") => {
+export const tokenPagePattern = (pathname) => {
   const decoded = decodedPath(pathname);
-  const pattern = TOKEN_PAGE_PATTERNS.find(
+  return TOKEN_PAGE_PATTERNS.find(
     (candidate) =>
       matchPath({ path: candidate, end: false }, pathname) ||
       matchPath({ path: candidate, end: false }, decoded),
   );
-  return pattern || pathname;
 };
+
+export const pageViewPath = (pathname = "") => tokenPagePattern(pathname) || pathname;
 
 // How many levels of URLs inside parameter values (e.g. returnTo=...) and
 // hash routes are cleaned. A URL value found deeper than this is removed.
@@ -202,7 +201,9 @@ const cleanUrl = (href, depth) => {
     return beforeQuery === href ? href : pageViewPath(beforeQuery);
   }
 
-  const removed = removedParams(url.pathname);
+  const removed = tokenParamNames(url.pathname);
+  removed.add("is_new_user");
+  removed.add("code_challenge");
   const pathname = pageViewPath(url.pathname);
   const search = cleanSearch(url.search, removed, depth);
   const hash = cleanHash(url.hash, removed, depth);
