@@ -13,6 +13,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
+from django.core.cache import cache
+
+from model_hub.tests.prompt_run_fixtures import (  # noqa: F401 - pytest fixtures
+    age_prompt_cache,
+    isolated_prompt_runs,
+)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -57,10 +63,8 @@ class TestWSVariableNamesPersistence:
             await sync_to_async(busy.release)()
 
     async def test_socket_heartbeat_keeps_client_handoff_busy(
-        self, monkeypatch, settings
+        self, monkeypatch, age_prompt_cache
     ):
-        from django.core.cache.backends import base, locmem
-
         from model_hub.utils import prompt_run_lease as leases
         from sockets.prompt_stream_consumer import PromptStreamConsumer
 
@@ -78,28 +82,28 @@ class TestWSVariableNamesPersistence:
         candidate = leases.prompt_run_lease(
             template.id, version, client_run_id=run_id, user_id=consumer.user.id
         )
-        # Only move cache time. asyncio deadlines and database time stay real.
-        settings.CACHES = {
-            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
-        }
-        clock = MagicMock()
-        clock.time.return_value = 0
-        monkeypatch.setattr(base, "time", clock)
-        monkeypatch.setattr(locmem, "time", clock)
+        aged = False
         tick = asyncio.Event()
         loop = asyncio.get_running_loop()
         original_tick = leases.PromptRunLease.heartbeat_tick
 
         def observed_tick(lease):
-            near_expiry = clock.time.return_value == leases.LEASE_SECONDS - 1
+            after_aging = aged
             original_tick(lease)
-            if near_expiry:
+            if after_aging:
                 loop.call_soon_threadsafe(tick.set)
 
         async def provider(**kwargs):
-            clock.time.return_value = leases.LEASE_SECONDS - 1
+            nonlocal aged
+            half_ttl = leases.LEASE_SECONDS // 2
+            unrenewed = f"{candidate.key}:unrenewed"
+            assert await cache.aadd(unrenewed, True, timeout=leases.LEASE_SECONDS)
+            age_prompt_cache(half_ttl)
+            aged = True
             await asyncio.wait_for(tick.wait(), timeout=5)
-            clock.time.return_value = leases.LEASE_SECONDS + 1
+            # Past the original deadline, but not the renewed one.
+            age_prompt_cache(half_ttl + 1)
+            assert await cache.aget(unrenewed) is None
             assert await sync_to_async(candidate.acquire)() is None
 
         monkeypatch.setattr(leases, "HEARTBEAT_SECONDS", 0.01)

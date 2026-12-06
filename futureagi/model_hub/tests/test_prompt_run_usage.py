@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from django.core.cache import cache
 
+from model_hub.tests.prompt_run_fixtures import isolated_prompt_runs  # noqa: F401
 from model_hub.views import prompt_template as prompt_views
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
@@ -106,7 +107,9 @@ def test_prompt_run_keeps_paid_result_when_heartbeat_fails(
         return provider.return_value
 
     monkeypatch.setattr(leases, "HEARTBEAT_SECONDS", 0.01)
-    monkeypatch.setattr(leases.logger, "warning", observe_warning)
+    logger = Mock(wraps=leases.logger)
+    logger.warning.side_effect = observe_warning
+    monkeypatch.setattr(leases, "logger", logger)
     provider.side_effect = wait_for_failed_heartbeat
     run, emit = run_prompt_with_usage
     try:

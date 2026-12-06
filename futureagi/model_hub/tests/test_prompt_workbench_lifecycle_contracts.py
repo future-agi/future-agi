@@ -8,7 +8,7 @@ from unittest.mock import DEFAULT, AsyncMock, Mock
 
 import pytest
 from asgiref.sync import async_to_sync
-from django.core.cache import cache
+from django.core.cache import cache, caches
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -23,6 +23,10 @@ from model_hub.models.run_prompt import (
     PromptVersion,
 )
 from model_hub.serializers.prompt_requests import PromptRunRequestSerializer
+from model_hub.tests.prompt_run_fixtures import (  # noqa: F401 - pytest fixtures
+    age_prompt_cache,
+    isolated_prompt_runs,
+)
 from model_hub.utils.prompt_run_lease import (
     LEASE_SECONDS,
     RECEIPT_SECONDS,
@@ -1469,9 +1473,6 @@ def run_and_poll(
     from model_hub.views import prompt_template as prompt_views
 
     settings.USAGE_EVENTS_ENABLED = False
-    settings.CACHES = {
-        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
-    }
     template, version = _create_prompt_template(
         organization, workspace, user, "Row receipts"
     )
@@ -1849,19 +1850,19 @@ def test_queued_run_expiry_is_visible_only_to_its_attempt(
 def receipt_clock(monkeypatch):
     clock = Mock()
     clock.time.return_value = 1000.0
-    monkeypatch.setattr("model_hub.utils.prompt_run_lease.time", clock)
-    return clock
+    with monkeypatch.context() as patch:
+        patch.setattr("model_hub.utils.prompt_run_lease.time", clock)
+        yield clock
 
 
 @pytest.mark.parametrize("superseded", [False, True], ids=["latest", "superseded"])
 def test_ownerless_heartbeat_only_refreshes_its_own_latest_key(
-    receipt_clock, settings, monkeypatch, superseded
+    receipt_clock, age_prompt_cache, superseded
 ):
-    settings.CACHES = {
-        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
-    }
-    monkeypatch.setattr("django.core.cache.backends.base.time", receipt_clock)
-    monkeypatch.setattr("django.core.cache.backends.locmem.time", receipt_clock)
+    def advance(seconds):
+        age_prompt_cache(seconds)
+        receipt_clock.time.return_value += seconds
+
     template_id = uuid.uuid4()
     lease = prompt_run_lease(template_id, "v1").acquire()
     lease.begin_attempt()
@@ -1870,13 +1871,14 @@ def test_ownerless_heartbeat_only_refreshes_its_own_latest_key(
         newer = prompt_run_lease(template_id, "v1").acquire()
         newer.begin_attempt(queued=True)
 
-    receipt_clock.time.return_value += RECEIPT_SECONDS - 1
+    margin = LEASE_SECONDS // 2
+    advance(RECEIPT_SECONDS - margin)
     lease.heartbeat_tick()
     if superseded:
         # Version-only polls still see the newer queued attempt whose lease expired.
         assert prompt_run_outcome(template_id, "v1", None) == ("failed", RUN_EXPIRED)
 
-    receipt_clock.time.return_value += 2
+    advance(margin + 1)
     assert prompt_run_outcome(template_id, "v1", None) == (
         None if superseded else ("running", None)
     )
@@ -2027,21 +2029,20 @@ def test_busy_compare_submits_nothing_and_returns_other_leases(
 
 
 @pytest.fixture(params=["locmem", pytest.param("redis", marks=pytest.mark.integration)])
-def lease_backend(request, settings):
+def lease_backend(request, settings, isolated_prompt_runs):
     if request.param == "redis":
         if not (url := os.environ.get("REDIS_URL")):
             pytest.skip("Redis test service not configured")
         settings.CACHES = {
+            **settings.CACHES,
             "default": {
                 "BACKEND": "django_redis.cache.RedisCache",
                 "LOCATION": url,
-                "KEY_PREFIX": "test-prompt-run-lease",
-            }
+                "KEY_PREFIX": f"test-prompt-run-lease-{uuid.uuid4()}",
+            },
         }
-    else:
-        settings.CACHES = {
-            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
-        }
+        # Run after lease releases. Never clear the entire Redis test database.
+        isolated_prompt_runs.callback(caches["default"].delete_pattern, "*")
 
 
 def test_delayed_begin_preserves_newer_attempt_pointer(lease_backend):
@@ -2080,10 +2081,13 @@ def test_release_retries_only_the_first_terminal_result(lease_backend, monkeypat
     template_id = uuid.uuid4()
     lease = prompt_run_lease(template_id, "v1").acquire()
     lease.begin_attempt(queued=True)
+    # Patch the instance, not Django's proxy: its target changes when the
+    # CACHES override unwinds, so undo could bind set() to the wrong store.
+    backend = caches["default"]
     write = Mock(
-        wraps=cache.set, side_effect=[ConnectionError("cache timeout"), DEFAULT]
+        wraps=backend.set, side_effect=[ConnectionError("cache timeout"), DEFAULT]
     )
-    monkeypatch.setattr(cache, "set", write)
+    monkeypatch.setattr(backend, "set", write)
     lease.release()
     assert prompt_run_outcome(template_id, "v1", lease.attempt_id) == (
         "failed",
@@ -2123,13 +2127,10 @@ def test_expired_owner_cannot_renew_or_release_replacement(lease_backend):
 @pytest.mark.django_db
 @pytest.mark.parametrize("written", [False, True])
 def test_lease_cache_error_still_submits_run(
-    auth_client, prompt_version, monkeypatch, settings, written
+    auth_client, prompt_version, monkeypatch, written
 ):
     from model_hub.utils import prompt_run_lease as lease_module
 
-    settings.CACHES = {
-        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
-    }
     uncertain_cache = Mock(wraps=cache)
 
     def add_then_timeout(*args, **kwargs):
