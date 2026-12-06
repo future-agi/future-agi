@@ -36,11 +36,11 @@ from agent_playground.services.node_crud import (
     create_node,
     update_node,
 )
-from agent_playground.tests.prompt_locks import assert_prompt_locks_before_write
-from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-from model_hub.tests.test_prompt_workbench_lifecycle_contracts import (
+from agent_playground.tests.prompt_locks import (
     _finish_blocked_write,
+    assert_prompt_locks_before_write,
 )
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 # ── Helpers ────────────────────────────────────────────────────────────
 
@@ -195,6 +195,74 @@ class TestCreateNode:
         assert ptn.prompt_version_id == draft_prompt_version.id
         draft_prompt_version.refresh_from_db()
         assert draft_prompt_version.is_draft is True
+
+    def test_post_commit_sync_skips_node_linked_after_version_save(
+        self,
+        db,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        draft_prompt_version,
+        user,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        draft = draft_prompt_version
+        # Linked before the draft is saved: the deferred sync reconciles it.
+        node = Node.no_workspace_objects.create(
+            name="Linked LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node, prompt_template=prompt_template, prompt_version=draft
+        )
+        linked_response = Port.no_workspace_objects.create(
+            node=node,
+            key="response",
+            display_name="response",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "object"},
+        )
+        fe_schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "LLM Node",
+            "node_template_id": llm_node_template.id,
+            "prompt_template": _base_prompt_data(
+                prompt_template_id=prompt_template.id, prompt_version_id=draft.id
+            ),
+            "ports": [
+                {
+                    "id": uuid.uuid4(),
+                    "key": "response",
+                    "display_name": "response",
+                    "direction": PortDirection.OUTPUT,
+                    "data_schema": fe_schema,
+                }
+            ],
+        }
+
+        # create_node saves the draft (default "text" format), then links the
+        # new node and builds its ports from the request.
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            new_node, _ = create_node(
+                graph_version, data, user, organization, workspace
+            )
+
+        assert callbacks
+        new_response = Port.no_workspace_objects.get(
+            node=new_node, direction=PortDirection.OUTPUT
+        )
+        assert new_response.data_schema == fe_schema
+        linked_response.refresh_from_db()
+        assert linked_response.data_schema == {"type": "string"}
+        inputs = Port.no_workspace_objects.filter(
+            node=node, direction=PortDirection.INPUT
+        )
+        assert set(inputs.values_list("display_name", flat=True)) == {"context"}
 
     def test_create_llm_node_with_committed_pv(
         self,

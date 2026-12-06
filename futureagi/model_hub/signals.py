@@ -63,6 +63,11 @@ def sync_agent_playground_on_prompt_change(
     before prompt templates and versions; reconciling ports while the caller
     still holds its template/version locks would take graph rows in the
     reverse order.
+
+    Only the nodes linked to this version when it is saved are synced. A node
+    linked later in the same transaction was built by the path that linked it
+    (for example with front-end-supplied output ports), so the deferred sync
+    must not rebuild it.
     """
     try:
         # Skip creations (no previous state to compare) and irrelevant edits.
@@ -71,13 +76,22 @@ def sync_agent_playground_on_prompt_change(
     finally:
         _thread_locals.prompt_version_old_state = None
 
+    from agent_playground.models.prompt_template_node import PromptTemplateNode
+
+    # Read on the saving connection so links made earlier in this transaction
+    # are seen (a replica would miss them).
+    ptn_ids = tuple(
+        PromptTemplateNode.no_workspace_objects.using(using)
+        .filter(prompt_version_id=instance.pk)
+        .values_list("pk", flat=True)
+    )
     transaction.on_commit(
-        partial(_sync_committed_prompt_version, sender, instance.pk, using),
+        partial(_sync_committed_prompt_version, sender, instance.pk, using, ptn_ids),
         using=using,
     )
 
 
-def _sync_committed_prompt_version(sender, version_id, using):
+def _sync_committed_prompt_version(sender, version_id, using, ptn_ids):
     # Import here to avoid circular imports
     from agent_playground.services.prompt_sync import sync_nodes_for_prompt_version
     from tfc.routers import force_primary
@@ -89,7 +103,7 @@ def _sync_committed_prompt_version(sender, version_id, using):
             instance = sender._base_manager.using(using).filter(pk=version_id).first()
             if instance is None:
                 return
-            sync_nodes_for_prompt_version(instance)
+            sync_nodes_for_prompt_version(instance, ptn_ids=ptn_ids)
         logger.info(
             "agent_playground_sync_completed",
             prompt_version_id=str(version_id),

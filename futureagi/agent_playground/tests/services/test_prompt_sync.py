@@ -272,6 +272,132 @@ class TestSyncNodesForPromptVersion:
         )
         assert input_names == {"items"}
 
+    @pytest.mark.parametrize(
+        "change", [None, "relink", "delete"], ids=["unchanged", "relinked", "deleted"]
+    )
+    def test_stale_link_is_rechecked_under_node_lock(
+        self,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        prompt_version,
+        draft_prompt_version,
+        change,
+    ):
+        """A link read before a relink or delete does not rewrite the node."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+        from agent_playground.services.node_crud import cascade_soft_delete_node
+        from agent_playground.services.prompt_sync import _sync_single_node
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+        prompt_version.prompt_config_snapshot = {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Hello {{name}}"}],
+                }
+            ],
+            "configuration": {"response_format": "text"},
+        }
+        # The deferred sync's read, before the node changes.
+        stale_ptn = PromptTemplateNode.no_workspace_objects.get(node=node)
+        if change == "relink":
+            PromptTemplateNode.no_workspace_objects.filter(pk=stale_ptn.pk).update(
+                prompt_version=draft_prompt_version
+            )
+        elif change == "delete":
+            cascade_soft_delete_node(node)
+
+        # Called directly so an error fails the test instead of being logged.
+        synced = _sync_single_node(stale_ptn, prompt_version)
+
+        input_names = set(
+            Port.no_workspace_objects.filter(
+                node=node, direction=PortDirection.INPUT
+            ).values_list("display_name", flat=True)
+        )
+        assert synced is (change is None)
+        assert input_names == ({"name"} if change is None else set())
+
+    @pytest.mark.django_db(transaction=True)
+    def test_stale_sync_waits_for_relink_and_keeps_its_ports(
+        self,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        prompt_version,
+        draft_prompt_version,
+        user,
+        organization,
+        workspace,
+    ):
+        """A stale sync waits on the relinking PATCH's node lock, then skips."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+        from agent_playground.services.node_crud import update_node
+        from agent_playground.services.prompt_sync import _sync_single_node
+        from agent_playground.tests.prompt_locks import _finish_blocked_write
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+        prompt_version.prompt_config_snapshot = {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Hello {{name}}"}],
+                }
+            ],
+            "configuration": {"response_format": "text"},
+        }
+        # Read by the deferred sync of an earlier, already committed edit.
+        stale_ptn = PromptTemplateNode.no_workspace_objects.get(node=node)
+        city = [{"type": "text", "text": "Hi {{city}}"}]
+        data = {
+            "prompt_template": {
+                "messages": [{"id": "msg-0", "role": "user", "content": city}],
+                "prompt_template_id": prompt_template.pk,
+                "prompt_version_id": draft_prompt_version.pk,
+            }
+        }
+
+        def relink_node():
+            # The PATCH locks the node, relinks it and writes the draft's ports.
+            update_node(node, data, user, organization, workspace)
+
+        synced = _finish_blocked_write(
+            relink_node, lambda: _sync_single_node(stale_ptn, prompt_version)
+        )
+
+        assert synced is False
+        ptn = PromptTemplateNode.no_workspace_objects.get(node=node)
+        assert ptn.prompt_version_id == draft_prompt_version.pk
+        input_names = set(
+            Port.no_workspace_objects.filter(
+                node=node, direction=PortDirection.INPUT
+            ).values_list("display_name", flat=True)
+        )
+        assert input_names == {"city"}
+
     def test_sync_handles_multiple_nodes_with_same_prompt_version(
         self, graph_version, prompt_version, prompt_template, llm_node_template
     ):

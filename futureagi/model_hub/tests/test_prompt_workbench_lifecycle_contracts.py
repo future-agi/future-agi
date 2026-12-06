@@ -1,13 +1,12 @@
-import time
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
 
 import pytest
-from django.db import connection, connections, transaction
+from django.db import connection
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from agent_playground.tests.prompt_locks import _finish_blocked_write
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.prompt_folders import PromptFolder
@@ -1133,46 +1132,6 @@ def _select_before_version_save(monkeypatch, *, loaded, selected):
     monkeypatch.setattr(PromptVersion, "save", save)
 
 
-def _finish_blocked_write(first_write, second_write):
-    """Commit the first write only once PostgreSQL reports a waiting writer."""
-
-    worker_pid = Future()
-
-    def record_pid(execute, sql, params, many, context):
-        # Capture the request's actual connection, after request_started.
-        if not worker_pid.done():
-            worker_pid.set_result(context["connection"].connection.info.backend_pid)
-        return execute(sql, params, many, context)
-
-    def worker():
-        try:
-            with connection.execute_wrapper(record_pid):
-                return second_write()
-        finally:
-            connections.close_all()
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with transaction.atomic():
-            first_write()
-            waiting = pool.submit(worker)
-            deadline = time.monotonic() + 10
-            with connection.cursor() as cursor:
-                while not waiting.done():
-                    if worker_pid.done():
-                        cursor.execute(
-                            "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))",
-                            [worker_pid.result()],
-                        )
-                        if cursor.fetchone()[0]:
-                            break
-                    assert time.monotonic() < deadline, "Second writer did not block"
-                    time.sleep(0.02)
-                else:
-                    result = waiting.result()
-                    pytest.fail(f"Second writer finished before commit: {result}")
-        return waiting.result(timeout=10)
-
-
 @pytest.mark.django_db(transaction=True)
 def test_run_start_preserves_concurrent_default_selection(
     auth_client, prompt_template, monkeypatch
@@ -1342,7 +1301,7 @@ def test_draft_edit_syncs_graph_after_commit(
     draft = _create_prompt_version(prompt_template, "v1")
     calls = []
 
-    def record_sync(version):
+    def record_sync(version, ptn_ids=None):
         # Graph writes here must not run under the edit's prompt locks.
         calls.append((connection.in_atomic_block, version.pk, version.variable_names))
 
