@@ -31027,13 +31027,38 @@ export const ModelHubPromptTemplatesGetRunStatusParams = zod.object({
 
 export const ModelHubPromptTemplatesGetRunStatusQueryParams = zod.object({
   template_version: zod.string().optional(),
+  attempt_id: zod.string().uuid().optional(),
 });
+
+export const modelHubPromptTemplatesGetRunStatusResponseResultOutputIndicesItemMin = 0;
+
+export const modelHubPromptTemplatesGetRunStatusResponseResultOutputRowCountMin = 0;
 
 export const modelHubPromptTemplatesGetRunStatusResponseResultExecutionsResultTemplateVersionMax = 50;
 
 export const ModelHubPromptTemplatesGetRunStatusResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
+    attempt_id: zod.string().uuid().optional(),
+    output_indices: zod
+      .array(
+        zod
+          .number()
+          .min(
+            modelHubPromptTemplatesGetRunStatusResponseResultOutputIndicesItemMin,
+          ),
+      )
+      .optional()
+      .describe(
+        "Zero-based input rows for this attempt's output and metadata.",
+      ),
+    output_row_count: zod
+      .number()
+      .min(modelHubPromptTemplatesGetRunStatusResponseResultOutputRowCountMin)
+      .optional()
+      .describe(
+        "Number of saved rows before filtering to this attempt's answers.",
+      ),
     status: zod.string().min(1),
     error_message: zod.string(),
     executions_result: zod.object({
@@ -31136,6 +31161,7 @@ export const modelHubPromptTemplatesRunTemplateBodyRunIndexMin = 0;
 export const ModelHubPromptTemplatesRunTemplateBody = zod.object({
   name: zod.string().min(1).optional(),
   version: zod.string().min(1).optional(),
+  client_run_id: zod.string().uuid().optional(),
   prompt_config: zod
     .array(
       zod.object({

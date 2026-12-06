@@ -24747,6 +24747,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          attempt_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
         },
         responses: {
           200: {
@@ -104573,6 +104580,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        client_run_id: {
+          title: "Client run id",
+          type: "string",
+          format: "uuid",
+        },
         prompt_config: {
           type: "array",
           items: {
@@ -153136,6 +153148,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["status", "error_message", "executions_result"],
       type: "object",
       properties: {
+        attempt_id: {
+          title: "Attempt id",
+          type: "string",
+          format: "uuid",
+        },
+        output_indices: {
+          description:
+            "Zero-based input rows for this attempt's output and metadata.",
+          type: "array",
+          items: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        output_row_count: {
+          title: "Output row count",
+          description:
+            "Number of saved rows before filtering to this attempt's answers.",
+          type: "integer",
+          minimum: 0,
+        },
         status: {
           title: "Status",
           type: "string",
