@@ -4,6 +4,8 @@
 
 ### Bug Fixes
 
+- **gateway:** If the gateway fails while reading the audio stream returned by the provider for `POST /v1/audio/speech`, clients now receive 504 for a read timeout or 502 for another read failure instead of 500. Cancellation still returns 500. Errors at this handler boundary no longer include the underlying read error text.
+- **gateway:** A nonempty full key sync now clears old synced entries from both the hash and ID indexes. If two IDs previously shared a hash, the stale ID no longer blocks a later sync from loading that ID with a new hash. Configured keys are preserved, and an empty sync leaves both indexes untouched.
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.

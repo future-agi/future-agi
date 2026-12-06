@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -128,7 +130,14 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 
 		data, err := io.ReadAll(audioStream)
 		if err != nil {
-			return models.ErrInternal(fmt.Sprintf("reading speech response: %v", err))
+			switch {
+			case errors.Is(err, context.Canceled):
+				return models.ErrInternal("speech response read canceled")
+			case common.ReadTimedOut(err):
+				return models.ErrGatewayTimeout("speech response read timed out")
+			default:
+				return models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
+			}
 		}
 
 		audioData = data
