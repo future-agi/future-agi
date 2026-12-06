@@ -2,7 +2,8 @@
 Code Executor HTTP API Server.
 
 Provides a simple HTTP endpoint for executing untrusted code in nsjail sandboxes.
-Falls back to subprocess isolation when nsjail is not available: each run is a
+Each nsjail run sees its own script directory only, at /sandbox, never the
+scripts of other runs in the same container. Falls back to subprocess isolation when nsjail is not available: each run is a
 child in its own session and private temp dir, with an empty environment and
 CPU, address-space, process, file-size and open-file limits; the session is
 killed when the run ends or times out. Where the kernel has Landlock network
@@ -28,6 +29,7 @@ Returns:
 }
 """
 
+import contextlib
 import ctypes
 import json
 import os
@@ -37,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 
 import falcon
 
@@ -47,6 +50,16 @@ PYTHON_PATH = sys.executable
 NODE_PATH = shutil.which("node")
 
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), "config")
+
+# Each nsjail run writes its script, which holds the run's code and input rows,
+# into a private directory of its own (random name, mode 0700) under
+# RUN_BASE_DIR, removed when the run ends. The jail sees the container's root
+# read-only, with that one directory mounted over JAIL_SANDBOX_DIR. RUN_BASE_DIR
+# lies under JAIL_SANDBOX_DIR, so the directories of other runs in this
+# container (other gunicorn workers, possibly another organization's run) are
+# not visible inside the jail.
+JAIL_SANDBOX_DIR = "/sandbox"
+RUN_BASE_DIR = os.path.join(JAIL_SANDBOX_DIR, "runs")
 
 # Standalone's built-in sandbox (the standalone image) ships no Node.js; its
 # nsjail executor, the `sandbox` compose profile, does.
@@ -178,48 +191,77 @@ os.execv(sys.argv[8], sys.argv[8:])
 """
 
 
+@contextlib.contextmanager
+def _private_run_dir() -> Iterator[str]:
+    """A new directory for one nsjail run's files, removed when the run ends
+    (also on timeout or error)."""
+    os.makedirs(RUN_BASE_DIR, mode=0o700, exist_ok=True)
+    run_dir = tempfile.mkdtemp(prefix="run-", dir=RUN_BASE_DIR)  # mode 0700
+    try:
+        yield run_dir
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def _write_script(run_dir: str, name: str, script: str) -> str:
+    """Write the run's script into its directory; return its path in the jail."""
+    with open(os.path.join(run_dir, name), "w") as f:
+        f.write(script)
+    return f"{JAIL_SANDBOX_DIR}/{name}"
+
+
+def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
+    """nsjail's command line for one run: `limits` are its rlimit and time
+    flags, `argv` the interpreter command run inside the jail."""
+    return [
+        NSJAIL_PATH,
+        "-Mo",  # Standalone once mode
+        "-Q",  # Really quiet (only fatal logs)
+        *limits,
+        "-N",  # Allow network access — code can fetch URLs
+        "-R",
+        "/",  # Bind-mount root read-only
+        "-T",
+        "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
+        # After "/" and over it: the jail's /sandbox is this run's directory
+        # alone, read-only, which hides RUN_BASE_DIR and every other run's
+        # directory in it.
+        "-R",
+        f"{run_dir}:{JAIL_SANDBOX_DIR}",
+        "--",
+        *argv,
+    ]
+
+
 def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     """Execute Python code inside nsjail sandbox."""
     script = _build_python_script(code, input_data)
 
-    # Write script to /sandbox/scripts (NOT /tmp, which gets overlaid by tmpfs inside nsjail)
-    os.makedirs("/sandbox/scripts", exist_ok=True)
-    script_path = f"/sandbox/scripts/eval_{os.getpid()}_{id(code)}.py"
-    with open(script_path, "w") as f:
-        f.write(script)
-
     try:
-        cmd = [
-            NSJAIL_PATH,
-            "-Mo",  # Standalone once mode
-            "-Q",  # Really quiet (only fatal logs)
-            "--rlimit_as",
-            "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
-            "--rlimit_cpu",
-            str(timeout),  # CPU time limit
-            "--rlimit_fsize",
-            "1",  # 1 MB file writes
-            "--rlimit_nofile",
-            "64",  # Max open files (needs more for network)
-            "--time_limit",
-            str(timeout),  # Wall clock limit
-            "-N",  # Allow network access — code can fetch URLs
-            "-R",
-            "/",  # Bind-mount root read-only (includes /sandbox/scripts)
-            "-T",
-            "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
-            "--",
-            PYTHON_PATH,
-            "-I",
-            script_path,
-        ]
+        with _private_run_dir() as run_dir:
+            cmd = _nsjail_command(
+                run_dir,
+                [
+                    "--rlimit_as",
+                    "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
+                    "--rlimit_cpu",
+                    str(timeout),  # CPU time limit
+                    "--rlimit_fsize",
+                    "1",  # 1 MB file writes
+                    "--rlimit_nofile",
+                    "64",  # Max open files (needs more for network)
+                    "--time_limit",
+                    str(timeout),  # Wall clock limit
+                ],
+                [PYTHON_PATH, "-I", _write_script(run_dir, "eval.py", script)],
+            )
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout + 5,  # nsjail has its own timeout
-        )
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout + 5,  # nsjail has its own timeout
+            )
 
         stdout = result.stdout.strip()
         if not stdout:
@@ -244,11 +286,6 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
         return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
     except Exception as e:
         return {"status": "error", "data": f"Sandbox error: {e}"}
-    finally:
-        try:
-            os.remove(script_path)
-        except OSError:
-            pass
 
 
 def _kill_session(pid: int) -> None:
@@ -365,42 +402,34 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             FALLBACK_NODE_AS_MB,
         )
 
-    os.makedirs("/sandbox/scripts", exist_ok=True)
-    script_path = f"/sandbox/scripts/eval_{os.getpid()}_{id(code)}.js"
-    with open(script_path, "w") as f:
-        f.write(script)
-
     try:
-        cmd = [
-            NSJAIL_PATH,
-            "-Mo",
-            "-Q",
-            "--rlimit_as",
-            "512",
-            "--rlimit_cpu",
-            str(timeout),
-            "--rlimit_nofile",
-            "64",
-            "--time_limit",
-            str(timeout),
-            "-N",  # Allow network
-            "-R",
-            "/",
-            "-T",
-            "/tmp:size=16777216",
-            "--",
-            NODE_PATH,
-            "--max-old-space-size=64",
-            script_path,
-        ]
+        with _private_run_dir() as run_dir:
+            cmd = _nsjail_command(
+                run_dir,
+                [
+                    "--rlimit_as",
+                    "512",
+                    "--rlimit_cpu",
+                    str(timeout),
+                    "--rlimit_nofile",
+                    "64",
+                    "--time_limit",
+                    str(timeout),
+                ],
+                [
+                    NODE_PATH,
+                    "--max-old-space-size=64",
+                    _write_script(run_dir, "eval.js", script),
+                ],
+            )
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout + 5,
-            cwd="/tmp",
-        )
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout + 5,
+                cwd="/tmp",
+            )
 
         stdout = result.stdout.strip()
         if not stdout:
@@ -419,11 +448,6 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         return {"status": "error", "data": f"Timed out ({timeout}s)"}
     except Exception as e:
         return {"status": "error", "data": f"Error: {e}"}
-    finally:
-        try:
-            os.remove(script_path)
-        except OSError:
-            pass
 
 
 def _build_python_script(code: str, input_data: dict) -> str:

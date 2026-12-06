@@ -28,6 +28,7 @@ def runner():
     run.user_eval_metric = SimpleNamespace(
         id="metric-1",
         model="turing_large",
+        config=None,
         template=SimpleNamespace(id="template-1"),
         organization=SimpleNamespace(id="org-1"),
     )
@@ -92,3 +93,106 @@ def test_a_failed_emit_is_logged_and_never_fails_the_cell():
     logger.warning.assert_called_once()
     assert logger.warning.call_args.args[0] == "eval_usage_emit_failed"
     assert logger.warning.call_args.kwargs["exc_info"] is True
+
+
+def _configured(model, settings, eval_type="llm"):
+    """A runner whose binding names `model` in its column and `settings` as
+    its stored run settings, on a template that names no model of its own."""
+    run = runner()
+    run.user_eval_metric.model = model
+    run.user_eval_metric.config = settings
+    run.eval_template = SimpleNamespace(eval_type=eval_type, config={}, model=None)
+    return run
+
+
+def _event_type(run):
+    instance, log, row = cell()
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        run._emit_cell_usage(instance, log, row)
+    return emit.call_args.args[0].event_type
+
+
+ORDINARY = {"run_config": {"model": "gpt-4o"}}
+
+
+def test_a_cell_is_billed_by_the_model_it_is_configured_with():
+    assert _event_type(_configured("jev-latest", ORDINARY)) == "turing_large_evaluator"
+
+
+@pytest.mark.parametrize(
+    "model,settings,eval_type,expected",
+    [
+        # A code evaluator keeps the code type.
+        ("jev-latest", ORDINARY, "code", "code_evaluator"),
+        # The reverse shape keeps today's label.
+        (
+            "turing_large",
+            {"run_config": {"model": "jev-latest"}},
+            "llm",
+            "turing_large_evaluator",
+        ),
+        # A Jev binding keeps the Jev label.
+        ("jev-latest", {}, "llm", "jev_evaluator"),
+        ("jev-latest", {"run_config": {"model": "jev-1.13.0"}}, "llm", "jev_evaluator"),
+    ],
+)
+def test_a_cell_keeps_its_label_when_its_settings_agree(
+    model, settings, eval_type, expected
+):
+    assert _event_type(_configured(model, settings, eval_type)) == expected
+
+
+def _logged_type(run, **kwargs):
+    """The label the row-writing call logs the cell under."""
+    run.user_eval_metric_id = "metric-1"
+    run.futureagi_eval = False
+    run.source_configs = None
+    run._resolved_version = None
+    run.source_id = "dataset-1"
+    with (
+        patch(
+            "model_hub.views.eval_runner.read_evaluation_workspace", return_value=None
+        ),
+        patch.object(EvaluationRunner, "_get_input_token_count", return_value=1),
+        patch.object(EvaluationRunner, "_prepare_mapping_data", return_value=([], {})),
+        patch.object(EvaluationRunner, "map_fields", return_value={}),
+        patch(
+            "model_hub.views.eval_runner.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status="processing"),
+        ) as logged,
+    ):
+        run._handle_api_call(SimpleNamespace(id="row-1"), {}, {}, **kwargs)
+    return logged.call_args.args[1]
+
+
+def test_a_dataset_row_is_logged_by_the_model_it_is_configured_with():
+    assert _logged_type(_configured("jev-latest", ORDINARY)) == "turing_large_evaluator"
+
+
+@pytest.mark.parametrize(
+    "model,settings,expected",
+    [
+        (
+            "turing_large",
+            {"run_config": {"model": "jev-latest"}},
+            "turing_large_evaluator",
+        ),
+        ("jev-latest", {}, "jev_evaluator"),
+        ("jev-latest", {"run_config": {"model": "jev-1.13.0"}}, "jev_evaluator"),
+    ],
+)
+def test_a_dataset_row_keeps_its_label_when_its_settings_agree(
+    model, settings, expected
+):
+    assert _logged_type(_configured(model, settings)) == expected
+
+
+def test_a_preview_row_handed_a_jev_template_is_labelled_jev():
+    run = _configured("", {})
+    template = SimpleNamespace(
+        id="template-1", config={"model": "jev-latest"}, model=None
+    )
+    assert _logged_type(run, eval_template=template) == "jev_evaluator"
