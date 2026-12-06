@@ -8,6 +8,8 @@ membership rows, so a legacy field that disagrees with the rows neither
 blocks nor allows the change.
 """
 
+import threading
+
 import pytest
 from rest_framework import status
 
@@ -258,7 +260,39 @@ class TestUserRoleUpdateLegacyField:
 # ── The last-owner check locks the Owner rows it counts ─────────────────────
 
 
-@pytest.mark.django_db
+THREAD_TIMEOUT_S = 30
+
+
+def _locked_by_another_session(model, pk):
+    """Whether another session holds a row lock on ``model``'s row ``pk``:
+    a ``FOR UPDATE SKIP LOCKED`` read of it, run on a connection of its own
+    in a thread, finds nothing. ``None`` when the read did not finish."""
+    from django.db import connection, transaction
+
+    outcome = {}
+
+    def probe():
+        try:
+            with transaction.atomic():
+                outcome["found"] = list(
+                    model._base_manager.select_for_update(skip_locked=True)
+                    .filter(pk=pk)
+                    .values_list("pk", flat=True)
+                )
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=probe)
+    try:
+        thread.start()
+    finally:
+        thread.join(THREAD_TIMEOUT_S)
+    if "found" not in outcome:
+        return None
+    return outcome["found"] == []
+
+
+@pytest.mark.django_db(transaction=True)
 class TestLastOwnerCheckLocks:
     def test_the_owner_rows_are_read_for_no_key_update(self, org):
         from django.db import connection, transaction
@@ -266,22 +300,49 @@ class TestLastOwnerCheckLocks:
 
         from accounts.services.member_role_service import _enforce_not_last_owner
 
-        _account(org, "owner-one@test.com", "Owner", Level.OWNER)
-        _account(org, "owner-two@test.com", "Owner", Level.OWNER)
+        owner_one = _account(org, "owner-one@test.com", "Owner", Level.OWNER)
+        owner_two = _account(org, "owner-two@test.com", "Owner", Level.OWNER)
+        admin = _account(org, "admin@test.com", "Admin", Level.ADMIN)
+        owner_pks = {_row(owner_one, org).pk, _row(owner_two, org).pk}
+        admin_pk = _row(admin, org).pk
+        # The test runs outside a test transaction, so the rows above are
+        # committed and another session sees them. While the check's
+        # transaction is open, that session probes each row for a lock.
         with transaction.atomic(), CaptureQueriesContext(connection) as queries:
             _enforce_not_last_owner(org)
-        membership_table = OrganizationMembership._meta.db_table
+            owners_locked = {
+                pk: _locked_by_another_session(OrganizationMembership, pk)
+                for pk in owner_pks
+            }
+            admin_locked = _locked_by_another_session(OrganizationMembership, admin_pk)
+
+        # The statement that locks the Owner membership rows selects from the
+        # membership table itself (not a lock on another table that reads it
+        # in a subquery) and takes them FOR NO KEY UPDATE, so a seat insert's
+        # commit-time foreign key check on an Owner row does not wait on the
+        # count. Matching on the table name anywhere in the statement was
+        # vacuous: the account lock taken first (``lock_owner_accounts``)
+        # also contains the membership table, in the ``~Exists`` subquery of
+        # ``legacy_owner_accounts_q``, and is FOR NO KEY UPDATE too, so it
+        # matched with no lock on the membership rows at all. A plain FOR
+        # UPDATE here fails this check, and so does a COUNT, which drops the
+        # lock.
+        prefix = f'SELECT "{OrganizationMembership._meta.db_table}".'
         locked = [
             q["sql"]
             for q in queries.captured_queries
-            if membership_table in q["sql"] and "FOR NO KEY UPDATE" in q["sql"]
+            if q["sql"].startswith(prefix) and "FOR NO KEY UPDATE" in q["sql"]
         ]
-        # A count() on a select_for_update queryset drops the lock, so a
-        # check that counts in the database would lock nothing. NO KEY
-        # UPDATE, so a seat insert's commit-time foreign key check on an
-        # Owner row does not wait on the count.
-        assert locked
-        assert not any("COUNT(" in sql.upper() for sql in locked)
+        assert len(locked) == 1, [q["sql"] for q in queries.captured_queries]
+        assert "COUNT(" not in locked[0].upper(), locked[0]
+        # Both Owner rows are held until the check's transaction ends; the
+        # Admin row, which the check does not count, is not.
+        assert owners_locked == dict.fromkeys(owner_pks, True), owners_locked
+        assert admin_locked is False
+        assert all(
+            _locked_by_another_session(OrganizationMembership, pk) is False
+            for pk in owner_pks
+        )
 
 
 # ── Owners with no membership row (legacy accounts) ─────────────────────────

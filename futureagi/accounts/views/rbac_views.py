@@ -1086,8 +1086,7 @@ class MemberRoleUpdateAPIView(APIView):
             )
         except member_role_service.MemberRoleUpdateError as exc:
             if exc.retryable:
-                # A deadlock the update lost: rolled back whole, safe to send
-                # again.
+                # A deadlock the update lost: rolled back whole, safe to send again.
                 response = gm.custom_error_response(
                     exc.status_code, get_error_message(exc.code), code=exc.code
                 )
