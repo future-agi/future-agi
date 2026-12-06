@@ -48,15 +48,17 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       throw new Error("Duplicate read query parameter.");
     data[key] = value;
   }
-  return axiosInstance.post(path, data, config).catch((error) => {
-    // Older backends expose these picker reads through GET only.
-    if (
-      error.statusCode !== 405 ||
-      ![
-        "/tracer/dashboard/metrics/",
-        "/tracer/dashboard/filter_values/",
-      ].includes(template)
-    ) {
+  // Older backends expose these picker reads through GET only. Mark only
+  // the POST attempt; the fallback GET reports its own final outcome.
+  const postConfig = {
+    ...config,
+    _readQueryGetOn405: [
+      "/tracer/dashboard/metrics/",
+      "/tracer/dashboard/filter_values/",
+    ].includes(template),
+  };
+  return axiosInstance.post(path, data, postConfig).catch((error) => {
+    if (error.statusCode !== 405 || !postConfig._readQueryGetOn405) {
       throw error;
     }
     // Keep the legacy picker's wire URL and its length check in sync. Axios
@@ -376,7 +378,9 @@ axiosInstance.interceptors.response.use(
       }),
     };
 
-    reportApiError(error);
+    if (status !== 405 || !originalRequest?._readQueryGetOn405) {
+      reportApiError(error);
+    }
     return Promise.reject(customError);
   },
 );

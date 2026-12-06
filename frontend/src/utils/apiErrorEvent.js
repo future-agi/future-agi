@@ -1,8 +1,16 @@
-import { API_SURFACE_PATHS } from "src/api/contracts/api-surface.generated.js";
 import { HOST_API, POSTHOG_HOST } from "src/config-global";
-import { analyticsRoutePath } from "src/utils/analyticsRouteSegments";
 import { Events } from "./Mixpanel/EventNames";
 import { trackEvent } from "./Mixpanel/mixpanel";
+import {
+  apiRouteTemplate,
+  currentApiErrorPageTemplate,
+} from "./apiErrorTemplates";
+
+export {
+  apiRouteTemplate,
+  apiErrorPageTemplate,
+  setApiErrorPageRoutes,
+} from "./apiErrorTemplates";
 
 // One api_error event for an API request that finally fails, after any token
 // refresh or retry. The event describes the request by templates only:
@@ -18,7 +26,6 @@ import { trackEvent } from "./Mixpanel/mixpanel";
 // Configuration values and the catalogue are read on first use, never at
 // import time.
 
-const PARAM = "{id}";
 const UNMATCHED = "unmatched";
 const DEFAULT_COLLECTOR = "https://us.i.posthog.com";
 const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
@@ -30,11 +37,6 @@ const CLIENT_ERROR_SAMPLE_RATE = 0.25;
 // copies it onto the config of a retried request).
 export const API_ERROR_STARTED_AT = "_apiErrorStartedAt";
 
-// The last parameter of this template takes the rest of the path, which can
-// have several segments.
-const REMAINDER_TEMPLATES = new Set([
-  "/simulate/api/harness/ingress/{token}/{target_path}",
-]);
 // Paths below this prefix relay another service's response, so an error_code
 // in their body was not issued by this backend. Checked on the request path
 // itself, so a path that matches no template is covered too.
@@ -42,83 +44,6 @@ const PASS_THROUGH_PATH_PREFIX = "/simulate/api/harness/ingress/";
 
 const isPlainObject = (value) =>
   Object.prototype.toString.call(value) === "[object Object]";
-
-// ----------------------------------------------------------------------
-// API route catalogue
-
-const newNode = () => ({
-  literals: new Map(),
-  param: null,
-  remainder: null,
-  template: null,
-});
-
-function addTemplate(root, template) {
-  const parts = template.split("/").filter(Boolean);
-  const kinds = [];
-  for (const part of parts) {
-    if (/^\{[^{}/]+\}$/.test(part)) kinds.push("param");
-    // A parameter inside a segment ("login{format}") is not supported; the
-    // template is left out rather than turned into a wildcard.
-    else if (/[{}]/.test(part)) return;
-    else kinds.push("literal");
-  }
-  const shown = parts.map((part, i) => (kinds[i] === "param" ? PARAM : part));
-  const trailingSlash = parts.length > 0 && template.endsWith("/");
-  const output = `/${shown.join("/")}${trailingSlash ? "/" : ""}`;
-  const remainder =
-    REMAINDER_TEMPLATES.has(template) && kinds[kinds.length - 1] === "param";
-
-  let node = root;
-  for (let i = 0; i < parts.length; i += 1) {
-    if (remainder && i === parts.length - 1) {
-      node.remainder ??= output;
-      return;
-    }
-    if (kinds[i] === "param") {
-      node.param ??= newNode();
-      node = node.param;
-    } else {
-      if (!node.literals.has(parts[i])) node.literals.set(parts[i], newNode());
-      node = node.literals.get(parts[i]);
-    }
-  }
-  node.template ??= output;
-}
-
-let catalogue;
-const apiCatalogue = () => {
-  if (!catalogue) {
-    catalogue = newNode();
-    Object.keys(API_SURFACE_PATHS).forEach((template) =>
-      addTemplate(catalogue, template),
-    );
-  }
-  return catalogue;
-};
-
-// Literals first, then a parameter at the same position; a literal that
-// leads nowhere is retried as a parameter. Only catalogue text and {id} are
-// ever returned, never a segment of the request.
-function matchSegments(node, segments, index) {
-  if (index === segments.length) return node.template;
-  const literal = node.literals.get(segments[index]);
-  const viaLiteral = literal && matchSegments(literal, segments, index + 1);
-  if (viaLiteral) return viaLiteral;
-  const viaParam =
-    node.param && matchSegments(node.param, segments, index + 1);
-  if (viaParam) return viaParam;
-  return node.remainder;
-}
-
-// `path` is the request path below the API mount, still percent-encoded: an
-// encoded "/" stays inside its segment.
-export function apiRouteTemplate(path) {
-  if (typeof path !== "string" || !path.startsWith("/") || path.includes("//"))
-    return UNMATCHED;
-  const segments = path.split("/").filter(Boolean);
-  return matchSegments(apiCatalogue(), segments, 0) || UNMATCHED;
-}
 
 // ----------------------------------------------------------------------
 // Request and response origin
@@ -201,30 +126,6 @@ function backendErrorCode(response) {
 }
 
 // ----------------------------------------------------------------------
-// Page
-
-let pageRoutes;
-
-// The router publishes the route tree it committed; the returned function
-// withdraws it.
-export function setApiErrorPageRoutes(routes) {
-  pageRoutes = routes;
-  return () => {
-    if (pageRoutes === routes) pageRoutes = undefined;
-  };
-}
-
-// Route definitions only: parameters, splats and the 404 catch-all become
-// {id}, whatever the address contains.
-export function apiErrorPageTemplate(routes, pathname) {
-  if (!Array.isArray(routes) || !routes.length) return UNMATCHED;
-  return analyticsRoutePath(routes, pathname)
-    .split("/")
-    .map((segment) => (segment === ":id" ? PARAM : segment))
-    .join("/");
-}
-
-// ----------------------------------------------------------------------
 // Event
 
 /**
@@ -275,7 +176,7 @@ export function trackApiError(error) {
     duration_ms: Number.isFinite(startedAt)
       ? Math.max(0, Math.round(performance.now() - startedAt))
       : 0,
-    page: apiErrorPageTemplate(pageRoutes, window.location.pathname),
+    page: currentApiErrorPageTemplate(window.location.pathname),
     sample_rate: sampleRate,
   });
 }

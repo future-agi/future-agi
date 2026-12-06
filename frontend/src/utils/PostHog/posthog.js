@@ -15,36 +15,47 @@ import {
 
 let initialized = false;
 
-// API error events describe the failed request and the page by templates
-// only. For that event alone, remove what the SDK adds about the browser
-// address before sending: the current URL, host and path, the referrer and
-// referring domain, the session's entry page, the first-visit ($initial_*)
-// address and any other SDK property whose value is a URL or a path. The
-// same fields are removed from the event's $set and $set_once. Every other
-// event is returned unchanged.
-const SDK_ADDRESS_KEY = /url|href|host|path|referr|domain/i;
-const SDK_ADDRESS_VALUE = /^(?:[a-z][a-z\d+.-]*:\/\/|\/)/i;
+const API_ERROR_PROPERTIES = [
+  // The eight application fields validated by trackEvent.
+  "route",
+  "method",
+  "status_code",
+  "transport_code",
+  "error_code",
+  "duration_ms",
+  "page",
+  "sample_rate",
+  // PostHog project routing and actor/group attribution.
+  "token",
+  "distinct_id",
+  "$groups",
+  // Correlate the event with its device, session and browser tab.
+  "$device_id",
+  "$session_id",
+  "$window_id",
+  // Identify the emitting SDK/build, the insertion and its capture time.
+  "$lib",
+  "$lib_version",
+  "$insert_id",
+  "$time",
+];
 
-const isSdkAddressProperty = (key, value) =>
-  key.startsWith("$") &&
-  (SDK_ADDRESS_KEY.test(key) ||
-    (typeof value === "string" && SDK_ADDRESS_VALUE.test(value)));
-
-const withoutSdkAddress = (properties) => {
-  if (!properties || typeof properties !== "object") return properties;
-  return Object.fromEntries(
-    Object.entries(properties).filter(
-      ([key, value]) => !isSdkAddressProperty(key, value),
-    ),
-  );
-};
-
-export const withoutApiErrorAddress = (event) => {
+export const filterApiErrorPayload = (event) => {
   if (event?.event !== Events.apiError) return event;
-  const result = { ...event, properties: withoutSdkAddress(event.properties) };
-  if (event.$set) result.$set = withoutSdkAddress(event.$set);
-  if (event.$set_once) result.$set_once = withoutSdkAddress(event.$set_once);
-  return result;
+  const properties = {};
+  for (const key of API_ERROR_PROPERTIES) {
+    if (Object.hasOwn(event.properties, key)) {
+      properties[key] = event.properties[key];
+    }
+  }
+  // posthog-js 1.360.2 envelopes the named event with its UUID (deduplication)
+  // and timestamp (batch timing). Do not forward person updates or other extras.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties,
+  };
 };
 
 export const initPostHog = () => {
@@ -95,8 +106,7 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
-      // Changes API error events only; see withoutApiErrorAddress.
-      before_send: withoutApiErrorAddress,
+      before_send: filterApiErrorPayload,
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");

@@ -6,6 +6,10 @@ import { Events } from "./EventNames";
 import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { scrubAnalyticsProperties } from "src/utils/analytics-scrub";
 import { analyticsUrl, pageViewPath } from "src/utils/analytics-url";
+import {
+  apiRouteTemplate,
+  currentApiErrorPageTemplate,
+} from "src/utils/apiErrorTemplates";
 
 export { pageViewPath };
 
@@ -102,7 +106,7 @@ const customModelEventProperties = (properties) => ({
 // API error events (src/utils/apiErrorEvent.js) use a fixed property set.
 // Each value is checked here too: templates contain only path words and
 // {id}, codes are bounded, numbers are integers. Anything else is replaced.
-const API_ERROR_TEMPLATE = /^(?:unmatched|\/|(?:\/(?:[\w.~-]+|\{id\}))+\/?)$/;
+const API_ERROR_TEMPLATE = /^(?:\/|(?:\/(?:[\w.~-]+|\{id\}))+\/?)$/;
 const API_ERROR_METHODS = new Set([
   "get",
   "post",
@@ -119,8 +123,12 @@ const API_ERROR_TRANSPORT_CODES = new Set([
 ]);
 const API_ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
 
-const apiErrorTemplate = (value) =>
-  typeof value === "string" && API_ERROR_TEMPLATE.test(value)
+// A template must round-trip through its own declarations unchanged. Even a
+// literal used elsewhere in the catalogue cannot stand in for {id} here.
+const apiErrorTemplate = (value, templateFor) =>
+  typeof value === "string" &&
+  API_ERROR_TEMPLATE.test(value) &&
+  templateFor(value) === value
     ? value
     : "unmatched";
 
@@ -135,7 +143,7 @@ const apiErrorCode = (value) => {
 };
 
 const apiErrorEventProperties = (properties) => ({
-  route: apiErrorTemplate(properties?.route),
+  route: apiErrorTemplate(properties?.route, apiRouteTemplate),
   method: API_ERROR_METHODS.has(properties?.method)
     ? properties.method
     : "other",
@@ -148,7 +156,7 @@ const apiErrorEventProperties = (properties) => ({
     properties?.duration_ms,
     Number.MAX_SAFE_INTEGER,
   ),
-  page: apiErrorTemplate(properties?.page),
+  page: apiErrorTemplate(properties?.page, currentApiErrorPageTemplate),
   sample_rate: properties?.sample_rate === 0.25 ? 0.25 : 1,
 });
 

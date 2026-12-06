@@ -45,7 +45,7 @@ vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: vi.fn(),
 }));
 
-import client from "../axios";
+import client, { readQuery } from "../axios";
 import { setApiErrorPageRoutes, trackApiError } from "../apiErrorEvent";
 
 const API = "https://api.example.test/service";
@@ -350,6 +350,46 @@ describe("api_error emission and sampling", () => {
     expect(Math.random).toHaveBeenCalled();
     expect(outcome).toBe(refusal);
     expect(events()).toEqual([]);
+  });
+});
+
+describe("api_error and the readQuery GET fallback", () => {
+  const url = "/tracer/dashboard/metrics/";
+  const rejectWith = (status) => (config) =>
+    Promise.reject(httpError(config, status));
+
+  it.each([200, 500])(
+    "reports only the final outcome when the GET returns %i",
+    async (status) => {
+      // A prematurely reported POST 405 would be sampled in.
+      Math.random.mockReturnValue(0);
+      const adapter = vi.fn()
+        .mockImplementationOnce(rejectWith(405))
+        .mockImplementationOnce(status === 200 ? succeed : rejectWith(status));
+      const result = readQuery(url, { adapter });
+      if (status === 200) {
+        await expect(result).resolves.toMatchObject({ status });
+        expect(events()).toEqual([]);
+      } else {
+        await expect(result).rejects.toMatchObject({ statusCode: status });
+        expect(events()).toEqual([
+          expect.objectContaining({ route: url, method: "get", status_code: status }),
+        ]);
+      }
+      expect(adapter.mock.calls.map(([config]) => config.method)).toEqual([
+        "post",
+        "get",
+      ]);
+    },
+  );
+
+  it("still reports a 405 on a direct POST to the same picker", async () => {
+    Math.random.mockReturnValue(0);
+    await expect(client.post(url, {}, { adapter: rejectWith(405) })).rejects
+      .toMatchObject({ statusCode: 405 });
+    expect(events()).toEqual([
+      expect.objectContaining({ method: "post", status_code: 405 }),
+    ]);
   });
 });
 
@@ -740,6 +780,20 @@ describe("api_error reads", () => {
     expect(new Set(bodyReads)).toEqual(new Set(["error_code"]));
     expect(new Set(requestReads)).toEqual(new Set(["responseURL"]));
   });
+
+  it.each(["12345", UUID, HEX, "private-slug", "admin"])(
+    "rejects an untemplated ID segment %s in a direct trackEvent call",
+    async (segment) => {
+      const { trackEvent } = await import("../Mixpanel/mixpanel");
+      trackEvent("api_error", {
+        route: `/tracer/project/${segment}/`,
+        page: `/dashboard/users/${segment}`,
+      });
+      expect(events()).toEqual([
+        expect.objectContaining({ route: "unmatched", page: "unmatched" }),
+      ]);
+    },
+  );
 
   it("validates the values again in the trackEvent allowlist", async () => {
     const { trackEvent } = await import("../Mixpanel/mixpanel");
