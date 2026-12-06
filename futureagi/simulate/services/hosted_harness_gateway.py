@@ -137,6 +137,9 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     get_sandbox_provider,
+    read_file_head,
+    read_file_tail,
+    read_last_line_with,
 )
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -241,6 +244,21 @@ _PROVIDER_POLL_TIMEOUT_SECONDS = 15
 _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 15
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+# The guest can write the files the poller reads, so each read stops at a size that
+# comfortably holds what the file is for; a larger file is read as unreadable.
+# Spend ledgers and failure records: a few stage totals or one failure.
+_GUEST_RECORD_MAX_BYTES = 1024 * 1024
+# The usage journal: up to 10,000 call records of a few hundred bytes each.
+_USAGE_JOURNAL_MAX_BYTES = 16 * 1024 * 1024
+# Authoring documents: the limit a sealed authoring archive applies to each of them.
+_AUTHORING_DOCUMENT_MAX_BYTES = 8 * 1024 * 1024
+# The scenario index alone grows with the suite, up to 5,000 scenarios.
+_SCENARIO_INDEX_MAX_BYTES = 64 * 1024 * 1024
+_HARNESS_EVENTS_PATH = "/work/authoring/harness-events.jsonl"
+# Only the latest events are shown, so only the file's end is read.
+_HARNESS_EVENTS_TAIL_BYTES = 256 * 1024
+# The one stage-started event looked up in the whole file.
+_HARNESS_EVENT_MAX_BYTES = 64 * 1024
 
 _ENDED_JOB_STATES = frozenset(
     {
@@ -5116,24 +5134,30 @@ class HostedHarnessGateway:
             # Snapshot-backed builds publish the suite only after the complete bundle is verified.
             return
 
-        def _json(path: str):
+        def _json(path: str, max_bytes: int = _AUTHORING_DOCUMENT_MAX_BYTES):
             try:
-                body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
-                if len(body) > 8 * 1024 * 1024:
-                    return None
-                return json.loads(body.decode("utf-8"))
+                return json.loads(
+                    read_file_head(
+                        sandbox,
+                        path,
+                        max_bytes,
+                        timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+                    ).decode("utf-8")
+                )
             except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
                 return None
 
         try:
-            event_lines = (
-                sandbox.fs.download_file(
-                    "/work/authoring/harness-events.jsonl",
-                    _PROGRESS_FILE_TIMEOUT_SECONDS,
-                )
-                .decode("utf-8")
-                .splitlines()
+            events_tail = read_file_tail(
+                sandbox,
+                _HARNESS_EVENTS_PATH,
+                _HARNESS_EVENTS_TAIL_BYTES,
+                timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
             )
+            if len(events_tail) >= _HARNESS_EVENTS_TAIL_BYTES:
+                # Cut at the limit, so its first line is only the end of an event.
+                events_tail = events_tail.partition(b"\n")[2]
+            event_lines = events_tail.decode("utf-8").splitlines()
         except Exception:  # noqa: BLE001 - the file appears after the first model event
             event_lines = []
 
@@ -5156,20 +5180,28 @@ class HostedHarnessGateway:
             return events
 
         def _running_authoring_stage() -> str:
-            """The stage the pipeline last started; after a rewind the files alone would say later."""
-            for line in reversed(event_lines):
-                if "harness.stage.started" not in line:
-                    continue
-                try:
-                    item = json.loads(line)
-                except ValueError:
-                    continue
-                return {
-                    "understand": "understanding_agent",
-                    "environment": "generating_environment",
-                    "scenarios": "generating_scenarios",
-                }.get(str((item.get("payload") or {}).get("stage") or ""), "")
-            return ""
+            """The stage the pipeline last started; after a rewind the files alone would say later.
+
+            The whole file is searched, as that event can be older than the tail read
+            above; only its one line comes back."""
+            try:
+                line = read_last_line_with(
+                    sandbox,
+                    _HARNESS_EVENTS_PATH,
+                    "harness.stage.started",
+                    _HARNESS_EVENT_MAX_BYTES,
+                    timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+                )
+                item = json.loads(line.decode("utf-8")) if line else None
+            except Exception:  # noqa: BLE001 - no stage event yet, or not one to read
+                return ""
+            if not isinstance(item, dict):
+                return ""
+            return {
+                "understand": "understanding_agent",
+                "environment": "generating_environment",
+                "scenarios": "generating_scenarios",
+            }.get(str((item.get("payload") or {}).get("stage") or ""), "")
 
         contract = _json("/work/authoring/contract.json")
         if (
@@ -5203,8 +5235,8 @@ class HostedHarnessGateway:
             "/work/authoring/generic-harness/tool-certification.json"
         )
         # Read on every poll, so a sandbox deleted later still leaves its last known total.
-        cli_spend = _json(_AUTHORING_SPEND_PATH)
-        builder_spend = _json(_BUILDER_SPEND_PATH)
+        cli_spend = _json(_AUTHORING_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
+        builder_spend = _json(_BUILDER_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
         coverage = _json("/work/authoring/coverage.json")
         build_yield = _json("/work/authoring/generic-harness/yield.json")
         invariants = _json("/work/authoring/source-data-invariants.json")
@@ -5222,11 +5254,12 @@ class HostedHarnessGateway:
         )
 
         # Certifying prunes the suite index; a run reads the suite it was assembled with.
-        scenarios = _json(
+        scenario_index = (
             bundle_cache.SUITE_INDEX_PATH
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
+        scenarios = _json(scenario_index, _SCENARIO_INDEX_MAX_BYTES)
         if (
             bundle_cache.wants_fill(job, attempt.attempt_number)
             and isinstance(bundle, dict)
@@ -7376,9 +7409,14 @@ FAILURE_FILE_UNREADABLE = "unreadable"
 
 def read_failure_file(sandbox, path: str = _REFUSAL_FILE) -> Any:
     """The failure the guest wrote before exiting: None when absent, the parsed object,
-    invalid, or unreadable when the read itself failed."""
+    invalid, or unreadable when the read itself failed or the file is too large."""
     try:
-        body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+        body = read_file_head(
+            sandbox,
+            path,
+            _GUEST_RECORD_MAX_BYTES,
+            timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+        )
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
         return None
     except Exception:  # noqa: BLE001 - unknown, so never read as "no file"
@@ -7420,11 +7458,15 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> None:
     record_sandbox_runtime(attempt)
 
     try:
-        body = sandbox.fs.download_file(
-            "/work/usage.json", _PROGRESS_FILE_TIMEOUT_SECONDS
+        body = read_file_head(
+            sandbox,
+            "/work/usage.json",
+            _USAGE_JOURNAL_MAX_BYTES,
+            timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
         )
     except Exception:
-        # Early failures and older snapshots have no usage journal.
+        # Early failures and older snapshots have no usage journal; an oversized one
+        # is skipped the same way.
         logger.debug("usage journal unavailable attempt=%s", attempt.id, exc_info=True)
         return
     try:
@@ -7462,7 +7504,12 @@ def _read_ledger(
     with it.
     """
     try:
-        body = sandbox.fs.download_file(path)
+        body = read_file_head(
+            sandbox,
+            path,
+            _GUEST_RECORD_MAX_BYTES,
+            timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+        )
     except (SandboxFileNotFoundError, SandboxNotFoundError):
         return None
     except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
