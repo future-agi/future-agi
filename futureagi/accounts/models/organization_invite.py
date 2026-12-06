@@ -57,6 +57,18 @@ class OrganizationInvite(BaseModel):
 
     message = models.TextField(blank=True, default="")
 
+    # The account that accepted this invite. Set by every path that marks an
+    # invite accepted; null for an invite accepted before this field existed,
+    # and once that account is deleted. ``target_email`` names only an address,
+    # which a later account may reuse.
+    accepted_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
     class Meta:
         db_table = "accounts_organization_invite"
         ordering = ("-created_at",)
@@ -103,13 +115,33 @@ class OrganizationInvite(BaseModel):
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
-        if self.is_expired:
-            raise ValueError("This invite has expired.")
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
+            # Lock order, as on every member-changing path: the account row,
+            # then this invite, then the membership rows written below. A role
+            # update that rewrites this invite takes the same order, so the two
+            # wait on each other instead of deadlocking. Re-read the invite
+            # under its lock so a level, access or status changed since it was
+            # loaded is the one applied.
+            user.lock_row()
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+            self.refresh_from_db(
+                fields=[
+                    "status",
+                    "level",
+                    "workspace_access",
+                    "invited_by",
+                    "created_at",
+                ]
+            )
+            if self.status != InviteStatus.PENDING:
+                raise ValueError("This invite is no longer pending.")
+            if self.is_expired:
+                raise ValueError("This invite has expired.")
+
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
             # only sets deleted=True, leaving the DB row and unique constraint
@@ -160,9 +192,10 @@ class OrganizationInvite(BaseModel):
             # 3. Add to user's invited_organizations M2M
             user.invited_organizations.add(self.organization)
 
-            # 4. Mark invite as accepted
+            # 4. Mark invite as accepted, by this account
             self.status = InviteStatus.ACCEPTED
-            self.save(update_fields=["status"])
+            self.accepted_by = user
+            self.save(update_fields=["status", "accepted_by"])
 
     # ------------------------------------------------------------------
     # Helpers

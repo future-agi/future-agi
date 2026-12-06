@@ -27,8 +27,6 @@ export const TRANSCRIPT_NAME_CHARS =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax;
 // What one import keeps of its sources, in characters (MAX_IMPORT_CHARS).
 export const MAX_IMPORT_KEPT_CHARS = 60_000;
-// How often the review asks again while the builder drafts.
-const DRAFTING_POLL_MS = 10_000;
 
 const importsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/evidence-imports/", {
@@ -134,10 +132,6 @@ export const createEvidenceImport = async (envId, body) => {
   return (await axios.post(importsPath(envId), createBody(body))).data;
 };
 
-/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportApi>} */
-export const getEvidenceImport = async (envId, importId) =>
-  (await axios.get(importPath(envId, importId))).data;
-
 /** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>} */
 export const listEvidenceImports = async (envId) =>
   isDesignEnvId(envId) ? [] : (await axios.get(importsPath(envId))).data;
@@ -188,25 +182,6 @@ export const expectedDraftsOf = (drafts) =>
     ]),
   );
 
-export const isEvidenceCaseWaiting = (one) => one?.status === "pending";
-export const isEvidenceCaseDrafted = (one) => one?.status === "drafted";
-
-// Read once, and again only while the builder drafts: the bundle re-reads
-// Observe and runs redaction, so a focus or remount must not ask for it.
-export function useEvidenceImport(envId, importId) {
-  return useQuery({
-    queryKey: evidenceImportKey(envId, importId),
-    queryFn: () => getEvidenceImport(envId, importId),
-    enabled: Boolean(envId && importId),
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-    refetchInterval: (query) =>
-      query.state.data?.drafting ? DRAFTING_POLL_MS : false,
-    retry: false,
-    meta: { errorHandled: true },
-  });
-}
-
 export function useCreateEvidenceImport() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -238,31 +213,9 @@ const isStaleReview = (error, status) =>
   status === 409 &&
   staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
 
+// The import and its review, which lives under the import's key.
 const refreshReview = (client, envId, importId) =>
-  client.invalidateQueries({
-    queryKey: evidenceImportKey(envId, importId),
-    exact: true,
-  });
-
-export function useDraftEvidenceCases(envId, importId) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    meta: { errorHandled: true },
-    mutationFn: (body) => draftEvidenceCases(envId, importId, body),
-    onError: (error) => {
-      const status = error?.statusCode ?? error?.response?.status;
-      if (status >= 400 && status < 500 && !isStaleReview(error, status))
-        return;
-      // The server may already be drafting. Read the review, not another POST.
-      return refreshReview(queryClient, envId, importId);
-    },
-    // The answer is the light review shape, not this cache's full import: read it again.
-    onSuccess: () => {
-      refreshReview(queryClient, envId, importId);
-      refreshImports(queryClient, envId);
-    },
-  });
-}
+  client.invalidateQueries({ queryKey: evidenceImportKey(envId, importId) });
 
 // The Draft settings step's second call: every case of a just-created import
 // is drafted, 20 at a time, in the background.
@@ -288,7 +241,9 @@ export function useAddEvidenceCases(envId, importId) {
   const pending = useRef(null);
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ caseIds, drafts }) => {
+    mutationFn: (
+      /** @type {{ caseIds: string[], drafts?: any }} */ { caseIds, drafts },
+    ) => {
       const expectedDrafts = expectedDraftsOf(drafts);
       const signature = JSON.stringify({ caseIds, expectedDrafts });
       if (pending.current?.signature !== signature) {

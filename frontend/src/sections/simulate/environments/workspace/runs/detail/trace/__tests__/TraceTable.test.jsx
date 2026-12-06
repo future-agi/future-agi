@@ -263,20 +263,17 @@ describe("TraceTable — sub-goal verdicts", () => {
       const goals = within(activeRow()).getAllByText("Verify identity");
       expect(goals).toHaveLength(verdicts.length);
       goals.forEach((goal, index) => {
-        const result = within(goal.parentElement);
-        if (verdicts[index] === "Inconclusive") {
-          expect(result.getByText("Inconclusive")).toBeInTheDocument();
-        } else {
-          expect(
-            result.getByRole("img", { name: verdicts[index] }),
-          ).toBeInTheDocument();
-        }
+        expect(
+          within(goal.parentElement).getByRole("img", {
+            name: verdicts[index],
+          }),
+        ).toBeInTheDocument();
       });
     };
 
     try {
       const { rerender } = render(duplicateGoals([true, false]));
-      expectVerdicts(["Passed", "Failed"]);
+      expectVerdicts(["Failed", "Passed"]);
 
       rerender(duplicateGoals([false, null, true]));
       expectVerdicts(["Failed", "Inconclusive", "Passed"]);
@@ -336,15 +333,19 @@ describe("TraceTable — sub-goal verdicts", () => {
       ["Send confirmation", "Inconclusive"],
     ]) {
       const result = within(details).getByText(name).parentElement;
-      if (verdict === "Inconclusive") {
-        expect(within(result).getByText(verdict)).toBeInTheDocument();
-      } else {
-        expect(
-          within(result).getByRole("img", { name: verdict }),
-        ).toBeInTheDocument();
-        expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
-      }
+      expect(
+        within(result).getByRole("img", { name: verdict }),
+      ).toBeInTheDocument();
+      expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
     }
+    const names = within(details)
+      .getAllByText(/^(Verify identity|Create refund|Send confirmation)$/)
+      .map((one) => one.textContent);
+    expect(names).toEqual([
+      "Create refund",
+      "Send confirmation",
+      "Verify identity",
+    ]);
   });
 
   it("says a check whose evidence never arrived is not measured, and what each check was decided from", () => {
@@ -391,18 +392,20 @@ describe("TraceTable — sub-goal verdicts", () => {
     const details = within(activeRow())
       .getAllByText("Scenario a1")[0]
       .closest("td");
-    expect(within(details).getByText("Not measured")).toBeInTheDocument();
     expect(
-      within(details).getByText(
-        "Unmeasured: the world's action log could not be read",
-      ),
-    ).toBeInTheDocument();
+      within(details).getAllByRole("img", { name: "Unmeasured" }),
+    ).toHaveLength(2);
     expect(
-      within(details).getByText("from the world, the agent's calls"),
-    ).toBeInTheDocument();
+      within(details).getByText("Refund row").parentElement,
+    ).toHaveAccessibleName("From the world, the agent's calls");
     expect(
-      within(details).getByText("from the transcript"),
-    ).toBeInTheDocument();
+      within(details).getByText("Polite").parentElement,
+    ).toHaveAccessibleName("From the transcript");
+    expect(
+      within(details).getByText("Refund once").parentElement,
+    ).toHaveAccessibleName(
+      "From the world. Unmeasured: the world's action log could not be read",
+    );
   });
 });
 
@@ -621,20 +624,20 @@ describe("TraceTable — eval cells without a score", () => {
     },
   );
 
-  it("marks a failed eval Failed and explains it with its reason", async () => {
+  it("marks a failed eval Couldn't score and explains it with its reason", async () => {
     renderCell({
       evalResults: [
         { id: "e1", score: null, status: "failed", reason: "Model quota hit" },
       ],
     });
-    expect(await hoverText("Failed")).toHaveTextContent(
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
       "Evaluation failed: Model quota hit",
     );
   });
 
-  it("marks a failed eval with no reason Failed, with a generic tip", async () => {
+  it("marks a failed eval with no reason Couldn't score, with a generic tip", async () => {
     renderCell({ evalResults: [{ id: "e1", score: null, status: "failed" }] });
-    expect(await hoverText("Failed")).toHaveTextContent("Evaluation failed");
+    expect(await hoverText("Couldn't score")).toHaveTextContent("Evaluation failed");
   });
 
   it("marks a timed-out eval Timed out and shows the server's reason", async () => {
@@ -679,7 +682,7 @@ describe("TraceTable — eval cells without a score", () => {
     renderCell({
       evalResults: [{ id: "e1", score: null, status: "error", reason: "Boom" }],
     });
-    expect(await hoverText("Failed")).toHaveTextContent(
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
       "Evaluation failed: Boom",
     );
   });
@@ -810,7 +813,7 @@ describe("TraceTable — CSAT cell from the call's CSAT status", () => {
       csatStatus: "failed",
       csatReason: "CSAT could not be scored.",
     });
-    expect(await hoverCsat("Failed")).toHaveTextContent(
+    expect(await hoverCsat("Couldn't score")).toHaveTextContent(
       "CSAT could not be scored.",
     );
   });
@@ -1021,9 +1024,10 @@ describe("TraceTable calls with no pass or fail", () => {
         columns: new Set(["callDetails"]),
       }),
     );
-    const verdict = within(screen.getByText("noticed").parentElement).getByText(
-      STATUS_META.not_applicable.label,
-    );
-    expect(verdict).toHaveAccessibleName("The roommate never spoke");
+    const line = screen.getByText("noticed").parentElement;
+    expect(
+      within(line).getByRole("img", { name: STATUS_META.not_applicable.label }),
+    ).toBeInTheDocument();
+    expect(line).toHaveAccessibleName("The roommate never spoke");
   });
 });

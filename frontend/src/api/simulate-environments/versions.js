@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -9,6 +10,10 @@ import { camelCase } from "lodash";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
   designDraftsOf,
@@ -44,6 +49,11 @@ const versionDiffPath = (envId, piece, versionId) =>
 const suiteMembersPath = (envId, versionId) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/",
+    { id: envId, version_id: versionId },
+  );
+const suiteMembersPagePath = (envId, versionId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/",
     { id: envId, version_id: versionId },
   );
 
@@ -232,14 +242,62 @@ export const changeCredentials = async (envId, environmentValues, files) =>
 export const createAgentVersion = async (envId, body) =>
   (await axios.post(agentVersionsPath(envId), body)).data;
 
-// No scenarioKeys means every scenario, or every scenario of the split.
-export const getRunPlan = async (envId, picks, scenarioKeys, split = null) =>
+// The run plan's scenario list reads this many at a time.
+export const SUITE_MEMBERS_PAGE = 50;
+
+// One page of a suite version's scenarios matching `search`, only the split's when given: {items, next, total}.
+// A split resolves against the picked environment and agent versions; the server refuses picks without a split.
+export const getSuiteMembersPage = async (
+  envId,
+  versionId,
+  { search = "", split = null, cursor = 0, picks = {} } = {},
+) =>
+  (
+    await axios.get(suiteMembersPagePath(envId, versionId), {
+      params: {
+        limit: SUITE_MEMBERS_PAGE,
+        ...(search ? { search } : {}),
+        ...(split
+          ? {
+              split,
+              ...versionPickFields({
+                agent: picks?.agent,
+                environment: picks?.environment,
+              }),
+            }
+          : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+    })
+  ).data;
+
+/**
+ * No scenarioKeys means every scenario, less excludeKeys when given, or every scenario of the split.
+ * @param {string} envId
+ * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string[] | null} [scenarioKeys]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeKeys]
+ * @param {number | null} [trials]
+ */
+export const getRunPlan = async (
+  envId,
+  picks,
+  scenarioKeys,
+  split = null,
+  excludeKeys = null,
+  trials = null,
+) =>
   (
     await axios.get(runPlanPath(envId), {
       params: {
         ...versionPickFields(picks),
         ...(scenarioKeys ? { scenario_keys: scenarioKeys.join(",") } : {}),
+        ...(!scenarioKeys && excludeKeys?.length
+          ? { exclude_scenario_keys: excludeKeys.join(",") }
+          : {}),
         ...(split ? { split } : {}),
+        ...(trials != null && trials > 1 ? { trials } : {}),
       },
     })
   ).data;
@@ -457,17 +515,29 @@ export const draftsKey = (envId) => [
 export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
+/**
+ * @param {string} envId
+ * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string[] | null} [scenarioKeys]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeKeys]
+ * @param {number | null} [trials]
+ */
 export const runPlanKey = (
   envId,
   picks = {},
   scenarioKeys = null,
   split = null,
+  excludeKeys = null,
+  trials = null,
 ) => [
   ...environmentVersionsKey(envId),
   "run-plan",
   ...VERSION_PIECES.map((piece) => picks?.[piece] || null),
   scenarioKeys,
   split,
+  ...(excludeKeys?.length ? [excludeKeys] : []),
+  ...(trials != null && trials > 1 ? [trials] : []),
 ];
 
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
@@ -514,7 +584,8 @@ export const versionFromApi = (item = {}) => ({
     : null,
   activationOutcome: item.activation_outcome || null,
   requestedHere: Boolean(item.requested_here),
-  pickable: Boolean(item.pickable),
+  // Null when the server says nothing: only agent versions always carry it.
+  pickable: item.pickable ?? null,
   discardable: Boolean(item.discardable),
   savedWithoutCheck: Boolean(item.saved_without_check),
 });
@@ -619,11 +690,14 @@ const awaitsMove = (data) =>
   Boolean(movingAgent(data.agent.map(versionFromApi)));
 
 // Only an active version that is not already the default can become it; an
-// agent version only when the server says it can be picked here.
+// agent version only when the server says it can be picked here, any other one
+// unless the server says it can't (a release-backed one).
 export const canMakeDefault = (piece, version) =>
   MOVABLE_PIECES.includes(piece) &&
   version?.status === "active" &&
-  (piece !== "agent" || version.pickable) &&
+  (piece === "agent"
+    ? version.pickable === true
+    : version.pickable !== false) &&
   !version.isDefault;
 
 // The three lists plus each piece's default, so readers never search for it.
@@ -644,7 +718,14 @@ export const toVersions = (data = {}) => {
   const lockedVersions = (
     Array.isArray(data?.locked_versions) ? data.locked_versions : []
   ).map(lockedVersionFromApi);
-  return { ...lists, defaults, empty, lockedVersions };
+  return {
+    ...lists,
+    defaults,
+    empty,
+    lockedVersions,
+    benchmarkRelease: benchmarkReleaseFromApi(data?.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(data?.upstream_update),
+  };
 };
 
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {
@@ -705,14 +786,64 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
   });
 }
 
+// The run plan's scenario list: pages of the suite version's scenarios, searched and narrowed to a split on the
+// server; `total` counts every match.
+export function useSuiteMembersPage(
+  envId,
+  versionId,
+  { search = "", split = null, picks = {}, enabled = true } = {},
+) {
+  return useInfiniteQuery({
+    queryKey: [
+      ...suiteMembersKey(envId, versionId),
+      "page",
+      search,
+      split,
+      picks?.agent ?? null,
+      picks?.environment ?? null,
+    ],
+    queryFn: ({ pageParam }) =>
+      getSuiteMembersPage(envId, versionId, {
+        search,
+        split,
+        picks,
+        cursor: pageParam,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last?.next ?? undefined,
+    // A new search keeps the last answer on screen until its own lands.
+    placeholderData: keepPreviousData,
+    enabled: Boolean(envId && versionId) && enabled,
+    retry: retryUnlessNotFound,
+    meta: { errorHandled: true },
+  });
+}
+
 export function useRunPlan(
   envId,
   picks,
-  { enabled = true, scenarioKeys = null, split = null } = {},
+  {
+    enabled = true,
+    scenarioKeys = null,
+    excludeKeys = null,
+    split = null,
+    trials = null,
+    keepPrevious = false,
+  } = {},
 ) {
   return useQuery({
-    queryKey: runPlanKey(envId, picks, scenarioKeys, split),
-    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split),
+    queryKey: runPlanKey(
+      envId,
+      picks,
+      scenarioKeys,
+      split,
+      excludeKeys,
+      trials,
+    ),
+    // As useReadiness: the last plan stays while a changed pick of scenarios is read.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+    queryFn: () =>
+      getRunPlan(envId, picks, scenarioKeys, split, excludeKeys, trials),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },
@@ -1049,6 +1180,14 @@ export const toDrafts = (data = {}) => {
       ? {
           state: data.validation.state,
           affectedScenarios: data.validation.affected_scenarios ?? [],
+          droppedScenarios: data.validation.dropped_scenarios ?? [],
+          keptAsWrittenScenarios: (
+            data.validation.kept_as_written_scenarios ?? []
+          ).map((one) => ({
+            key: one.key,
+            warning: one.warning,
+            warningText: one.warning_text,
+          })),
           // Why it failed, when the server says.
           reason: data.validation.error?.message,
         }

@@ -71,6 +71,7 @@ type Server struct {
 	videoExporter       otel.SpanExporter
 	videoInitErr        error
 	shadowFlusher       *routing.ShadowFlusher
+	scheduler           *scheduled.Scheduler
 	closeMCP            func()
 	router              *Router
 	internalInspections []RouteInspection
@@ -487,13 +488,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return json.Marshal(resp)
 		}
 
-		scheduler := scheduled.NewScheduler(
+		// The scheduler runs in background goroutines. A job's webhook_url is
+		// the API caller's, so it may reach private addresses only when org
+		// provider URLs may.
+		s.scheduler = scheduled.NewScheduler(
 			scheduledStore, schedExecuteFn,
 			cfg.Routing.Scheduled.ResultTTL,
 			cfg.Routing.Scheduled.RetryBackoff,
 			cfg.Routing.Scheduled.WorkerCount,
+			cfg.OrgProviders.AllowPrivateURLs,
 		)
-		_ = scheduler // scheduler runs in background goroutines
 		slog.Info("scheduled completions enabled",
 			"workers", cfg.Routing.Scheduled.WorkerCount,
 		)
@@ -779,6 +783,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		})
 	}
 
+	// The credentials sent to A2A agents and upstream MCP servers are removed
+	// from every error text the gateway records, as the provider credentials
+	// are at startup.
+	models.AddConfigSecrets(cfg.AgentCredentials()...)
+
 	// MCP gateway.
 	if cfg.MCP.Enabled {
 		endpoint := cfg.MCP.Endpoint
@@ -855,7 +864,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			ctx, cancel := context.WithTimeout(startup, 30*time.Second)
 			if err := client.Connect(ctx); err != nil {
-				slog.Error("failed to connect to MCP server", "server", id, "error", err)
+				slog.Error("failed to connect to MCP server", "server", id, "error", models.RedactSecrets(err.Error()))
 				cancel()
 				continue
 			}

@@ -107,6 +107,43 @@ func TestStoreGetProviderConfig(t *testing.T) {
 	}
 }
 
+func TestOrgConfigProviderSecrets(t *testing.T) {
+	if got := (*OrgConfig)(nil).ProviderSecrets(); got != nil {
+		t.Fatalf("nil config: got %d secrets, want none", len(got))
+	}
+
+	cfg := &OrgConfig{
+		Providers: map[string]*ProviderConfig{
+			"openai":  {APIKey: "org-openai-credential", Enabled: true},
+			"bedrock": {AWSAccessKeyID: "access-id", AWSSecretAccessKey: "org-aws-secret", AWSSessionToken: "org-aws-session", Enabled: true},
+			"vertex":  {ServiceAccountJSON: "{}", Enabled: true},
+			"empty":   nil,
+		},
+	}
+	got := make(map[string]bool)
+	for _, s := range cfg.ProviderSecrets() {
+		got[s] = true
+	}
+	for _, want := range []string{"org-openai-credential", "org-aws-secret", "org-aws-session"} {
+		if !got[want] {
+			t.Errorf("a provider credential is missing from ProviderSecrets (%d listed)", len(got))
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("ProviderSecrets listed %d values, want 3", len(got))
+	}
+
+	// A service account key file contributes its private key.
+	cfg.Providers["vertex"] = &ProviderConfig{ServiceAccountJSON: `{"type":"service_account","private_key":"org-service-account-private-key"}`, Enabled: true}
+	got = make(map[string]bool)
+	for _, s := range cfg.ProviderSecrets() {
+		got[s] = true
+	}
+	if !got["org-service-account-private-key"] || len(got) != 4 {
+		t.Errorf("service account private key listed=%v, %d values, want 4", got["org-service-account-private-key"], len(got))
+	}
+}
+
 func TestStoreConcurrency(t *testing.T) {
 	s := NewStore()
 	var wg sync.WaitGroup

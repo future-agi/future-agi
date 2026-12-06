@@ -2,6 +2,9 @@ from rest_framework import serializers
 
 from simulate.models.test_execution import CallTranscript
 from simulate.semantics import CallExecutionStatus, SupportedProviders
+from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkTrialArtifactsSerializer,
+)
 
 ALLOWED_INGESTION_STATUSES = (
     CallExecutionStatus.COMPLETED.value,
@@ -77,6 +80,9 @@ class ALKSimulateResultSerializer(serializers.Serializer):
 
     provider_call_data = serializers.JSONField(required=False)
     call_metadata = serializers.JSONField(required=False)
+    benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
+        required=False, allow_null=True
+    )
 
     def validate_provider_call_data(self, value):
         if value is None:

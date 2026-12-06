@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Chip, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { MODALITY, UNIDENTIFIED_MODALITY } from "../agentTypes";
@@ -26,8 +26,13 @@ export const NumberCell = ({ getValue }) => {
 };
 NumberCell.propTypes = { getValue: PropTypes.func };
 
-export const AgentTypeCell = ({ getValue }) => {
-  const m = MODALITY[getValue?.()] || UNIDENTIFIED_MODALITY;
+export const AgentTypeCell = ({ getValue, row }) => {
+  // A design's builder picks the type, so until then it isn't decided.
+  const m =
+    MODALITY[getValue?.()] ||
+    (row?.original?.design
+      ? { ...UNIDENTIFIED_MODALITY, label: "Not decided yet" }
+      : UNIDENTIFIED_MODALITY);
   return (
     <Stack
       direction="row"
@@ -46,15 +51,15 @@ export const AgentTypeCell = ({ getValue }) => {
     </Stack>
   );
 };
-AgentTypeCell.propTypes = { getValue: PropTypes.func };
+AgentTypeCell.propTypes = { getValue: PropTypes.func, row: PropTypes.object };
 
 export const NameCell = ({ row }) => {
-  const { name, envVersion } = row?.original || {};
+  const { name, envVersion, benchmarkRelease } = row?.original || {};
   return (
     <Box sx={{ minWidth: 0, width: "100%" }}>
       <Stack
         direction="row"
-        alignItems="baseline"
+        alignItems="center"
         spacing={0.75}
         sx={{ minWidth: 0 }}
       >
@@ -82,6 +87,23 @@ export const NameCell = ({ row }) => {
             {envVersion}
           </Typography>
         )}
+        {benchmarkRelease && (
+          <Chip
+            size="small"
+            variant="outlined"
+            label="Public benchmark"
+            sx={{ flexShrink: 0 }}
+          />
+        )}
+        {benchmarkRelease?.isSubset && benchmarkRelease.subsetLabel && (
+          <Chip
+            size="small"
+            color="warning"
+            variant="outlined"
+            label={benchmarkRelease.subsetLabel}
+            sx={{ flexShrink: 0 }}
+          />
+        )}
       </Stack>
     </Box>
   );
@@ -99,17 +121,26 @@ export const AgentCell = ({ row }) => {
 };
 AgentCell.propTypes = { row: PropTypes.object };
 
+// At most one decimal, as the Runs list's Pass column shows the same rate.
+const PERCENT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
 export const LastRunCell = ({ row }) => {
   const lastRun = row?.original?.lastRun;
-  if (isMissing(lastRun) || lastRun.rate == null) return <Dash />;
+  if (isMissing(lastRun))
+    return (
+      <Typography sx={{ typography: "s1", color: "text.disabled" }}>
+        Not run yet
+      </Typography>
+    );
+  if (lastRun.rate == null) return <Dash />;
   const title =
     lastRun.ordinal != null
-      ? `Run ${lastRun.ordinal} · scenarios passed`
-      : "Scenarios passed";
+      ? `Run ${lastRun.ordinal} · calls passed`
+      : "Calls passed";
   return (
     <CustomTooltip show size="small" arrow title={title}>
       <Typography sx={{ ...NUM_SX, color: "text.primary", cursor: "default" }}>
-        {`${lastRun.rate}%`}
+        {`${PERCENT.format(lastRun.rate)}%`}
       </Typography>
     </CustomTooltip>
   );
