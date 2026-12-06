@@ -167,9 +167,20 @@ def read_keys() -> frozenset[str]:
 def installer_generated_keys() -> set[str]:
     """Keys ./bin/install fills with a generated secret."""
     script = INSTALLER_SECRETS.read_text(encoding="utf-8")
-    array = re.search(r"^INSTALL_SECRETS=\(([^)]*)\)", script, re.MULTILINE)
+    assert re.search(
+        r'^INSTALL_SECRETS=\("\$\{MANIFEST_FRESH_SECRETS\[@\]\}"\)',
+        script,
+        re.MULTILINE,
+    ), (
+        f"{INSTALLER_SECRETS.name} no longer takes INSTALL_SECRETS from the manifest; update this test"
+    )
+    # The fresh-install list is generated from deploy/secrets-manifest.toml.
+    generated = (INSTALLER_SECRETS.parent / "secrets-manifest.sh").read_text(
+        encoding="utf-8"
+    )
+    array = re.search(r"^MANIFEST_FRESH_SECRETS=\(([^)]*)\)", generated, re.MULTILINE)
     assert array, (
-        f"{INSTALLER_SECRETS.name} no longer declares INSTALL_SECRETS; update this test"
+        "bin/lib/secrets-manifest.sh no longer declares MANIFEST_FRESH_SECRETS; update this test"
     )
     keys = set(re.findall(KEY, array.group(1)))
     # Filled outside the loop, e.g. `fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key`.
