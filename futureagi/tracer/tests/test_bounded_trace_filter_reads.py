@@ -8,6 +8,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from clickhouse_driver.errors import ServerException
 from clickhouse_driver.util.escape import escape_params
 from django.conf import settings
 from django.test import override_settings
@@ -16176,14 +16177,17 @@ def test_cursor_page_size_500_returns_exact_hydrated_chunks_without_repeats() ->
     assert second.continuation_before_id == rows[39]["id"]
 
 
-def test_read_budget_failure_is_degraded_sanitized_and_not_retried() -> None:
+@pytest.mark.parametrize(
+    ("error", "ch_code"),
+    [
+        (ReadDeadlineExceeded("Code: 159; SELECT customer_payload"), None),
+        (ServerException("secret-host; SELECT customer_payload", code=241), 241),
+    ],
+    ids=["local-deadline", "server-memory-limit"],
+)
+def test_read_budget_failure_is_degraded_sanitized_and_not_retried(error, ch_code):
     builder = _FakeBuilder([])
-    executor = _FakeExecutor(
-        builder,
-        fail=ReadDeadlineExceeded(
-            "Code: 159. Timeout exceeded; secret-host.internal; SELECT customer_payload"
-        ),
-    )
+    executor = _FakeExecutor(builder, fail=error)
 
     page = read_bounded_filter_page(
         builder=builder,
@@ -16202,6 +16206,8 @@ def test_read_budget_failure_is_degraded_sanitized_and_not_retried() -> None:
     assert len(executor.calls) == 1
     assert page.query_count == 1
     assert page.attempts[0].error_code == "read_budget_exceeded"
+    assert page.attempts[0].ch_code == ch_code
+    assert page.attempts[0].exc_class == type(error).__name__
     assert "secret-host" not in repr(page)
     assert "SELECT customer_payload" not in repr(page)
 

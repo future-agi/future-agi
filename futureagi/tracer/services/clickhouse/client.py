@@ -600,7 +600,6 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.debug(
                     "Executing ClickHouse read query",
-                    query=query[:200],
                     timeout_ms=timeout_ms,
                 )
             params = bind_outer_skill_bounds(query, params or {})
@@ -679,7 +678,6 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.info(
                     "ClickHouse read query completed",
-                    query=query[:200],
                     query_time_ms=round(query_time_ms, 2),
                     rows_returned=rows_returned,
                     read_rows=read_rows,
@@ -703,8 +701,8 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.error(
                     "ClickHouse read query failed",
-                    error=str(e),
-                    query=query[:200],
+                    exc_class=type(e).__name__,
+                    ch_code=e.code if type(getattr(e, "code", None)) is int else None,
                     query_time_ms=round(query_time_ms, 2),
                     backend="clickhouse",
                 )
