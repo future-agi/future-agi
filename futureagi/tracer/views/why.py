@@ -212,7 +212,7 @@ class WhySeriesResponseSerializer(serializers.Serializer):
 
 
 class WhyChangePointsRequestSerializer(serializers.Serializer):
-    points = WhyPointSerializer(many=True, max_length=MAX_POINTS)
+    points = WhyPointSerializer(many=True, max_length=MAX_POINTS)  # type: ignore[call-arg]  # forwarded to ListSerializer; stubs omit it
     min_effect = serializers.FloatField(min_value=0, default=0)
     max_breaks = serializers.IntegerField(min_value=1, max_value=3, default=3)
     baseline = serializers.ChoiceField(
