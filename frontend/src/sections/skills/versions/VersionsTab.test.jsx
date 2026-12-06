@@ -16,7 +16,10 @@ const mocks = vi.hoisted(() => ({
   versions: vi.fn(),
   labels: vi.fn(),
   push: vi.fn(),
+  isViewer: false,
+  ready: true,
 }));
+vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: mocks.ready, isViewer: mocks.ready && mocks.isViewer, canWrite: mocks.ready && !mocks.isViewer, canAdmin: false }) }));
 vi.mock("src/api/skills", () => ({
   useSkillVersions: mocks.versions,
   useSkillLabels: mocks.labels,
@@ -54,6 +57,8 @@ const checkRow = (number) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isViewer = false;
+  mocks.ready = true;
   mocks.versions.mockReturnValue(result());
   mocks.labels.mockReturnValue({ data: [{ name: "production", version: 2 }] });
 });
@@ -215,6 +220,51 @@ describe("VersionsTab", () => {
     expect(RestoreVersionDialog).toHaveBeenLastCalledWith(expect.objectContaining({ number: 3 }), expect.anything());
     // Only ghost (text) buttons and the ⋯ live in rows; no outlined row buttons.
     expect(card.querySelector(".MuiButton-outlined, .MuiButton-contained")).toBeNull();
+  });
+
+  it("disables Restore and Set label for viewers and says why, instead of letting the server refuse them", async () => {
+    const user = userEvent.setup();
+    mocks.isViewer = true;
+    renderWithRouter(<VersionsTab skill={skill} />);
+    const setLabel = screen.getByRole("button", { name: "Set label" });
+    expect(setLabel).toBeDisabled();
+    await user.hover(setLabel.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Viewers can't set labels. Ask a workspace admin for edit access.");
+    await user.unhover(setLabel.parentElement);
+    await user.click(screen.getByRole("button", { name: "Actions for v3" }));
+    const restore = screen.getByRole("menuitem", { name: /^Restore as new version/ });
+    expect(restore).toHaveAttribute("aria-disabled", "true");
+    expect(restore).toHaveTextContent("Viewers can't restore versions. Ask a workspace admin for edit access.");
+    const label = screen.getByRole("menuitem", { name: /^Set label…/ });
+    expect(label).toHaveAttribute("aria-disabled", "true");
+    expect(label).toHaveTextContent("Viewers can't set labels. Ask a workspace admin for edit access.");
+    fireEvent.click(restore);
+    fireEvent.click(label);
+    expect(RestoreVersionDialog).not.toHaveBeenCalled();
+    expect(MoveLabelDialog).not.toHaveBeenCalledWith(expect.objectContaining({ open: true }), expect.anything());
+    // Read-only actions stay available to viewers.
+    expect(screen.getByRole("menuitem", { name: "View files" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("keeps Restore and Set label enabled for members, with no viewer reason", async () => {
+    const user = userEvent.setup();
+    renderWithRouter(<VersionsTab skill={skill} />);
+    expect(screen.getByRole("button", { name: "Set label" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Actions for v3" }));
+    expect(screen.getByRole("menuitem", { name: "Restore as new version" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("menuitem", { name: "Set label…" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.queryByText(/Viewers can't/)).not.toBeInTheDocument();
+  });
+
+  it("keeps Restore and Set label disabled without a viewer reason until the role is known", async () => {
+    const user = userEvent.setup();
+    mocks.ready = false;
+    renderWithRouter(<VersionsTab skill={skill} />);
+    expect(screen.getByRole("button", { name: "Set label" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Actions for v3" }));
+    expect(screen.getByRole("menuitem", { name: "Restore as new version" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "Set label…" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByText(/Viewers can't/)).not.toBeInTheDocument();
   });
 
   it.each(["loading", "error", "empty"])(
