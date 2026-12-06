@@ -184,6 +184,21 @@ _AUTO_CONTEXT_PATTERN = re.compile(
     r"\{\{\s*(row|span|trace|session|call)((?:\.[A-Za-z_][\w]*)*)\s*\}\}"
 )
 
+# Run parameters the engine adds next to the mapped inputs; never named as a
+# mapped input in the missing-input message.
+_NON_INPUT_KWARGS = frozenset(
+    {
+        "few_shots",
+        "required_keys",
+        "optional_keys",
+        "criteria",
+        "eval_name",
+        "param_modalities",
+        "config_params_desc",
+        *_AUTO_CONTEXT_KWARGS.values(),
+    }
+)
+
 # Maximum chars of context that get injected into the eval prompt. Larger
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
@@ -1083,9 +1098,20 @@ class AgentEvaluator:
                 if k not in kwargs or kwargs.get(k) in (None, "", [], {})
             ]
             if missing:
+                # Name what the mapping did supply (keys only, never values),
+                # so a mapping saved against other variable names reads as a
+                # configuration fix rather than a failed run.
+                mapped = sorted(
+                    k
+                    for k in kwargs
+                    if k not in _NON_INPUT_KWARGS
+                    and kwargs.get(k) not in (None, "", [], {})
+                )
                 raise ValueError(
                     f"Missing required input(s) for eval: {', '.join(missing)}. "
-                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}."
+                    f"Required keys: {truly_required}. Optional keys: {list(optional_keys)}. "
+                    f"Mapped inputs: {mapped}. Map each missing key to a field "
+                    "in this evaluator's variable mapping."
                 )
 
         # Extract few_shots before rendering (not in required_keys, so _render_prompt won't process them)
