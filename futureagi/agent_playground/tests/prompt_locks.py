@@ -49,9 +49,12 @@ def assert_prompt_locks_before_write(queries, expected_ids):
         predicate = f"{table}.{pk} = %s"
     before, matched, _ = lock.partition(predicate)
     assert matched, "Expected the template lock to filter by primary key"
-    # The PK filter must bound every locked row: no OR may widen the WHERE.
-    where = lock.split(" WHERE ", 1)[1].split(" ORDER BY ", 1)[0]
-    assert " OR " not in where, "Expected the PK filter to restrict the whole lock"
+    # The PK filter must bound every locked row: it has to be ANDed into the
+    # WHERE, not one side of an OR. Workspace scoping may use OR inside its
+    # own group, which does not widen the PK restriction.
+    assert _is_top_level_conjunct(lock, predicate), (
+        "Expected the PK filter to restrict the whole lock"
+    )
     # Ignore bindings for workspace and organization scoping, wherever they occur.
     start = before.count("%s")
     bound_ids = params[start : start + len(expected)]
@@ -100,3 +103,34 @@ def _finish_blocked_write(first_write, second_write):
                     result = waiting.result()
                     pytest.fail(f"Second writer finished before commit: {result}")
         return waiting.result(timeout=10)
+
+
+def _is_top_level_conjunct(sql, predicate):
+    """True when ``predicate`` is ANDed into the whole WHERE: neither the
+    group holding it nor any group around it has an OR at its own level.
+    An OR nested inside a sibling group (workspace scoping) is fine."""
+    where = sql.split(" WHERE ", 1)[1].split(" ORDER BY ", 1)[0]
+    at = where.find(predicate)
+    if at < 0:
+        return False
+    depths = []
+    depth = 0
+    for ch in where:
+        depths.append(depth)
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+    for level in range(depths[at], -1, -1):
+        start = at
+        while start > 0 and not (
+            where[start - 1] == "(" and depths[start - 1] == level - 1
+        ):
+            start -= 1
+        end = at
+        while end < len(where) and not (where[end] == ")" and depths[end] == level):
+            end += 1
+        for i in range(start, end):
+            if where.startswith(" OR ", i) and depths[i] == level:
+                return False
+    return True
