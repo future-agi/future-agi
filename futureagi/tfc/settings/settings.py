@@ -1895,6 +1895,11 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 init_sentry(component="django")
 
 # gRPC-framework settings
+# The framework passes SERVER_INTERCEPTORS as given to grpc.aio.server()
+# (grpcrunaioserver) or grpc.server() (grpcrunserver), so these are instances,
+# not import strings, and each server needs its own kind.
+from tfc.grpc_call_log import server_interceptors  # noqa: E402
+
 GRPC_FRAMEWORK = {
     "ROOT_HANDLERS_HOOK": "tracer.handlers.grpc_handlers",
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -1904,6 +1909,10 @@ GRPC_FRAMEWORK = {
         ("grpc.max_receive_message_length", 100 * 1024 * 1024),  # 100MB
         ("grpc.max_send_message_length", 100 * 1024 * 1024),  # 100MB
     ],
+    # One "grpc_call" log line per call: method, status, duration, whether an
+    # x-api-key header was sent (never its value) and the status class. The
+    # interceptor matches the server this command runs.
+    "SERVER_INTERCEPTORS": server_interceptors(),
 }
 
 # WebAuthn / Passkeys
