@@ -2839,8 +2839,13 @@ class HostedHarnessProvider:
                     ),
                 )
                 if created and source.get("kind") == "bundle":
+                    from simulate.services.harness_bundle_upload import (
+                        store_bundle_authoring,
+                    )
+
+                    store_bundle_authoring(job)
                     job.bundle_digest = payload["metadata"]["bundle_digest"]
-                    job.save(update_fields=["bundle_digest", "updated_at"])
+                    job.save(update_fields=["payload", "bundle_digest", "updated_at"])
                 if selection and created:
                     from simulate.services.harness_designs import AWAITING_REVIEW
                     from simulate.services.harness_source_reviews import create_review

@@ -193,14 +193,24 @@ def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> Uploaded
             status_code=409,
             details={"expected": expected, "got": bundle.generator_version},
         )
-    key = archives.pair_key(organization_id, workspace_id or "none", body)
-    archives.put_archive(key, body)
     payload["metadata"] = {
         **(payload.get("metadata") or {}),
-        "authoring_object_key": key,
         "provided_bundle": True,
         "bundle_digest": bundle.digest,
         "generator_version": bundle.generator_version,
         "bundle_source_digest": bundle.source_digest,
     }
     return bundle
+
+
+def store_bundle_authoring(job) -> None:
+    """File the uploaded authoring archive under the job's own path, the only place
+    a launch reads it from (archives.own_authoring_key)."""
+    body = load_uploaded_bundle(
+        job.organization_id,
+        job.workspace_id,
+        job.payload["source"]["bundle_artifact_id"],
+    )
+    key = archives.pair_key(job.organization_id, job.id, body)
+    archives.put_archive(key, body)
+    job.payload["metadata"]["authoring_object_key"] = key

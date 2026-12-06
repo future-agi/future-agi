@@ -70,6 +70,8 @@ def test_bundle_job_sets_provided_bundle_and_authoring_key(submit, storage):
     job = HostedHarnessJob.no_workspace_objects.get(id=response.data["id"])
     metadata = job.payload["metadata"]
     assert metadata["provided_bundle"] is True
+    # Launch reads an authoring archive only from the job's own storage path.
+    assert archives.own_authoring_key(job) == metadata["authoring_object_key"]
     uploaded_body = bundles.load_uploaded_bundle(
         job.organization_id, job.workspace_id, uploaded["bundle_artifact_id"]
     )

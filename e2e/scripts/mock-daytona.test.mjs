@@ -34,6 +34,16 @@ test('Daytona journals direct and session commands by job without claiming guest
   const first = await post('/api/sandbox', { labels: { 'futureagi.job': 'job-one' } });
   const second = await post('/api/sandbox', { labels: { 'futureagi.job': 'job-two' } });
   await post(`/toolbox/${first.id}/process/execute`, { command: 'prepare' });
+  // Only an uploaded-bundle job gets sessions; any other launch still fails at
+  // create_session, as SIM-E2E-067's Distributed parity check expects.
+  const refused = await fetch(`${base}/toolbox/${second.id}/process/session`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'run' }),
+  });
+  assert.equal(refused.status, 404);
+  const form = new FormData();
+  form.append('files[0].path', '/work/job.json');
+  form.append('files[0].file', new Blob([JSON.stringify({ metadata: { provided_bundle: true } })]), 'job.json');
+  assert.equal((await fetch(`${base}/toolbox/${first.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
   await post(`/toolbox/${first.id}/process/session`, { sessionId: 'run' });
   const command = await post(`/toolbox/${first.id}/process/session/run/exec`, { command: 'certify && run', runAsync: true });
   await post(`/toolbox/${second.id}/process/execute`, { command: 'other-job' });

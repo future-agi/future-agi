@@ -61,6 +61,9 @@ const sessions = new Map();
 // keep only that small file, never uploaded bundles.
 const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
 const uploads = new Map();
+// Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch keeps
+// failing at create_session (404), which SIM-E2E-067's parity check relies on.
+const bundleSandboxes = new Set();
 
 function reply(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -131,6 +134,7 @@ const server = http.createServer(async (req, res) => {
       command: body.command, sequence: journal.length,
     });
     if (route === '/process/session' && req.method === 'POST') {
+      if (!bundleSandboxes.has(sandboxId)) return reply(res, 404, { message: 'process sessions are not mocked' });
       const body = JSON.parse((await readBody(req)).toString());
       sessions.set(`${sandboxId}:${body.sessionId}`, []);
       return reply(res, 200, { sessionId: body.sessionId });
@@ -168,6 +172,11 @@ const server = http.createServer(async (req, res) => {
         const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
         if (index !== undefined && value === COMMAND_ID_FILE) {
           uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+        }
+        if (index !== undefined && value === '/work/job.json') {
+          try {
+            if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+          } catch { /* not a job document */ }
         }
       }
       return reply(res, 200, {});
