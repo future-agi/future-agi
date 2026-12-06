@@ -5787,6 +5787,11 @@ export type accountsOrganizationMembersRoleCreateResponse404 = {
   status: 404;
 };
 
+export type accountsOrganizationMembersRoleCreateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
 export type accountsOrganizationMembersRoleCreateResponse500 = {
   data: AccountsErrorResponseApi;
   status: 500;
@@ -5794,7 +5799,10 @@ export type accountsOrganizationMembersRoleCreateResponse500 = {
 
 export type accountsOrganizationMembersRoleCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 500
+  >;
 };
 
 export type accountsOrganizationMembersRoleCreateResponseSuccess =
@@ -5806,6 +5814,7 @@ export type accountsOrganizationMembersRoleCreateResponseError = (
   | accountsOrganizationMembersRoleCreateResponse401
   | accountsOrganizationMembersRoleCreateResponse403
   | accountsOrganizationMembersRoleCreateResponse404
+  | accountsOrganizationMembersRoleCreateResponse409
   | accountsOrganizationMembersRoleCreateResponse500
   | accountsOrganizationMembersRoleCreateResponseDefault
 ) & {

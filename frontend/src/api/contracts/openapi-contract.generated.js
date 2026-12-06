@@ -1581,6 +1581,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
           500: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
