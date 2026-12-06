@@ -6,6 +6,7 @@ request logger the application controls, and the request span, records that
 segment as "[token]"; other paths are logged unchanged.
 """
 
+import importlib
 import logging
 from unittest.mock import MagicMock
 
@@ -268,7 +269,15 @@ def test_span_name_and_target_show_the_placeholder(path, token, logged):
 
 
 @pytest.mark.django_db
-def test_reset_link_request_logs_the_placeholder(api_client, user, settings):
+def test_reset_link_request_logs_the_placeholder(
+    api_client, user, settings, monkeypatch
+):
+    # A module logger cached by an earlier test bypasses capture_logs, so the
+    # request middleware gets a fresh one for this test.
+    request_events = importlib.import_module("django_structlog.middlewares.request")
+    monkeypatch.setattr(
+        request_events, "logger", structlog.get_logger(request_events.__name__)
+    )
     settings.MIDDLEWARE = [
         *settings.MIDDLEWARE,
         "tfc.telemetry.middleware.OTelContextMiddleware",
