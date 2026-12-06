@@ -157,14 +157,16 @@ test('the fork check passes its own tests, and both test runners start them', ()
 // The only conditions that still run a job below a skipped or failed ancestor:
 // !cancelled() as the whole condition or its leftmost && term, or always().
 // success() alone would still skip it and failure() would run it only on a
-// failure, so neither is accepted.
-const SURVIVES_SKIPPED = /^(?:\$\{\{ (?:!cancelled\(\)(?: && [\s\S]+)?|always\(\)) \}\}|always\(\))$/;
+// failure, so neither is accepted, including as a later && term
+// (`!cancelled() && success()` re-applies success() over every ancestor).
+const SURVIVES_SKIPPED = /^(?:\$\{\{ (?:!cancelled\(\)(?: && (?![\s\S]*\b(?:success|failure)\(\))[\s\S]+)?|always\(\)) \}\}|always\(\))$/;
 
 test('a skipped or failed queue-pool never skips a job', () => {
   for (const name of POOL_WORKFLOWS) {
     const text = read(workflowFile(name));
     // No verdict reads the pool job's result: it picks runners only.
-    assert.doesNotMatch(text, /needs\.queue-pool\.result|\["queue-pool"\]/, name);
+    // Dotted, bracketed (either quote) and jq-path forms of the pool job's result.
+    assert.doesNotMatch(text, /needs\.queue-pool\.result|\[\s*['"]queue-pool['"]\s*\]|\.\s*"queue-pool"/, name);
     const { jobs } = parse(text);
     // Every job with queue-pool among its ancestors.
     const below = new Set(['queue-pool']);
