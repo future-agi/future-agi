@@ -61,6 +61,8 @@ class AgentLoop:
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
         self.tools = []
+        # Names a caller-supplied tools_override permits; None means no override.
+        self._allowed_tool_names: set[str] | None = None
         self.mode = "general"
         self.total_input_tokens = 0
         self.total_output_tokens = 0
@@ -216,6 +218,11 @@ class AgentLoop:
             self.tools = tools_override
         else:
             self.tools = load_tools_for_mode(self.mode)
+        # An override is the complete set of tools this run may call, including
+        # an empty list, which permits none.
+        self._allowed_tool_names = (
+            {t.name for t in tools_override} if tools_override is not None else None
+        )
 
         # 1b. Load external MCP connector tools (skip when tools are overridden)
         if tools_override is None:
@@ -534,12 +541,17 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                tool = tool_registry.get(tool_name)
+                allowed = self._allowed_tool_names
+                denied = allowed is not None and tool_name not in allowed
+                tool = None
+                # With an override, resolve only from the override's own tools.
+                if allowed is None:
+                    tool = tool_registry.get(tool_name)
                 # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
+                if not tool and not denied:
                     tool = next((t for t in self.tools if t.name == tool_name), None)
                 # Deferred tool loading: if not in active tools, check full list
-                if not tool and hasattr(self, "_all_tools"):
+                if not tool and not denied and hasattr(self, "_all_tools"):
                     tool = next(
                         (t for t in self._all_tools if t.name == tool_name), None
                     )
@@ -554,6 +566,7 @@ class AgentLoop:
                         "tool_name": tool_name,
                         "tool": tool,
                         "args": args,
+                        "denied": denied,
                     }
                 )
 
@@ -585,6 +598,11 @@ class AgentLoop:
 
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
+                if exec_info["denied"]:
+                    denial = ToolResult.permission_denied(
+                        f"Tool '{exec_info['tool_name']}' is not enabled for this run."
+                    )
+                    return denial.content, True
                 if exec_info["tool"]:
                     try:
                         tool = exec_info["tool"]
