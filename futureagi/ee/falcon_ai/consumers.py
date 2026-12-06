@@ -313,6 +313,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 context_info,
                 file_images,
                 skill_id=skill_id,
+                user_message_id=user_message.id,
             )
         )
 
@@ -501,6 +502,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         context_info=None,
         file_images=None,
         skill_id=None,
+        user_message_id=None,
     ):
         # Set up Redis stream buffer for reconnection support
         stream_buffer = StreamBuffer(conversation_id)
@@ -554,7 +556,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             # Get conversation and history
             conversation, history = await self._get_conversation_and_history(
-                conversation_id
+                conversation_id, user_message_id=user_message_id
             )
             if conversation is None:
                 await self.send_json(
@@ -929,19 +931,22 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return None
 
     @database_sync_to_async
-    def _get_conversation_and_history(self, conversation_id):
+    def _get_conversation_and_history(self, conversation_id, user_message_id=None):
         from ee.falcon_ai.models import Conversation
 
         filters = self._conversation_filters(conversation_id)
         try:
             conversation = Conversation.no_workspace_objects.get(**filters)
-            # Get recent messages for context (last 30), include tool_calls
-            # so the agent remembers what tools it used in previous turns
-            messages = list(
-                conversation.messages.order_by("created_at").values(
+            prior_messages = conversation.messages.all()
+            if user_message_id is not None:
+                # The agent appends the current message with its attachment context.
+                prior_messages = prior_messages.exclude(id=user_message_id)
+            newest_first = list(
+                prior_messages.order_by("-created_at", "-id").values(
                     "role", "content", "tool_calls"
                 )[:30]
             )
+            messages = newest_first[::-1]
             return conversation, messages
         except Conversation.DoesNotExist:
             return None, []
