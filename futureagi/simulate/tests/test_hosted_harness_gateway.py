@@ -7597,7 +7597,9 @@ def test_launch_keeps_payload_edits_made_during_preparation(
         current.save(update_fields=["payload", "updated_at"])
         return {}
 
-    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", write_after_snapshot)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material", write_after_snapshot
+    )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
     with (
