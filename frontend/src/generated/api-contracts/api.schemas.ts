@@ -1965,6 +1965,7 @@ export interface GraphCreateApi {
 
 export interface TraceToGraphRequestApi {
   trace_id: string;
+  project_id?: string;
 }
 
 export interface TraceToGraphResultApi {
