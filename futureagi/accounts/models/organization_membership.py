@@ -1,7 +1,7 @@
 import uuid
 
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import Q
 
 from accounts.models.organization import Organization
 from tfc.constants.levels import Level
@@ -9,30 +9,19 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.utils.base_model import BaseModel
 
 
-# The legacy role names an Owner could set through the organization role update
-# before it also wrote the role on the membership. Such an update stored level 8
-# on the membership and the role name on User.organization_role only.
-_ROLES_SET_WITH_LEVEL_ONLY = (OrganizationRoles.ADMIN, OrganizationRoles.OWNER)
-
-
 def _is_stored_workspace_admin_pair(level, role) -> bool:
     return level == Level.ADMIN and role == OrganizationRoles.WORKSPACE_ADMIN
 
 
-def org_admin_q(prefix: str = "", organization_ref=None) -> Q:
+def org_admin_q(prefix: str = "") -> Q:
     """Filter for organization memberships at Admin or above, as
     ``OrganizationMembership.level_or_legacy`` reads them.
 
     ``prefix`` is the lookup path to the membership (for example
-    ``"organization__user_memberships__"``); ``organization_ref`` is an
-    expression for the membership's organization id in the queried model
-    (default ``F("organization_id")``, which also holds from a workspace,
-    whose memberships are reached through its organization). The filter has
-    no negation, so through a multi-valued relation every condition applies
-    to the same membership row.
+    ``"organization__user_memberships__"``). The filter has no negation, so
+    through a multi-valued relation every condition applies to the same
+    membership row.
     """
-    if organization_ref is None:
-        organization_ref = F("organization_id")
 
     def on_row(**lookups):
         return Q(**{f"{prefix}{name}": value for name, value in lookups.items()})
@@ -43,10 +32,6 @@ def org_admin_q(prefix: str = "", organization_ref=None) -> Q:
         | on_row(role__gt=pair_role)
         | on_row(role__isnull=True)
     )
-    set_with_level_only = on_row(
-        user__organization_role__in=list(_ROLES_SET_WITH_LEVEL_ONLY),
-        user__organization_id=organization_ref,
-    )
     legacy_admin_roles = [
         role
         for role, level in Level.ORG_STRING_TO_LEVEL.items()
@@ -54,7 +39,7 @@ def org_admin_q(prefix: str = "", organization_ref=None) -> Q:
     ]
     return (
         on_row(level__gt=Level.ADMIN)
-        | (on_row(level=Level.ADMIN) & (not_pair_role | set_with_level_only))
+        | (on_row(level=Level.ADMIN) & not_pair_role)
         | on_row(level__isnull=True, role__in=legacy_admin_roles)
     )
 
@@ -135,27 +120,16 @@ class OrganizationMembership(BaseModel):
         workspace role string and never wrote 15, so any other stored level
         was set later and is returned as written.
 
-        The organization role update used to write only the level on the
-        membership, and the role name on User.organization_role. A pair row
-        whose account holds Admin or Owner there, for this same organization,
-        was set to Admin by an Owner and keeps Admin. ``org_admin_q`` is the
-        same rule as a query filter.
+        User.organization_role does not tell a later grant apart: it is one
+        value per account, also written when the account's role changes in
+        another organization. ``org_admin_q`` is the same rule as a query
+        filter.
         """
         if self.level is None:
             return Level.ORG_STRING_TO_LEVEL.get(self.role, 0)
-        if (
-            _is_stored_workspace_admin_pair(self.level, self.role)
-            and not self._set_to_admin_through_legacy_role()
-        ):
+        if _is_stored_workspace_admin_pair(self.level, self.role):
             return Level.ORG_STRING_TO_LEVEL[self.role]
         return self.level
-
-    def _set_to_admin_through_legacy_role(self) -> bool:
-        user = self.user
-        return (
-            user.organization_id == self.organization_id
-            and user.organization_role in _ROLES_SET_WITH_LEVEL_ONLY
-        )
 
     def save(self, *args, **kwargs):
         # Ensure user is added to invited_organizations ManyToMany field

@@ -5,9 +5,9 @@ Organization Admin and workspace admin share the integer 8. A workspace role
 string held as an organization role, with no stored level (on an
 OrganizationMembership row, or on the legacy User.organization_role field),
 never reads as organization Admin; nor does the ("workspace_admin", 8) pair
-the old data migration stored, unless an Owner later set that account to Admin
-when the role update wrote only the level. Other stored levels are kept as
-written. The same string on a WorkspaceMembership keeps its workspace level.
+the old data migration stored, whatever the account's legacy
+organization_role says. Other stored levels are kept as written. The same
+string on a WorkspaceMembership keeps its workspace level.
 """
 
 import pytest
@@ -289,13 +289,14 @@ class TestWorkspaceScopeControl:
         )
 
 
-# ── Set to Admin by an Owner when the update wrote the level only ───────────
+# ── The legacy organization_role field does not mark a later grant ─────────
 
 
-def _set_to_admin_with_level_only(org, email):
-    """A row the old data migration left as ("workspace_admin", 8) whose account
-    an Owner later set to Admin, when the organization role update wrote the
-    level on the membership and the role name on the account only."""
+def _pair_with_admin_organization_role(org, email):
+    """A ("workspace_admin", 8) row whose account's legacy organization_role
+    reads Admin. That field is one value per account, also written when the
+    account's role changes in another organization, so it is no evidence of
+    an Admin grant here."""
     user = _member(org, email, "workspace_admin", Level.ADMIN)
     user.organization_role = "Admin"
     user.save(update_fields=["organization_role"])
@@ -303,19 +304,35 @@ def _set_to_admin_with_level_only(org, email):
 
 
 @pytest.mark.django_db
-class TestSetToAdminWithLevelOnly:
-    def test_keeps_admin(self, org):
-        user = _set_to_admin_with_level_only(org, "set-admin@test.com")
-        assert _membership(user, org).level_or_legacy == Level.ADMIN
+class TestLegacyOrganizationRoleIsNotAGrant:
+    def test_pair_row_reads_member(self, org):
+        user = _pair_with_admin_organization_role(org, "role-admin@test.com")
+        assert _membership(user, org).level_or_legacy == Level.MEMBER
         req = _request(user, org)
-        assert IsOrganizationAdmin().has_permission(req, None) is True
+        assert IsOrganizationAdmin().has_permission(req, None) is False
 
-    def test_admin_in_another_organization_does_not_count(self, org):
+    def test_admin_granted_in_another_organization_does_not_count_here(self, org):
+        from accounts.services.member_role_service import update_member_role
+
         other = Organization.objects.create(name="Other Org", display_name="Other")
-        user = _member(org, "elsewhere@test.com", "workspace_admin", Level.ADMIN)
-        user.organization = other
-        user.organization_role = "Admin"
-        user.save(update_fields=["organization", "organization_role"])
+        user = _member(org, "two-orgs@test.com", "workspace_admin", Level.ADMIN)
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=other,
+            role="Member",
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        owner = _member(other, "other-owner@test.com", "Owner", Level.OWNER)
+        update_member_role(
+            actor=owner,
+            organization=other,
+            target_user_id=user.id,
+            org_level=Level.ADMIN,
+        )
+        user.refresh_from_db()
+        assert user.organization_role == "Admin"
+        assert user.get_membership_level(other) == Level.ADMIN
         assert _membership(user, org).level_or_legacy == Level.MEMBER
 
 
@@ -345,13 +362,12 @@ class TestOrgAdminFilter:
         users = {}
         for email, role, level, _ in _FILTER_SHAPES:
             users[email] = _member(org, email, role, level)
-        users["set-admin@test.com"] = _set_to_admin_with_level_only(
-            org, "set-admin@test.com"
+        users["role-admin@test.com"] = _pair_with_admin_organization_role(
+            org, "role-admin@test.com"
         )
         expected = {
             users[email].id for email, _, _, is_admin in _FILTER_SHAPES if is_admin
         }
-        expected.add(users["set-admin@test.com"].id)
         return users, expected
 
     def test_matches_level_or_legacy_for_every_shape(self, org):
