@@ -80,10 +80,19 @@ def update_member_role(
     changes: dict[str, Any] = {}
 
     with transaction.atomic():
-        # Lock order: the account rows, then the membership rows. The target's
-        # account is locked with the organization's legacy Owner accounts in
-        # one statement in id order, as every last-owner path takes them.
+        # Lock order, as on every member-changing path: the account rows, then
+        # the target's pending invites (pk order), then the membership rows.
+        # The target's account is locked with the organization's legacy Owner
+        # accounts in one statement in id order, as every last-owner path
+        # takes them.
         lock_owner_accounts(organization, target_user_id)
+        checked_invite_levels = _lock_and_reread_target(
+            organization=organization,
+            actor=actor,
+            target_user_id=target_user_id,
+            target_membership=target_membership,
+            lock_invites=org_level is not None,
+        )
 
         if org_level is not None:
             _apply_org_level_change(
@@ -91,6 +100,7 @@ def update_member_role(
                 actor=actor,
                 target_user_id=target_user_id,
                 target_membership=target_membership,
+                checked_invite_levels=checked_invite_levels,
                 new_level=org_level,
                 workspace_access=workspace_access or [],
                 workspace_access_provided=workspace_access_provided,
@@ -324,12 +334,57 @@ def _merge_invite_workspace_access(
     return desired + preserved
 
 
+def _lock_and_reread_target(
+    *,
+    organization: Organization,
+    actor: User,
+    target_user_id: UUID,
+    target_membership: OrganizationMembership,
+    lock_invites: bool,
+) -> dict[UUID, int]:
+    """Lock the target's rows after the account rows and read them again.
+
+    Order, as on every member-changing path: the account rows (already held),
+    then the target's pending invites in pk order (only for an organization
+    level change by an actor below org Admin, whose levels are checked
+    against them), then the target's membership row. Refuses a membership
+    removed, or deactivated with no pending invite, after the checks made
+    before the transaction. Returns invite id -> level for the locked invites.
+    """
+    checked_invite_levels: dict[UUID, int] = {}
+    if lock_invites:
+        actor_membership = get_org_membership(actor)
+        actor_level = actor_membership.level_or_legacy if actor_membership else 0
+        if actor_level < Level.ADMIN:
+            checked_invite_levels = dict(
+                _pending_invites(organization, target_user_id)
+                .select_for_update()
+                .order_by("pk")
+                .values_list("id", "level")
+            )
+    locked = (
+        OrganizationMembership.all_objects.select_for_update(no_key=True)
+        .filter(pk=target_membership.pk)
+        .values_list("deleted", flat=True)
+        .first()
+    )
+    if locked is None or locked:
+        raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
+    target_membership.refresh_from_db(fields=["level", "role", "is_active"])
+    if not target_membership.is_active and not _has_pending_invite(
+        organization, target_user_id
+    ):
+        raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
+    return checked_invite_levels
+
+
 def _apply_org_level_change(
     *,
     organization: Organization,
     actor: User,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
+    checked_invite_levels: dict[UUID, int],
     new_level: int,
     workspace_access: list[dict],
     workspace_access_provided: bool,
@@ -343,25 +398,9 @@ def _apply_org_level_change(
 
     # Below org Admin, _check_sub_admin_level_change already refused a level
     # change, but it read the levels before this transaction. The levels it
-    # checked are the ones written back below, so lock them and check again:
-    # an Admin's role change or invite that landed in between must not be
-    # overwritten. Lock order, as on every member-changing path: the account
-    # rows (taken by update_member_role), then the target's pending invites in
-    # pk order, then the membership rows (the target's here, the Owners' in
-    # _enforce_not_last_owner).
-    checked_invite_levels: dict[UUID, int] = {}
-    if below_admin:
-        checked_invite_levels = dict(
-            _pending_invites(organization, target_user_id)
-            .select_for_update()
-            .order_by("pk")
-            .values_list("id", "level")
-        )
-        OrganizationMembership.objects.select_for_update(no_key=True).filter(
-            pk=target_membership.pk
-        ).first()
-
-    target_membership.refresh_from_db(fields=["level", "role"])
+    # checked are the ones written back below; _lock_and_reread_target locked
+    # and re-read them, so check again here: an Admin's role change or invite
+    # that landed in between must not be overwritten.
     old_level = target_membership.level_or_legacy
 
     if below_admin and (
