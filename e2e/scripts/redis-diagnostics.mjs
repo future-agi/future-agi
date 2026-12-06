@@ -274,7 +274,15 @@ export async function stopDiagnostics(outputDir, suiteOutcome, deps = {}) {
       const saved = await readJson(path.join(outputDir, 'collector.json'));
       snapshot = saved?.token === state.token ? saved : null;
       if (snapshot?.completed) { status = 'stopped'; break; }
-      if (!(deps.isAlive ?? isAlive)(state.pid)) { status = 'collector_stale'; break; }
+      if (!(deps.isAlive ?? isAlive)(state.pid)) {
+        // The collector writes its final checkpoint and exits on its own; that
+        // can land between the read above and this probe. A dead collector can
+        // no longer write, so one re-read decides stopped vs stale for good.
+        const final = await readJson(path.join(outputDir, 'collector.json'));
+        if (final?.token === state.token) snapshot = final;
+        status = snapshot?.completed ? 'stopped' : 'collector_stale';
+        break;
+      }
       if (Date.now() >= deadline) { status = 'collector_stop_timeout'; break; }
       await delay(deps.pollMs ?? 250);
     }
