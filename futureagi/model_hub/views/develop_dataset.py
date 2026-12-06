@@ -6201,17 +6201,34 @@ class UpdateCellValueView(APIView):
                 return self._gm.bad_request(
                     get_error_message("MISSING_ROW_ID_COLUMN_ID_AND_NEW_VALUE")
                 )
-            # Get the cell and verify it exists
-            try:
-                cell = get_object_or_404(
-                    Cell, dataset_id=dataset_id, row_id=row_id, column_id=column_id
-                )
-            except Exception:
-                cell = get_object_or_404(Cell, row_id=row_id, column_id=column_id)
 
-            # Update the cell value
-            # cell.value = str(new_value)
-            column = get_object_or_404(Column, id=column_id)
+            dataset = Dataset.objects.filter(
+                id=dataset_id,
+                organization=getattr(request, "organization", None)
+                or request.user.organization,
+                deleted=False,
+            ).first()
+            if dataset is None:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # The row must belong to the dataset in the URL; the column and the
+            # cell must too, unless they have no dataset set.
+            cell = (
+                Cell.objects.select_related("column")
+                .filter(
+                    Q(dataset=dataset) | Q(dataset__isnull=True),
+                    Q(column__dataset=dataset) | Q(column__dataset__isnull=True),
+                    row_id=row_id,
+                    column_id=column_id,
+                    column__deleted=False,
+                    row__dataset=dataset,
+                )
+                .first()
+            )
+            if cell is None:
+                return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+
+            column = cell.column
             column_data_type = column.data_type
 
             # Check if column is editable (non-editable source types cannot be edited)
