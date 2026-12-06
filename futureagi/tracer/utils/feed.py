@@ -6,6 +6,8 @@ Views call services here — never queries directly.
 Returns typed dataclasses from tracer.types.feed_types.
 """
 
+from typing import TYPE_CHECKING
+
 import structlog
 
 from tracer.queries import feed as feed_queries
@@ -21,6 +23,9 @@ from tracer.types.feed_types import (
     TracesTabResponse,
     TrendsTabResponse,
 )
+
+if TYPE_CHECKING:
+    from tfc.logging.feed_stages import FeedStages
 
 logger = structlog.get_logger(__name__)
 
@@ -39,22 +44,30 @@ def list_feed_issues(
     sort_dir: str = "desc",
     limit: int = 25,
     offset: int = 0,
+    stages: "FeedStages | None" = None,
 ) -> FeedListResponse:
     """Paginated Error Feed list across the given projects."""
-    return feed_queries.list_clusters(
-        project_ids,
-        search=search,
-        status=status,
-        severity=severity,
-        fix_layer=fix_layer,
-        source=source,
-        issue_group=issue_group,
-        time_range_days=time_range_days,
-        sort_by=sort_by,
-        sort_dir=sort_dir,
-        limit=limit,
-        offset=offset,
-    )
+    if stages is not None:
+        stages.move("pg_select")
+    try:
+        return feed_queries.list_clusters(
+            project_ids,
+            stages=stages,
+            search=search,
+            status=status,
+            severity=severity,
+            fix_layer=fix_layer,
+            source=source,
+            issue_group=issue_group,
+            time_range_days=time_range_days,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            limit=limit,
+            offset=offset,
+        )
+    finally:
+        if stages is not None:
+            stages.move()
 
 
 def get_feed_stats(
