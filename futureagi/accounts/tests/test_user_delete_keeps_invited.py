@@ -24,7 +24,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.audit import mute_audit_signals
 
-MIGRATION = ("accounts", "0038_invited_by_and_user_organization_set_null")
+MIGRATION = ("accounts", "0039_invited_by_and_user_organization_set_null")
 
 
 def _account(label, **fields):
