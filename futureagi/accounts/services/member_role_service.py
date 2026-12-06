@@ -218,22 +218,27 @@ def invalidate_invite_links_after_raise(
     reset = invalidate_pending_invite_links(target_user, organization)
     if reset and resend_from is not None:
         _send_invite_email_on_commit(
-            email=target_user.email, organization=organization, inviter=resend_from
+            email=target_user.email,
+            organization=organization,
+            inviter=resend_from,
+            user_id=target_user.pk,
         )
     return reset
 
 
 def _send_invite_email_on_commit(
-    *, email: str, organization: Organization, inviter: User
+    *, email: str, organization: Organization, inviter: User, user_id: Any
 ) -> None:
-    """Send the invite email, with a link minted from the committed account,
-    after the current transaction commits. A rolled-back change sends
-    nothing."""
+    """Send the invite email, with a link minted from the committed account
+    whose links were reset (found by id, not by address), after the current
+    transaction commits. A rolled-back change sends nothing."""
 
     def send() -> None:
         from accounts import utils as account_utils
 
-        account_utils.send_invite_email(email, organization, inviter)
+        account_utils.send_invite_email(
+            email, organization, inviter, user_id=user_id
+        )
 
     transaction.on_commit(send)
 

@@ -561,12 +561,19 @@ def build_password_reset_link(uidb64, token):
     return f"{settings.APP_BASE_URL}/auth/jwt/verify/{uidb64}/{token}"
 
 
-def send_invite_email(email, organization, inviter):
-    """Send invite email to the target user."""
+def send_invite_email(email, organization, inviter, user_id=None):
+    """Send invite email to the target user.
+
+    When ``user_id`` is given, the link is minted for exactly that account;
+    otherwise the account is found by address.
+    """
     try:
         org_name = organization.display_name or organization.name
 
-        existing = User.objects.filter(email__iexact=email).first()
+        if user_id is not None:
+            existing = User.objects.filter(pk=user_id).first()
+        else:
+            existing = User.objects.filter(email__iexact=email).first()
         if existing and existing.is_active:
             template = "existing_user_invite.html"
             extra_context = {}

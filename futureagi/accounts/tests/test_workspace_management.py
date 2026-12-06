@@ -4286,6 +4286,50 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert other_invite.status == InviteStatus.PENDING
         assert sent == []
 
+    def test_new_link_after_a_raise_is_minted_for_the_raised_account(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        import uuid
+
+        from django.contrib.auth.tokens import default_token_generator
+
+        invitee, _ = _invite_through_route(
+            auth_client, organization, workspace, "Raised-Twin@example.com"
+        )
+        # Another inactive account whose address differs only in case, with
+        # the lowest possible id, so a lookup by address would pick it.
+        twin = User.objects.create_user(
+            id=uuid.UUID(int=1),
+            email="RAISED-TWIN@EXAMPLE.COM",
+            password="twin-password-123",
+            name="Twin",
+        )
+        User.objects.filter(pk=twin.pk).update(is_active=False)
+        before = User.objects.get(pk=invitee.pk)
+        sent = _capture_invite_emails(monkeypatch)
+        client = _client_for(second_owner, workspace)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _raise_through_route(
+                "members_role", client, before, workspace, second_workspace
+            )
+
+        assert response.status_code == _raise_status("members_role"), response.json()
+        after = User.objects.get(pk=invitee.pk)
+        assert len(sent) == 1
+        new_token = sent[0][1].rstrip("/").rsplit("/", 1)[-1]
+        assert default_token_generator.check_token(after, new_token)
+        assert not default_token_generator.check_token(
+            User.objects.get(pk=twin.pk), new_token
+        )
+
     def test_reset_of_a_self_signup_leaves_it_without_an_organization(
         self, user, organization, monkeypatch
     ):
@@ -4625,8 +4669,12 @@ class TestPendingInviteRaiseFromInviteRoute:
         _, old_token = _accept_link_parts(invitee)
         sent = []
 
-        def send_invite_email(email, org, inviter):
-            account = User.objects.get(email__iexact=email)
+        def send_invite_email(email, org, inviter, user_id=None):
+            account = (
+                User.objects.get(pk=user_id)
+                if user_id is not None
+                else User.objects.get(email__iexact=email)
+            )
             sent.append((email, org.pk, inviter.pk, _accept_link_parts(account)))
 
         monkeypatch.setattr("accounts.utils.send_invite_email", send_invite_email)
