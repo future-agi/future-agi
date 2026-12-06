@@ -20,6 +20,10 @@ export default function useSignalCanvas(mode) {
     let raf = 0;
     const t0 = performance.now();
     const still = reducedMotion();
+    // The canvas sits inside .sg, where the design-system tokens are defined.
+    const accent = getComputedStyle(cv)
+      .getPropertyValue("--ds-accent-solid")
+      .trim();
 
     const fit = () => {
       const w = cv.clientWidth || window.innerWidth;
@@ -40,7 +44,7 @@ export default function useSignalCanvas(mode) {
       ctx.setTransform(s * dpr, 0, 0, s * dpr, ox * dpr, oy * dpr);
     };
     const frame = (now) => {
-      drawSignal(ctx, mode, still ? STILL_T : now - t0);
+      drawSignal(ctx, mode, still ? STILL_T : now - t0, accent);
       if (!still) raf = requestAnimationFrame(frame);
     };
     const onResize = () => {

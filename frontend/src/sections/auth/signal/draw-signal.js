@@ -6,8 +6,6 @@ export const SIGNAL_W = 1440;
 export const SIGNAL_H = 900;
 export const STILL_T = 6500;
 
-const ACC = "#A9BEFF";
-
 function mulberry32(seed) {
   let a = seed;
   return () => {
@@ -38,7 +36,8 @@ const linesFor = (login) => {
 };
 
 // ctx must already carry the cover transform; draws in the 1440 x 900 frame.
-export function drawSignal(ctx, mode, t) {
+// `accent` is the resolved --ds-accent-solid token (see use-signal-canvas.js).
+export function drawSignal(ctx, mode, t, accent) {
   const W = SIGNAL_W;
   const H = SIGNAL_H;
   const login = mode === "login";
@@ -75,7 +74,7 @@ export function drawSignal(ctx, mode, t) {
   const ay0 = login ? 180 : 760;
   const aph = 1.2 + t * 0.0003;
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = ACC;
+  ctx.strokeStyle = accent;
   ctx.lineWidth = 1.5;
   path(ay0, 24, 0.006, aph);
   const tx = runX(mode, t);
@@ -84,7 +83,7 @@ export function drawSignal(ctx, mode, t) {
     const x = tx - dir * k * 7;
     if (x >= 0 && x <= W) {
       ctx.globalAlpha = (1 - k / 9) * 0.9;
-      ctx.fillStyle = ACC;
+      ctx.fillStyle = accent;
       ctx.beginPath();
       ctx.arc(x, yAt(x, ay0, 24, 0.006, aph), k ? 1.6 : 3, 0, 6.283);
       ctx.fill();
@@ -93,13 +92,13 @@ export function drawSignal(ctx, mode, t) {
   const passed = dir === 1 ? tx - fx : fx - tx;
   const pulse = passed > 0 && passed < 220 ? passed / 220 : -1;
   ctx.globalAlpha = 1;
-  ctx.fillStyle = ACC;
+  ctx.fillStyle = accent;
   ctx.beginPath();
   ctx.arc(fx, fy, 4, 0, 6.28);
   ctx.fill();
   if (pulse >= 0) {
     ctx.globalAlpha = 0.6 * (1 - pulse);
-    ctx.strokeStyle = ACC;
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(fx, fy, 4 + pulse * 22, 0, 6.283);
