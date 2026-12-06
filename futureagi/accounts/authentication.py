@@ -981,6 +981,11 @@ class AuthMonitoringMiddleware:
                 "auth_rate_limit_cache_unavailable",
                 component="auth_rate_limit",
                 fallback="service_unavailable" if limit_required else "not_throttled",
+                # No request identity: these run inside sign-up and reset requests.
+                client_ip=None,
+                ip=None,
+                user_email=None,
+                http_path=None,
                 **_cache_unavailable_metadata(exc),
             )
             if limit_required:
@@ -1007,6 +1012,11 @@ class AuthMonitoringMiddleware:
                     "auth_rate_limit_cache_unavailable",
                     component="auth_rate_limit",
                     fallback="not_refunded",
+                    # No request identity: these run inside sign-up and reset requests.
+                    client_ip=None,
+                    ip=None,
+                    user_email=None,
+                    http_path=None,
                     **_cache_unavailable_metadata(exc),
                 )
         return response

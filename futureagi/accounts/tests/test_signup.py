@@ -2008,6 +2008,198 @@ def test_signup_info_logs_omit_identity(
             assert value not in str(entry)
 
 
+# The request middlewares, then a test middleware that binds request identity
+# context (client_ip, ip, user_email, http_path) as they do and logs a control
+# event from an unrelated logger after the view.
+REQUEST_IDENTITY_MIDDLEWARE = [
+    "tfc.telemetry.middleware.OTelContextMiddleware",
+    "tfc.logging.middleware.CallbackRequestMiddleware",
+    "tfc.middleware.auth_monitoring.AuthMonitoringMiddleware",
+    "accounts.tests.request_identity.BindRequestIdentityMiddleware",
+]
+
+# case -> (status code, sign-up events the case must emit)
+SIGNUP_LOG_CASES = {
+    "auto_login": (200, {"signup_request", "signup_auto_login"}),
+    "update_attempt": (
+        200,
+        {"signup_request", "signup_blocked_update_attempt", "signup_auto_login"},
+    ),
+    "error": (400, {"signup_request", "Error during signup"}),
+    "recaptcha_failed": (
+        400,
+        {
+            "signup_request",
+            "recaptcha_checked",
+            "recaptcha_rejected",
+            "recaptcha verification failed",
+        },
+    ),
+    "recaptcha_passed": (
+        400,
+        {
+            "signup_request",
+            "recaptcha_checked",
+            "recaptcha verification passed",
+            "signup_validation_failed",
+        },
+    ),
+}
+
+
+def _recaptcha_verdict(**fields):
+    response = Mock()
+    response.raise_for_status.return_value = None
+    response.json.return_value = {
+        "success": True,
+        "score": 0.9,
+        "action": "signup",
+        "hostname": "app.example.test",
+        **fields,
+    }
+    return response
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("case", sorted(SIGNUP_LOG_CASES))
+def test_signup_logs_carry_no_request_identity(
+    db, api_client, no_outbound_email, settings, monkeypatch, case
+):
+    """Every sign-up event, not only the ones that pass explicit nulls, is free
+    of the request identity the middlewares bind for the whole request."""
+    from accounts.tests.request_identity import (
+        assert_control_keeps_request_identity,
+        assert_no_request_identity,
+        auth_flow_records,
+        configured_capture,
+    )
+
+    payload = _oss_signup_payload(
+        "signup-identity@example.test",
+        full_name="Synthetic Identity Name",
+        company_name="Synthetic Identity Company",
+        recaptcha_response="synthetic-recaptcha-token",
+    )
+    victim = "victim-person@example.test"
+    if case == "update_attempt":
+        payload.update(update_true=True, old_email=victim)
+    if case == "error":
+        monkeypatch.setattr(
+            "accounts.views.signup.first_signup",
+            # Like a duplicate-key error, the text names the submitted email.
+            Mock(
+                side_effect=RuntimeError(
+                    "Key (email)=(signup-identity@example.test) already exists"
+                )
+            ),
+        )
+    if case == "recaptcha_passed":
+        monkeypatch.setattr(
+            "accounts.views.signup.first_signup",
+            Mock(side_effect=DRFValidationError({"email": ["synthetic"]})),
+        )
+    cloud = case.startswith("recaptcha_")
+    verdict = _recaptcha_verdict(
+        **({"success": False} if case == "recaptcha_failed" else {})
+    )
+    monkeypatch.setenv("ENV_TYPE", "test")
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+    settings.RECAPTCHA_MIN_SCORE = 0.5
+    settings.RECAPTCHA_SIGNUP_MIN_SCORE = 0.5
+    settings.RECAPTCHA_HOSTNAMES = ()
+    settings.MIDDLEWARE = [*settings.MIDDLEWARE, *REQUEST_IDENTITY_MIDDLEWARE]
+    settings.AUTH_TRUSTED_PROXY_CIDRS = ["198.51.100.0/24"]
+    address = "192.0.2.19"
+    with (
+        _oss(not cloud),
+        patch("accounts.views.signup.RECAPTCHA_ENABLED", True),
+        patch("accounts.views.signup.RECAPTCHA_SECRET_KEY", "synthetic-secret"),
+        patch("accounts.views.signup.requests.post", return_value=verdict),
+        configured_capture() as logs,
+    ):
+        response = copy_context().run(
+            api_client.post,
+            "/accounts/signup/",
+            payload,
+            format="json",
+            REMOTE_ADDR=address,
+        )
+
+    status_code, events = SIGNUP_LOG_CASES[case]
+    assert response.status_code == status_code
+    records = auth_flow_records(logs)
+    assert events <= {entry["event"] for entry in records}
+    if case == "update_attempt":
+        (blocked,) = [
+            e for e in records if e["event"] == "signup_blocked_update_attempt"
+        ]
+        assert blocked["log_level"] == "warning"
+        assert blocked["domain"] == "example.test"
+        assert blocked["old_email"] is True
+        assert "email" not in blocked
+    assert_no_request_identity(
+        records,
+        payload["email"],
+        payload["full_name"],
+        payload["company_name"],
+        victim,
+        address,
+    )
+    assert_control_keeps_request_identity(logs)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "extra,old_email",
+    [
+        ({"update_true": True}, False),
+        ({"old_email": "victim-person@example.test"}, True),
+    ],
+)
+def test_signup_update_attempt_log_names_no_one(
+    db, api_client, no_outbound_email, monkeypatch, extra, old_email
+):
+    """The deprecated update parameters are logged as a flag and the email
+    domain, never as the address or the client IP."""
+    from accounts.tests.request_identity import (
+        assert_control_keeps_request_identity,
+        assert_no_request_identity,
+        bind_request_identity,
+        configured_capture,
+        log_control_event,
+    )
+
+    payload = _oss_signup_payload("update-attempt@example.test", **extra)
+    address = "192.0.2.20"
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+
+    def post():
+        bind_request_identity()
+        response = api_client.post(
+            "/accounts/signup/", payload, format="json", REMOTE_ADDR=address
+        )
+        log_control_event()
+        return response
+
+    with _oss(), configured_capture() as logs:
+        response = copy_context().run(post)
+
+    assert response.status_code == 200
+    assert_control_keeps_request_identity(logs)
+    (blocked,) = [e for e in logs if e["event"] == "signup_blocked_update_attempt"]
+    assert blocked["logger"] == "accounts.views.signup"
+    assert blocked["domain"] == "example.test"
+    assert blocked["old_email"] is old_email
+    assert_no_request_identity(
+        [blocked],
+        payload["email"],
+        "victim-person@example.test",
+        address,
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestOssSignupReturnsASession:

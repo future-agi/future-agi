@@ -131,7 +131,9 @@ class TestSignupIpCap:
         assert len(events) == 1
         assert events[0]["reason"] == "ip"
         assert events[0]["domain"] == DOMAIN
-        assert events[0]["ip"] == IP
+        # The refusal names the cap, not the address that hit it.
+        assert events[0]["ip"] is None
+        assert IP not in str(events[0])
 
     @override_settings(SIGNUP_MAX_PER_IP_PER_DAY=3)
     def test_refused_at_cap_leaves_the_counter_unchanged(self, db, api_client):
@@ -267,6 +269,56 @@ class TestSignupDomainCap:
         response = _signup(api_client, "a@another-cap-test.dev")
 
         assert response.status_code == 200
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.usefixtures("capped")
+class TestCapRefusalLogsNameNoOne:
+    """A capped (cloud) sign-up refused at a cap: neither the sign-up events nor
+    the auth-monitoring ``auth_failure`` for its 403 carry the request identity
+    the middlewares bind for the whole request."""
+
+    @pytest.mark.parametrize(
+        "reason,ip_cap,domain_cap,second_ip",
+        [("ip", 1, 0, IP), ("domain", 0, 1, OTHER_IPS[0])],
+    )
+    def test_refusal_logs_carry_no_request_identity(
+        self, db, api_client, settings, reason, ip_cap, domain_cap, second_ip
+    ):
+        from contextvars import copy_context
+
+        from accounts.tests.request_identity import (
+            assert_control_keeps_request_identity,
+            assert_no_request_identity,
+            auth_flow_records,
+            configured_capture,
+        )
+
+        settings.SIGNUP_MAX_PER_IP_PER_DAY = ip_cap
+        settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = domain_cap
+        settings.MIDDLEWARE = [
+            *settings.MIDDLEWARE,
+            "tfc.telemetry.middleware.OTelContextMiddleware",
+            "tfc.logging.middleware.CallbackRequestMiddleware",
+            "tfc.middleware.auth_monitoring.AuthMonitoringMiddleware",
+            "accounts.tests.request_identity.BindRequestIdentityMiddleware",
+        ]
+        first, second = f"first@{DOMAIN}", f"second@{DOMAIN}"
+        assert copy_context().run(_signup, api_client, first).status_code == 200
+
+        with configured_capture() as logs:
+            response = copy_context().run(_signup, api_client, second, second_ip)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        records = auth_flow_records(logs)
+        events = {entry["event"] for entry in records}
+        assert {"signup_request", "signup_rate_limited", "auth_failure"} <= events
+        (limited,) = [e for e in records if e["event"] == "signup_rate_limited"]
+        assert limited["reason"] == reason
+        assert limited["domain"] == DOMAIN
+        assert_no_request_identity(records, first, second, IP, second_ip)
+        assert_control_keeps_request_identity(logs)
 
 
 @pytest.mark.integration
