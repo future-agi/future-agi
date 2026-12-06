@@ -17,7 +17,11 @@ import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
 import { useFalconContext } from "../hooks/useFalconContext";
-import { fetchConversations, getConversation } from "../hooks/useFalconAPI";
+import {
+  fetchConversations,
+  getConversation,
+  checkStreamStatus,
+} from "../hooks/useFalconAPI";
 import SkillEditorDialog from "./SkillEditorDialog";
 
 const CONTEXT_ICONS = {
@@ -108,6 +112,9 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
   const handleHistorySelect = async (conv) => {
     setHistoryAnchor(null);
     setCurrentConversation(conv.id);
+    // The stream check runs alongside the history lookup so a slow or failed
+    // message fetch cannot hide a still-running reply (or its Stop button).
+    const streamStatus = checkStreamStatus(conv.id).catch(() => null);
     try {
       const data = await getConversation(conv.id);
       const c = data.result || data;
@@ -117,10 +124,21 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
         completion_card: m.completion_card || null,
         created_at: m.created_at,
       }));
-      useFalconStore.getState().setMessages(msgs);
+      // A late response for a chat the user has already left must not
+      // overwrite the currently selected conversation.
+      if (useFalconStore.getState().currentConversationId === conv.id) {
+        useFalconStore.getState().setMessages(msgs);
+      }
     } catch {
       // silent
     }
+    const s = await streamStatus;
+    if (useFalconStore.getState().currentConversationId !== conv.id) return;
+    // Only a reply that is still being generated locks the composer;
+    // "done", "error", "cancelled" and "none" mean the chat is idle.
+    useFalconStore
+      .getState()
+      .setStreaming(s?.result?.stream_status === "running", null);
   };
 
   const handleHistoryScroll = () => {

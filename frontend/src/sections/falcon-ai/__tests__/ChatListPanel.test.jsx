@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { render, screen, fireEvent, waitFor, act } from "src/utils/test-utils";
 import {
   fetchConversations,
   getConversation,
@@ -48,6 +48,16 @@ const CONV = {
   title: "Finished chat",
   updated_at: new Date().toISOString(),
 };
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function renderSidebarAndComposer() {
   return render(
@@ -125,5 +135,82 @@ describe("ChatListPanel reopening a conversation", () => {
     );
     expect(screen.getByPlaceholderText("Ask a follow-up...")).toBeDisabled();
     expect(screen.getByTitle("Stop")).toBeInTheDocument();
+  });
+
+  it("restores the streaming state even when the history lookup fails", async () => {
+    vi.mocked(getConversation).mockRejectedValue(new Error("history down"));
+    vi.mocked(checkStreamStatus).mockResolvedValue({
+      status: true,
+      result: { stream_status: "running" },
+    });
+    renderSidebarAndComposer();
+    fireEvent.click(await screen.findByText(CONV.title));
+    await waitFor(() =>
+      expect(useFalconStore.getState().isStreaming).toBe(true),
+    );
+    expect(useFalconStore.getState().currentConversationId).toBe(CONV.id);
+    expect(screen.getByTitle("Stop")).toBeInTheDocument();
+  });
+
+  it("ignores a late lookup and stream status after rapid switching", async () => {
+    const convA = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      title: "Chat A",
+      updated_at: new Date().toISOString(),
+    };
+    const convB = {
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      title: "Chat B",
+      updated_at: new Date().toISOString(),
+    };
+    vi.mocked(fetchConversations).mockResolvedValue({
+      results: [convA, convB],
+      has_more: false,
+    });
+    const aLookup = deferred();
+    const bLookup = deferred();
+    vi.mocked(getConversation).mockImplementation((id) =>
+      id === convA.id ? aLookup.promise : bLookup.promise,
+    );
+    const aStream = deferred();
+    vi.mocked(checkStreamStatus).mockImplementation((id) =>
+      id === convA.id
+        ? aStream.promise
+        : Promise.resolve({
+            status: true,
+            result: { stream_status: "done" },
+          }),
+    );
+    renderSidebarAndComposer();
+    fireEvent.click(await screen.findByText("Chat A"));
+    fireEvent.click(await screen.findByText("Chat B"));
+    await act(async () => {
+      bLookup.resolve({
+        status: true,
+        result: {
+          id: convB.id,
+          messages: [{ id: "b1", role: "user", content: "B hello" }],
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(useFalconStore.getState().messages[0]?.content).toBe("B hello"),
+    );
+    await act(async () => {
+      aStream.resolve({
+        status: true,
+        result: { stream_status: "running" },
+      });
+      aLookup.resolve({
+        status: true,
+        result: {
+          id: convA.id,
+          messages: [{ id: "a1", role: "user", content: "A hello" }],
+        },
+      });
+    });
+    expect(useFalconStore.getState().currentConversationId).toBe(convB.id);
+    expect(useFalconStore.getState().messages[0]?.content).toBe("B hello");
+    expect(useFalconStore.getState().isStreaming).toBe(false);
   });
 });
