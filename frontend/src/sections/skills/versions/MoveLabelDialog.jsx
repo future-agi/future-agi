@@ -213,6 +213,12 @@ function MoveLabelForm({ onClose, skill, label, version }) {
         setError(
           "Add a note explaining why you are moving this label without test evidence.",
         );
+      } else if (getSkillErrorCode(failure) === "permission_denied") {
+        // Only the viewer-write refusal; protected_label_forbidden keeps its reload path above
+        // and other 403s keep the generic message.
+        setError(
+          "You don't have permission to move labels on this skill. Ask a workspace admin for edit access.",
+        );
       } else {
         setError("Could not move this label. Try again.");
       }

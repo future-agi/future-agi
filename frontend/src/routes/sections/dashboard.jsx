@@ -587,9 +587,6 @@ const AgentDefinitionTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
 );
-const AgentValuesTab = lazyWithRetry(
-  () => import("src/sections/agent-playground/connected/detail/AgentValuesTab"),
-);
 const AgentVersionsTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentVersionsTab"),
@@ -1495,7 +1492,10 @@ export const dashboardRoutes = (
             { path: "overview", element: <AgentOverviewTab /> },
             { path: "skills", element: <AgentSkillsTab /> },
             { path: "definition", element: <AgentDefinitionTab /> },
-            { path: "values", element: <AgentValuesTab /> },
+            {
+              path: "values",
+              element: <Navigate to="../definition" replace />,
+            },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
             {

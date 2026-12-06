@@ -190,6 +190,68 @@ describe("MoveLabelDialog", () => {
     );
   });
 
+  it("explains a permission refusal instead of asking to try again", async () => {
+    mocks.move.mockRejectedValueOnce({ statusCode: 403, code: "permission_denied", message: "Write access is required." });
+    const onClose = vi.fn();
+    render(
+      <MoveLabelDialog
+        open
+        onClose={onClose}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(
+      await screen.findByText("You don't have permission to move labels on this skill. Ask a workspace admin for edit access."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reload current label" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the reload path for a protected-label refusal", async () => {
+    mocks.move.mockRejectedValueOnce({ statusCode: 403, code: "protected_label_forbidden" });
+    render(
+      <MoveLabelDialog
+        open
+        onClose={vi.fn()}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(
+      await screen.findByText(/This label changed while you were reviewing it/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have permission/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["access_revoked", { statusCode: 403, code: "access_revoked" }],
+    ["principal_not_supported", { statusCode: 403, code: "principal_not_supported" }],
+    ["a 403 with no code", { statusCode: 403 }],
+  ])("keeps the existing message for another 403 (%s)", async (_, failure) => {
+    mocks.move.mockRejectedValueOnce(failure);
+    render(
+      <MoveLabelDialog
+        open
+        onClose={vi.fn()}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(await screen.findByText("Could not move this label. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have permission/)).not.toBeInTheDocument();
+  });
+
   it("keeps a conflict blocked when reloading fails", async () => {
     mocks.move.mockRejectedValueOnce({ code: "label_conflict" });
     mocks.refetch.mockRejectedValueOnce(new Error("Connection lost"));

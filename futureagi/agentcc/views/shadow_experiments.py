@@ -18,8 +18,8 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = (
-    "Status updated but gateway sync failed. "
-    "Mirror config will sync on next gateway restart."
+    "Status updated, but the gateway was not updated. Running gateways keep "
+    "the previous mirror config until a later sync succeeds."
 )
 
 

@@ -86,6 +86,8 @@ export const toVersion = (v) => ({
         message: v.check_failure.message ?? "",
         retryable: !!v.check_failure.retryable,
         missing: v.check_failure.missing ?? [],
+        invalid: v.check_failure.invalid ?? [],
+        files: v.check_failure.files ?? [],
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
@@ -234,7 +236,11 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
   });
 }
 
-export function useAgentVersion(agentId, versionId) {
+export function useAgentVersion(
+  agentId,
+  versionId,
+  { pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "version", agentId, versionId],
     queryFn: async () =>
@@ -247,6 +253,12 @@ export function useAgentVersion(agentId, versionId) {
       ),
     select: mapVersionDetail,
     enabled: !!agentId && !!versionId,
+    refetchInterval: pollCheck
+      ? (query) =>
+          !query.state.data || query.state.data.preflight_status === "pending"
+            ? CHECK_POLL_MS
+            : false
+      : false,
   });
 }
 
@@ -611,6 +623,8 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
         })
       ).data,
     enabled: !!agentId && enabled,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

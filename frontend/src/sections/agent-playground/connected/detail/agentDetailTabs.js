@@ -4,7 +4,6 @@ export const DETAIL_TABS = [
   { id: "overview", label: "Overview" },
   { id: "skills", label: "Skills" },
   { id: "definition", label: "Definition" },
-  { id: "values", label: "Values" },
   { id: "versions", label: "Versions" },
   { id: "environments", label: "Environments" },
   { id: "epochs", label: "Epochs" },
