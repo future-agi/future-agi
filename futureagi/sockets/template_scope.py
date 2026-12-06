@@ -3,16 +3,16 @@
 from uuid import UUID
 
 from channels.db import database_sync_to_async
-from django.db.models import Case, Exists, OuterRef, Q, Subquery, Value, When
+from django.db.models import Case, Exists, OuterRef, Subquery, Value, When
 from django.db.models.functions import Coalesce
 
 
 @database_sync_to_async
 def template_workspace_access(user_id, organization_id, target: UUID) -> bool | None:
     """One scoped existence check; no outer row means an unknown UUID."""
+    from accounts.models.organization_membership import org_admin_q
     from accounts.models.workspace import Workspace, WorkspaceMembership
     from model_hub.models.run_prompt import PromptTemplate
-    from tfc.constants.levels import Level
 
     workspaces = Workspace.no_workspace_objects.filter(
         organization_id=organization_id, is_active=True
@@ -22,23 +22,11 @@ def template_workspace_access(user_id, organization_id, target: UUID) -> bool | 
     explicit_grant = WorkspaceMembership.no_workspace_objects.filter(
         workspace_id=OuterRef("pk"), user_id=user_id, is_active=True
     )
-    # Organization-scope mapping: a workspace role string on an org row is not
-    # an organization admin role.
-    legacy_admin_roles = [
-        role
-        for role, level in Level.ORG_STRING_TO_LEVEL.items()
-        if level >= Level.ADMIN
-    ]
     # Mirror can_access_workspace: an active org membership is mandatory,
-    # even for a user with an explicit workspace grant. The integer level,
-    # when present, takes precedence over the legacy role on that same row.
+    # even for a user with an explicit workspace grant. Organization Admin is
+    # read as level_or_legacy reads it, on that same membership row.
     allowed_workspace = workspaces.filter(
-        Q(organization__user_memberships__level__gte=Level.ADMIN)
-        | Q(
-            organization__user_memberships__level__isnull=True,
-            organization__user_memberships__role__in=legacy_admin_roles,
-        )
-        | Exists(explicit_grant),
+        org_admin_q("organization__user_memberships__") | Exists(explicit_grant),
         organization__user_memberships__user_id=user_id,
         organization__user_memberships__user__is_active=True,
         organization__user_memberships__is_active=True,

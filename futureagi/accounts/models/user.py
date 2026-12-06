@@ -402,8 +402,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            # level_or_legacy, not the raw level, so a stored level 8 on a
-            # workspace role string does not grant access to every workspace.
+            # level_or_legacy, not the raw level, so the level 8 the old data
+            # migration stored on "workspace_admin" rows does not grant access
+            # to every workspace.
             return membership.level_or_legacy >= Level.ADMIN
 
         # Without a numeric level, only an organization-wide role grants access.

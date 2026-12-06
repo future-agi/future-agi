@@ -2,9 +2,12 @@
 Organization-scope reads of workspace role strings.
 
 Organization Admin and workspace admin share the integer 8. A workspace role
-string held as an organization role (on an OrganizationMembership row, or on
-the legacy User.organization_role field) must never read as organization
-Admin. The same string on a WorkspaceMembership keeps its workspace level.
+string held as an organization role, with no stored level (on an
+OrganizationMembership row, or on the legacy User.organization_role field),
+never reads as organization Admin; nor does the ("workspace_admin", 8) pair
+the old data migration stored, unless an Owner later set that account to Admin
+when the role update wrote only the level. Other stored levels are kept as
+written. The same string on a WorkspaceMembership keeps its workspace level.
 """
 
 import pytest
@@ -13,8 +16,12 @@ from rest_framework.request import Request as DRFRequest
 from rest_framework.test import APIRequestFactory
 
 from accounts.models.organization import Organization
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import (
+    OrganizationMembership,
+    org_admin_q,
+)
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.workspace_members import _auto_access_admins
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -280,3 +287,109 @@ class TestWorkspaceScopeControl:
             get_effective_workspace_level(user, workspace.id, organization=org)
             == Level.WORKSPACE_ADMIN
         )
+
+
+# ── Set to Admin by an Owner when the update wrote the level only ───────────
+
+
+def _set_to_admin_with_level_only(org, email):
+    """A row the old data migration left as ("workspace_admin", 8) whose account
+    an Owner later set to Admin, when the organization role update wrote the
+    level on the membership and the role name on the account only."""
+    user = _member(org, email, "workspace_admin", Level.ADMIN)
+    user.organization_role = "Admin"
+    user.save(update_fields=["organization_role"])
+    return user
+
+
+@pytest.mark.django_db
+class TestSetToAdminWithLevelOnly:
+    def test_keeps_admin(self, org):
+        user = _set_to_admin_with_level_only(org, "set-admin@test.com")
+        assert _membership(user, org).level_or_legacy == Level.ADMIN
+        req = _request(user, org)
+        assert IsOrganizationAdmin().has_permission(req, None) is True
+
+    def test_admin_in_another_organization_does_not_count(self, org):
+        other = Organization.objects.create(name="Other Org", display_name="Other")
+        user = _member(org, "elsewhere@test.com", "workspace_admin", Level.ADMIN)
+        user.organization = other
+        user.organization_role = "Admin"
+        user.save(update_fields=["organization", "organization_role"])
+        assert _membership(user, org).level_or_legacy == Level.MEMBER
+
+
+# ── The query filter reads Admin the way level_or_legacy does ───────────────
+
+# (email, role, stored level, reads as organization Admin or above)
+_FILTER_SHAPES = [
+    ("owner@test.com", "Owner", Level.OWNER, True),
+    ("owner-null@test.com", "Owner", None, True),
+    ("admin@test.com", "Admin", Level.ADMIN, True),
+    ("admin-null@test.com", "Admin", None, True),
+    ("member@test.com", "Member", Level.MEMBER, False),
+    ("member-null@test.com", "Member", None, False),
+    ("viewer-null@test.com", "Viewer", None, False),
+    ("pair@test.com", "workspace_admin", Level.ADMIN, False),
+    ("ws-admin-null@test.com", "workspace_admin", None, False),
+    ("label-8@test.com", "Workspace Admin", Level.ADMIN, True),
+    ("label-null@test.com", "Workspace Admin", None, False),
+    ("ws-admin-15@test.com", "workspace_admin", Level.OWNER, True),
+    ("ws-member-null@test.com", "workspace_member", None, False),
+]
+
+
+@pytest.mark.django_db
+class TestOrgAdminFilter:
+    def _seed(self, org):
+        users = {}
+        for email, role, level, _ in _FILTER_SHAPES:
+            users[email] = _member(org, email, role, level)
+        users["set-admin@test.com"] = _set_to_admin_with_level_only(
+            org, "set-admin@test.com"
+        )
+        expected = {
+            users[email].id for email, _, _, is_admin in _FILTER_SHAPES if is_admin
+        }
+        expected.add(users["set-admin@test.com"].id)
+        return users, expected
+
+    def test_matches_level_or_legacy_for_every_shape(self, org):
+        users, expected = self._seed(org)
+        matched = set(
+            OrganizationMembership.no_workspace_objects.filter(
+                org_admin_q(), organization=org
+            ).values_list("user_id", flat=True)
+        )
+        assert matched == expected
+        read_as_admin = {
+            user.id
+            for user in users.values()
+            if _membership(user, org).level_or_legacy >= Level.ADMIN
+        }
+        assert read_as_admin == expected
+
+    def test_through_the_organization_it_applies_to_the_callers_own_row(self, org):
+        owner = _member(org, "ws-owner@test.com", "Owner", Level.OWNER)
+        workspace = _workspace(org, owner, "Bound")
+        pair = _member(org, "pair@test.com", "workspace_admin", Level.ADMIN)
+        admin = _member(org, "admin@test.com", "Admin", Level.ADMIN)
+
+        def opens(user):
+            return Workspace.no_workspace_objects.filter(
+                org_admin_q("organization__user_memberships__"),
+                organization__user_memberships__user_id=user.id,
+                pk=workspace.pk,
+            ).exists()
+
+        # Other members of the organization are Admin and Owner; the pair
+        # row's own account is not.
+        assert opens(admin) is True
+        assert opens(owner) is True
+        assert opens(pair) is False
+
+    def test_member_list_lists_no_pair_row_as_admin(self, org):
+        users, expected = self._seed(org)
+        listed = {row["id"] for row in _auto_access_admins(org, set())}
+        assert {str(user_id) for user_id in expected} == {str(i) for i in listed}
+        assert str(users["pair@test.com"].id) not in {str(i) for i in listed}

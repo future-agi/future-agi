@@ -62,7 +62,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
-from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
@@ -1807,7 +1806,10 @@ class UserViewSet(viewsets.ModelViewSet):
         adding any access control — the membership check below already blocks
         foreign orgs, so the coupling was pure breakage (TH-6156).
         """
-        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.organization_membership import (
+            OrganizationMembership,
+            org_admin_q,
+        )
 
         # Same rule as User.get_membership and the central RBAC helpers: only an
         # active, non-deleted org membership grants access. A workspace row on
@@ -1855,10 +1857,7 @@ class UserViewSet(viewsets.ModelViewSet):
                         organization_id=organization_id,
                         is_active=True,
                     )
-                    .filter(
-                        Q(level__gte=Level.ADMIN)
-                        | Q(level__isnull=True, role__in=["Admin", "Owner"])
-                    )
+                    .filter(org_admin_q())
                     .values_list("user_id", flat=True)
                 )
                 user_ids = list(explicit_workspace_user_ids) + list(
