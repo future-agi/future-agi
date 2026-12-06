@@ -939,10 +939,12 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
           docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180
 
-      - name: Run the MCP transport module
+      - name: Run the MCP transport modules
         # A command-line -m replaces pytest.ini's addopts -m, so e2e is
         # selected here. --create-db overrides the ini's --reuse-db.
-        run: uv run pytest mcp_server/tests/test_streamable_transport.py -m e2e --create-db -q -ra
+        run: >-
+          uv run pytest mcp_server/tests/test_streamable_transport.py
+          mcp_server/tests/test_streamable_oauth_scopes.py -m e2e --create-db -q -ra
 
       - name: Dump service logs on failure
         if: failure()
