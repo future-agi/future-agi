@@ -820,8 +820,8 @@ const piiEffectiveQuery = `
 
 // piiNameWideQuery is piiEffectiveQuery without the hidden-project sources,
 // for a schema that lacks a column or table they need. It names no
-// simulation column either, so hidden projects are told by their reserved
-// name, and their setting is unknown.
+// simulation column either. Live projects with a reserved name redact because
+// their source settings cannot be checked.
 const piiNameWideQuery = `
 		SELECT p.id, p.deleted, p.name, false,
 		EXISTS (
@@ -922,7 +922,7 @@ func readProjectPIIRedaction(ctx context.Context, q pgQuerier, ids []string) (ma
 
 // scanProjectPIIRedaction runs query for ids and records each row it returns
 // in out, only once every row was read. withSources is false for
-// piiNameWideQuery, whose hidden projects are unknown.
+// piiNameWideQuery, which cannot establish that a hidden project is off.
 func scanProjectPIIRedaction(
 	ctx context.Context, q pgQuerier, query string, ids []pgtype.UUID, out map[string]PIIRead, withSources bool,
 ) error {
@@ -938,17 +938,10 @@ func scanProjectPIIRedaction(
 		if err := rows.Scan(&id, &deleted, &name, &hidden, &enabled); err != nil {
 			return err
 		}
-		read := PIIRead{Enabled: enabled, Known: !deleted, Hidden: hidden}
 		if !withSources {
-			read.Hidden = isReservedProjectName(name)
-			if read.Hidden {
-				read.Known = false
-			}
+			hidden = isReservedProjectName(name)
 		}
-		if !read.Known {
-			read.Enabled = false
-		}
-		found[id] = read
+		found[id] = piiRowSetting(deleted, hidden, enabled, withSources)
 	}
 	if err := rows.Err(); err != nil {
 		return err
