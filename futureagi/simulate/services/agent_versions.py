@@ -70,8 +70,9 @@ KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
 KIND_CREDENTIALS = "credentials"
 KIND_MANUAL = "manual"
+KIND_SKILLS = "skills"
 KIND_MOVE = "move"
-KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_MOVE)
+KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_SKILLS, KIND_MOVE)
 
 _VOICE_HOSTED_PROVIDERS = frozenset(
     {"vapi", "retell", "bland", "livekit", "livekit_bridge"}
@@ -476,7 +477,11 @@ def provider_sync(
         "chat"
         if connector == "retell_chat"
         or (parent.configuration_snapshot or {}).get("agent_type") == "text"
+        or definition.agent_type == "text"
         else "voice"
+    )
+    payload_connector = (
+        "retell_chat" if provider == "retell" and modality == "chat" else connector
     )
     profile = read_profile(
         provider,
@@ -536,12 +541,12 @@ def provider_sync(
             prompt=document_prompt(document) or None,
             agent_payload=(
                 connected_payload(
-                    connector,
+                    payload_connector,
                     target=assistant_id,
                     inbound=definition.inbound,
                     speaks_first=definition.target_speaks_first,
                 )
-                if parent_source is None
+                if parent_source is None or payload_connector != connector
                 else None
             ),
             trigger=Trigger.PROVIDER_SYNC,
@@ -892,6 +897,64 @@ def manual_version(
     )
 
 
+def skills_version(
+    definition: AgentDefinition,
+    *,
+    attach: Iterable[Mapping[str, Any]] = (),
+    detach: Iterable[UUID] = (),
+    user: Any = None,
+    workspace: Any = None,
+) -> AgentVersion:
+    """Attach or detach workspace library skills as a new commit-less agent version."""
+    from simulate.services.agent_skills import (
+        plan_skills_change,
+        supports_library_skills,
+    )
+
+    workspace_id = getattr(workspace, "pk", None) or getattr(workspace, "id", None)
+    with transaction.atomic():
+        locked_definition = (
+            AgentDefinition.no_workspace_objects.select_for_update().get(
+                id=definition.id
+            )
+        )
+        if environment_owned(locked_definition.id):
+            raise HostedHarnessError(
+                "managed_by_environment",
+                "An environment manages this agent; change its skills from there",
+                status_code=409,
+            )
+        parent = _parent(locked_definition)
+        parent_runtime = _runtime(parent)
+        if not supports_library_skills(locked_definition, parent_runtime):
+            raise HostedHarnessError(
+                "skills_unsupported",
+                "Skills can only be attached to code or upload agents",
+                status_code=400,
+            )
+        next_bindings, changed, summary = plan_skills_change(
+            locked_definition,
+            parent,
+            attach=attach,
+            detach=detach,
+            workspace_id=workspace_id,
+            lock_skills=True,
+        )
+        if not changed:
+            return parent
+        return create_agent_version(
+            locked_definition,
+            parent=parent,
+            env=None,
+            trigger=Trigger.SKILLS,
+            user=user,
+            library_skills=next_bindings,
+            commit_message_override=f"Skills: {summary}",
+            force_new=True,
+            copy_parent_preflight=True,
+        )
+
+
 def move_version(
     definition: AgentDefinition,
     *,
@@ -1147,6 +1210,9 @@ def change_version(
     secret_files: Iterable[Any] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
+    attach: Iterable[Mapping[str, Any]] = (),
+    detach: Iterable[UUID] = (),
+    workspace: Any = None,
     provider: str | None = None,
     assistant_id: str | None = None,
 ) -> VersionChange:
@@ -1175,6 +1241,14 @@ def change_version(
     elif kind == KIND_MANUAL:
         version = manual_version(
             definition, prompt=prompt, settings=settings, user=user
+        )
+    elif kind == KIND_SKILLS:
+        version = skills_version(
+            definition,
+            attach=attach,
+            detach=detach,
+            user=user,
+            workspace=workspace,
         )
     elif kind == KIND_MOVE:
         version = move_version(
@@ -1271,9 +1345,11 @@ def set_production(version: AgentVersion) -> list[Any]:
         Status.PASSED,
         Status.LEGACY,
     ):
+        from simulate.services.harness_agent_versions import version_not_ready_message
+
         raise HostedHarnessError(
             "version_not_ready",
-            "This version has not passed its check yet",
+            version_not_ready_message(runtime),
             status_code=409,
             details={"preflight_status": runtime.preflight_status},
         )
@@ -1442,11 +1518,23 @@ def build_preflight(
         )
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        check(
-            "version",
-            ready,
-            f"{label} is ready" if ready else f"{label} is {runtime.preflight_status}",
-        )
+        if ready:
+            version_message = f"{label} is ready"
+        elif runtime.preflight_status == Status.PENDING:
+            version_message = f"{label} is still checking. Wait for the check to pass before building."
+        elif runtime.preflight_status == Status.FAILED:
+            from simulate.services.agent_version_steps import check_failure
+
+            failure = check_failure(runtime)
+            detail = str((failure or {}).get("message") or "").strip()
+            version_message = (
+                f"{label} check failed: {detail}"
+                if detail
+                else f"{label} check failed. Fix the issue and retry the check."
+            )
+        else:
+            version_message = f"{label} was {runtime.preflight_status}"
+        check("version", ready, version_message)
     if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
         source = runtime.source or {}
         stored = CodeArchive.no_workspace_objects.filter(

@@ -340,6 +340,7 @@ export const CHECK_LINE_COPY = {
     total === 1 ? "does not apply" : `none of ${total} apply`,
   notEvaluated: "not evaluated",
   notScored: (n) => `${n} couldn't score`,
+  notMeasured: (n) => `${n} not measured`,
   waitingAll: (total) => `${total} waiting`,
   showMore: (n) => `+ ${n} more`,
   showLess: "Show less",
