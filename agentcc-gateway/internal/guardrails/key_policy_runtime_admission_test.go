@@ -183,12 +183,20 @@ func TestKeyPolicyRuntimeAdmissionKeepsResolvedSnapshot(t *testing.T) {
 	rc.IsStream = true
 	ctx := p.withResolvedKeyPolicies(context.Background(), rc)
 	p.tenantStore.Set("org", &tenant.OrgConfig{})
+	p.InvalidateDynamicCache("org") // the change callback every store writer fires
 	if res := p.checkKeyPolicyStreamAdmission(ctx, rc); res.Error == nil || res.Error.Code != "stream_guardrail_unsupported" {
 		t.Fatalf("admission discarded resolved snapshot: %+v", res)
 	}
-	// The subsequent invocation sees the corrected configuration.
-	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
-		t.Fatalf("new invocation kept stale policy: %+v", res)
+	// One request sees one revision: another invocation for the same request
+	// keeps it. The next request sees the corrected configuration.
+	if res := p.checkKeyPolicyStreamAdmission(context.Background(), rc); res.Error == nil || res.Error.Code != "stream_guardrail_unsupported" {
+		t.Fatalf("request changed revision mid-request: %+v", res)
+	}
+	next := keyTestContext("key-a")
+	defer next.Release()
+	next.IsStream = true
+	if res := p.ProcessRequest(context.Background(), next); res.Action != pipeline.Continue {
+		t.Fatalf("new request kept stale policy: %+v", res)
 	}
 }
 

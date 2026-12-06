@@ -19,16 +19,27 @@ func selectedPrincipal(rc *models.RequestContext) (orgID, keyID string) {
 	return rc.Metadata["org_id"], rc.Metadata["auth_key_id"]
 }
 
+// selectedConfig reads the principal org's guardrail config from the request's
+// snapshot of that org (orgSnapshotFor), the same revision its org checks
+// use, so every admission and stage of one request resolves key policies
+// from one revision. A new request takes the newest published revision.
 func (p *GuardrailPlugin) selectedConfig(rc *models.RequestContext) (string, string, *tenant.GuardrailConfig) {
 	orgID, keyID := selectedPrincipal(rc)
 	if p.tenantStore == nil || orgID == "" || keyID == "" {
 		return orgID, keyID, nil
 	}
-	org := p.tenantStore.Get(orgID)
-	if org == nil {
-		return orgID, keyID, nil
-	}
-	return orgID, keyID, org.Guardrails
+	return orgID, keyID, p.orgSnapshotFor(rc, orgID).guardrailConfig()
+}
+
+// SelectsKeyPolicies reports whether the request's snapshot of its principal
+// org selects any key policy for its key, so whether this request runs
+// pre-stage key-policy checks, Monitor ones included. It reads the snapshot
+// selectedConfig reads, and takes it for the request if the request holds
+// none yet, so the response cache, which runs before this plugin, decides
+// from the revision every guardrail stage of the request then uses.
+func (p *GuardrailPlugin) SelectsKeyPolicies(rc *models.RequestContext) bool {
+	_, keyID, cfg := p.selectedConfig(rc)
+	return len(cfg.KeyPoliciesFor(keyID)) > 0
 }
 
 // selectedCheckStage keeps unavailable checks applicable to the content an

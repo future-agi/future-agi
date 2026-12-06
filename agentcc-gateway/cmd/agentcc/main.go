@@ -264,6 +264,7 @@ func main() {
 	var grEngine *guardrails.Engine
 	var policyStore *policy.Store
 	var onOrgConfigChange func(string) // called when an org config changes (e.g. invalidate guardrail cache)
+	var guardrailPlugin *guardrails.GuardrailPlugin
 	if cfg.Guardrails.Enabled {
 		guardrailRegistry := make(map[string]guardrails.Guardrail)
 
@@ -377,7 +378,7 @@ func main() {
 			return nil
 		}
 
-		guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
+		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
 		plugins = append(plugins, guardrailPlugin)
 		onOrgConfigChange = func(orgID string) {
 			guardrailPlugin.InvalidateDynamicCache(orgID)
@@ -419,6 +420,11 @@ func main() {
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
 		// Requests on keys with guardrail key policies get their own entries.
 		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			// Key policies are also read from the org revision the
+			// guardrails serve each request, which can lag the store.
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
@@ -576,6 +582,11 @@ func main() {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
+		// Before the server starts and before the change callback is
+		// registered, so no request or reload runs while it is set.
+		if guardrailPlugin != nil {
+			guardrailPlugin.SetMetrics(metricsRegistry)
+		}
 	}
 
 	// Create OTel plugin.
