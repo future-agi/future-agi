@@ -5,7 +5,11 @@
 // - `credential` is the browser's response object. The backend (webauthn 2.5)
 //   also accepts it as a JSON string, which is what these screens used to send.
 
-export const passkeyOptionsBody = () => ({});
+// For endpoints whose contract is an empty object (passkey options, TOTP
+// setup): development builds reject a missing body.
+export const emptyRequestBody = () => ({});
+
+export const passkeyOptionsBody = emptyRequestBody;
 
 export const passkeyCredentialBody = (credential, extra = {}) => ({
   ...extra,

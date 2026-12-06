@@ -43,6 +43,8 @@ export default function OrgRemovedPage() {
           window.location.href = paths.auth.jwt.setup_org;
         });
     },
+    // onError shows its own toast; skip the global one so it isn't doubled.
+    meta: { errorHandled: true },
     onError: (error) => {
       logger.error("Failed to create organization:", error);
       enqueueSnackbar(

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { isDeadTwoFactorSession } from "src/auth/two-factor-errors";
 import { passkeyCredentialBody } from "src/auth/passkey-requests";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -104,10 +105,7 @@ export default function TwoFactorVerifyView() {
   // --------------- Shared helpers ---------------
 
   const handleExpiredOrInvalidError = (error) => {
-    if (
-      error?.error?.includes("expired") ||
-      error?.error?.includes("Invalid")
-    ) {
+    if (isDeadTwoFactorSession(error)) {
       sessionStorage.removeItem(TWO_FA_SESSION_KEY);
       // Shown on the log-in card, above the form.
       sessionStorage.setItem(

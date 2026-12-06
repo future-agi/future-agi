@@ -2,7 +2,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
-import { passkeyCredentialBody, passkeyOptionsBody } from "../passkey-requests";
+import {
+  emptyRequestBody,
+  passkeyCredentialBody,
+  passkeyOptionsBody,
+} from "../passkey-requests";
 
 // A browser passkey response, shaped like @simplewebauthn/browser's output.
 const credential = {
@@ -27,6 +31,7 @@ describe("passkey request bodies match the API contract", () => {
   it.each([
     ["/accounts/passkey/authenticate/options/", passkeyOptionsBody()],
     ["/accounts/passkey/register/options/", passkeyOptionsBody()],
+    ["/accounts/2fa/totp/setup/", emptyRequestBody()],
     [
       "/accounts/passkey/authenticate/verify/",
       passkeyCredentialBody(credential, { session_id: "s" }),
@@ -49,6 +54,7 @@ describe("passkey request bodies match the API contract", () => {
   });
 
   it("rejects the shapes these screens used to send", () => {
+    expect(check("/accounts/2fa/totp/setup/", undefined).ok).toBe(false);
     expect(check("/accounts/passkey/authenticate/options/", undefined).ok).toBe(
       false,
     );

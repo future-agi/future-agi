@@ -120,6 +120,8 @@ export default function JwtLoginView() {
   const { mutate: acceptInvitation } = useMutation({
     mutationFn: () =>
       axiosInstance.get(endpoints.invite.accept_invitation(uuid, token)),
+    // onError shows the message on the card; skip the global error toast.
+    meta: { errorHandled: true },
     onSuccess: (response) => {
       navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`, {
         state: {
@@ -137,13 +139,16 @@ export default function JwtLoginView() {
         navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`);
         return;
       }
-      enqueueSnackbar(
-        error?.error ||
+      // Shown on the log-in card the user lands on, like the other
+      // messages on this page.
+      setNotice({
+        kind: "warn",
+        text:
+          error?.error ||
           error?.message ||
           error?.detail ||
           "Failed to accept invitation",
-        { variant: "error" },
-      );
+      });
     },
   });
 
