@@ -90,7 +90,7 @@ async function loaded(...audios) {
   for (const audio of audios) await fire(audio, "loadedmetadata");
 }
 
-describe("unit: Voice player for every recording layout (TH-2379 player)", () => {
+describe("unit: Voice player for every recording layout", () => {
   it("keeps the proven two-segment mixed call on one hidden element", async () => {
     const { container, audios } = await renderRecording(pipecatProjection);
     expect(audios).toHaveLength(1);
@@ -265,7 +265,7 @@ describe("unit: Voice player for every recording layout (TH-2379 player)", () =>
   });
 });
 
-describe("unit: playout evidence at a position comes from every covering interval (TH-2379 player)", () => {
+describe("unit: playout evidence at a position comes from every covering interval", () => {
   const PLAYED = "Played to the participant at this position";
   const GENERATED = "Generated at this position; playout not confirmed";
   const CUT_OFF = "Playout was cut off at this position";

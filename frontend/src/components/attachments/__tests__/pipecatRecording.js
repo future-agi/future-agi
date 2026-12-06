@@ -1,7 +1,7 @@
 // @ts-check
 import { gatewayPath } from "./fixtures";
 // The `recording_attachment` projection of the actual Pipecat 1.15 call that
-// TH-2379 acceptance recorded (synthetic staging data, no credentials): the
+// Acceptance recorded (synthetic staging data, no credentials): the
 // stored manifest of trace 0b0af9fe… as PR #3941's enrich_voice_detail
 // projects it, anchored on the first timeline segment. Keys, values and key
 // order are kept verbatim from the saved evidence (observed-replay.json).

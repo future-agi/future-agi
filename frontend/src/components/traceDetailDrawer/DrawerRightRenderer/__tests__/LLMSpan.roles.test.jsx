@@ -32,7 +32,7 @@ describe("unit: legacy LLM span role labels", () => {
   });
 });
 
-describe("unit: legacy LLM span with parsed multimodal parts (TH-2379)", () => {
+describe("unit: legacy LLM span with parsed multimodal parts", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("shows the text part of the actual OpenAI SDK span", () => {

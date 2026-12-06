@@ -113,7 +113,7 @@ describe("media-session exchange response contract", () => {
   });
 });
 
-describe("unit: recording playback plan from the manifest (TH-2379)", () => {
+describe("unit: recording playback plan from the manifest", () => {
   const plan = ({ occurrence_id, parent: owner, manifest }) =>
     recordingPlan(occurrence_id, owner, manifest);
   it("plays the actual two-segment Pipecat call as a sequence on the timeline", () => {

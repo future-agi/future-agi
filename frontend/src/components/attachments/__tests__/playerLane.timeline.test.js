@@ -91,7 +91,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("unit: recording plan lanes from the contract manifest (TH-2379 player)", () => {
+describe("unit: recording plan lanes from the contract manifest", () => {
   it("accepts the fixtures as contract-valid manifests", () => {
     for (const { manifest } of [stereoProjection, tracksProjection])
       expect(manifestSchema.safeParse(manifest).success).toBe(true);
@@ -200,7 +200,7 @@ function laneParentOf() {
   return tracksProjection.parent;
 }
 
-describe("unit: stereo recording plays every segment's channels together (TH-2379 player)", () => {
+describe("unit: stereo recording plays every segment's channels together", () => {
   it("authorizes each segment's two channels in one request at its boundary, three segments to the end", async () => {
     const { elements, player, authorize, seen } = build(stereoProjection);
     const [left, right] = elements;
@@ -307,7 +307,7 @@ describe("unit: stereo recording plays every segment's channels together (TH-237
   });
 });
 
-describe("unit: separate tracks share one timeline with honest gaps (TH-2379 player)", () => {
+describe("unit: separate tracks share one timeline with honest gaps", () => {
   const [u0, u1, u2] = userSegments.map(short);
   const [a0, a1, a2] = assistantSegments.map(short);
 
@@ -508,7 +508,7 @@ describe("unit: separate tracks share one timeline with honest gaps (TH-2379 pla
   });
 });
 
-describe("unit: denial, expiry and recovery stay bounded across lanes (TH-2379 player)", () => {
+describe("unit: denial, expiry and recovery stay bounded across lanes", () => {
   it.each([
     [
       "stereo, one channel of the second segment denied",

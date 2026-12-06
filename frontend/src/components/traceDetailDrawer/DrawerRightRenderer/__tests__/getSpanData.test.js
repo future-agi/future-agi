@@ -133,7 +133,7 @@ describe("getLlmData / extractMessages (characterization)", () => {
   });
 
   // This snapshot used to pin `{}` / `{}`: the path parser cut `content.` out of
-  // `message_content.text` and lost every field (TH-2379). Parts keep them now.
+  // `message_content.text` and lost every field. Parts keep them now.
   it("parses multi-part nested content shapes", () => {
     expect(
       input({
@@ -239,7 +239,7 @@ describe("getLlmData / extractMessages (characterization)", () => {
   });
 });
 
-describe("unit: flattened multimodal message parts (TH-2379)", () => {
+describe("unit: flattened multimodal message parts", () => {
   const span = (attrs) => ({ span_attributes: attrs });
   const PART = "llm.input_messages.0.message.contents";
 

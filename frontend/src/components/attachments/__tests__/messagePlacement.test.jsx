@@ -182,7 +182,7 @@ describe("images at their message position (U01)", () => {
   });
 });
 
-describe("unit: actual OpenAI SDK image message keeps its text (TH-2379)", () => {
+describe("unit: actual OpenAI SDK image message keeps its text", () => {
   const value = {
     id: openaiImageSpanId,
     trace: traceId,

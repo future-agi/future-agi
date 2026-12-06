@@ -91,7 +91,7 @@ async function crossBoundary(audio, nextId) {
   await fire(audio, "loadedmetadata");
 }
 
-describe("unit: Voice recording plays every segment in order (TH-2379)", () => {
+describe("unit: Voice recording plays every segment in order", () => {
   it("plays the actual 36.467 s Pipecat call through its 30 s boundary to the end", async () => {
     const { container, audio, onInstance } =
       await renderRecording(pipecatProjection);

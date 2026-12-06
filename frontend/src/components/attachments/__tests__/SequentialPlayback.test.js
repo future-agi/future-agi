@@ -83,7 +83,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("unit: sequential recording segments (TH-2379)", () => {
+describe("unit: sequential recording segments", () => {
   it("plays the actual 36.467 s Pipecat call across its 30 s boundary to the end", async () => {
     const { element, player, authorize, seen } = build(pipecatProjection);
     player.prepare();

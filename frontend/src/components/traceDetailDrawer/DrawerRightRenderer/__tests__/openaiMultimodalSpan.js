@@ -1,6 +1,6 @@
 // Observed, not synthetic: the span the actual OpenAI Python SDK (traceAI
 // instrumentation) produced for one image question, as the trace API returned
-// it in TH-2379 acceptance. Keys, values and key order are kept verbatim; the
+// it in acceptance testing. Keys, values and key order are kept verbatim; the
 // flattened attributes are what the trace view parses its chat messages from.
 export const openaiImageSpanId = "f5035ec6e4334d39";
 export const openaiImageInput =

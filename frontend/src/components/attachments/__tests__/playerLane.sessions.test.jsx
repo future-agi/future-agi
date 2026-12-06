@@ -172,7 +172,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("integration: multi-lane recording with operation-affine media sessions (TH-2379 player)", () => {
+describe("integration: multi-lane recording with operation-affine media sessions", () => {
   it("refuses the old organization's recording once the viewer switches organization, while the new organization's own recording plays", async () => {
     server();
     const { elements, player, unavailable } = stereoPlayer();
@@ -333,7 +333,7 @@ describe("integration: multi-lane recording with operation-affine media sessions
   });
 });
 
-describe("integration: inline media recovers an evicted cookie once (TH-2379 player)", () => {
+describe("integration: inline media recovers an evicted cookie once", () => {
   beforeEach(() => {
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
