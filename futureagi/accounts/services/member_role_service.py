@@ -88,7 +88,6 @@ def update_member_role(
         lock_owner_accounts(organization, target_user_id)
         checked_invite_levels = _lock_and_reread_target(
             organization=organization,
-            actor=actor,
             target_user_id=target_user_id,
             target_membership=target_membership,
             lock_invites=org_level is not None,
@@ -337,7 +336,6 @@ def _merge_invite_workspace_access(
 def _lock_and_reread_target(
     *,
     organization: Organization,
-    actor: User,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
     lock_invites: bool,

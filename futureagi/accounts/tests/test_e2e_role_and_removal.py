@@ -29,6 +29,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services import member_role_service
 from accounts.services.token_service import accept_pending_invites
+from accounts.views.rbac_views import InviteCreateAPIView
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -4483,3 +4484,137 @@ class TestMemberRoleRemovalRecheck:
         assert not OrganizationInvite.objects.filter(
             organization=organization, target_email__iexact=target.email
         ).exists()
+
+
+# ===================================================================
+# A re-invite and an org Admin's role update take the rows in one order
+# ===================================================================
+
+
+def _invite_pauses_before_the_membership_write(locked, release):
+    """Pause the invite endpoint after its invite upsert and before its
+    legacy membership write, the first time it gets there: the invite row is
+    written and locked, the membership row is not touched yet."""
+    real = InviteCreateAPIView._dual_write_legacy
+
+    def hold_then_write(self, *args, **kwargs):
+        if not locked.is_set():
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+        return real(self, *args, **kwargs)
+
+    return patch.object(InviteCreateAPIView, "_dual_write_legacy", hold_then_write)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestReinviteRaceWithAdminRoleUpdate:
+    """A re-invite writes the pending invite, then the org membership. An
+    org Admin's role update locks the target's pending invites before the
+    membership, so it waits for the re-invite to commit instead of
+    deadlocking with it."""
+
+    @pytest.mark.django_db(transaction=True)
+    def test_admin_role_update_waits_for_the_reinvite(
+        self, user, organization, workspace
+    ):
+        suffix = uuid.uuid4().hex[:8]
+        inviter = _make_user(
+            organization, f"reinvite-by-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        actor = _make_user(
+            organization, f"reinvite-role-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        # Invited at Viewer, not accepted yet: the re-invite upserts that
+        # pending invite, then writes the membership row.
+        email = f"reinvite-target-{suffix}@futureagi.com"
+        target = _invitee(organization, email)
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        inviter_client = _make_client(inviter, workspace)
+        access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
+        locked = threading.Event()
+        release = threading.Event()
+
+        def reinvite():
+            # The same org level, and the invite's workspace access.
+            return inviter_client.post(
+                INVITE_URL,
+                {
+                    "emails": [email],
+                    "org_level": Level.VIEWER,
+                    "workspace_access": [
+                        {
+                            "workspace_id": str(workspace.id),
+                            "level": Level.WORKSPACE_VIEWER,
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        def role_update():
+            # The view sets the request's organization before the service runs.
+            set_workspace_context(organization=organization)
+            return member_role_service.update_member_role(
+                organization=organization,
+                actor=User.objects.get(pk=actor.pk),
+                target_user_id=target.id,
+                org_level=Level.MEMBER,
+                workspace_access=access,
+                workspace_access_provided=True,
+            )
+
+        updating = None
+        with _invite_pauses_before_the_membership_write(locked, release):
+            inviting, invite_outcome = _run_in_thread(reinvite)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
+                updating, update_outcome = _run_in_thread(role_update)
+                blocked = _wait_for_a_lock_waiter()
+                updating.join(0.5)
+                waited = updating.is_alive()
+            finally:
+                release.set()
+                inviting.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        assert blocked, "the role update never waited on the re-invite's lock"
+        assert waited, update_outcome
+        assert not inviting.is_alive(), "the re-invite did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else. The endpoint
+        # logs an error per address and leaves it out of "invited", so a
+        # deadlock on its side shows up there, not as an exception.
+        assert "error" not in invite_outcome, invite_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        response = invite_outcome["value"]
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"]["invited"] == [email]
+        changes = update_outcome["value"]
+        assert changes["org_level"] == {"old": Level.VIEWER, "new": Level.MEMBER}
+        # The re-invite committed first: the same invite, still pending, and
+        # the membership written at Viewer, still waiting on the accept. The
+        # role update then set the membership to Member and rewrote the
+        # invite it had locked, which was still pending.
+        assert (
+            OrganizationInvite.objects.filter(
+                organization=organization, target_email__iexact=email
+            ).count()
+            == 1
+        )
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.invited_by_id == inviter.id
+        assert invite.level == Level.MEMBER
+        assert invite.workspace_access == access
+        org_row = OrganizationMembership._base_manager.get(
+            user=target, organization=organization
+        )
+        assert (org_row.is_active, org_row.deleted) == (False, False)
+        assert org_row.invited_by_id == inviter.id
+        assert org_row.level == Level.MEMBER
+        assert org_row.role == Level.to_org_string(Level.MEMBER)
+        ws_row = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_row.deleted is False
+        assert ws_row.level == Level.WORKSPACE_MEMBER
