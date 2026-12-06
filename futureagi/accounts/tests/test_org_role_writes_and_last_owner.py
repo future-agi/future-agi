@@ -253,3 +253,30 @@ class TestUserRoleUpdateLegacyField:
         account.refresh_from_db()
         assert account.organization_role == OrganizationRoles.ADMIN
         assert _row(account, org).level == Level.ADMIN
+
+
+# ── The last-owner check locks the Owner rows it counts ─────────────────────
+
+
+@pytest.mark.django_db
+class TestLastOwnerCheckLocks:
+    def test_the_owner_rows_are_read_for_update(self, org):
+        from django.db import connection, transaction
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.services.member_role_service import _enforce_not_last_owner
+
+        _account(org, "owner-one@test.com", "Owner", Level.OWNER)
+        _account(org, "owner-two@test.com", "Owner", Level.OWNER)
+        with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+            _enforce_not_last_owner(org)
+        membership_table = OrganizationMembership._meta.db_table
+        locked = [
+            q["sql"]
+            for q in queries.captured_queries
+            if membership_table in q["sql"] and "FOR UPDATE" in q["sql"]
+        ]
+        # A count() on a select_for_update queryset drops FOR UPDATE, so a
+        # check that counts in the database would lock nothing.
+        assert locked
+        assert not any("COUNT(" in sql.upper() for sql in locked)
