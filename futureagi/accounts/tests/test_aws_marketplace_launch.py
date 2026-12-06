@@ -34,7 +34,7 @@ factory = APIRequestFactory()
 
 
 def _customer(organization, status=SubscriptionStatus.SUBSCRIBE_SUCCESS):
-    return AWSMarketplaceCustomer.objects.create(
+    customer = AWSMarketplaceCustomer.objects.create(
         customer_identifier=CUSTOMER_ID,
         customer_aws_account_id="111122223333",
         product_code=PRODUCT_CODE,
@@ -43,6 +43,13 @@ def _customer(organization, status=SubscriptionStatus.SUBSCRIBE_SUCCESS):
         organization=organization,
         subscription_status=status,
     )
+    if organization is None:
+        # BaseModel.save fills an empty organization from the request context,
+        # so clear it with an update to get a customer that is not linked yet.
+        AWSMarketplaceCustomer.objects.filter(pk=customer.pk).update(organization=None)
+        customer.refresh_from_db()
+        assert customer.organization_id is None
+    return customer
 
 
 def _account(organization, role, level, email_prefix):
