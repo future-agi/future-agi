@@ -318,11 +318,12 @@ class TestLoaderFixtures(unittest.TestCase):
             }
             # django_gate's own setup is a no-op here; undo its path/env edits.
             self.addCleanup(sys.path.remove, str(self.root / "futureagi"))
-            with self.subTest(paths=paths, linted=linted), patch.dict(
-                os.environ
-            ), patch("django.setup"), patch.object(
-                gate, "loader_child", return_value=child
-            ) as launch:
+            with (
+                self.subTest(paths=paths, linted=linted),
+                patch.dict(os.environ),
+                patch("django.setup"),
+                patch.object(gate, "loader_child", return_value=child) as launch,
+            ):
                 mapping = self.ee_mapping()
                 if error:
                     with self.assertRaisesRegex(gate.GateError, error):
