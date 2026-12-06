@@ -359,3 +359,60 @@ class TestContinuousRestartReapsClaimsThatAge:
         await sync_to_async(close_old_connections)()
         assert reaped
         assert status_while_draining == EvalTaskStatus.RUNNING
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("no_leftover_workflow")
+class TestLiveContinuousRunReapsPeriodically:
+    async def test_a_claim_stranded_mid_run_is_reaped_without_the_floor(
+        self, temporal_env, eval_task, make_pending_entries, monkeypatch
+    ):
+        """A run started without a confirmed stop reaps at the ninety-minute
+        floor, so an entry left RUNNING 1,000 s ago survives its first reap.
+        Between batches the run has nothing in flight, so its periodic reap
+        applies ``ReapInput``'s 600 s and the entry is reclaimed and run."""
+        from tfc.temporal.eval_tasks import workflows
+        from tfc.temporal.eval_tasks.types import ContinuousDrainState
+
+        env = temporal_env
+        _patch_noop_reconcile(monkeypatch)
+        _patch_completing_run_entry(monkeypatch)
+        monkeypatch.setattr(workflows, "_PERIODIC_REAP_INTERVAL", timedelta(seconds=2))
+        task_id = str(eval_task.id)
+        [stranded] = await sync_to_async(make_pending_entries)(
+            eval_task, 1, status=EvalEntryStatus.RUNNING
+        )
+        await _set_task(
+            task_id, status=EvalTaskStatus.RUNNING, run_type=RunType.CONTINUOUS
+        )
+        await _age([stranded.id], 1_000)
+        queue = f"eval-task-test-{uuid.uuid4().hex[:8]}"
+
+        async with _worker(env, queue):
+            handle = await env.client.start_workflow(
+                workflows.ContinuousEvalTaskWorkflow.run,
+                ContinuousDrainState(
+                    task_id=task_id, task_queue=queue, poll_interval_seconds=1
+                ),
+                id=f"eval-task-{task_id}",
+                task_queue=queue,
+            )
+            await asyncio.sleep(0.5)
+            # The start's reap applied the floor and left it.
+            assert await _entries(task_id) == [(EvalEntryStatus.RUNNING, 0)]
+
+            async def _completed():
+                return await _entries(task_id) == [(EvalEntryStatus.COMPLETED, 1)]
+
+            reaped = await _wait_for(_completed)
+            status_while_draining = await _task_status(task_id)
+            await handle.cancel()
+            try:
+                await handle.result()
+            except Exception:
+                pass
+
+        await asyncio.sleep(0.2)
+        await sync_to_async(close_old_connections)()
+        assert reaped
+        assert status_while_draining == EvalTaskStatus.RUNNING

@@ -633,3 +633,50 @@ async def test_the_reap_activity_carries_the_workflows_evidence_through(monkeypa
 
     await activities.reap_stale_running_activity(ReapInput(task_id="task-id"))
     assert seen == {"asked": 600, "confirmed": False}
+
+
+def test_a_reap_with_nothing_in_flight_uses_the_requested_threshold():
+    from tfc.temporal.eval_tasks.types import ReapInput
+    from tracer.services.eval_tasks.reaper import (
+        MIN_STALE_RUNNING_SECONDS,
+        effective_stale_seconds,
+    )
+
+    asked = ReapInput.older_than_seconds
+    assert effective_stale_seconds(asked, no_dispatch_in_flight=True) == asked
+    assert effective_stale_seconds(asked) == MIN_STALE_RUNNING_SECONDS
+    assert ReapInput(task_id="t").no_dispatch_in_flight is False
+
+
+@pytest.mark.asyncio
+async def test_the_reap_activity_passes_no_dispatch_in_flight_through(monkeypatch):
+    import tfc.temporal.eval_tasks.activities as activities
+    from tfc.temporal.eval_tasks.types import ReapInput
+
+    seen = {}
+
+    class NoopHeartbeater:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+    def fake_sync_to_async(function, **_kwargs):
+        async def invoke(*args, **kwargs):
+            return function(*args, **kwargs)
+
+        return invoke
+
+    def capture(task_id, older_than_seconds, max_attempts, confirmed, **kwargs):
+        seen.update(confirmed=confirmed, **kwargs)
+        return {"requeued": 0, "failed": 0, "older_than_seconds": older_than_seconds}
+
+    monkeypatch.setattr(activities, "Heartbeater", NoopHeartbeater)
+    monkeypatch.setattr(activities, "otel_sync_to_async", fake_sync_to_async)
+    monkeypatch.setattr(activities, "_reap_sync", capture)
+
+    await activities.reap_stale_running_activity(
+        ReapInput(task_id="task-id", no_dispatch_in_flight=True)
+    )
+    assert seen == {"confirmed": False, "no_dispatch_in_flight": True}

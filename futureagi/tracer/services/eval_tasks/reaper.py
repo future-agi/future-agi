@@ -38,7 +38,10 @@ MIN_STALE_RUNNING_SECONDS = LONGEST_RUNNING_ENTRY_SECONDS + 1
 
 
 def effective_stale_seconds(
-    requested: int, *, workflow_confirmed_stopped: bool = False
+    requested: int,
+    *,
+    workflow_confirmed_stopped: bool = False,
+    no_dispatch_in_flight: bool = False,
 ) -> int:
     """The staleness a reap really applies — the one place the floor is decided.
 
@@ -61,11 +64,18 @@ def effective_stale_seconds(
     mid-run. That residue closes with the run-entry thread-leak follow-up, not
     here.
 
+    ``no_dispatch_in_flight`` is the same evidence from inside a live run: a
+    continuous execution reaps between batches, after every activity it
+    launched has returned or timed out, and no other execution can own the
+    task id while it runs. So nothing of its own is waiting on a RUNNING entry
+    there, and the same residual holds: a timed-out evaluation's thread whose
+    write the claim-epoch fence refuses, at the price of a second evaluation.
+
     Without that evidence — a progressing workflow, or a describe that could
     not answer — the floor applies. ``reap_stale_running`` itself stays exact:
     it is the primitive, and this is the policy.
     """
-    if workflow_confirmed_stopped:
+    if workflow_confirmed_stopped or no_dispatch_in_flight:
         return int(requested)
     return max(int(requested), MIN_STALE_RUNNING_SECONDS)
 

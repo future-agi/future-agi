@@ -364,6 +364,7 @@ def _reap_sync(
     workflow_confirmed_stopped: bool = False,
     *,
     require_running: bool = False,
+    no_dispatch_in_flight: bool = False,
 ) -> dict:
     """Reclaim entries stuck running past ``older_than_seconds`` (e.g. a worker
     crashed mid-eval).
@@ -399,6 +400,7 @@ def _reap_sync(
         stale_seconds = effective_stale_seconds(
             older_than_seconds,
             workflow_confirmed_stopped=workflow_confirmed_stopped,
+            no_dispatch_in_flight=no_dispatch_in_flight,
         )
         with transaction.atomic() if require_running else nullcontext():
             if require_running:
@@ -805,6 +807,8 @@ async def reap_stale_running_activity(input: CheckedReapInput) -> ReapOutput:
     guard = (
         {"require_running": True} if getattr(input, "require_running", False) else {}
     )
+    if getattr(input, "no_dispatch_in_flight", False):
+        guard["no_dispatch_in_flight"] = True
     async with Heartbeater():
         result = await otel_sync_to_async(_reap_sync, thread_sensitive=False)(
             input.task_id,

@@ -184,6 +184,18 @@ _HISTORICAL_FINALIZE_WAIT_PATCH = "historical-eval-finalize-wait-v1"
 # a live workflow, left it alone. An idle poll that still finds undrained work
 # now reaps again before its next claim.
 _CONTINUOUS_IDLE_REAP_PATCH = "continuous-eval-idle-reap-v1"
+# A continuous run reaped only at its start and after an idle poll, both at
+# the blind floor unless the start was confirmed. A busy task never polls
+# idle, so entries stranded RUNNING mid-run (a claim whose worker was lost
+# after it committed, a fail activity that exhausted its retries) waited for
+# a continue-as-new and then ninety more minutes. The run now also reaps every
+# ``_PERIODIC_REAP_INTERVAL`` of workflow time, before a claim and so after the
+# previous batch has returned: nothing it dispatched is in flight, which is
+# what ``no_dispatch_in_flight`` tells the reaper. Rows still younger than
+# ``ReapInput.older_than_seconds`` are left alone, and a late write from a
+# timed-out thread is refused by the claim-epoch fence.
+_CONTINUOUS_PERIODIC_REAP_PATCH = "continuous-eval-periodic-reap-v1"
+_PERIODIC_REAP_INTERVAL = timedelta(seconds=ReapInput.older_than_seconds)
 _CONTINUOUS_DATABASE_BACKOFF_PATCH = "continuous-eval-database-backoff-v1"
 _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # A historical claim whose reply was lost after its SQL was submitted
@@ -371,6 +383,7 @@ async def _reap(
     *,
     workflow_confirmed_stopped: bool = False,
     first_closed: bool = False,
+    no_dispatch_in_flight: bool = False,
 ) -> dict:
     """Reclaim entries a previous execution abandoned in ``running``.
 
@@ -389,7 +402,9 @@ async def _reap(
         )
         if first_closed
         else ReapInput(
-            task_id=task_id, workflow_confirmed_stopped=workflow_confirmed_stopped
+            task_id=task_id,
+            workflow_confirmed_stopped=workflow_confirmed_stopped,
+            no_dispatch_in_flight=no_dispatch_in_flight,
         )
     )
     reaped: dict = await workflow.execute_activity(
@@ -814,6 +829,7 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
         self._paused = self._paused or state.pause_requested
         labelled = marked_running = reconciled = reaped = False
         polls = 0
+        last_reap = workflow.now()
         while True:
             wait = False
             try:
@@ -843,12 +859,18 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                     if not reconciled:
                         wait = True
                     else:
-                        if not reaped:
+                        periodic = (
+                            workflow.now() - last_reap >= _PERIODIC_REAP_INTERVAL
+                            and workflow.patched(_CONTINUOUS_PERIODIC_REAP_PATCH)
+                        )
+                        if not reaped or periodic:
                             await _reap(
                                 state.task_id,
                                 workflow_confirmed_stopped=state.workflow_confirmed_stopped,
+                                no_dispatch_in_flight=periodic,
                             )
                             reaped = True
+                            last_reap = workflow.now()
                         batch = await _claim(state.task_id, state.batch_size)
                         entry_ids = batch["entry_ids"]
                         if entry_ids:
