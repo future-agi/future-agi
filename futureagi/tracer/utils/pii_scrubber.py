@@ -409,11 +409,15 @@ _ID_PREFIXES = ("call_", "chatcmpl-", "msg_")
 # the rare word that holds one (``ghs_`` in ``laughs_``). The short ``sk``,
 # ``pk`` and ``rk`` match only at a boundary: the start of the token, after a
 # joiner, or right after a JSON escape (``\b``, ``\f``, ``\n``, ``\r``, ``\t``,
-# ``\uXXXX``) or a URL escape (``%XX``). The search is run from the character
-# before the token, so the escape's backslash or percent sign is seen.
+# ``\uXXXX``), a Python escape (``\xHH``), a URL escape (``%XX``) or a doubly
+# URL-encoded one (``%25XX``). The search is run from the character before the
+# token, so the escape's backslash or percent sign is seen. Other glue still
+# hides a short prefix: quoted-printable (``=3Dsk-``), an ANSI color code
+# (``\u001b[32msk-``), URL encoding three or more times, or any other letter
+# or digit.
 _SECRET_SHAPE = re.compile(
     r"(?:(?<![A-Za-z0-9])|(?<=\\[bfnrt])|(?<=\\u[0-9A-Fa-f]{4})"
-    r"|(?<=%[0-9A-Fa-f]{2}))"
+    r"|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=%25[0-9A-Fa-f]{2}))"
     r"(?:sk|pk|rk)[-_]"  # OpenAI-style keys; Stripe secret/publishable/restricted
     r"|whsec_"  # Stripe webhook signing secrets
     r"|gh[oprsu]_|github_pat_"  # GitHub tokens
@@ -449,6 +453,8 @@ _INITIAL = re.compile(r"[A-Z]")
 _TOKEN_PART = re.compile(r"[A-Za-z]+|[0-9]+")
 # The score a name finding yields at: below every other finding.
 _YIELD_SCORE = float("-inf")
+# The score of a cover a yielding name relies on: above every other finding.
+_PINNED_SCORE = float("inf")
 
 
 def _run(text: str, left: int, right: int, chars: frozenset) -> tuple[int, int]:
@@ -546,11 +552,16 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     before overlaps are settled, so it never hides a value it overlapped,
     unless a guard keeps it (``_keeps_name``). A kept one that a finding of
     another entity covers yields to that finding, so a key the key recognizer
-    found is reported whole, but only to a cover that is reported: overlaps
-    are first settled without such names, and a name whose cover survives
-    that is scored below every other finding; one whose covers all lose keeps
-    its own score. A name finding that is not ID-shaped and every other
-    finding keep their scores."""
+    found is reported as a key rather than as part of a name, but only to a
+    cover that is reported: overlaps are first settled without such names.
+    A name with a cover that survives that is scored below every other
+    finding, and each such cover above every other finding, so no name
+    settled later can knock the cover out and leave the yielding name's text
+    unreported. A name whose covers all lose keeps its own score: it beats
+    lower findings as before, but loses to a pinned cover it overlaps, so
+    its text outside that cover goes unreported. That can be most of a
+    secret: a name on a whole secret loses to a phone number inside it that
+    a shorter name yielded to. Every other finding keeps its score."""
     others = [(r.start, r.end) for r in found if r.entity_type != _ID_RULE_ENTITY]
     hits = []
     contested = []
@@ -565,11 +576,23 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
         hits.append(hit)
     if contested:
         settled = _without_overlaps(text, hits)
-        kept = [(f.start, f.end) for f in settled if f.entity != _ID_RULE_ENTITY]
+        kept = [f for f in settled if f.entity != _ID_RULE_ENTITY]
+        # The first-pass survivors do not overlap, so every pinned cover is
+        # kept in the final pass: one pass settles it, no loop is needed.
+        pinned = set()
         for entity, start, end, score in contested:
-            if _covered(start, end, kept):
+            covers = {
+                (f.entity, f.start, f.end)
+                for f in kept
+                if f.start <= start and end <= f.end
+            }
+            if covers:
+                pinned |= covers
                 score = _YIELD_SCORE
             hits.append((entity, start, end, score))
+        for i, (entity, start, end, _) in enumerate(hits):
+            if (entity, start, end) in pinned:
+                hits[i] = (entity, start, end, _PINNED_SCORE)
     return _without_overlaps(text, hits)
 
 

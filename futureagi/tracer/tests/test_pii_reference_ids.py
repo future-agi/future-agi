@@ -225,14 +225,17 @@ class TestReferenceIdsAreNotNames:
         and a finding off the pair all read as an ID."""
         assert _find(text, ("PERSON", tag)) == []
 
-    def test_a_base64_key_split_at_a_slash_reads_as_parts(self):
+    @pytest.mark.parametrize("slash", ["/", "%2F", "\\/"])
+    def test_a_base64_key_split_at_a_slash_reads_as_parts(self, slash):
         """Pinned trade-off: ``+``, ``/`` and ``=`` end a token, so the long
         random-key shape is measured on each part of a standard-base64 key,
-        and a name on a part under 32 characters is dropped. Joining parts
-        over those characters would also join URL paths, form-encoded text and
-        ``key=value`` pairs into long mixed runs (see the URL path above)."""
+        and a name on a part under 32 characters is dropped. A URL-encoded
+        (``%2F``) or JSON-escaped (``\\/``) slash splits it the same way.
+        Joining parts over those characters would also join URL paths,
+        form-encoded text and ``key=value`` pairs into long mixed runs (see
+        the URL path above)."""
         part = RANDOM_KEY[:16]
-        key = part + "/" + RANDOM_KEY[16:] + "+" + BODY[:6] + "=="
+        key = part + slash + RANDOM_KEY[16:] + "+" + BODY[:6] + "=="
         assert _find(f"secret {key} set", ("PERSON", part)) == []
 
 
@@ -302,13 +305,17 @@ class TestSecretsStayRedacted:
         text = context.format(secret)
         assert _find(text, ("PERSON", tag)) == [("PERSON", tag)]
 
-    @pytest.mark.parametrize("escape", [r"\n", r"\t", "\\" + "u00e9", "%20"])
+    @pytest.mark.parametrize(
+        "escape", [r"\n", r"\t", "\\" + "u00e9", r"\x20", "%20", "%2520"]
+    )
     @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
     def test_an_escape_before_a_secret_does_not_hide_it(self, escape, secret, tag):
-        """Tool-call input and output reach the scan as raw JSON or URL-encoded
-        text, where an escape glues a letter or digit onto the secret's prefix
-        (the token ``nsk-...`` from ``\\nsk-...``, ``20ghp_...`` from
-        ``%20ghp_...``). The name finding is still kept."""
+        """Tool-call input and output reach the scan as raw JSON, Python repr
+        or URL-encoded text, where an escape glues a letter or digit onto the
+        secret's prefix (the token ``nsk-...`` from ``\\nsk-...``, ``x20sk-...``
+        from ``\\x20sk-...``, ``20ghp_...`` from ``%20ghp_...``, ``2520sk-...``
+        from the doubly encoded ``%2520sk-...``). The name finding is still
+        kept."""
         text = f'{{"result": "token:{escape}{secret}"}}'
         assert _find(text, ("PERSON", tag)) == [("PERSON", tag)]
 
@@ -318,13 +325,30 @@ class TestSecretsStayRedacted:
             "Ticket desk_x7k2q9m4 opened",
             "Run task-x7k2q9m4 done",
             "Path %ZZsk-x7k2q9m4 seen",
+            "Path %25ZZsk-x7k2q9m4 seen",
             r"Note \qsk-x7k2q9m4 seen",
             r"Note \u12sk-x7k2q9m4 seen",
+            r"Note \x2sk-x7k2q9m4 seen",
         ],
     )
     def test_a_short_prefix_inside_a_word_is_not_a_secret(self, text):
         """``sk``, ``pk`` and ``rk`` count only at a boundary: glued to a letter
         or digit that no escape explains, they are part of an ID."""
+        assert _find(text, ("PERSON", "x7k2q9m4")) == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Line =3Dsk-x7k2q9m4 seen",
+            "Line " + "\\" + "u001b[32msk-x7k2q9m4 seen",
+            "Path %252520sk-x7k2q9m4 seen",
+        ],
+    )
+    def test_other_glue_before_a_short_prefix_hides_it(self, text):
+        """Pinned trade-off: only the listed escapes count as a boundary.
+        Quoted-printable (``=3D``), an ANSI color code (``\\u001b[32m``) and URL
+        encoding three or more times glue a letter or digit onto ``sk`` that no
+        listed escape explains, so the token reads as an ID."""
         assert _find(text, ("PERSON", "x7k2q9m4")) == []
 
     @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
@@ -413,6 +437,40 @@ class TestSecretsStayRedacted:
             ("LOCATION", f"Bearer {secret}", 0.4),
         )
         assert found == [("PERSON", secret)]
+
+    def test_a_name_whose_cover_lost_cannot_knock_out_a_yielded_cover(self):
+        """The name on the key's body yields to the key. The name on the prefix
+        is covered only by a place that loses to the key, so it keeps its own
+        score, but it cannot knock out the key the other name yielded to, which
+        would leave most of the body unreported. The prefix's ``acct-`` outside
+        the key goes unreported."""
+        key = "sk" + "_" + BODY
+        prefix = "acct-" + "sk" + "_" + BODY[:4]
+        found = _find(
+            f"token acct-{key}",
+            ("API_KEY", key, 0.9),
+            ("PERSON", BODY[:10], 0.95),
+            ("PERSON", prefix, 0.95),
+            ("LOCATION", f"token {prefix}", 0.3),
+        )
+        assert found == [("API_KEY", key)]
+
+    def test_a_cover_a_name_yielded_to_beats_a_name_on_the_whole_secret(self):
+        """Pinned trade-off, a change from before: a short name yields to a
+        phone number inside the secret, so the phone number is ranked above
+        every other finding, and the name on the whole secret, whose own cover
+        lost, loses to it. Only the phone number's part of the secret is
+        reported; without the short name, the name on the whole secret wins
+        (``test_a_cover_beaten_by_a_value_inside_the_secret_frees_no_name``)."""
+        secret = "sk-" + "proj-" + BODY
+        found = _find(
+            f"Bearer {secret}",
+            ("PERSON", secret, 0.85),
+            ("PHONE_NUMBER", BODY[:10], 0.75),
+            ("LOCATION", f"Bearer {secret}", 0.4),
+            ("PERSON", BODY[:4], 0.95),
+        )
+        assert found == [("PHONE_NUMBER", BODY[:10])]
 
 
 class TestRealNamesAreStillFound:
