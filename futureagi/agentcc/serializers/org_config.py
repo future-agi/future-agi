@@ -180,7 +180,7 @@ def _inline_policy_checks(
         return
     # _transform_guardrails rebuilds list-shaped checks/rules without siblings.
     checks = guardrails.get("checks")
-    if not isinstance(checks, (dict, list)) or not checks:
+    if not isinstance(checks, dict | list) or not checks:
         checks = guardrails.get("rules")
     if isinstance(checks, list):
         return

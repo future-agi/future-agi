@@ -384,7 +384,10 @@ def test_reordering_inline_policies_with_one_id_keeps_each_identity(
     _seed(organization, {"key_policies": [first, second]})
     # Moving key-b to the front and enabling it must not inherit key-a's
     # already-enabled state from the same position.
-    reordered = [{**second, "checks": first["checks"]}, {**first, "checks": second["checks"]}]
+    reordered = [
+        {**second, "checks": first["checks"]},
+        {**first, "checks": second["checks"]},
+    ]
     _post(
         auth_client,
         organization,
