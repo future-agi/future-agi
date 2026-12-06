@@ -1,5 +1,10 @@
+from collections.abc import Iterable
+from typing import Any, NamedTuple
+
+from pydantic import TypeAdapter
 from rest_framework import serializers
 
+from agentcc.guardrail_config_validation import BUILTIN_CONFIG_NAMES
 from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
@@ -12,9 +17,127 @@ from agentcc.org_config_defaults import (
     normalize_cost_tracking_config,
 )
 from agentcc.services.outbound_settings import (
+    ENCRYPTED_SENTINEL,
     alerting_settings_error,
     guardrail_settings_error,
 )
+
+# The gateway resolves these names before consulting config.provider.
+_BUILTINS = BUILTIN_CONFIG_NAMES | {
+    "system-prompt-protection",
+    "hallucination-detection",
+    "data-leakage-prevention",
+}
+_ENABLED = TypeAdapter(bool)
+
+
+class MissingEvalId(serializers.ValidationError):
+    default_code = "missing_eval_id"
+    default_detail = (
+        "Select at least one Protect Template for this Future AGI guardrail "
+        "(config.eval_ids or config.eval_id)."
+    )
+
+    def __init__(self, path: str) -> None:
+        super().__init__({f"{path}.config.eval_ids": self.default_detail})
+
+
+class _EvalCheck(NamedTuple):
+    enabled: bool
+    path: str
+    row: dict[str, Any]
+    config: dict[str, Any]
+
+
+def futureagi_check_config(
+    name: str, row: dict[str, Any], *, rule: bool, attaching_policy: bool = False
+) -> dict[str, Any] | None:
+    if name in _BUILTINS:
+        return None
+    cfg = row.get("config")
+    if rule and isinstance(cfg, list):
+        try:
+            cfg = dict(cfg)  # Rule projection accepts JSON key/value pairs.
+        except (TypeError, ValueError):
+            cfg = None
+    config = cfg if isinstance(cfg, dict) else {}
+    default = "futureagi" if name == "futureagi-eval" else None
+    provider = config.get("provider", default)
+    if provider == ENCRYPTED_SENTINEL and (attaching_policy or row.get("_policy")):
+        provider = default  # Policy projection removes unresolved placeholders.
+    return config if provider == "futureagi" else None
+
+
+def futureagi_checks(
+    guardrails: object, *, attaching_policy: bool = False
+) -> dict[str, _EvalCheck]:
+    """Snapshot Future AGI check identities and enabled flags as projected by push."""
+    if not isinstance(guardrails, dict):
+        return {}
+    checks = guardrails.get("checks")
+    entries: Iterable[tuple[Any, Any, str]]
+    if isinstance(checks, dict) and checks:
+        is_map = True
+        entries = ((k, v, f"guardrails.checks.{k}") for k, v in checks.items())
+    else:
+        is_map = False
+        field = "checks" if isinstance(checks, list) and checks else "rules"
+        rules = guardrails.get(field)
+        if not isinstance(rules, list):
+            return {}
+        entries = (
+            (r.get("name", ""), r, f"guardrails.{field}[{i}]")
+            for i, r in enumerate(rules)
+            if isinstance(r, dict)
+        )
+
+    result: dict[str, _EvalCheck] = {}
+    for name, row, path in entries:
+        if not isinstance(name, str) or not isinstance(row, dict):
+            continue
+        # List projection keeps the last row of a name, regardless of provider.
+        result.pop(name, None)
+        config = futureagi_check_config(
+            name, row, rule=not is_map, attaching_policy=attaching_policy
+        )
+        if config is None:
+            continue
+        try:
+            enabled = _ENABLED.validate_python(row.get("enabled", not is_map))
+        except ValueError:
+            # Null on the wire is off; existing preflight rejects invalid flags.
+            enabled = False
+        result[name] = _EvalCheck(enabled, path, row, config)
+    return result
+
+
+def _usable_eval_id(value: object) -> bool:
+    return type(value) is int or (
+        isinstance(value, str) and bool(value.strip()) and value != ENCRYPTED_SENTINEL
+    )
+
+
+def prepare_guardrail_eval_ids(
+    previous: dict[str, _EvalCheck], result: dict[str, _EvalCheck]
+) -> None:
+    """Require a selection only on creation (even if disabled) or off-to-on."""
+    for name, check in result.items():
+        old = previous.get(name)
+        if old is not None and (old.enabled or not check.enabled):
+            continue
+        ids = check.config.get("eval_ids")
+        if isinstance(ids, list) and ids:
+            if any(_usable_eval_id(item) for item in ids):
+                continue
+        elif _usable_eval_id(check.config.get("eval_id")):
+            # Push normalizes any present plural before the scalar. Keep the
+            # selected legacy ID effective when the editor also sent an empty list.
+            if "eval_ids" in check.config:
+                check.row["config"] = {
+                    k: v for k, v in check.config.items() if k != "eval_ids"
+                }
+            continue
+        raise MissingEvalId(check.path)
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
