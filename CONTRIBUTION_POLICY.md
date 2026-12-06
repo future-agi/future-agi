@@ -48,7 +48,7 @@ Any of these is enough:
 - The change was clearly never run: import errors, failing tests it ships, migrations that
   fail `makemigrations --check`, ID collisions the seeder would have caught.
 - Duplicates an open PR for the same issue without saying so (comment on the existing one
-  instead).
+  instead). A carrier PR that replaces a credited PR can list it on a `Supersedes #N` line.
 - Reimplements something that already exists in the repo without explaining why the existing
   one is wrong.
 - Targets `main`. We branch from and merge to `dev`.
