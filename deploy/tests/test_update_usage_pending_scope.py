@@ -637,6 +637,21 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 row,=plan_scopes(revision,[actors])
                 self.assertNotIn(transcript,row['tables'])
 
+    def test_qualification_scope_measures_the_call_table_0140_locks(self):
+        # The qualification sampler and its validator both take each migration's
+        # tables from reference_scope over pending_migration_tables. With 0140
+        # pending, the widened resolver must put simulate_call_execution there.
+        from scripts.update_rehearsal_qualification import reference_scope
+        identity=('simulate','0140_simulate_ask_and_eval_result')
+        call={'engine':'postgres','table':'public.simulate_call_execution'}
+        for revision in REVISIONS:
+            with self.subTest(revision=revision):
+                scopes=plan_scopes(revision,[identity])
+                plan=[{'app_label':identity[0],'name':identity[1]}]
+                references=[dict(call,reference_rows=100000,reference_bytes=1)]
+                row,=reference_scope(plan,scopes,references)
+                self.assertEqual(row['tables'],[call])
+
     def test_new_migration_must_declare_its_high_volume_scope(self):
         # Negative controls on a synthetic new migration. A nullable FK to the
         # trace table reaches tracer_trace; a plain column reaches no
