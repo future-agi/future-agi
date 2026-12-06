@@ -1036,8 +1036,7 @@ const WorkbenchProvider = ({ children }) => {
       if (!attemptId) throw new Error("No status receipt for this prompt run.");
       const startedAt = Date.now();
 
-      while (true) {
-        if (!ownsColumn(index, attempt)) return null;
+      while (ownsColumn(index, attempt)) {
         const response = await axios.get(
           endpoints.develop.runPrompt.getStatus(attempt.promptId),
           {
@@ -1068,6 +1067,7 @@ const WorkbenchProvider = ({ children }) => {
         }
         await sleep(Math.min(PROMPT_RUN_STATUS_INTERVAL_MS, remaining));
       }
+      return null;
     },
     [ownsColumn],
   );

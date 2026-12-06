@@ -1583,6 +1583,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             execution.evaluation_configs = evaluation_configs
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
+                        assert lease is not None
                         lease.renew()
                         parent_template.save()
                         execution.save()
@@ -1865,6 +1866,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     result["output_indices"] = output_indices
                     if run_status == "completed":
                         # Compact answers omit failed rows, including trailing ones.
+                        assert execution.output is not None
                         result["output_row_count"] = len(execution.output)
                 return self._gm.success_response(result)
 

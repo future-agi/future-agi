@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from threading import Event, Lock, Thread
+from typing import Any, cast
 from uuid import uuid4
 
 import structlog
@@ -55,7 +56,7 @@ def _update_if_value(key, expected, timeout):
                 if timeout:
                     return cache.touch(key, timeout)
                 return cache.delete(key)
-        client = cache.client
+        client = cast(Any, cache).client
         return client.get_client(write=True).eval(
             _IF_OWNER,
             1,
@@ -63,7 +64,7 @@ def _update_if_value(key, expected, timeout):
             client.encode(expected),
             timeout,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - lease updates fail open on cache errors
         logger.warning("prompt_run_lease_cache_error", operation="update")
         return True
 
@@ -110,7 +111,7 @@ class PromptRunLease:
     def _write_receipt(self, receipt):
         try:
             cache.set(_receipt_key(self.key, self.attempt_id), receipt, RECEIPT_SECONDS)
-        except Exception:
+        except Exception:  # noqa: BLE001 - receipt writes are best effort
             logger.warning("prompt_run_lease_cache_error", operation="record")
             return False
         return True
@@ -130,7 +131,7 @@ class PromptRunLease:
                     if cache.get(self.key) == self.token:
                         cache.set(latest, self.attempt_id, RECEIPT_SECONDS)
                 return
-            client = cache.client
+            client = cast(Any, cache).client
             client.get_client(write=True).eval(
                 _SET_LATEST_IF_OWNER,
                 2,
@@ -140,7 +141,7 @@ class PromptRunLease:
                 client.encode(self.attempt_id),
                 RECEIPT_SECONDS,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - publishing the latest attempt is best effort
             logger.warning("prompt_run_lease_cache_error", operation="begin")
 
     def begin_attempt(self, *, queued=False):
@@ -174,6 +175,7 @@ class PromptRunLease:
     def acquire(self):
         """Return None only for contention; cache outages admit the run."""
         self.handoff_id = None
+        added: bool | None
         try:
             if isinstance(caches["default"], LocMemCache):
                 with _local_lock:
@@ -183,7 +185,7 @@ class PromptRunLease:
                         return None
                     added = cache.add(self.key, self.token, timeout=LEASE_SECONDS)
             else:
-                client = cache.client
+                client = cast(Any, cache).client
                 owner = client.get_client(write=True).eval(
                     _ADD_OR_GET,
                     1,
@@ -195,13 +197,12 @@ class PromptRunLease:
                 if added is False and self.client_prefix:
                     try:
                         self._observe_owner(client.decode(owner))
-                    except Exception:
-                        # Contention is certain even if the owner cannot be decoded.
+                    except Exception:  # noqa: BLE001 - decode errors do not invalidate contention
                         logger.warning("prompt_run_lease_owner_unreadable")
             if added is None:
                 raise RuntimeError("Cache add returned no result")
             return self if added else None
-        except Exception:
+        except Exception:  # noqa: BLE001 - cache outages must not block admission
             logger.warning("prompt_run_lease_cache_error", operation="acquire")
             # An add may have succeeded before its reply was lost. Keep the nonce
             # for owner-checked renewal/cleanup, but don't require proof of ownership.
@@ -217,7 +218,7 @@ class PromptRunLease:
         # Once generation has started, losing the lease must not discard its output.
         try:
             self.renew()
-        except Exception:
+        except Exception:  # noqa: BLE001 - renewal failures must not interrupt generation
             logger.warning("prompt_run_lease_renewal_failed")
         self._record_heartbeat()
 
@@ -293,7 +294,7 @@ def prompt_run_outcome(template_id, version, attempt_id):
         # Read admissions and receipts from the same primary that accepted them.
         get = cache.get
         if not isinstance(caches["default"], LocMemCache):
-            client = cache.client
+            client = cast(Any, cache).client
             get = partial(client.get, client=client.get_client(write=True))
         owner = get(key)
         active_id = owner.rsplit(":", 1)[-1] if isinstance(owner, str) else None
@@ -314,7 +315,7 @@ def prompt_run_outcome(template_id, version, attempt_id):
                 return "failed", RUN_UNAVAILABLE
             # A confirmed queued worker cannot start once its owner key is gone.
             return ("failed", RUN_EXPIRED) if receipt[0] == "queued" else receipt
-    except Exception:
+    except Exception:  # noqa: BLE001 - cache read errors make the status unavailable
         logger.warning("prompt_run_lease_cache_error", operation="status")
     return "failed", RUN_UNAVAILABLE
 

@@ -1,3 +1,5 @@
+from typing import Any
+
 import structlog
 from channels.db import database_sync_to_async
 from django.db import close_old_connections
@@ -76,7 +78,8 @@ async def run_template_async(
         if run_index is not None and not 0 <= run_index < max_len:
             raise ValueError(f"run_index {run_index} is out of bounds")
         if run_index is None and is_run == "prompt":
-            responses, value_infos = [None] * max_len, [None] * max_len
+            responses: list[Any] = [None] * max_len
+            value_infos: list[Any] = [None] * max_len
         else:
             responses, value_infos = execution.indexed_output_buffers(max_len)
 
