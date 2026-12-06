@@ -17,6 +17,7 @@ the Temporal sandbox; all DB work and logging live in the activities.
 """
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from temporalio import workflow
@@ -194,12 +195,43 @@ _CONTINUOUS_IDLE_REAP_PATCH = "continuous-eval-idle-reap-v1"
 # what ``no_dispatch_in_flight`` tells the reaper. Rows still younger than
 # ``ReapInput.older_than_seconds`` are left alone, and a late write from a
 # timed-out thread is refused by the claim-epoch fence.
+#
+# Never revert this branch. Once an execution has recorded the marker and the
+# extra reap it gates, code without the branch schedules a claim where its
+# history holds the reap: a non-determinism error on every replay, which
+# stalls the task again. Roll forward instead; to switch the periodic reap off
+# for new runs, add a second patch id (``... and not workflow.patched(<off id>)``)
+# rather than deleting this one.
+#
+# An execution already open when this ships keeps the old behaviour until it
+# continues as new: ``workflow.patched`` returns False while replaying a
+# history without the marker and memoizes that answer for the run.
 _CONTINUOUS_PERIODIC_REAP_PATCH = "continuous-eval-periodic-reap-v1"
 _PERIODIC_REAP_INTERVAL = timedelta(seconds=ReapInput.older_than_seconds)
 
 
 def _periodic_reap_due(now: datetime, last_reap: datetime) -> bool:
     return now - last_reap >= _PERIODIC_REAP_INTERVAL
+
+
+def _reap_step(
+    *,
+    reaped: bool,
+    now: datetime,
+    last_reap: datetime,
+    periodic_patched: Callable[[], bool],
+) -> tuple[bool, bool, datetime]:
+    """Decide the reap before a claim in the database-backoff loop.
+
+    Returns ``(do_reap, periodic, last_reap)``: whether to reap, whether that
+    reap is the periodic one (``no_dispatch_in_flight``), and the interval
+    start to keep once the reap has returned. ``periodic_patched`` is called
+    only when the interval is due, so the marker is recorded with the reap it
+    gates. Only the periodic reap restarts the interval: the floor reap an idle
+    poll asks for on every poll must not keep pushing it back.
+    """
+    periodic = _periodic_reap_due(now, last_reap) and periodic_patched()
+    return (not reaped or periodic), periodic, (now if periodic else last_reap)
 
 
 _CONTINUOUS_DATABASE_BACKOFF_PATCH = "continuous-eval-database-backoff-v1"
@@ -866,22 +898,24 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                     if not reconciled:
                         wait = True
                     else:
-                        periodic = (
-                            _periodic_reap_due(workflow.now(), last_reap)
-                            and workflow.patched(_CONTINUOUS_PERIODIC_REAP_PATCH)
+                        do_reap, periodic, next_last_reap = _reap_step(
+                            reaped=reaped,
+                            now=workflow.now(),
+                            last_reap=last_reap,
+                            periodic_patched=lambda: workflow.patched(
+                                _CONTINUOUS_PERIODIC_REAP_PATCH
+                            ),
                         )
-                        if not reaped or periodic:
+                        if do_reap:
                             await _reap(
                                 state.task_id,
                                 workflow_confirmed_stopped=state.workflow_confirmed_stopped,
                                 no_dispatch_in_flight=periodic,
                             )
                             reaped = True
-                            # Only the periodic reap restarts the interval:
-                            # an idle poll's floor reap every poll must not
-                            # keep pushing it back.
-                            if periodic:
-                                last_reap = workflow.now()
+                            # Moved only once the reap has returned, so a reap
+                            # that hit a database outage is tried again.
+                            last_reap = next_last_reap
                         batch = await _claim(state.task_id, state.batch_size)
                         entry_ids = batch["entry_ids"]
                         if entry_ids:

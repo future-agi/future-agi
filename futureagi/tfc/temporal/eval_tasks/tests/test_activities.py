@@ -692,3 +692,85 @@ def test_the_periodic_reap_is_due_once_its_interval_has_passed():
     assert interval == timedelta(seconds=600)
     assert not workflows._periodic_reap_due(start + interval / 2, start)
     assert workflows._periodic_reap_due(start + interval, start)
+
+
+class TestReapStep:
+    """The reap decision the continuous database-backoff loop makes before
+    each claim. The loop itself is only driven end to end in e2e tests."""
+
+    @staticmethod
+    def _step(reaped, now, last_reap, patched=True):
+        from tfc.temporal.eval_tasks import workflows
+
+        asked = []
+
+        def periodic_patched():
+            asked.append(True)
+            return patched
+
+        result = workflows._reap_step(
+            reaped=reaped,
+            now=now,
+            last_reap=last_reap,
+            periodic_patched=periodic_patched,
+        )
+        return result, bool(asked)
+
+    def test_the_start_reap_is_a_floor_reap(self):
+        from datetime import UTC, datetime
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        (do_reap, periodic, last_reap), asked = self._step(False, start, start)
+        assert (do_reap, periodic, last_reap) == (True, False, start)
+        # Not due, so the patch is not consulted and no marker is recorded.
+        assert not asked
+
+    def test_idle_floor_reaps_do_not_restart_the_interval(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = workflows._PERIODIC_REAP_INTERVAL
+        last_reap = start
+        # An idle poll that finds undrained work reaps at the floor every poll.
+        for step in range(1, 5):
+            now = start + step * interval / 5
+            (do_reap, periodic, last_reap), _asked = self._step(False, now, last_reap)
+            assert (do_reap, periodic, last_reap) == (True, False, start)
+        (do_reap, periodic, last_reap), _asked = self._step(
+            False, start + interval, last_reap
+        )
+        assert (do_reap, periodic) == (True, True)
+        assert last_reap == start + interval
+
+    def test_a_due_interval_reaps_periodically_and_restarts(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = workflows._PERIODIC_REAP_INTERVAL
+        (do_reap, periodic, last_reap), asked = self._step(True, start, start)
+        assert (do_reap, periodic, last_reap) == (False, False, start)
+        now = start + interval
+        (do_reap, periodic, last_reap), asked = self._step(True, now, start)
+        assert (do_reap, periodic, last_reap) == (True, True, now)
+        assert asked
+
+    def test_without_the_patch_there_is_no_periodic_reap(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        now = start + 3 * workflows._PERIODIC_REAP_INTERVAL
+        (do_reap, periodic, last_reap), asked = self._step(
+            True, now, start, patched=False
+        )
+        assert (do_reap, periodic, last_reap) == (False, False, start)
+        assert asked
+        (do_reap, periodic, last_reap), _asked = self._step(
+            False, now, start, patched=False
+        )
+        assert (do_reap, periodic, last_reap) == (True, False, start)

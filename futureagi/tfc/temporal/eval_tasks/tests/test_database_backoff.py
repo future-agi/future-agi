@@ -596,6 +596,77 @@ async def test_deferred_pause_cleanup_rolls_history_without_replaying_provider(
     assert state.pending_requeue_ids == []
 
 
+@pytest.mark.parametrize("patched", [True, False], ids=["patched", "pre-patch"])
+async def test_idle_floor_reaps_do_not_hold_off_the_periodic_reap(monkeypatch, patched):
+    """An idle task with undrained work reaps at the floor on every poll. The
+    periodic reap still comes due 600 s after the last periodic reap (or the
+    run's start), not after the last floor reap. Driven outside a workflow
+    with a workflow clock that moves 350 s per idle poll."""
+
+    class Continued(BaseException):
+        pass
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = [start]
+    reaps = []
+
+    async def execute(name, arg, **kwargs):
+        if name == "get_eval_task_state_activity":
+            return {"active": True, "status": "running", "has_undrained_work": True}
+        if name == "get_workflow_labels_activity":
+            return {
+                "org_id": "org",
+                "project_id": "project",
+                "run_type": "continuous",
+                "task_name": "task",
+                "project_name": "project",
+                "org_name": "org",
+                "config_summary": "",
+            }
+        if name == "reap_stale_running_activity":
+            reaps.append(
+                (int((clock[0] - start).total_seconds()), arg.no_dispatch_in_flight)
+            )
+            return {"requeued": 0, "failed": 0}
+        if name == "claim_eval_batch_activity":
+            return {"entry_ids": []}
+        return {}
+
+    async def sleep(*args):
+        clock[0] += timedelta(seconds=350)
+
+    def can(_checkpoint):
+        raise Continued
+
+    def is_patched(patch_id, **_kwargs):
+        return patched and patch_id == wf._CONTINUOUS_PERIODIC_REAP_PATCH
+
+    monkeypatch.setattr(wf.workflow, "execute_activity", execute)
+    monkeypatch.setattr(wf.workflow, "upsert_search_attributes", lambda *_: None)
+    monkeypatch.setattr(wf.workflow, "upsert_memo", lambda *_: None)
+    monkeypatch.setattr(wf.workflow, "continue_as_new", can)
+    monkeypatch.setattr(wf.workflow, "now", lambda: clock[0])
+    monkeypatch.setattr(wf.workflow, "patched", is_patched)
+    monkeypatch.setattr(wf, "_should_continue_as_new", lambda *_: False)
+    monkeypatch.setattr(wf, "_MAX_CONTINUOUS_POLLS", 5)
+    monkeypatch.setattr(wf.ContinuousEvalTaskWorkflow, "_sleep_or_recheck", sleep)
+
+    with pytest.raises(Continued):
+        await wf.ContinuousEvalTaskWorkflow()._run_with_database_backoff(
+            ContinuousDrainState(task_id="synthetic-task")
+        )
+
+    # Floor reaps at 0 (start), 350 and 1,050 s; periodic at 700 and 1,400 s.
+    # Had the 1,050 s floor reap restarted the interval, 1,400 s would not be due.
+    assert reaps == [
+        (0, False),
+        (350, False),
+        (700, patched),
+        (1_050, False),
+        (1_400, patched),
+    ]
+
+
 @pytest.mark.django_db(transaction=True)
 def test_reconcile_mid_transaction_outage_rolls_back_entries_and_cursor(
     eval_task, make_pending_entries, monkeypatch
