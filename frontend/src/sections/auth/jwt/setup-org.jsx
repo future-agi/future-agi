@@ -40,6 +40,7 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 
 // Role choices for the Signal invite rows, Owner listed once.
 const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
@@ -234,10 +235,7 @@ const SetupOrganization = ({ getStarted = false }) => {
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
   // Where to land once org setup finishes — honor an internal `returnTo`
   // persisted in localStorage over the default dashboard page.
-  const returnTo = (() => {
-    const rt = localStorage.getItem("redirectUrl");
-    return rt && rt.startsWith("/") && !rt.startsWith("//") ? rt : null;
-  })();
+  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {

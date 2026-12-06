@@ -20,6 +20,9 @@ const (
 	// keyTypeCodingAgent is a coding agent's key: it makes only its fix loop's
 	// API calls and never sends traces.
 	keyTypeCodingAgent = "coding_agent"
+	// keyTypeRLTrainer is an RL trainer's key: it calls only the RL front door
+	// and never sends traces.
+	keyTypeRLTrainer = "rl_trainer"
 
 	// resourceMarkKey is written on every routed resource so that downstream
 	// conversion treats the spans as simulated; its value is resourceMarkValue.

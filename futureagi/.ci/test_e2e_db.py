@@ -205,6 +205,13 @@ class Workspace(unittest.TestCase):
         return path
 
 
+# A commit starts git's automatic maintenance in the background (detached),
+# and it can still be writing under .git when the test's temporary directory
+# is removed, which fails cleanup with "Directory not empty". These throwaway
+# repositories never need maintenance, so turn it off for every git call here.
+NO_BACKGROUND_GIT = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+
+
 class KeyTest(Workspace):
     def repo(self):
         root = self.dir / "repo"
@@ -241,7 +248,17 @@ class KeyTest(Workspace):
 
     def git(self, cwd, *args):
         subprocess.run(
-            ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            [
+                "git",
+                "-C",
+                str(cwd),
+                *NO_BACKGROUND_GIT,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                *args,
+            ],
             check=True,
             capture_output=True,
         )
@@ -746,7 +763,7 @@ class PinPlaceTest(unittest.TestCase):
 
         def git(*args):
             return subprocess.check_output(
-                ["git", "-C", str(work), *args], text=True
+                ["git", "-C", str(work), *NO_BACKGROUND_GIT, *args], text=True
             ).strip()
 
         git("init", "-q", "-b", "dev")

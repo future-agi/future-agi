@@ -317,7 +317,7 @@ from model_hub.views.utils.utils import (
     update_column_id,
     validate_file_url,
 )
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 # Define a Temporal activity for running the evaluation
@@ -12946,8 +12946,16 @@ def run_evaluation_task(evaluation_data):
                             check_usage = None
 
                         if check_usage is not None:
-                            api_call_type = _get_api_call_type(
+                            column_model = (
                                 metric.model or ModelChoices.TURING_LARGE.value
+                            )
+                            # Can only remove the Jev label from what the
+                            # column gives.
+                            api_call_type = _without_unconfigured_jev_label(
+                                _get_api_call_type(column_model),
+                                column_model,
+                                metric.template,
+                                metric.config,
                             )
                             usage_check = check_usage(
                                 str(organization.id), api_call_type
