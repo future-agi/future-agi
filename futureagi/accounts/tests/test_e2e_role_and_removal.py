@@ -30,7 +30,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services import member_role_service
 from accounts.services.token_service import accept_pending_invites
 from accounts.views.rbac_views import InviteCreateAPIView
-from tfc.constants.levels import Level
+from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 from tfc.permissions.utils import get_effective_workspace_level
@@ -4124,9 +4124,7 @@ class TestMemberRoleSubAdminRecheck:
         pk_order = f'ORDER BY {invite_table}."{OrganizationInvite._meta.pk.column}" ASC'
         account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
         invite_locks = _own_row_locks(queries, OrganizationInvite, "FOR UPDATE")
-        membership_locks = _own_row_locks(
-            queries, OrganizationMembership, "FOR NO KEY UPDATE"
-        )
+        membership_locks = _own_row_locks(queries, OrganizationMembership, "FOR UPDATE")
         writes = _row_writes(queries, OrganizationMembership)
         assert account_locks, sql
         assert invite_locks, sql
@@ -4351,6 +4349,103 @@ class TestInviteAcceptLockOrder:
         assert invite.level == Level.MEMBER
 
 
+def _past_validity():
+    return timezone.now() - timedelta(days=INVITE_VALIDITY_DAYS + 1)
+
+
+def _membership_rows(target):
+    """Every org and workspace membership row of ``target``, with its state."""
+    org_rows = OrganizationMembership._base_manager.filter(user=target)
+    ws_rows = WorkspaceMembership._base_manager.filter(user=target)
+    fields = ("pk", "is_active", "deleted")
+    return (
+        sorted(org_rows.values_list(*fields)),
+        sorted(ws_rows.values_list(*fields)),
+    )
+
+
+def _has_an_active_row(target):
+    org_rows, ws_rows = _membership_rows(target)
+    return any(is_active for _, is_active, _ in org_rows + ws_rows)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestInviteAcceptRereadsStatusAndAge:
+    """``OrganizationInvite.accept`` decides on the invite's status and age as
+    it reads them under the lock, not as the caller loaded them."""
+
+    def test_invite_expired_in_the_row_is_refused(self, user, organization, workspace):
+        target = _invitee(organization, "accept-expired@futureagi.com")
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        # The row is past its validity; this object still holds the fresh age.
+        OrganizationInvite.objects.filter(pk=invite.pk).update(
+            created_at=_past_validity()
+        )
+        assert invite.is_expired is False
+        rows_before = _membership_rows(target)
+        assert not _has_an_active_row(target)
+
+        with pytest.raises(ValueError, match="expired"):
+            invite.accept(target)
+
+        stored = OrganizationInvite.objects.get(pk=invite.pk)
+        assert stored.status == InviteStatus.PENDING
+        assert stored.accepted_by_id is None
+        # No row turned on, and none written.
+        assert _membership_rows(target) == rows_before
+        assert not _has_an_active_row(target)
+
+    def test_invite_resent_after_it_was_loaded_is_accepted(
+        self, user, organization, workspace
+    ):
+        target = _invitee(organization, "accept-resent@futureagi.com")
+        created = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        OrganizationInvite.objects.filter(pk=created.pk).update(
+            created_at=_past_validity()
+        )
+        invite = OrganizationInvite.objects.get(pk=created.pk)
+        # A resend restarts the row's validity after this object was loaded.
+        OrganizationInvite.objects.filter(pk=invite.pk).update(
+            created_at=timezone.now()
+        )
+        assert invite.is_expired is True
+
+        invite.accept(target)
+
+        stored = OrganizationInvite.objects.get(pk=invite.pk)
+        assert stored.status == InviteStatus.ACCEPTED
+        assert stored.accepted_by_id == target.id
+        org_row = OrganizationMembership._base_manager.get(
+            user=target, organization=organization
+        )
+        assert (org_row.is_active, org_row.deleted) == (True, False)
+        ws_row = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert (ws_row.is_active, ws_row.deleted) == (True, False)
+
+    def test_invite_cancelled_after_it_was_loaded_is_refused(
+        self, user, organization, workspace
+    ):
+        target = _invitee(organization, "accept-cancelled@futureagi.com")
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        # A cancel commits after this object was loaded.
+        OrganizationInvite.objects.filter(pk=invite.pk).update(
+            status=InviteStatus.CANCELLED
+        )
+        assert invite.status == InviteStatus.PENDING
+        rows_before = _membership_rows(target)
+        assert not _has_an_active_row(target)
+
+        with pytest.raises(ValueError, match="no longer pending"):
+            invite.accept(target)
+
+        stored = OrganizationInvite.objects.get(pk=invite.pk)
+        assert stored.status == InviteStatus.CANCELLED
+        assert stored.accepted_by_id is None
+        assert _membership_rows(target) == rows_before
+        assert not _has_an_active_row(target)
+
+
 # ===================================================================
 # Membership removed or turned off after the checks, any actor
 # ===================================================================
@@ -4429,9 +4524,7 @@ class TestMemberRoleRemovalRecheck:
     def _assert_refused_before_any_write(self, queries):
         sql = [query["sql"] for query in queries.captured_queries]
         account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
-        membership_locks = _own_row_locks(
-            queries, OrganizationMembership, "FOR NO KEY UPDATE"
-        )
+        membership_locks = _own_row_locks(queries, OrganizationMembership, "FOR UPDATE")
         assert account_locks, sql
         assert membership_locks, sql
         assert account_locks[0] < membership_locks[0], sql

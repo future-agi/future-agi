@@ -344,7 +344,8 @@ def _lock_and_reread_target(
 
     Order, as on every member-changing path: the account rows (already held),
     then the target's pending invites in pk order (for an organization level
-    change, which rewrites them), then the target's membership row. Refuses
+    change, which rewrites them), then the membership rows: the target's with
+    the organization's active Owner rows, in one pk-ordered statement. Refuses
     a membership removed, or deactivated with no pending invite, after the
     checks made before the transaction. Returns invite id -> level for the
     locked invites.
@@ -357,13 +358,21 @@ def _lock_and_reread_target(
             .order_by("pk")
             .values_list("id", "level")
         )
-    locked = (
-        OrganizationMembership.all_objects.select_for_update(no_key=True)
-        .filter(pk=target_membership.pk)
-        .values_list("deleted", flat=True)
-        .first()
+    # The target's membership row is locked together with the organization's
+    # active Owner rows in one pk-ordered statement, as the removal and
+    # last-owner paths take them, so a role change and a removal of two
+    # different Owners cannot each hold one row and wait for the other.
+    owner_rows = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    locked = dict(
+        OrganizationMembership.all_objects.select_for_update()
+        .filter(
+            Q(pk=target_membership.pk)
+            | (owner_rows & Q(organization=organization, is_active=True, deleted=False))
+        )
+        .order_by("pk")
+        .values_list("pk", "deleted")
     )
-    if locked is None or locked:
+    if locked.get(target_membership.pk, True):
         raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
     target_membership.refresh_from_db(fields=["level", "role", "is_active"])
     if not target_membership.is_active and not _has_pending_invite(
