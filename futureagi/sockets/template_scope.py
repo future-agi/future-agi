@@ -22,8 +22,12 @@ def template_workspace_access(user_id, organization_id, target: UUID) -> bool | 
     explicit_grant = WorkspaceMembership.no_workspace_objects.filter(
         workspace_id=OuterRef("pk"), user_id=user_id, is_active=True
     )
+    # Organization-scope mapping: a workspace role string on an org row is not
+    # an organization admin role.
     legacy_admin_roles = [
-        role for role, level in Level.STRING_TO_LEVEL.items() if level >= Level.ADMIN
+        role
+        for role, level in Level.ORG_STRING_TO_LEVEL.items()
+        if level >= Level.ADMIN
     ]
     # Mirror can_access_workspace: an active org membership is mandatory,
     # even for a user with an explicit workspace grant. The integer level,

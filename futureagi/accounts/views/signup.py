@@ -1497,13 +1497,15 @@ def update_user(request):
     if "organization_role" in data:
         from accounts.models.organization_membership import OrganizationMembership
 
-        new_level = Level.STRING_TO_LEVEL.get(data["organization_role"])
+        # Organization-scope mapping, and the role moves with the level, so a
+        # workspace role string never sets organization Admin here.
+        new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
         if new_level is not None:
             OrganizationMembership.objects.filter(
                 user=user,
                 organization=user.organization,
                 is_active=True,
-            ).update(level=new_level)
+            ).update(level=new_level, role=Level.to_org_string(new_level))
 
     return _gm.success_response("User updated successfully.")
 

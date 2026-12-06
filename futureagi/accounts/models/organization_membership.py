@@ -74,11 +74,21 @@ class OrganizationMembership(BaseModel):
     def level_or_legacy(self):
         """
         Return the integer level. If `level` is not yet backfilled,
-        derive it from the legacy `role` string.
+        derive it from the legacy `role` string with the organization-scope
+        mapping, so a workspace role string never reads as organization Admin.
+
+        An older data migration (accounts 0015) stored level 8 on rows whose
+        role is "workspace_admin". Such a row reads as Member here. This is a
+        read-time correction only; the stored row is not changed. It covers
+        that exact pair and nothing else: the migration wrote 8 for no other
+        workspace role string and never wrote 15, so any other stored level
+        was set later and is returned as written.
         """
-        if self.level is not None:
-            return self.level
-        return Level.STRING_TO_LEVEL.get(self.role, 0)
+        if self.level is None:
+            return Level.ORG_STRING_TO_LEVEL.get(self.role, 0)
+        if self.level == Level.ADMIN and self.role == OrganizationRoles.WORKSPACE_ADMIN:
+            return Level.ORG_STRING_TO_LEVEL[self.role]
+        return self.level
 
     def save(self, *args, **kwargs):
         # Ensure user is added to invited_organizations ManyToMany field

@@ -1180,7 +1180,9 @@ class UserRoleUpdateAPIView(APIView):
             target_level = (
                 target_membership.level_or_legacy
                 if target_membership
-                else Level.STRING_TO_LEVEL.get(target_user.organization_role or "", 0)
+                else Level.ORG_STRING_TO_LEVEL.get(
+                    target_user.organization_role or "", 0
+                )
             )
             # Only accounts with no membership row at all are read from the
             # legacy user fields. A target whose rows here are all deleted is
