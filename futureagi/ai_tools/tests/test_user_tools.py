@@ -669,6 +669,13 @@ def test_an_invite_refuses_an_account_not_homed_here(tool_context, home, active)
         organization=other,
         is_active=active,
     )
+    if other is None:
+        # Saving an account with no organization stamps the request's
+        # organization on it, so clear it the way a signup still waiting for
+        # activation leaves it.
+        User.objects.filter(pk=account.pk).update(organization=None)
+        account.refresh_from_db()
+        assert account.organization_id is None
     email = account.email.lower()
 
     result = run_tool("invite_users", {"emails": [email]}, tool_context)
@@ -1976,14 +1983,19 @@ def test_the_invite_and_role_tools_lock_an_account_and_its_invite_in_one_order(
     assert not role_result.is_error, role_result.content
     invite_sqls = [q["sql"] for q in invite_queries.captured_queries]
     role_sqls = [q["sql"] for q in role_queries.captured_queries]
-    # Resolve the target under the account lock, not in an earlier unlocked read.
-    target_read = next(
+    # Resolve the target under the account lock, not in an earlier unlocked
+    # read: the role run's first read of the account table is the locking
+    # one, and it is scoped to this organization. Matched by shape, so it
+    # does not depend on whether captured SQL carries the bound values.
+    account_table = f'"{User._meta.db_table}"'
+    account_reads = [
         sql
         for sql in role_sqls
-        if f'FROM "{User._meta.db_table}"' in sql and str(promoted.pk) in sql
-    )
-    assert "FOR NO KEY UPDATE" in target_read, target_read
-    assert str(tool_context.organization.pk) in target_read, target_read
+        if sql.startswith("SELECT") and f"FROM {account_table}" in sql
+    ]
+    assert account_reads, role_sqls
+    assert "FOR NO KEY UPDATE" in account_reads[0], account_reads
+    assert f'{account_table}."organization_id"' in account_reads[0], account_reads
     invite_order = _first_lock_order(invite_sqls, tables)
     role_order = _first_lock_order(role_sqls, tables)
     # Both take the account first, then its pending invite, then the
