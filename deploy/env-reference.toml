@@ -2220,14 +2220,14 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     [[part.section.row]]
     keys = ["FI_SIMULATION_HEADER_SECRET"]
     default = "empty"
-    setups = ["S", "D", "H"]
+    setups = ["S", "D"]
     text = "The receiving trace collector uses this secret to verify the `X-FI-Simulation` request header when your agent's instrumentation records it on a span. A valid signature lets the collector mark the span as simulated traffic and read the run id from the header. In Distributed, pass the secret to `fi-collector` in a Compose override. If you deploy a hosted simulation runner, set the same secret on its worker so it signs HTTP chat simulation requests. Empty: the collector marks no span from that header unless `FI_SIMULATION_HEADER_ALLOW_UNSIGNED` is on."
 
     [[part.section.row]]
     keys = ["FI_SIMULATION_HEADER_ALLOW_UNSIGNED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "Read by the trace collector, for local development: `true`, `1` or `yes` lets it accept an unsigned `X-FI-Simulation` header while `FI_SIMULATION_HEADER_SECRET` is empty. Ignored once that secret is set. In Distributed, pass this setting to `fi-collector` in a Compose override."
+    text = "Read by the trace collector, for local development only: `true`, `1` or `yes` lets it accept an unsigned `X-FI-Simulation` header while `FI_SIMULATION_HEADER_SECRET` is empty. Ignored once that secret is set. In Distributed, pass this setting to `fi-collector` in a Compose override."
 
     [[part.section.row]]
     keys = ["OTEL_ENABLED"]
