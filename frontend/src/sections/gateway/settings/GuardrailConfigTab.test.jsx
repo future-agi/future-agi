@@ -110,3 +110,141 @@ describe("GuardrailConfigTab", () => {
     ]);
   });
 });
+
+describe("GuardrailConfigTab pipeline timeout", () => {
+  const timeoutInput = () =>
+    screen.getByRole("spinbutton", { name: "Timeout (ms)" });
+
+  it("shows an empty field labelled as the gateway default when no timeout is set", () => {
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={vi.fn()} />,
+    );
+
+    expect(timeoutInput()).toHaveValue(null);
+    expect(timeoutInput()).toHaveAttribute("placeholder", "Gateway default");
+    expect(screen.queryByDisplayValue("5000")).toBeNull();
+  });
+
+  it("does not write a timeout when other settings are saved without one", () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fail Open" }));
+
+    const saved = onChange.mock.calls.at(-1)[0];
+    expect(saved).not.toHaveProperty("timeout_ms");
+    expect(saved).not.toHaveProperty("timeoutMs");
+  });
+
+  it.each([{ timeout_ms: 2500 }, { timeoutMs: 1500 }])(
+    "shows a configured timeout from %j",
+    (settings) => {
+      render(
+        <GuardrailConfigTab
+          guardrails={{ checks: {}, ...settings }}
+          onChange={vi.fn()}
+        />,
+      );
+
+      expect(timeoutInput()).toHaveValue(
+        settings.timeout_ms ?? settings.timeoutMs,
+      );
+    },
+  );
+
+  it("saves an edited timeout as a number", () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+    );
+
+    fireEvent.change(timeoutInput(), { target: { value: "3000" } });
+
+    expect(onChange).toHaveBeenCalledWith({ checks: {}, timeout_ms: 3000 });
+  });
+
+  it.each([{ timeout_ms: 2500 }, { timeoutMs: 1500 }])(
+    "removes the timeout instead of saving 0 when %j is cleared",
+    (settings) => {
+      const onChange = vi.fn();
+      render(
+        <GuardrailConfigTab
+          guardrails={{ checks: {}, ...settings }}
+          onChange={onChange}
+        />,
+      );
+
+      fireEvent.change(timeoutInput(), { target: { value: "" } });
+
+      expect(onChange).toHaveBeenCalledWith({ checks: {} });
+    },
+  );
+});
+
+describe("GuardrailConfigTab saved Mask rules", () => {
+  const maskWarning = /nothing is masked.*until you choose Block, Warn or Log/;
+
+  const cardFor = (label) => {
+    let node = screen.getByText(label);
+    while (node && within(node).queryAllByRole("button").length === 0)
+      node = node.parentElement;
+    return node;
+  };
+
+  it.each([
+    [
+      "a checks map",
+      { checks: { "pii-detection": { enabled: true, action: "mask" } } },
+    ],
+    [
+      "an org-config rules list",
+      { rules: [{ name: "pii-detector", enabled: true, action: "mask" }] },
+    ],
+  ])(
+    "keeps Mask through edit and save from %s and shows the warning",
+    async (_, guardrails) => {
+      const onChange = vi.fn();
+      render(
+        <GuardrailConfigTab guardrails={guardrails} onChange={onChange} />,
+      );
+
+      expect(screen.getByText("Action: mask")).toBeInTheDocument();
+      expect(screen.getByText(maskWarning)).toBeInTheDocument();
+
+      fireEvent.click(
+        within(cardFor("PII Detection")).getAllByRole("button")[0],
+      );
+      const dialog = await screen.findByRole("dialog");
+
+      expect(
+        within(dialog).getByRole("combobox", { name: "Action" }),
+      ).toHaveTextContent("Mask");
+      expect(within(dialog).getByText(maskWarning)).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      const saved = onChange.mock.calls.at(-1)[0];
+      expect(saved.checks["pii-detection"].action).toBe("mask");
+    },
+  );
+
+  it("keeps Mask when a saved rule is switched off", () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          checks: { "pii-detection": { enabled: true, action: "mask" } },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(within(cardFor("PII Detection")).getByRole("checkbox"));
+
+    expect(onChange).toHaveBeenCalledWith({
+      checks: { "pii-detection": { enabled: false, action: "mask" } },
+    });
+  });
+});
