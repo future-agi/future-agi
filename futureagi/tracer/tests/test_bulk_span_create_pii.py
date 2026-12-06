@@ -25,6 +25,7 @@ from tracer.models.project import Project
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.utils import create_otel_span, pii_scrubber
 from tracer.utils.attribute_accessor import get_span_attributes
+from tracer.utils.otel import calculate_cost_from_tokens
 from tracer.utils.pii_scrubber import PIIScrubError
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -1142,6 +1143,67 @@ def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
     assert cached == {"not_found": True}
     assert cache.get(f"custom_model_pricing:v2:{organization_id}:{unkeyed}") is None
     assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None
+    assert organization_id == str(project.organization_id)
+
+
+@pytest.mark.parametrize("field", ["prompt_tokens", "completion_tokens"])
+def test_a_token_count_that_is_not_a_number_is_refused_without_its_value(
+    auth_client, project, trace, field
+):
+    """The cost estimate reads the counts before anything is scrubbed; the
+    answer and the log name the field, never the value."""
+    _redaction(project, True)
+    sent = {**_span(project, trace, "bulk-pii-tokens"), field: f"count {EMAIL}"}
+
+    with capture_logs() as logs:
+        response = _post(auth_client, [sent])
+
+    assert response.status_code == 400
+    body = json.dumps(response.json())
+    assert f"{field} must be a number" in body
+    assert EMAIL not in body
+    assert not ObservationSpan.no_workspace_objects.filter(
+        id="bulk-pii-tokens"
+    ).exists()
+    rejected = [e for e in logs if e["event"] == "span_number_field_rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["field"] == field
+    assert rejected[0]["error_type"] == "NumberFieldError"
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+def test_an_unexpected_failure_is_logged_by_its_class_only(
+    auth_client, project, trace
+):
+    """A latency that is not a number fails when the row is stored, with an
+    error that quotes it; neither its text nor a traceback is logged."""
+    _redaction(project, True)
+    sent = {**_span(project, trace, "bulk-pii-latency"), "latency_ms": EMAIL}
+
+    with capture_logs() as logs:
+        response = _post(auth_client, [sent])
+
+    assert response.status_code == 400
+    assert EMAIL not in json.dumps(response.json())
+    assert not ObservationSpan.no_workspace_objects.filter(
+        id="bulk-pii-latency"
+    ).exists()
+    failed = [e for e in logs if e["event"] == "bulk_span_create_failed"]
+    assert len(failed) == 1
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+def test_a_token_count_error_names_the_field_without_the_value():
+    with pytest.raises(ValueError) as raised:
+        calculate_cost_from_tokens(
+            prompt_tokens=f"count {EMAIL}", completion_tokens=0, model="gpt-4o"
+        )
+
+    assert str(raised.value) == "prompt_tokens must be a number"
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__
 
 
 # --- Adapter keys, the legacy attribute copy and malformed events -------------
@@ -1157,6 +1219,7 @@ def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
         "traceloop.entity.input",
         "traceloop.entity.output",
         "traceloop.association.properties.contact",
+        "Langfuse.Observation.Input",
     ],
 )
 def test_adapter_keys_are_redacted_as_on_the_otlp_path(

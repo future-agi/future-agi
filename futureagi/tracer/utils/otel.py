@@ -779,6 +779,27 @@ class ResourceLimitError(Exception):
     pass
 
 
+class NumberFieldError(ValueError):
+    """A field that must hold a number holds something else.
+
+    The message names the field and never the value, so it can be logged and
+    sent back as it is.
+    """
+
+    def __init__(self, field: str):
+        super().__init__(f"{field} must be a number")
+        self.field = field
+
+
+def _as_number(field: str, value: Any, convert: type) -> Any:
+    """*value* converted by *convert* (``int`` or ``float``). Raises
+    ``NumberFieldError`` naming *field*, without the error that quotes the value."""
+    try:
+        return convert(value)
+    except (TypeError, ValueError, OverflowError):
+        raise NumberFieldError(field) from None
+
+
 DECODER = AttributeDecoder()
 
 
@@ -971,7 +992,9 @@ def convert_otel_span_to_observation_span(
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
-            "response_time": float(latency) if latency else None,
+            "response_time": (
+                _as_number("latency", latency, float) if latency else None
+            ),
             "tags": decoder.parse_json_string(
                 attributes.get(SpanAttributes.TAG_TAGS, [])
             ),
@@ -1009,7 +1032,9 @@ def convert_otel_span_to_observation_span(
             ),
         }
 
-    except ResourceLimitError:
+    except (ResourceLimitError, NumberFieldError):
+        # A NumberFieldError names only its field; wrapped, it would be answered
+        # with the generic text below.
         raise
     except Exception as e:
         raise ValueError(
@@ -1835,8 +1860,16 @@ def calculate_cost_from_tokens(
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.
     """
-    prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
-    completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
+    # A count that is not a number raises NumberFieldError, whose message names
+    # the field and never the value.
+    if prompt_tokens is None:
+        prompt_tokens = 0
+    else:
+        prompt_tokens = _as_number("prompt_tokens", prompt_tokens, int)
+    if completion_tokens is None:
+        completion_tokens = 0
+    else:
+        completion_tokens = _as_number("completion_tokens", completion_tokens, int)
     cost = 0
     if model and (prompt_tokens > 0 or completion_tokens > 0):
         model_cost_obj = model_cost.get(model)

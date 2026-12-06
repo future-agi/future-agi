@@ -226,6 +226,7 @@ from tracer.utils.helper import (
     update_span_column_config_based_on_annotations,
 )
 from tracer.utils.otel import (
+    NumberFieldError,
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
@@ -1833,10 +1834,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     completion_tokens=completion_tokens,
                     model=model,
                     project_type=observation_span["project"].trace_type,
-                    organization_id=(
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id,
+                    # The organization of the span's project, which was looked
+                    # up in the request organization above.
+                    organization_id=observation_span["project"].organization_id,
                 )
 
                 observation_span["cost"] = cost
@@ -1862,6 +1862,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Nothing was stored. The message names the field, never its value.
             logger.warning("span_field_value_rejected", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
+        except NumberFieldError as e:
+            # Nothing was stored. The message names the field, never its value.
+            logger.warning(
+                "span_number_field_rejected",
+                error_type=type(e).__name__,
+                field=e.field,
+            )
+            return self._gm.bad_request(str(e))
         except IntegrityError as e:
             # Nothing was stored. The database's message and detail quote values,
             # so only the class, the error code and the constraint's name are
@@ -1886,7 +1894,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Error creating bulk observation spans: a span could not be stored."
             )
         except Exception as e:
-            logger.exception(f"Error in creating observation spans in bulk: {str(e)}")
+            # The class only: the message and the traceback's frames can hold
+            # values from the request.
+            logger.error("bulk_span_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating bulk observation spans: {get_error_message('FAILED_TO_CREATE_OBS_SPAN_BULK')}"
             )
@@ -1962,18 +1972,30 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 f"Resource limit error in creating observation span: {str(e)}"
             )
             return self._gm.bad_request(str(e))
+        except NumberFieldError as e:
+            # The message names the field, never its value.
+            logger.warning(
+                "otel_span_number_field_rejected",
+                error_type=type(e).__name__,
+                field=e.field,
+            )
+            return self._gm.bad_request(str(e))
         except ValueError as e:
-            logger.warning(f"Invalid OTEL observation span payload: {str(e)}")
+            # The class only: conversion wraps the text of any error, which can
+            # quote a value from the request.
+            logger.warning("otel_span_payload_rejected", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
         except PIIScrubError as e:
             # Nothing was stored. No traceback: its frames hold the raw request.
-            logger.warning("pii_scrub_span_rejected", error=str(e))
+            logger.warning("pii_scrub_span_rejected", error_type=type(e).__name__)
             message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {message}"
             )
         except Exception as e:
-            logger.exception(f"Error in creating observation span: {str(e)}")
+            # The class only: the message and the traceback's frames can hold
+            # values from the request.
+            logger.error("otel_span_create_failed", error_type=type(e).__name__)
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {get_error_message('FAILED_CREATION_OBSERVATION_SPAN')}"
             )

@@ -95,13 +95,45 @@ def _unscannable(view: dict, pii_settings: dict[str, bool]) -> bool:
     return enabled and bool(value) and not isinstance(value, dict)
 
 
+def _is_adapter_key(path: str) -> bool:
+    """Whether *path*, a key or the dotted path of nested keys, is named by
+    ``_ADAPTER_CONTENT_KEY_PREFIXES``, in any letter case."""
+    return path.lower().startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
+
+
+def _leads_to_adapter_key(path: str) -> bool:
+    """Whether a key nested under *path* can still be named by those prefixes."""
+    stem = f"{path.lower()}."
+    return any(prefix.startswith(stem) for prefix in _ADAPTER_CONTENT_KEY_PREFIXES)
+
+
+def _scrub_adapter_value(path: str, value: object) -> object:
+    """*value*, sent under *path*, scrubbed strictly when *path* is an adapter
+    key. A dict on the way to one, as in ``{"langfuse": {"observation":
+    {"input": ...}}}``, has its keys matched the same way; keys are kept."""
+    if _is_adapter_key(path):
+        return scrub_pii_in_value(value, strict=True)
+    if not isinstance(value, dict) or not _leads_to_adapter_key(path):
+        return value
+    scrubbed = {}
+    for key, item in value.items():
+        if isinstance(key, str):
+            scrubbed[key] = _scrub_adapter_value(f"{path}.{key}", item)
+        else:
+            scrubbed[key] = item
+    return scrubbed
+
+
 def _scrub_adapter_keys(attributes: dict) -> dict:
     """*attributes* with the values of the keys named by
-    ``_ADAPTER_CONTENT_KEY_PREFIXES`` scrubbed strictly; the dict is not edited."""
+    ``_ADAPTER_CONTENT_KEY_PREFIXES`` scrubbed strictly, matched in any letter
+    case and through nested dicts; the dict is not edited."""
     scrubbed = {}
     for key, value in attributes.items():
-        redact = isinstance(key, str) and key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
-        scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
+        if isinstance(key, str):
+            scrubbed[key] = _scrub_adapter_value(key, value)
+        else:
+            scrubbed[key] = value
     return scrubbed
 
 
@@ -111,6 +143,16 @@ def _scrub_adapter_content(view: dict) -> None:
     if not isinstance(attributes, dict):
         return
     view["attributes"] = _scrub_adapter_keys(attributes)
+
+
+def _scrub_event_values(view: dict) -> None:
+    """Scrub the other values of each span event by bulk create's rule
+    (``_scrub_event``): the batch scrubber only scrubbed the attribute values of
+    a well-formed event. Events that are not a list are left for conversion,
+    which refuses them."""
+    events = view["events"]
+    if isinstance(events, list):
+        view["events"] = [_scrub_event(entry) for entry in events]
 
 
 def _write_back(span: dict, view: dict) -> None:
@@ -134,7 +176,9 @@ def scrub_pii_in_otel_spans(
 
     Applies the batch ingestion scrubber, whose content-key rule covers the keys
     conversion reads into the input and output columns, and also scrubs the
-    adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``).
+    adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``)
+    and every other value of each span event, as bulk create does: conversion
+    stores the events as sent unless a producer profile applies.
     Raises ``PIIScrubError`` when a span of such a project cannot be scrubbed, and
     ``ValueError`` when its resource attributes are not an object; the caller must
     then store none of them. Other malformed payloads are left for conversion to
@@ -165,6 +209,7 @@ def scrub_pii_in_otel_spans(
     for view in views:
         if pii_settings.get(view["project_name"], False):
             _scrub_adapter_content(view)
+            _scrub_event_values(view)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
 
@@ -340,6 +385,13 @@ def _scrub_whole(field: str, value: object) -> object:
 # parent stored before it, and a span sent again is stored beside its old copy
 # rather than refused). No data becomes unreadable: stored rows keep their old
 # tokens, and a token was never meant to be turned back into its value.
+#
+# A digest is 12 hex digits, 48 bits: after about 2**24 different values in one
+# project, two of them sharing a digest becomes likely. Within a request that is refused
+# (``_check_id_collisions``); across requests the later span is refused as
+# already stored, or a child naming it links to the other parent. Widening the
+# digest changes every token, so links to spans stored before it stop matching,
+# as after a SECRET_KEY rotation.
 def _id_signer(project_pk: object) -> Callable[[str], str]:
     """The digest of a value redacted from an id of *project_pk*'s spans: an HMAC
     keyed from SECRET_KEY, ``_ID_TOKEN_PURPOSE`` and the project, cut to 12 hex
@@ -401,7 +453,8 @@ def _is_event(entry: object) -> bool:
 
 
 def _scrub_event(entry: object) -> object:
-    """An entry of ``span_events`` after the batch scrubber's pass.
+    """A span event after the batch scrubber's pass, on bulk create and on the
+    OTLP path (``_scrub_event_values``).
 
     The batch scrubber scrubbed an event's attribute values and kept the rest; its
     other values (name, time, any other key) are scrubbed here, and every key is

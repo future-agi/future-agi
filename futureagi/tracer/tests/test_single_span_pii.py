@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 from rest_framework import status
+from structlog.testing import capture_logs
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
@@ -90,13 +91,32 @@ def _event(message):
     }
 
 
-# Events that are not a list, and event attributes that are not an object.
-_UNREADABLE_EVENTS = [
+def _event_with_other_keys(value):
+    """An event whose name, attributes and extra key each carry *value*."""
+    return {
+        "name": f"exception for {value}",
+        "timestamp": 1_700_000_000_500_000_000,
+        "message": f"Failed for {value}",
+        "attributes": {"exception.message": f"Failed for {value}"},
+    }
+
+
+def _with_tokens(sent):
+    """*sent* with each planted email replaced by its token."""
+    return json.loads(json.dumps(sent).replace(EMAIL, TOKEN))
+
+
+# Events that are not a list.
+_EVENTS_NOT_A_LIST = [
     f"Failed for {EMAIL}",
     {"attributes": {"exception.message": f"Failed for {EMAIL}"}},
+]
+# Event entries whose attributes are not an object.
+_EVENTS_WITH_UNREADABLE_ATTRIBUTES = [
     [{"name": "exception", "attributes": [f"Failed for {EMAIL}"]}],
     [{"name": "exception", "attributes": f"Failed for {EMAIL}"}],
 ]
+_UNREADABLE_EVENTS = _EVENTS_NOT_A_LIST + _EVENTS_WITH_UNREADABLE_ATTRIBUTES
 
 
 def _ingest(project, organization, user, workspace):
@@ -261,13 +281,12 @@ def test_event_attributes_are_scrubbed_only_for_the_redacting_project(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("events", _UNREADABLE_EVENTS)
-def test_events_the_scrubber_cannot_read_are_left_as_sent(
+@pytest.mark.parametrize("events", _EVENTS_NOT_A_LIST)
+def test_events_that_are_not_a_list_are_left_as_sent(
     organization, workspace, engines, events
 ):
-    """Events that are not a list, and event attributes that are not an object,
-    are left for conversion, which does not store them (see
-    test_events_the_scrubber_cannot_read_are_rejected)."""
+    """Events that are not a list are left for conversion, which does not store
+    them (see test_events_the_scrubber_cannot_read_are_rejected)."""
     project = _project(organization, workspace, redaction=True)
     probe = _span(project)
     probe["events"] = events
@@ -276,6 +295,62 @@ def test_events_the_scrubber_cannot_read_are_left_as_sent(
     scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
 
     assert json.dumps(probe["events"]) == sent
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _EVENTS_WITH_UNREADABLE_ATTRIBUTES)
+def test_event_entries_with_unreadable_attributes_are_scrubbed_whole(
+    organization, workspace, engines, events
+):
+    """As on bulk create, an entry that is not a well-formed event is scrubbed
+    whole; conversion then refuses it (see
+    test_events_the_scrubber_cannot_read_are_rejected)."""
+    project = _project(organization, workspace, redaction=True)
+    probe = _span(project)
+    probe["events"] = events
+
+    scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
+
+    assert probe["events"] == _with_tokens(events)
+
+
+@pytest.mark.django_db
+def test_every_value_of_an_event_is_scrubbed_only_for_the_redacting_project(
+    organization, workspace, engines
+):
+    """The event's name and a key beside its attributes are scrubbed too, as on
+    bulk create; keys and the timestamp are kept."""
+    enabled = _span(_project(organization, workspace, redaction=True))
+    disabled = _span(_project(organization, workspace, redaction=False))
+    for span in (enabled, disabled):
+        span["events"] = [_event_with_other_keys(EMAIL)]
+
+    scrub_pii_in_otel_spans([disabled, enabled], str(organization.id), workspace.id)
+
+    assert disabled["events"] == [_event_with_other_keys(EMAIL)]
+    assert enabled["events"] == [_event_with_other_keys(TOKEN)]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"Langfuse.Observation.Input": f"Contact {EMAIL}"},
+        {"langfuse": {"observation": {"input": f"Contact {EMAIL}"}}},
+        {"langfuse.observation": {"input": f"Contact {EMAIL}"}},
+        {"traceloop": {"association": {"properties": {"to": f"Contact {EMAIL}"}}}},
+    ],
+)
+def test_adapter_keys_match_in_any_case_and_through_nested_objects(
+    organization, workspace, engines, attributes
+):
+    project = _project(organization, workspace, redaction=True)
+    probe = _span(project)
+    probe["attributes"] = {"fi.span.kind": "CHAIN", **attributes}
+
+    scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
+
+    assert probe["attributes"] == {"fi.span.kind": "CHAIN", **_with_tokens(attributes)}
 
 
 @pytest.mark.django_db
@@ -397,6 +472,153 @@ def test_event_attributes_are_stored_as_tokens(organization, user, workspace, en
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "event",
+    [
+        _event_with_other_keys(EMAIL),
+        {"name": f"exception for {EMAIL}", "message": f"Failed for {EMAIL}"},
+        {"name": "exception", "attributes": {}, "message": f"Failed for {EMAIL}"},
+        {"name": "exception", "attributes": "", "message": f"Failed for {EMAIL}"},
+        {"name": "exception", "attributes": [], "message": f"Failed for {EMAIL}"},
+    ],
+)
+def test_event_names_and_other_event_keys_are_stored_as_tokens(
+    organization, user, workspace, engines, event
+):
+    """Without a producer profile, conversion stores the events as they reach
+    it, including an event's name and any key beside its attributes."""
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    data["events"] = [event]
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    assert EMAIL not in json.dumps(span.span_events, default=str)
+    assert span.span_events == [_with_tokens(event)]
+
+
+@pytest.mark.django_db
+def test_event_names_and_other_event_keys_are_stored_as_sent_without_redaction(
+    organization, user, workspace, engines
+):
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["events"] = [_event_with_other_keys(EMAIL)]
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    engines.assert_not_called()
+    assert span.span_events == [_event_with_other_keys(EMAIL)]
+
+
+@pytest.mark.django_db
+def test_the_endpoint_hands_conversion_events_with_every_value_scrubbed(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = [_span(project)]
+    payload[0]["events"] = [_event_with_other_keys(EMAIL)]
+
+    with mock.patch(
+        "tracer.views.observation_span.create_single_otel_span",
+        side_effect=lambda data, *args, **kwargs: mock.Mock(id=data["span_id"]),
+    ) as convert:
+        response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    (data, *_rest), _kwargs = convert.call_args
+    assert data["events"] == [_event_with_other_keys(TOKEN)]
+
+
+def _latency_error(organization, user, workspace):
+    """The error conversion raises for a latency that is not a number."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["latency"] = f"slow for {EMAIL}"
+    with pytest.raises(ValueError) as raised:
+        create_single_otel_span(
+            data, str(organization.id), str(user.id), str(workspace.id)
+        )
+    assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+    return raised.value
+
+
+@pytest.mark.django_db
+def test_a_latency_that_is_not_a_number_is_refused_without_its_value(
+    organization, user, workspace
+):
+    error = _latency_error(organization, user, workspace)
+
+    assert str(error) == "latency must be a number"
+    # Not chained to the conversion error, whose text quotes the value.
+    assert error.__cause__ is None
+    assert error.__suppress_context__
+
+
+@pytest.mark.django_db
+def test_the_endpoint_answers_a_latency_that_is_not_a_number_without_its_value(
+    auth_client, organization, user, workspace
+):
+    error = _latency_error(organization, user, workspace)
+    payload = [_span(_project(organization, workspace, redaction=False))]
+
+    with (
+        mock.patch(
+            "tracer.views.observation_span.create_single_otel_span",
+            side_effect=error,
+        ),
+        capture_logs() as logs,
+    ):
+        response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    body = json.dumps(response.json())
+    assert "latency must be a number" in body
+    assert EMAIL not in body
+    rejected = [e for e in logs if e["event"] == "otel_span_number_field_rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["field"] == "latency"
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error,event",
+    [
+        (RuntimeError(f"failed for {EMAIL}"), "otel_span_create_failed"),
+        (ValueError(f"cannot read {EMAIL}"), "otel_span_payload_rejected"),
+    ],
+)
+def test_the_endpoint_logs_an_error_by_its_class_only(
+    auth_client, organization, workspace, error, event
+):
+    """An error's text and traceback can quote the request; neither is logged."""
+    project = _project(organization, workspace, redaction=False)
+
+    with (
+        mock.patch(
+            "tracer.views.observation_span.create_single_otel_span",
+            side_effect=error,
+        ),
+        capture_logs() as logs,
+    ):
+        auth_client.post(SINGLE_SPAN_INGEST, [_span(project)], format="json")
+
+    logged = [e for e in logs if e["event"] == event]
+    assert len(logged) == 1
+    assert logged[0]["error_type"] == type(error).__name__
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+@pytest.mark.django_db
 def test_resource_attributes_the_scrubber_cannot_read_are_rejected(
     organization, user, workspace, engines
 ):
@@ -417,9 +639,9 @@ def test_resource_attributes_the_scrubber_cannot_read_are_rejected(
 def test_events_the_scrubber_cannot_read_are_rejected(
     organization, user, workspace, engines, events
 ):
-    """The scrub leaves these shapes as sent, so a redacting project's span must
-    not be stored with them. If conversion ever accepts them, it must scrub them
-    first."""
+    """Conversion cannot read these shapes, so a redacting project's span is not
+    stored with them. The scrub leaves events that are not a list as sent, so if
+    conversion ever accepts them, it must scrub them first."""
     project = _project(organization, workspace, redaction=True)
     data = _span(project)
     data["events"] = events

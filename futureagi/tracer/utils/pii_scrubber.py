@@ -764,7 +764,9 @@ def _scrub_events(events: list, cache: _ScrubCache) -> list:
     values of content keys. Attribute names, the event's name (a label such as
     ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
     dropped count) are kept as sent, as are the list's order, an event that is
-    not a dict and attributes that are not a dict.
+    not a dict and attributes that are not a dict. The OTLP single-span and bulk
+    create paths scrub those other values afterwards
+    (``create_otel_span._scrub_event``).
     """
     scrubbed = []
     for event in events:
