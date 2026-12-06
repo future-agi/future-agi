@@ -291,7 +291,9 @@ class TestMCPSessionListView:
         assert len(response.data["result"]) >= 1
         assert all(row["status"] == "active" for row in response.data["result"])
 
-    @pytest.mark.parametrize(("seconds_past_cutoff", "expected_count"), [(0, 1), (1, 0)])
+    @pytest.mark.parametrize(
+        ("seconds_past_cutoff", "expected_count"), [(0, 1), (1, 0)]
+    )
     def test_active_session_cutoff(
         self, auth_client, mcp_session, seconds_past_cutoff, expected_count
     ):
