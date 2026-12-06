@@ -10,7 +10,7 @@ from tfc.utils.base_model import BaseModel
 
 
 def _is_stored_workspace_admin_pair(level, role) -> bool:
-    return level == Level.ADMIN and role == OrganizationRoles.WORKSPACE_ADMIN
+    return bool(level == Level.ADMIN and role == OrganizationRoles.WORKSPACE_ADMIN)
 
 
 def org_admin_q(prefix: str = "") -> Q:
@@ -23,7 +23,7 @@ def org_admin_q(prefix: str = "") -> Q:
     membership row.
     """
 
-    def on_row(**lookups):
+    def on_row(**lookups: object) -> Q:
         return Q(**{f"{prefix}{name}": value for name, value in lookups.items()})
 
     pair_role = OrganizationRoles.WORKSPACE_ADMIN
