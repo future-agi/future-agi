@@ -109,7 +109,7 @@ def test_video_reaches_agent_judge_as_url_text(media_server, judge_requests, pat
     print(json.dumps({"case": path, "message": message, "requests": requests}))
 
     assert isinstance(message["content"], str), "Video must not become image blocks"
-    assert f"<clip>{url}</clip>" in message["content"]
+    assert f"Assess the supplied value: {url}" in message["content"]
     assert "image content provided" not in message["content"]
     assert len(requests) == 1
     assert requests[0]["user_agent"] != "FutureAGI-EvalAgent/1.0"

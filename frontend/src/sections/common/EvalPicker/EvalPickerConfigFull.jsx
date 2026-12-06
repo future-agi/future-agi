@@ -165,6 +165,7 @@ const EvalPickerConfigFull = ({
     filterForm: localFilterForm,
     onClose,
     requireInputs,
+    defaultContextOptions,
   } = useEvalPickerContext();
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
@@ -867,6 +868,13 @@ const EvalPickerConfigFull = ({
         setKnowledgeBaseIds(config.knowledge_bases);
       }
       const di = config.data_injection || config.run_config?.data_injection;
+      // A new eval on a host that asks for default context (a hosted call's
+      // context) starts with those options ticked; the person can untick them.
+      // An edited eval keeps exactly what it was saved with.
+      const hostDefaults =
+        !isEditMode && Array.isArray(defaultContextOptions)
+          ? defaultContextOptions
+          : [];
       if (di && typeof di === "object") {
         const opts = [];
         if (di.full_row || di.fullRow) opts.push("dataset_row");
@@ -875,11 +883,14 @@ const EvalPickerConfigFull = ({
         if (di.session_context || di.sessionContext)
           opts.push("session_context");
         if (di.call_context || di.callContext) opts.push("call_context");
+        for (const opt of hostDefaults) if (!opts.includes(opt)) opts.push(opt);
         if (opts.length > 0) {
           setContextOptions(opts);
         } else if (di.variables_only || di.variablesOnly) {
           setContextOptions(["variables_only"]);
         }
+      } else if (hostDefaults.length > 0) {
+        setContextOptions([...hostDefaults]);
       } else if (source === "task") {
         const seeded = contextOptionsForRowType(sourceRowType);
         if (seeded) setContextOptions(seeded);

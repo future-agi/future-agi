@@ -2382,6 +2382,36 @@ class TestChatTranscripts:
             'tool_calls: refund({"order": 7})'
         )
 
+    def test_system_segments_are_left_out_and_tool_items_read_as_results(
+        self, source_run
+    ):
+        run, [call] = _finished_trials(source_run)
+        _chat(
+            call,
+            ("user", [{"role": "user", "content": "refund order 7"}]),
+            (
+                "assistant",
+                [
+                    {
+                        "role": "assistant",
+                        "kind": "system",
+                        "content": "Hand the call to billing",
+                    },
+                    {"role": "system", "content": "You are a refunds agent"},
+                    {"role": "tool", "content": "order 7: paid"},
+                    {"role": "user", "content": "refunded"},
+                ],
+            ),
+        )
+
+        [record] = check_run_status(run).records
+
+        assert _engine_messages(record.transcript) == [
+            ("user", "refund order 7"),
+            ("tool_call_result", "order 7: paid"),
+            ("assistant", "refunded"),
+        ]
+
     def test_a_voice_trial_still_reads_its_call_transcript(self, source_run):
         run, [voice, chat] = _finished_trials(source_run, trials=2)
         CallTranscript.objects.create(

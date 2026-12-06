@@ -616,6 +616,9 @@ def apply_eval_group_to_simulate(
     except RunTest.DoesNotExist as e:
         raise Exception("Run test not found") from e
 
+    # Imported here: the simulate services import model_hub at load time.
+    from simulate.services.harness_evals import with_hosted_call_context
+
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
 
     # Count existing configs per template for versioning
@@ -648,16 +651,19 @@ def apply_eval_group_to_simulate(
                 name=name,
                 run_test=run_test,
                 eval_template=eval_template,
-                config=normalize_eval_runtime_config(
-                    eval_template.config,
-                    {
-                        "mapping": parsed_mapping,
-                        "reason_column": True,
-                        "config": {},
-                        "params": _filter_global_params_for_template(
-                            eval_template, params
-                        ),
-                    },
+                config=with_hosted_call_context(
+                    run_test.id,
+                    normalize_eval_runtime_config(
+                        eval_template.config,
+                        {
+                            "mapping": parsed_mapping,
+                            "reason_column": True,
+                            "config": {},
+                            "params": _filter_global_params_for_template(
+                                eval_template, params
+                            ),
+                        },
+                    ),
                 ),
                 model=model,
                 error_localizer=error_localizer,

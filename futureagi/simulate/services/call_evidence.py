@@ -861,7 +861,26 @@ def _run_kind(call: CallExecution, trial: HostedTrial | None) -> RunKind:
     return RunKind.PROVIDER_VOICE_OTHER
 
 
-def _voice_turns(call: CallExecution) -> list[dict[str, str]]:
+def _seconds(start_time_ms: Any) -> float | None:
+    """A stored ``start_time_ms`` (the transcript's clock) as seconds into the call."""
+    if isinstance(start_time_ms, int) and not isinstance(start_time_ms, bool):
+        return round(start_time_ms / 1000, 1)
+    return None
+
+
+def _turn(
+    speaker: str, text: str, start_time_ms: Any, with_time: bool
+) -> dict[str, Any]:
+    turn: dict[str, Any] = {"speaker": speaker, "text": text}
+    at = _seconds(start_time_ms) if with_time else None
+    if at is not None:
+        turn["at"] = at
+    return turn
+
+
+def _voice_turns(
+    call: CallExecution, *, with_time: bool = False
+) -> list[dict[str, Any]]:
     provider_data = _mapping(call.provider_call_data)
     # A call whose provider data names no provider was stored the platform's way round.
     provider = (
@@ -886,31 +905,97 @@ def _voice_turns(call: CallExecution) -> list[dict[str, str]]:
             )
         else:
             continue
-        turns.append({"speaker": speaker, "text": row.content})
+        turns.append(_turn(speaker, row.content, row.start_time_ms, with_time))
     return turns
 
 
-def _chat_turns(messages: list[ChatMessageModel]) -> list[dict[str, str]]:
-    speakers: dict[str, str] = {
-        ChatMessageModel.RoleChoices.USER: "customer",
-        ChatMessageModel.RoleChoices.ASSISTANT: "agent",
-    }
-    turns: list[dict[str, str]] = []
+_CHAT_SPEAKERS: dict[str, str] = {
+    ChatMessageModel.RoleChoices.USER: "customer",
+    ChatMessageModel.RoleChoices.ASSISTANT: "agent",
+}
+# Stored items that are not something a party said: tool activity and system segments, marked by hosted
+# ingestion's `kind` or by the item's own role.
+_NOT_SPOKEN_KINDS = frozenset({"tool_calls", "tool_call_result", "system"})
+_NOT_SPOKEN_ROLES = frozenset({"tool", "system"})
+# The turn that started a call no person began (a task), kept as the agent's input.
+TASK_SPEAKER = "task"
+
+
+def _spoken_items(message: ChatMessageModel) -> list[dict[str, Any]] | None:
+    """The row's stored items when each is a dict with text (or no text), else None (read `messages`)."""
+    items = message.content
+    if not isinstance(items, list) or not items:
+        return None
+    if all(
+        isinstance(item, dict) and isinstance(item.get("content"), (str, type(None)))
+        for item in items
+    ):
+        return items
+    return None
+
+
+def _item_turn(
+    message: ChatMessageModel, item: dict[str, Any], with_time: bool
+) -> dict[str, Any] | None:
+    """One stored chat item as a turn; None when nobody said it.
+
+    The row's role names the speaker: native chat stores the agent's messages with the SDK's own item role
+    ("user"), so an item's role never names the agent or the customer. The item only says what the row's role
+    cannot: that it is tool activity or a system segment (dropped), another person (`actor`, named), or the
+    task that started a call no person began (hosted ingestion folds both into a USER row).
+    """
+    text = item.get("content")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if item.get("kind") in _NOT_SPOKEN_KINDS or item.get("role") in _NOT_SPOKEN_ROLES:
+        return None
+    if item.get("actor"):
+        speaker = call_actor_label(item.get("name"))
+        text = text.removeprefix(f"{speaker}: ")
+    elif item.get("role") == TASK_SPEAKER:
+        speaker = TASK_SPEAKER
+    else:
+        speaker = _CHAT_SPEAKERS[message.role]
+    return _turn(speaker, text, item.get("start_time_ms"), with_time)
+
+
+def _chat_turns(
+    messages: list[ChatMessageModel], *, with_time: bool = False
+) -> list[dict[str, Any]]:
+    turns: list[dict[str, Any]] = []
     for message in messages:
-        speaker = speakers.get(message.role)
-        if speaker is None:
+        if message.role not in _CHAT_SPEAKERS:
             continue
+        items = _spoken_items(message)
+        if items is not None:
+            turns.extend(
+                turn
+                for turn in (_item_turn(message, item, with_time) for item in items)
+                if turn is not None
+            )
+            continue
+        speaker = _CHAT_SPEAKERS[message.role]
         texts = [one for one in message.messages or [] if isinstance(one, str)]
-        if not texts and isinstance(message.content, list):
-            texts = [
-                item["content"]
-                for item in message.content
-                if isinstance(item, dict) and isinstance(item.get("content"), str)
-            ]
         turns.extend(
             {"speaker": speaker, "text": text} for text in texts if text.strip()
         )
     return turns
+
+
+def conversation_turns(call: CallExecution) -> list[dict[str, Any]]:
+    """One call's conversation in order, secrets masked: each turn's ``speaker`` (agent, customer or a named
+    other person), ``text`` and, when stored, ``at`` in seconds on the transcript's clock."""
+    if call.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+        messages = list(
+            ChatMessageModel.no_workspace_objects.filter(call_execution=call).order_by(
+                "created_at"
+            )
+        )
+        turns = _chat_turns(messages, with_time=True)
+    else:
+        turns = _voice_turns(call, with_time=True)
+    masked: list[dict[str, Any]] = _masked(turns)[0]
+    return masked
 
 
 def _chat_tools(messages: list[ChatMessageModel]) -> list[Any]:

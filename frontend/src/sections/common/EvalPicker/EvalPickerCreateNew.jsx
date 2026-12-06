@@ -128,6 +128,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     filterForm: localFilterForm,
     requireInputs,
     hideCompositeCreate,
+    defaultContextOptions,
   } = useEvalPickerContext();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
@@ -165,7 +166,11 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [datasetColumns, setDatasetColumns] = useState([]);
   const [datasetJsonSchemas, setDatasetJsonSchemas] = useState({});
   const [contextOptions, setContextOptions] = useState(
-    () => contextOptionsForRowType(sourceRowType) || ["variables_only"],
+    () =>
+      (Array.isArray(defaultContextOptions) && defaultContextOptions.length
+        ? [...defaultContextOptions]
+        : null) ||
+      contextOptionsForRowType(sourceRowType) || ["variables_only"],
   );
 
   const evalTypeDefaulted = useRef(false);
