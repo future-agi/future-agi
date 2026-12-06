@@ -2,7 +2,9 @@
 
 The statement is read from the collector's source and run on the Django test
 database, so every table and column it names must exist in the real schema
-and its result must match the projects built here with the ORM.
+and its result must match the projects built here with the ORM. Its name-wide
+rule is also compared with the Python resolver the batch ingest path uses, and
+with the one the per-project paths use for a project without a workspace.
 """
 
 import re
@@ -10,17 +12,22 @@ import uuid
 from pathlib import Path
 
 import pytest
+from django.core.cache import cache
 from django.db import connection
 
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from simulate.models.agent_definition import AgentDefinition
 from tracer.models.observability_provider import ObservabilityProvider
 from tracer.models.project import Project
 from tracer.services.simulation_project import ensure_simulation_project
+from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
 
 pytestmark = pytest.mark.django_db
 
 PII_ON = {"pii_redaction_enabled": True}
+PII_OFF = {"pii_redaction_enabled": False}
 
 
 def effective_query():
@@ -189,3 +196,144 @@ def test_collector_pii_query_reads_a_hidden_project_on_when_either_source_is_on(
     result = read_effective(hidden)
 
     assert result[str(hidden.id)] is True
+
+
+@pytest.fixture
+def other_workspace(organization, user):
+    return Workspace.objects.create(
+        name="Other Workspace", organization=organization, created_by=user
+    )
+
+
+def add_same_named_project(kind, subject, away):
+    """Add a project named like *subject*, placed and set as *kind* says."""
+    if kind == "other_workspace":
+        make_project(subject.organization, away, PII_ON, name=subject.name)
+        return
+    other = make_project(
+        subject.organization,
+        subject.workspace,
+        PII_OFF if kind == "other_type_off" else PII_ON,
+        name=subject.name,
+        trace_type="experiment",
+    )
+    if kind == "null_workspace":
+        execute_one(
+            "UPDATE tracer_project SET workspace_id = NULL WHERE id = %s",
+            [other.id],
+        )
+    elif kind == "deleted":
+        execute_one(
+            "UPDATE tracer_project SET deleted = true WHERE id = %s", [other.id]
+        )
+    elif kind == "other_organization":
+        # Same workspace id, so only the organization tells the two apart.
+        organization = Organization.objects.create(name="Other Organization")
+        execute_one(
+            "UPDATE tracer_project SET organization_id = %s WHERE id = %s",
+            [organization.id, other.id],
+        )
+
+
+def python_decisions(name, organization, workspace):
+    """The Python resolver's answers for *name* in *workspace*.
+
+    A batch of either project type names the workspace by its id; a batch for
+    the default workspace may also send none. Each answer is read from the
+    database, not the cache.
+    """
+    workspace_ids = [str(workspace.id)]
+    if workspace.is_default:
+        workspace_ids.append(None)
+    decisions = set()
+    for project_type in ("observe", "experiment"):
+        for workspace_id in workspace_ids:
+            cache.clear()
+            settings = get_pii_settings_for_projects(
+                {(name, project_type)}, str(organization.id), workspace_id
+            )
+            decisions.add(settings[name])
+    cache.clear()
+    return decisions
+
+
+@pytest.mark.parametrize("subject_in_default", [True, False])
+@pytest.mark.parametrize(
+    ("same_named", "expected"),
+    [
+        (None, False),
+        ("own_flag", True),
+        ("other_type", True),
+        ("other_type_off", False),
+        ("other_workspace", False),
+        ("null_workspace", False),
+        ("deleted", False),
+        ("other_organization", False),
+    ],
+)
+def test_the_python_resolver_matches_the_collector_name_wide_rule(
+    organization, workspace, other_workspace, subject_in_default, same_named, expected
+):
+    home, away = workspace, other_workspace
+    if not subject_in_default:
+        home, away = away, home
+    subject = make_project(
+        organization, home, PII_ON if same_named == "own_flag" else PII_OFF
+    )
+    if same_named not in (None, "own_flag"):
+        add_same_named_project(same_named, subject, away)
+
+    collector = read_effective(subject)[str(subject.id)]
+
+    assert collector is expected
+    assert python_decisions(subject.name, organization, home) == {collector}
+
+
+@pytest.mark.parametrize(
+    ("other_has_no_workspace", "expected"), [(True, True), (False, False)]
+)
+def test_a_project_without_a_workspace_matches_the_collector_name_wide_rule(
+    organization, workspace, other_has_no_workspace, expected
+):
+    # Off on its own row; a project of another type with the name is on.
+    subject = make_project(organization, workspace, PII_OFF)
+    other = make_project(
+        organization, workspace, PII_ON, name=subject.name, trace_type="experiment"
+    )
+    moved = [subject, other] if other_has_no_workspace else [subject]
+    for project in moved:
+        execute_one(
+            "UPDATE tracer_project SET workspace_id = NULL WHERE id = %s",
+            [project.id],
+        )
+    subject = Project.no_workspace_objects.get(pk=subject.pk)
+    assert subject.workspace_id is None
+
+    collector = read_effective(subject)[str(subject.id)]
+
+    assert collector is expected
+    # As the per-project paths ask: the stored project's own workspace.
+    cache.clear()
+    settings = get_pii_settings_for_projects(
+        {(subject.name, subject.trace_type)},
+        str(organization.id),
+        project_workspace(subject),
+    )
+    cache.clear()
+    assert settings[subject.name] is collector
+
+
+def test_a_hidden_project_with_the_name_counts_as_the_collector_counts_it(
+    organization, workspace
+):
+    _, hidden = make_hidden_project(organization, workspace)
+    Project.with_simulation.filter(pk=hidden.pk).update(metadata=PII_ON)
+    # A legacy visible project that shares the hidden project's name.
+    subject = make_project(
+        organization, workspace, PII_OFF, name=hidden.name, trace_type="experiment"
+    )
+
+    collector = read_effective(subject)[str(subject.id)]
+
+    assert collector is True
+    assert python_decisions(subject.name, organization, workspace) == {collector}

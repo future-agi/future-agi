@@ -1033,10 +1033,11 @@ def bulk_create_observation_span_task(
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization). A project is
-            # identified as the conversion below resolves it: by name, project
-            # type and the batch's workspace. A name sent as a number or bool is
-            # made a string once, so the lookup, scrub and conversion all agree.
+            # 1.6. PII scrubbing (per-project, after normalization). The setting
+            # is read per name in the batch's workspace, across project types:
+            # any project with the name and redaction on redacts it. A name sent
+            # as a number or bool is made a string once, so the lookup, scrub and
+            # conversion all agree.
             pii_projects: set[tuple[str, str | None]] = set()
             for s in otel_data_list:
                 name = s.get("project_name")

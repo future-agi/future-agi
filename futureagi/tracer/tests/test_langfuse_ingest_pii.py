@@ -377,7 +377,8 @@ def test_redaction_off_stores_the_payload_unchanged(
     response = _post(client, _trace_events("trace-1", "obs-1"))
 
     assert response.status_code == 207, response.content
-    # The batch ingest path's identity: name, trace type, organization, workspace.
+    # The batch ingest path's lookup, sent as that path sends it; the trace type
+    # does not narrow it.
     lookup.assert_called_once_with(
         {(PROJECT_NAME, "observe")}, str(organization.id), workspace.id
     )
@@ -472,6 +473,25 @@ def test_unreadable_project_metadata_redacts():
     with mock.patch.object(langfuse_upsert, "get_pii_settings_for_projects") as lookup:
         assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
     lookup.assert_not_called()
+
+
+def test_a_project_without_a_workspace_is_read_among_projects_without_one():
+    project = SimpleNamespace(
+        name=PROJECT_NAME,
+        trace_type="observe",
+        organization_id="org1",
+        workspace_id=None,
+        metadata={},
+    )
+    with mock.patch.object(
+        langfuse_upsert,
+        "get_pii_settings_for_projects",
+        return_value={PROJECT_NAME: True},
+    ) as lookup:
+        assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
+    lookup.assert_called_once_with(
+        {(PROJECT_NAME, "observe")}, "org1", pii_settings.NULL_WORKSPACE
+    )
 
 
 def test_redact_langfuse_traces_drops_the_cause():

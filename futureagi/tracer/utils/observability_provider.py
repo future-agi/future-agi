@@ -50,7 +50,7 @@ from tracer.utils.pii_scrubber import (
     scrub_pii_in_value,
     scrub_span_attributes,
 )
-from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
 from tracer.utils.retell import PROVIDER_LOG_ISSUE_MESSAGES, normalize_retell_data
 from tracer.utils.twilio_calls import normalize_twilio_data
 from tracer.utils.usage_emit import emit_span_ingestion_usage
@@ -1487,12 +1487,12 @@ def _pii_redaction_enabled(project) -> bool:
     if metadata and metadata.get("pii_redaction_enabled"):
         return True
     try:
-        # The project as the batch path names it: (name, trace type) in its
-        # workspace, the organization's default one when it has none.
+        # The project's name in its workspace, of any trace type. A project
+        # without a workspace is read among the other projects without one.
         enabled = get_pii_settings_for_projects(
             {(project.name, project.trace_type)},
             str(project.organization_id),
-            project.workspace_id,
+            project_workspace(project),
         )
     except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
         logger.warning(
