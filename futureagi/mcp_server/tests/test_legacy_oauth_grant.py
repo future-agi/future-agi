@@ -10,9 +10,9 @@ from accounts.authentication import decrypt_message, generate_encrypted_message
 from accounts.models.user import OrgApiKey
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.oauth_utils import decrypt_oauth_token, hash_client_secret
-from mcp_server.tests.test_streamable_transport import (
-    oauth_protocol_client as oauth_protocol_client,
-)
+from mcp_server.tests import test_streamable_transport as transport_fixtures
+
+oauth_protocol_client = transport_fixtures.oauth_protocol_client
 
 pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 
