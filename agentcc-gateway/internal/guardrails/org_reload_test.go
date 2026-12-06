@@ -116,6 +116,9 @@ func TestOrgReloadBuildFailureKeepsPreviousRevision(t *testing.T) {
 	store := tenant.NewStore()
 	store.Set("org", reloadOrgConfig(map[string]map[string]interface{}{"alpha": {"gen": "1"}}))
 	p := NewPlugin(nil, nil, f.build, nil, store)
+	// The failed build is retried in the background; keep that round short
+	// and let it end before the test does.
+	done := fastRebuilds(p, 2, time.Hour)
 
 	rc := reloadRequest()
 	runReloadRequest(t, p, rc)
@@ -153,6 +156,10 @@ func TestOrgReloadBuildFailureKeepsPreviousRevision(t *testing.T) {
 	runReloadRequest(t, p, rc)
 	if got := ranGens(rc); len(got) != 1 || got["alpha"] != "gen-1" {
 		t.Fatalf("old checkers not serving after failed reload: %v", got)
+	}
+	waitRebuild(t, done)
+	if after := p.publishedOrgSnapshot("org"); after != before {
+		t.Fatalf("background retry published a failed build over revision %d", before.revision)
 	}
 }
 

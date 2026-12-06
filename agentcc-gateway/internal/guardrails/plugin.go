@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -39,6 +40,18 @@ type GuardrailPlugin struct {
 	snapshotMu   sync.RWMutex
 	orgSlots     map[string]*orgSlot
 	lastRevision uint64
+
+	// metrics receives the snapshot counters; nil when Prometheus is off.
+	// Set once at startup (SetMetrics).
+	metrics *metrics.Registry
+
+	// Background rebuild schedule (org_snapshot.go); zero values use the
+	// defaults there. rebuildDone, if set, is called when a background
+	// rebuild worker exits. All are set before the plugin serves requests.
+	retryFirst    time.Duration
+	retryMax      time.Duration
+	retryAttempts int
+	rebuildDone   func(orgID string)
 }
 
 // NewPlugin creates a new guardrail pipeline plugin.
@@ -57,6 +70,13 @@ func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory Dyn
 		dynamicCache:   make(map[string]map[string]Guardrail),
 		orgSlots:       make(map[string]*orgSlot),
 	}
+}
+
+// SetMetrics gives the plugin the gateway's metrics registry for its org
+// snapshot counters. Call it once at startup, before the plugin serves
+// requests or receives config changes; a nil registry records nothing.
+func (p *GuardrailPlugin) SetMetrics(reg *metrics.Registry) {
+	p.metrics = reg
 }
 
 func (p *GuardrailPlugin) Name() string  { return "guardrails" }
@@ -701,8 +721,9 @@ func (p *GuardrailPlugin) buildBlockMessage(result *PipelineResult) string {
 // InvalidateDynamicCache is called after an org's config changes. It removes
 // the org's cached key-policy guardrails and reloads its org checks: every
 // check of the new config is built first, and only a complete build is
-// published, under a newer revision, in one swap. A failed build is logged
-// and the previous revision keeps serving (see ReloadOrg).
+// published, under a newer revision, in one swap. A failed build is logged,
+// the previous revision keeps serving, and the build is retried in the
+// background (see ReloadOrg and rebuildBehind).
 func (p *GuardrailPlugin) InvalidateDynamicCache(orgID string) {
 	p.dynamicMu.Lock()
 	delete(p.dynamicCache, orgID)
