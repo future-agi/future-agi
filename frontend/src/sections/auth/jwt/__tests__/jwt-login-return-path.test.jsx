@@ -103,9 +103,7 @@ async function signIn() {
   const user = userEvent.setup();
   await user.type(screen.getByLabelText("Email address"), "user@example.com");
   await user.type(screen.getByLabelText("Password"), "password");
-  await user.click(
-    screen.getByRole("button", { name: "Continue", exact: true }),
-  );
+  await user.click(screen.getByRole("button", { name: "Log in", exact: true }));
 }
 
 describe("login return path", () => {
@@ -169,7 +167,7 @@ describe("login UTM params", () => {
     renderLogin();
 
     expect(
-      screen.getByRole("button", { name: "Continue", exact: true }),
+      screen.getByRole("button", { name: "Log in", exact: true }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });
@@ -191,7 +189,7 @@ describe("login UTM params", () => {
     renderLogin();
 
     expect(
-      screen.getByRole("button", { name: "Continue", exact: true }),
+      screen.getByRole("button", { name: "Log in", exact: true }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });

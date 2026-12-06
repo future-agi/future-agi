@@ -33,7 +33,7 @@ test('AUTH-E2E-020: choose a hosted data region before signing in or signing up'
 }, async ({ page }) => {
   // Model a returning OSS browser so the first-run setup guard allows access to the auth forms.
   await page.addInitScript(() => localStorage.setItem('oss_validation_done', 'true'));
-  const label = page.locator('label').filter({ hasText: /^Data Region$/ });
+  const label = page.locator('label').filter({ hasText: /^Data region$/i });
   const selector = page.getByRole('combobox').filter({ hasText: 'US (Ohio)' });
 
   await test.step('check the real OSS login', async () => {

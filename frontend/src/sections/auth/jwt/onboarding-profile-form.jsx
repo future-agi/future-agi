@@ -1,11 +1,14 @@
 import React, { useEffect } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, TextField, Typography } from "@mui/material";
-import { LoadingButton } from "@mui/lab";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import RadioField from "src/components/RadioField/RadioField";
-import { FormCheckboxField } from "src/components/FormCheckboxField";
+import {
+  Button,
+  Head,
+  Ic,
+  LinkBtn,
+  RHFField,
+} from "src/sections/auth/signal/parts";
 import { AVAILABLE_ROLES, DEFAULT_ROLES, GOALS_LIST } from "./constants";
 import { userDataSchema } from "./zodSchema";
 
@@ -62,150 +65,106 @@ export default function OnboardingProfileForm({
   switch (activeStep) {
     case 0:
       return (
-        <Stack spacing={2} width="440px">
-          <Box>
-            <Typography
-              fontWeight={"fontWeightSemiBold"}
-              sx={{
-                fontSize: "24px",
-                color: "text.primary",
-                fontFamily: "Inter",
-                lineHeight: "36px",
-              }}
-            >
-              What&apos;s your role
-            </Typography>
-            <Typography
-              fontWeight={"fontWeightSemiBold"}
-              sx={{
-                fontSize: "24px",
-                color: "text.secondary",
-                fontFamily: "Inter",
-                lineHeight: "36px",
-              }}
-            >
-              Select the job title you most identify with
-            </Typography>
-          </Box>
-
-          <RadioField
-            custom
-            control={userForm.control}
-            fieldName="role"
-            optionColor="text.primary"
-            labelColor="text.primary"
-            label={undefined}
-            groupSx={{ padding: 0, marginLeft: -1 }}
-            options={AVAILABLE_ROLES}
+        <>
+          <Head
+            title="What’s your role?"
+            sub="Select the job title you most identify with."
           />
-
-          <Typography variant="M3" fontWeight={"fontWeightMedium"}>
-            Don&apos;t see your role?
-          </Typography>
-
           <Controller
-            name="customRole"
+            name="role"
             control={userForm.control}
             render={({ field, fieldState: { error } }) => (
-              <TextField
-                {...field}
-                fullWidth
-                size="small"
-                placeholder="Tell us about your role"
-                variant="outlined"
-                error={!!error}
-                helperText={error?.message}
-                sx={{
-                  backgroundColor: "background.neutral",
-                  borderRadius: "4px",
-                }}
-              />
+              <div className="sg-field">
+                <div
+                  className="sg-opts"
+                  role="radiogroup"
+                  aria-label="Your role"
+                >
+                  {AVAILABLE_ROLES.map((r) => (
+                    <label
+                      key={r.value}
+                      className={`sg-opt ${field.value === r.value ? "on" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name={field.name}
+                        value={r.value}
+                        checked={field.value === r.value}
+                        onChange={() => field.onChange(r.value)}
+                      />
+                      <span className="sg-radio" />
+                      {r.label}
+                    </label>
+                  ))}
+                </div>
+                {error && <div className="sg-help err">{error.message}</div>}
+              </div>
             )}
           />
-
+          <RHFField
+            control={userForm.control}
+            name="customRole"
+            label="Don’t see your role?"
+            placeholder="Tell us about your role"
+          />
           <Button
-            variant="contained"
             disabled={!roleValue && !customRoleValue}
             onClick={() => setActiveStep(1)}
-            color="primary"
           >
             Continue
           </Button>
-        </Stack>
+        </>
       );
 
     case 1:
       return (
-        <Stack spacing={2} width="440px">
-          <Box>
-            <Typography
-              fontWeight={"fontWeightSemiBold"}
-              sx={{
-                fontSize: "24px",
-                color: "text.primary",
-                fontFamily: "Inter",
-                lineHeight: "36px",
-              }}
-            >
-              Let&apos;s get started
-            </Typography>
-            <Typography
-              fontWeight={"fontWeightSemiBold"}
-              sx={{
-                fontSize: "24px",
-                color: "text.secondary",
-                fontFamily: "Inter",
-                lineHeight: "36px",
-              }}
-            >
-              Tell us about your goals
-            </Typography>
-          </Box>
-
-          <Stack spacing={1}>
+        <>
+          <Head title="Tell us about your goals" sub="Pick all that apply." />
+          <div className="sg-opts">
             {GOALS_LIST.map((goal, index) => (
-              <FormCheckboxField
+              <Controller
                 key={goal.id}
-                isCustom={true}
-                labelPlacement="end"
+                name={`goals.${index}`}
                 control={userForm.control}
-                fieldName={`goals.${index}`}
-                label={goal.label}
-                helperText={goal.description}
+                render={({ field }) => (
+                  <label className={`sg-opt goal ${field.value ? "on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      name={field.name}
+                      checked={!!field.value}
+                      onChange={(e) => field.onChange(e.target.checked)}
+                    />
+                    <span className="sg-box">{Ic.tick(9)}</span>
+                    <div>
+                      <b>{goal.label}</b>
+                      <span className="d">{goal.description}</span>
+                    </div>
+                  </label>
+                )}
               />
             ))}
-          </Stack>
-          <LoadingButton
-            size="large"
-            variant="contained"
-            loading={isSavingUserData}
-            disabled={isSavingUserData || (!roleValue && !customRoleValue)}
+          </div>
+          <Button
+            busy={isSavingUserData}
+            busyLabel="Saving"
+            disabled={!roleValue && !customRoleValue}
             onClick={userForm.handleSubmit((data) =>
               onSubmitUserData(data, false),
             )}
-            color="primary"
           >
             Continue
-          </LoadingButton>
-
-          <Typography
-            textAlign="center"
-            onClick={
-              !isSavingUserData
-                ? userForm.handleSubmit((data) => onSubmitUserData(data, true))
-                : undefined
-            }
-            sx={{
-              cursor: isSavingUserData ? "not-allowed" : "pointer",
-              opacity: isSavingUserData ? 0.6 : 1,
-            }}
-            color="primary.main"
-            variant="s1.2"
-            fontWeight={"fontWeightMedium"}
-          >
-            Skip for now
-          </Typography>
-        </Stack>
+          </Button>
+          <p className="sg-foot sg-center">
+            <LinkBtn
+              disabled={isSavingUserData}
+              onClick={userForm.handleSubmit((data) =>
+                onSubmitUserData(data, true),
+              )}
+            >
+              Skip for now
+            </LinkBtn>
+          </p>
+        </>
       );
 
     default:

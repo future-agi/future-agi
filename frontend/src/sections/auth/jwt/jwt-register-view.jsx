@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useCallback } from "react";
+import {
+  clearPendingAuthMethod,
+  markAuthMethodPending,
+} from "src/auth/last-auth-method";
 import * as Yup from "yup";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 
-import Link from "@mui/material/Link";
-import Alert from "@mui/material/Alert";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
-import Divider from "@mui/material/Divider";
-import { Box, Button, IconButton, InputAdornment } from "@mui/material";
 import { useNavigate, useLocation } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
@@ -22,17 +19,21 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 // import { trackSignupConversion } from "src/utils/googleAds";
 // import { trackRedditSignup } from "src/utils/redditAds";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
-import Iconify from "src/components/iconify";
-import FormProvider, { RHFTextField } from "src/components/hook-form";
-import "./register.css";
+import FormProvider from "src/components/hook-form";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
 import PasswordSentView from "./password-sent-view";
-import { useBoolean } from "src/hooks/use-boolean";
 import logger from "src/utils/logger";
-import SvgColor from "src/components/svg-color";
-import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert,
+  Button,
+  Ic,
+  LinkBtn,
+  Or,
+  Provider,
+  RHFField,
+} from "src/sections/auth/signal/parts";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
@@ -56,11 +57,20 @@ export default function JwtRegisterView() {
   const isOSS = modeConfirmed && ossMode;
   const requireWorkEmail = modeConfirmed && cloudMode;
   const postLoginPath = usePostLoginPath();
-  const password = useBoolean();
-  const confirmPassword = useBoolean();
   const navigate = useNavigate();
   const { search } = useLocation();
   const [loading, setLoading] = useState(false);
+  // Google / GitHub picked: the card waits while we hand over to the provider.
+  const [providerWait, setProviderWait] = useState(null);
+  // Back from the Google or GitHub page: a page restored from the browser's
+  // back-forward cache keeps its state, so drop the wait screen.
+  useEffect(() => {
+    const onShow = (e) => {
+      if (e.persisted) setProviderWait(null);
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
@@ -130,9 +140,7 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = safeInAppPath(
-      new URLSearchParams(search).get("returnTo"),
-    );
+    const returnTo = safeInAppPath(new URLSearchParams(search).get("returnTo"));
     if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
@@ -140,6 +148,7 @@ export default function JwtRegisterView() {
 
   const handleSsoLogin = () => {
     persistReturnTo();
+    markAuthMethodPending("sso");
     // Navigate to SSO login page
     navigate(paths.auth.jwt.sso);
   };
@@ -276,6 +285,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      clearPendingAuthMethod();
       setLoading(false);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -342,6 +352,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      clearPendingAuthMethod();
       setLoading(false);
       if (error?.detail === "User not found") {
         // setError("email", {message: "No account found with this email. Please sign up to create one.", type: "focus"}, { shouldFocus: true })
@@ -372,11 +383,14 @@ export default function JwtRegisterView() {
   };
 
   const onSubmit = handleSubmit(async (data) => {
+    markAuthMethodPending("email");
     (await registerSuccess) ? handleLogin(data) : handleSignup(data);
   });
 
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
+    markAuthMethodPending(provider);
+    setProviderWait(provider);
     try {
       const response = await axios.get(
         endpoints.auth.service(provider, onboarding_gcp_token),
@@ -391,12 +405,16 @@ export default function JwtRegisterView() {
       if (response.data?.result?.url) {
         window.location.href = response.data.result.url;
       } else {
+        clearPendingAuthMethod();
+        setProviderWait(null);
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
           variant: "error",
         });
       }
     } catch (error) {
+      clearPendingAuthMethod();
+      setProviderWait(null);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
         error?.name === "NotAllowedError"
@@ -415,334 +433,135 @@ export default function JwtRegisterView() {
     }
   };
 
-  const renderHead = (
-    <Stack>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Create an account
-      </Typography>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.secondary",
-          maxWidth: "440px",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Start your journey with us
-      </Typography>
-    </Stack>
-  );
-
   const renderForm = (
-    <Stack spacing={2} maxWidth={"440px"}>
+    <>
+      <div>
+        <h1 className="sg-title">Create your account</h1>
+        <div className="sg-sub">
+          {isOSS
+            ? "Create an account on this server."
+            : "Use your work email to get started."}
+        </div>
+      </div>
       <RegionSelect />
-      <RHFTextField
-        placeholder="Enter fullname"
-        size="medium"
+      {/* Self-hosted has no OAuth apps and no IdP, so social and SSO sign-up
+          are hidden entirely — only local email/password auth works. */}
+      {!isOSS && (
+        <>
+          <div className={onboarding_gcp_token ? "sg-grid2" : "sg-grid3"}>
+            <Provider
+              icon={Ic.google(16)}
+              label="Google"
+              ariaLabel="Continue with Google"
+              busy={providerWait === "google"}
+              disabled={!!providerWait}
+              onClick={() => handleServiceProvider("google")}
+            />
+            <Provider
+              icon={Ic.github(16)}
+              label="GitHub"
+              ariaLabel="Continue with GitHub"
+              busy={providerWait === "github"}
+              disabled={!!providerWait}
+              onClick={() => handleServiceProvider("github")}
+            />
+            {!onboarding_gcp_token && (
+              <Provider
+                icon={Ic.sso(16)}
+                label="SSO"
+                ariaLabel="Continue with SSO/SAML"
+                disabled={!!providerWait}
+                onClick={handleSsoLogin}
+              />
+            )}
+          </div>
+          <Or />
+        </>
+      )}
+      <RHFField
         name="fullName"
-        label="Full Name"
+        label="Full name"
+        placeholder="Jane Cooper"
+        autoComplete="name"
       />
-      <RHFTextField
-        placeholder="Enter Email address"
-        size="medium"
+      <RHFField
         name="email"
-        label={requireWorkEmail ? "Business Email ID" : "Email ID"}
+        label={requireWorkEmail ? "Work email" : "Email address"}
+        placeholder="you@company.com"
+        autoComplete="email"
+        help={
+          isOSS ? undefined : "We’ll email you a password to finish signing up."
+        }
       />
       {isOSS && (
         <>
-          <RHFTextField
-            placeholder="Enter password"
-            size="medium"
+          <RHFField
             name="password"
-            label="Set Password"
-            type={password.value ? "text" : "password"}
+            label="Set password"
+            placeholder="Enter password"
             autoComplete="new-password"
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton onClick={password.onToggle} edge="end">
-                    <Iconify
-                      icon={
-                        password.value
-                          ? "solar:eye-bold"
-                          : "solar:eye-closed-bold"
-                      }
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
+            eye
+            help="At least 8 characters."
           />
-          <RHFTextField
-            placeholder="Re-enter password"
-            size="medium"
+          <RHFField
             name="confirmPassword"
-            label="Confirm Password"
-            type={confirmPassword.value ? "text" : "password"}
+            label="Confirm password"
+            placeholder="Re-enter password"
             autoComplete="new-password"
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton onClick={confirmPassword.onToggle} edge="end">
-                    <Iconify
-                      icon={
-                        confirmPassword.value
-                          ? "solar:eye-bold"
-                          : "solar:eye-closed-bold"
-                      }
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
+            eye
           />
         </>
       )}
       {!!errorMsg && (
-        <Alert
-          icon={
-            <Iconify
-              icon="solar:danger-triangle-linear"
-              color="status.danger.fg"
-            />
-          }
-          severity="error"
-        >
+        <Alert>
           {errorMsg}
+          {/already exists/i.test(errorMsg) && (
+            <>
+              {" "}
+              <LinkBtn to={paths.auth.jwt.login + search}>
+                Log in instead
+              </LinkBtn>
+            </>
+          )}
         </Alert>
       )}
-
-      <LoadingButton
-        size="large"
-        disabled={registerSuccess}
-        fullWidth
-        color="primary"
-        type="submit"
-        variant="contained"
-        loading={loading}
-      >
-        Continue
-      </LoadingButton>
-      <Typography
-        fontWeight={"fontWeightRegular"}
-        sx={{
-          fontSize: "12px",
-          paddingX: "10px",
-          lineHeight: "24px",
-          textAlign: "center",
-          marginTop: -2,
-          color: "text.secondary",
-        }}
-      >
-        By clicking continue, you agree to our
-        <Link
-          href="https://futureagi.com/terms"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Terms of Service
-        </Link>{" "}
-        and
-        <Link
-          href="https://futureagi.com/privacy"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Privacy Policy
-        </Link>
-        .
-      </Typography>
-      {/* {registerSuccess && (
-        <Alert severity="success" sx={{ textAlign: "center", display: "flex", justifyContent: "center" }} icon={false}>
-          Thanks for registering! <br />
-          Your login credentials have been sent to your email.
-        </Alert>
-      )} */}
-      {/* Self-hosted has no OAuth apps and no IdP, so social and SSO sign-up
-          are hidden entirely — only local email/password auth works. */}
-      {!isOSS && (
-        <Divider>
-          <Typography variant="body2" sx={{ color: "text.disabled" }}>
-            or
-          </Typography>
-        </Divider>
-      )}
-      <Stack spacing={1.5}>
-        {!isOSS && (
-          <>
-            <Button
-              size="large"
-              variant="outlined"
-              color="inherit"
-              onClick={() => handleServiceProvider("google")}
-              startIcon={<Iconify icon="logos:google-icon" width={20} />}
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px" }}
-              >
-                Continue with Google
-              </Typography>
-            </Button>
-            {/*
       <Button
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius:"4px",
-          display: "flex",
-          height: 44,
-
-          color: "text.primary",
-          "& .MuiButton-startIcon": {
-            marginRight: 0,
-            width: 24,
-            paddingLeft: 1,
-          },
-        }}
-        startIcon={<Iconify icon="logos:microsoft-icon" width={20} />}
-        // onClick={() => handleServiceProvider("github")}
+        type="submit"
+        disabled={registerSuccess}
+        busy={loading}
+        busyLabel="Creating account"
       >
-        <Typography
-          sx={{
-            fontWeight: 500,
-            paddingLeft: "10px",
-            fontSize: "12px",
-            marginRight: -1.5,
-          }}
-        >
-          Continue with Microsoft
-        </Typography>
-      </Button> */}
-            <Button
-              size="large"
-              variant="outlined"
-              color="inherit"
-              onClick={() => handleServiceProvider("github")}
-              startIcon={
-                <Iconify
-                  icon="bi:github"
-                  width={24}
-                  sx={{ color: "text.primary" }}
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", color: "text.primary" }}
-              >
-                Continue with Github
-              </Typography>
-            </Button>
-            {!onboarding_gcp_token && (
-              <Button
-                size="large"
-                variant="outlined"
-                color="inherit"
-                onClick={handleSsoLogin}
-                startIcon={
-                  <SvgColor
-                    sx={{ marginLeft: 2 }}
-                    src="/assets/icons/ic_sso_saml.svg"
-                  />
-                }
-              >
-                <Typography
-                  fontWeight={"fontWeightMedium"}
-                  sx={{ fontSize: "12px", marginRight: -1.5 }}
-                >
-                  Continue with SSO/SAML
-                </Typography>
-              </Button>
-            )}
-          </>
-        )}
-
-        <Typography
-          fontSize={"12px"}
-          fontWeight={"fontWeightMedium"}
-          color="text.secondary"
-          sx={{ textAlign: "center" }}
-        >
-          Have an account?
-          <Link
-            variant="subtitle2"
-            component={RouterLink}
-            to={paths.auth.jwt.login + search}
-            sx={{ color: "primary.main" }}
-          >
-            {" "}
-            Sign In
-          </Link>
-        </Typography>
-      </Stack>
-    </Stack>
+        Create account
+      </Button>
+      <p className="sg-foot">
+        Already have an account?{" "}
+        <LinkBtn to={paths.auth.jwt.login + search}>Log in</LinkBtn>
+      </p>
+    </>
   );
 
   return (
-    <Box sx={{ display: "flex", width: "100%", height: "100vh" }}>
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          display: "flex",
-          justifyContent: "center",
-
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            width: "100%",
-            px: 10,
-            paddingY: "100px",
-            height: "fit-content",
-          }}
-        >
-          <FormProvider methods={methods} onSubmit={onSubmit}>
-            {registerSuccess ? (
-              <PasswordSentView
-                email={email}
-                isSubmitting={loading}
-                errorMsg={errorMsg}
-                password={password}
-                setRegisterSuccess={setRegisterSuccess}
-              />
-            ) : (
-              <Stack spacing={4}>
-                {renderHead}
-                {renderForm}
-              </Stack>
-            )}
-          </FormProvider>
-        </Box>
-      </Box>
-
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout
+      mode="signup"
+      // Self-hosted sign-up follows the wide setup cards; same width, no jump.
+      wide={isOSS}
+      legal={!registerSuccess}
+      stepKey={registerSuccess ? "sent" : "form"}
+    >
+      <FormProvider methods={methods} onSubmit={onSubmit}>
+        <div className="sg-body" style={{ animation: "none" }}>
+          {registerSuccess ? (
+            <PasswordSentView
+              email={email}
+              isSubmitting={loading}
+              errorMsg={errorMsg}
+              setRegisterSuccess={setRegisterSuccess}
+            />
+          ) : (
+            renderForm
+          )}
+        </div>
+      </FormProvider>
+    </AuthSignalLayout>
   );
 }

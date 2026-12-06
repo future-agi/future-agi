@@ -27,11 +27,11 @@ test('AUTH-E2E-021: an invited member sets a password and signs in', {
   await page.goto(new URL(invite.invite_link, E2E.appUrl).pathname);
   const password = 'Cedar/Meadow';
   await page.getByLabel('Password', { exact: true }).fill(password, { timeout: UI_READY });
-  await page.getByLabel('Confirm Password', { exact: true }).fill(password);
+  await page.getByLabel('Confirm password', { exact: true }).fill(password);
   const [me] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/accounts/user-info/' && r.request().method() === 'GET',
       { timeout: UI_READY }),
-    page.getByRole('button', { name: 'Set Password & Continue' }).click(),
+    page.getByRole('button', { name: 'Set password & continue' }).click(),
   ]);
   expect(me.status()).toBe(200);
   const account = await me.json();

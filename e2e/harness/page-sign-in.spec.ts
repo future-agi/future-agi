@@ -8,7 +8,7 @@ test('a page from the page-sign-in fixture starts signed out: the sign-in page s
   // A browser that already held tokens would be sent past the sign-in page (GuestGuard), so the form
   // being there proves the fixture injected no session.
   await page.goto('/auth/jwt/login');
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: UI_READY });
+  await expect(page.getByRole('button', { name: 'Log in', exact: true })).toBeVisible({ timeout: UI_READY });
   await expect(page).toHaveURL(/\/auth\/jwt\/login/);
 });
 

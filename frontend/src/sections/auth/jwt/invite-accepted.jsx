@@ -1,16 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { markAuthMethodPending } from "src/auth/last-auth-method";
 import { useForm } from "react-hook-form";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
-import Link from "@mui/material/Link";
-import LoadingButton from "@mui/lab/LoadingButton";
-import InputAdornment from "@mui/material/InputAdornment";
-import IconButton from "@mui/material/IconButton";
-import Button from "@mui/material/Button";
-import { Alert, Box, CircularProgress } from "@mui/material";
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
-import Iconify from "src/components/iconify";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ResetPasswordSchema } from "./validation";
 import { useMutation } from "@tanstack/react-query";
@@ -19,14 +10,20 @@ import { useSnackbar } from "src/components/snackbar";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useParams } from "src/routes/hooks";
 import { useAuthContext } from "src/auth/hooks";
-import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert,
+  Button,
+  Field,
+  Head,
+  Ic,
+  LinkBtn,
+  RHFField,
+  Tile,
+  Wait,
+} from "src/sections/auth/signal/parts";
 
 export default function InviteAcceptedPage() {
-  const [showPassword, setShowPassword] = useState({
-    password: false,
-    confirmPassword: false,
-  });
   const [errorMsg, setErrorMsg] = useState("");
   const [tokenStatus, setTokenStatus] = useState("loading"); // "loading" | "valid" | "invalid" | "wrong_user"
   const { enqueueSnackbar } = useSnackbar();
@@ -36,6 +33,9 @@ export default function InviteAcceptedPage() {
   const { login, logout } = useAuthContext();
 
   const orgName = location.state?.orgName || "";
+  // Passed on from the accept step when the invite carries them.
+  const inviteEmail = location.state?.email || "";
+  const invitedBy = location.state?.invitedBy || "";
 
   // Validate invite token on mount
   useEffect(() => {
@@ -77,13 +77,6 @@ export default function InviteAcceptedPage() {
     repeatPassword: "",
   };
 
-  const handleShowPassword = (name) => {
-    setShowPassword((pre) => ({
-      ...pre,
-      [name]: !pre[name],
-    }));
-  };
-
   const { handleSubmit, control, watch, trigger } = useForm({
     mode: "onChange",
     defaultValues,
@@ -98,6 +91,7 @@ export default function InviteAcceptedPage() {
       }),
     onSuccess: async (response) => {
       try {
+        markAuthMethodPending("email");
         await login(response);
         if (response?.data?.is_first_login) {
           navigate(paths.auth.jwt.setup_org);
@@ -126,195 +120,79 @@ export default function InviteAcceptedPage() {
     setNewPassword(data);
   });
 
-  const renderHead = (
-    <Stack sx={{ mb: 4 }}>
-      <Typography
-        fontWeight="fontWeightSemiBold"
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Set Your Password
-      </Typography>
-      {orgName && (
-        <Typography
-          fontWeight="fontWeightRegular"
-          sx={{
-            fontSize: "16px",
-            color: "text.secondary",
-            fontFamily: "Inter",
-            lineHeight: "24px",
-            mt: 1,
-          }}
-        >
-          Welcome to {orgName}! Set a password to get started.
-        </Typography>
-      )}
-    </Stack>
-  );
-
   const renderForm = (
-    <Stack spacing={3} maxWidth="440px">
-      <Typography
-        variant="m3"
-        fontWeight="fontWeightMedium"
-        fontFamily="Inter"
-        lineHeight="24px"
-      >
-        Please set your password. The password should have at least 8 characters
-        with at least 1 letter and 1 number or special character
-      </Typography>
-      <FormTextFieldV2
-        size="small"
-        fullWidth
+    <form onSubmit={onSubmit} className="sg-body" style={{ animation: "none" }}>
+      {orgName && (
+        <div className="sg-org">
+          <span className="sg-av">{orgName.charAt(0).toUpperCase()}</span>
+          <div>
+            <b>{orgName}</b>
+            <span>
+              {invitedBy ? `${invitedBy} invited you` : "You’re invited"}
+            </span>
+          </div>
+        </div>
+      )}
+      <Head
+        title="Set your password"
+        sub={
+          orgName
+            ? `Welcome to ${orgName}! Set a password to get started.`
+            : "Set a password to get started."
+        }
+      />
+      {inviteEmail && (
+        <Field label="Email address" value={inviteEmail} readOnly />
+      )}
+      <RHFField
         control={control}
-        placeholder="Enter your password"
-        fieldName="newPassword"
+        name="newPassword"
         label="Password"
+        placeholder="Enter your password"
+        autoComplete="new-password"
+        autoFocus
+        eye
+        help="At least 8 characters, with a letter and a number or symbol."
         onChange={() => {
           if (watch("repeatPassword")) trigger("repeatPassword");
         }}
-        type={showPassword.password ? "text" : "password"}
-        InputProps={{
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton
-                onClick={() => handleShowPassword("password")}
-                edge="end"
-              >
-                <Iconify
-                  icon={
-                    showPassword.password
-                      ? "solar:eye-bold"
-                      : "solar:eye-closed-bold"
-                  }
-                />
-              </IconButton>
-            </InputAdornment>
-          ),
-        }}
       />
-      <FormTextFieldV2
-        fullWidth
-        size="small"
+      <RHFField
         control={control}
-        fieldName="repeatPassword"
+        name="repeatPassword"
+        label="Confirm password"
         placeholder="Confirm your password"
-        label="Confirm Password"
-        type={showPassword.confirmPassword ? "text" : "password"}
-        InputProps={{
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton
-                onClick={() => handleShowPassword("confirmPassword")}
-                edge="end"
-              >
-                <Iconify
-                  icon={
-                    showPassword.confirmPassword
-                      ? "solar:eye-bold"
-                      : "solar:eye-closed-bold"
-                  }
-                />
-              </IconButton>
-            </InputAdornment>
-          ),
-        }}
+        autoComplete="new-password"
+        eye
       />
-      {!!errorMsg && (
-        <Alert
-          icon={
-            <Iconify
-              icon="solar:danger-triangle-linear"
-              color="status.danger.fg"
-            />
-          }
-          severity="error"
-          sx={{
-            width: "100%",
-          }}
-        >
-          {errorMsg}
-        </Alert>
-      )}
-      <LoadingButton
-        fullWidth
-        size="large"
-        type="submit"
-        variant="contained"
-        loading={isPending}
-        color="primary"
-      >
-        Set Password & Continue
-      </LoadingButton>
-    </Stack>
+      {!!errorMsg && <Alert>{errorMsg}</Alert>}
+      <Button type="submit" busy={isPending} busyLabel="Setting password">
+        Set password &amp; continue
+      </Button>
+    </form>
   );
 
   const renderTokenInvalid = (
-    <Stack sx={{ maxWidth: "440px" }} spacing={3}>
-      <Typography
-        fontWeight="fontWeightSemiBold"
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
+    <>
+      <Tile>{Ic.clock(20)}</Tile>
+      <Head
+        title="Invite link expired"
+        sub="This invite link has expired or is invalid. Contact your administrator for a new invite."
+      />
+      <Button
+        variant="secondary"
+        onClick={() => navigate(paths.auth.jwt["forget-password"])}
       >
-        Invite Link Expired
-      </Typography>
-      <Alert
-        icon={
-          <Iconify
-            icon="solar:danger-triangle-linear"
-            color="status.danger.fg"
-          />
-        }
-        severity="error"
-        sx={{
-          width: "100%",
-        }}
-      >
-        This invite link has expired or is invalid.
-      </Alert>
-      <Typography
-        variant="body2"
-        sx={{
-          color: "text.secondary",
-          fontFamily: "Inter",
-        }}
-      >
-        Contact your administrator for a new invite.
-      </Typography>
-      <Link
-        component={RouterLink}
-        href={paths.auth.jwt["forget-password"]}
-        variant="subtitle2"
-        color="primary"
-        underline="hover"
-      >
-        Go to Forgot Password
-      </Link>
-    </Stack>
+        Go to forgot password
+      </Button>
+      <div className="sg-row">
+        <LinkBtn to={paths.auth.jwt.login}>Back to log in</LinkBtn>
+      </div>
+    </>
   );
 
   const renderLoading = (
-    <Stack spacing={2} alignItems="center" sx={{ py: 10 }}>
-      <CircularProgress size={32} />
-      <Typography
-        fontWeight="fontWeightMedium"
-        sx={{
-          fontSize: "12px",
-          color: "text.secondary",
-          fontFamily: "Inter",
-        }}
-      >
-        Validating invite link...
-      </Typography>
-    </Stack>
+    <Wait title="Accepting your invitation" sub="Validating the invite link…" />
   );
 
   const handleLogoutAndRetry = async () => {
@@ -329,90 +207,24 @@ export default function InviteAcceptedPage() {
   };
 
   const renderWrongUser = (
-    <Stack sx={{ maxWidth: "440px" }} spacing={3}>
-      <Typography
-        fontWeight="fontWeightSemiBold"
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Wrong Account
-      </Typography>
-      <Alert
-        icon={
-          <Iconify icon="solar:danger-triangle-linear" color="warning.main" />
-        }
-        severity="warning"
-        sx={{
-          width: "100%",
-        }}
-      >
-        {errorMsg}
-      </Alert>
-      <Typography
-        variant="body2"
-        sx={{
-          color: "text.secondary",
-          fontFamily: "Inter",
-        }}
-      >
-        This invitation is for a different account. Please logout and try again
-        with the correct account.
-      </Typography>
-      <Button
-        fullWidth
-        size="large"
-        variant="contained"
-        color="primary"
-        onClick={handleLogoutAndRetry}
-      >
-        Logout & Try Again
-      </Button>
-    </Stack>
+    <>
+      <Tile>{Ic.users(20)}</Tile>
+      <Head title="Wrong account" />
+      {errorMsg && <Alert kind="warn">{errorMsg}</Alert>}
+      <Button onClick={handleLogoutAndRetry}>Log out &amp; try again</Button>
+    </>
   );
 
   const renderPageContent = () => {
     if (tokenStatus === "loading") return renderLoading;
     if (tokenStatus === "invalid") return renderTokenInvalid;
     if (tokenStatus === "wrong_user") return renderWrongUser;
-    return (
-      <form onSubmit={onSubmit}>
-        {renderHead}
-        {renderForm}
-      </form>
-    );
+    return renderForm;
   };
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-          bgcolor: "background.paper",
-          paddingY: "100px",
-          overflowY: "auto",
-        }}
-      >
-        <Box sx={{ width: "640px", px: 10, height: "fit-content" }}>
-          {renderPageContent()}
-        </Box>
-      </Box>
-
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout mode="signup" stepKey={tokenStatus}>
+      {renderPageContent()}
+    </AuthSignalLayout>
   );
 }
