@@ -329,17 +329,19 @@ class WorkspaceManagementView(APIView):
             created_users = []
             failed_users = []
             other_org_users = []
-            # Each address is handled once however often, and in whatever
-            # case, it is named.
-            handled: set[str] = set()
+            # Each account is handled once, however often and in whatever case
+            # its address is named; accounts whose addresses differ only in
+            # case are each handled when named exactly. An address with no
+            # account is handled once whatever its case.
+            handled_accounts: set[object] = set()
+            handled_addresses: set[str] = set()
             changed_error = "Account changed during the request; retry."
             for email in emails:
                 email_key = email.lower()
-                if email_key in handled:
-                    continue
-                handled.add(email_key)
                 if email_key in unlocked:
-                    failed_users.append({"email": email, "error": changed_error})
+                    if email_key not in handled_addresses:
+                        handled_addresses.add(email_key)
+                        failed_users.append({"email": email, "error": changed_error})
                     continue
                 # The locked account with exactly this address, else the only
                 # one with it in another case.
@@ -347,14 +349,24 @@ class WorkspaceManagementView(APIView):
                 if member is None:
                     folded = locked_by_folded_email.get(email_key, [])
                     if len(folded) > 1:
-                        failed_users.append(
-                            {
-                                "email": email,
-                                "error": "Address matches more than one account.",
-                            }
-                        )
+                        if email not in handled_addresses:
+                            handled_addresses.add(email)
+                            failed_users.append(
+                                {
+                                    "email": email,
+                                    "error": "Address matches more than one account.",
+                                }
+                            )
                         continue
                     member = folded[0] if folded else None
+                if member is not None:
+                    if member.pk in handled_accounts:
+                        continue
+                    handled_accounts.add(member.pk)
+                else:
+                    if email_key in handled_addresses:
+                        continue
+                    handled_addresses.add(email_key)
                 waiting_membership = (
                     pending.get(member.pk) if member is not None else None
                 )

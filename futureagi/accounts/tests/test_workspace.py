@@ -389,6 +389,26 @@ class TestWorkspaceCreateAPI:
         ).exists()
         assert User.objects.filter(email__iexact="twin@futureagi.com").count() == 2
 
+        # Naming both twins exactly, each more than once, seats each of them
+        # once.
+        response = auth_client.post(
+            "/accounts/workspaces/",
+            {
+                "name": "Case Twins Both",
+                "emails": [twins[0].email, twins[1].email, twins[0].email],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.json()["result"]
+        assert sorted(result["added_users"]) == sorted(t.email for t in twins)
+        assert result["failed_users"] == []
+        seats = WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=result["workspace"]["id"], user__in=twins
+        )
+        assert sorted(seat.user_id for seat in seats) == sorted(t.pk for t in twins)
+
     def test_create_workspace_invalid_emails_format(self, auth_client):
         """Emails must be a list."""
         response = auth_client.post(
