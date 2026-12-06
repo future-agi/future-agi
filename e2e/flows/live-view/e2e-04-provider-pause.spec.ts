@@ -21,6 +21,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
   waitForTerminalResultsLoaded,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -94,6 +95,10 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.providerPauseBanner)).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await expect(
+          page.getByTestId('live-run-header').getByText(LIVE_VIEW_COPY.chipPausedOrRunning).first(),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'voice-provider-429-paused');
 
         const resumedTerminal = await pollLiveSnapshot(

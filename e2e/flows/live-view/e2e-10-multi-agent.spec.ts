@@ -25,6 +25,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -142,11 +143,19 @@ test(
         await expect(strip.getByText('Billing Worker', { exact: true }).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await page.getByTestId('participants-toggle-sequence').click();
+        const toggleSequenceButton = page.getByTestId('participants-toggle-sequence');
+        await toggleSequenceButton.click();
         await expect(page.getByTestId('live-participants-sequence-panel')).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await page.mouse.move(0, 0);
+        await waitForLiveRightPaneLoaded(page);
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+        });
+        await page.mouse.move(0, 0, { steps: 2 });
+        await expect(toggleSequenceButton).not.toBeFocused();
         await expect(page.getByRole('tooltip')).toHaveCount(0, { timeout: 5_000 });
         await captureUiReviewScreenshot(page, testInfo, 'multi-agent-worker-lanes');
 
@@ -303,7 +312,13 @@ test(
     await expect(page.getByText('Shipping Worker').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText('Billing Worker').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.moments)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-    await page.mouse.move(0, 0);
+    await waitForLiveRightPaneLoaded(page);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
+    await page.mouse.move(0, 0, { steps: 2 });
     await expect(page.getByRole('tooltip')).toHaveCount(0, { timeout: 5_000 });
     await captureUiReviewScreenshot(page, testInfo, 'multi-agent-worker-lanes');
     await monitor.assertClean({ minSamples: 1 });

@@ -185,6 +185,7 @@ def _authoring_files(
     *,
     tools: tuple[str, ...],
     multi_agent: bool,
+    modality: str = "text",
 ) -> dict[str, bytes]:
     bundle_digest = "sha256:" + "d" * 64
     sub_goals = [
@@ -195,6 +196,7 @@ def _authoring_files(
     ]
     contract: dict[str, Any] = {
         "agent": "support",
+        "modality": modality,
         "tools": [{"name": tool_name} for tool_name in tools],
     }
     if multi_agent:
@@ -544,7 +546,9 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         },
     )
     index_scenarios(environment, documents)
-    authored = _authoring_files(documents, tools=tools, multi_agent=multi_agent)
+    authored = _authoring_files(
+        documents, tools=tools, multi_agent=multi_agent, modality=modality
+    )
     archive_bytes = archives.pack_archive(authored)
     object_key = archives.pair_key(organization.id, environment.id, archive_bytes)
     archives.put_archive(object_key, archive_bytes)
@@ -899,21 +903,24 @@ def _set_org_live_view_disabled(options: dict[str, Any]) -> dict[str, Any]:
 
     org_id = str(options["organization_id"])
     disabled = bool(options.get("disabled", True))
-    global_disabled = bool(options.get("global_disabled", False))
+    global_disabled_opt = options.get("global_disabled")
     cache_key = f"e2e:live_view_disabled_org:{org_id}"
     global_key = "e2e:live_view_global_disabled"
     if disabled:
         cache.set(cache_key, True, timeout=3600)
     else:
         cache.delete(cache_key)
-    if global_disabled:
-        cache.set(global_key, True, timeout=3600)
-    else:
+    if global_disabled_opt is True:
+        cache.set(global_key, org_id, timeout=3600)
+    elif global_disabled_opt is False:
+        if cache.get(global_key) in (org_id, True):
+            cache.delete(global_key)
+    elif not disabled and cache.get(global_key) == org_id:
         cache.delete(global_key)
     return {
         "organizationId": org_id,
         "disabled": disabled,
-        "globalDisabled": global_disabled,
+        "globalDisabled": bool(cache.get(global_key)),
         "liveViewFlagUnpatched": (
             live_view_flag.live_view_enabled.__module__
             == "simulate.services.live_view_flag"

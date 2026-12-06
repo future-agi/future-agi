@@ -22,6 +22,7 @@ import {
   seedLiveViewEnvironment,
   FakeGuestScript,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
   type RunGroupCreateResponse,
   type RunGroupDetailResponse,
 } from './helpers';
@@ -189,6 +190,7 @@ test(
         await expect(groupBar1).toContainText(secondEnv.environmentName);
         await expect(groupBar1).toContainText(blockedEnv.environmentName);
         await expect(groupBar1.getByRole('alert')).toContainText(blockedEnv.environmentName);
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'run-group-member-1');
 
         // Switch to healthy member 2 directly through the group bar link and verify group bar on member 2.
@@ -207,6 +209,7 @@ test(
         await expect(groupBar2).toContainText(firstEnv.environmentName);
         await expect(groupBar2).toContainText(secondEnv.environmentName);
         await expect(groupBar2).toContainText(/Failed to start/i);
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'run-group-member-2');
         await monitorFirst.assertClean({ minSamples: 1 });
         await monitorSecond.assertClean({ minSamples: 1 });

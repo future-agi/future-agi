@@ -485,7 +485,7 @@
     {
       "pattern": "e2e/flows/live-view/live_view_seed.py",
       "reason": "Inspected live-view E2E seed: the CREATE TABLE literal is a synthetic SQLite schema.sql fixture packed into a test world archive; the module writes only Django ORM fixtures and executes no ClickHouse or raw SQL statements.",
-      "sha256": "ebebdc87a886eeec77d903dbe22dcc654a34fac1990afae45a8b31198a3b135f"
+      "sha256": "851dc472ab690be68b9c69ef2c4913f27277ae0e737025eacb33d0c147b34c9a"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

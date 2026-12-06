@@ -128,14 +128,43 @@ test(
           )
           .toBe(true);
 
-        // Open the live page WHILE the call is actively live and audit live DOM, console, storage, and HTTP response bodies.
+        // Intercept the synthetic Vapi listen capability WS so clicking Listen live connects cleanly
+        // without external network failures logging the sentinel URL to the browser console.
+        let listenWsConnections = 0;
+        await page.routeWebSocket(listenSentinel, (ws) => {
+          listenWsConnections += 1;
+          ws.onClose(() => {});
+        });
+
+        // Open the live page WHILE the call is actively live, click Listen live, and audit live DOM,
+        // console, storage, HTTP response bodies, and /ws/simulate/runs/ WebSocket frames.
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
         await expect(page.getByTestId('live-call-player')).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        const listenLiveButton = page.getByTestId('call-listen-live-button');
+        await expect(listenLiveButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(listenLiveButton).toBeEnabled({ timeout: UI_READY_TIMEOUT_MS });
+        await listenLiveButton.click();
+        await expect
+          .poll(() => listenWsConnections, { timeout: UI_READY_TIMEOUT_MS })
+          .toBeGreaterThanOrEqual(1);
+        await expect
+          .poll(() => liveBrowserAudit.getCapturedCounts().authorizedTrialResponses, {
+            timeout: UI_READY_TIMEOUT_MS,
+          })
+          .toBeGreaterThan(0);
+        await expect
+          .poll(() => liveBrowserAudit.getCapturedCounts().wsFrames, {
+            timeout: UI_READY_TIMEOUT_MS,
+          })
+          .toBeGreaterThan(0);
+
         const liveDomAudit = await liveBrowserAudit.assertNoBrowserLeaks('actively-live-run-page');
         expect(liveDomAudit.domBytes).toBeGreaterThan(0);
         expect(liveDomAudit.responsesChecked).toBeGreaterThan(0);
+        expect(liveDomAudit.authorizedTrialResponsesChecked).toBeGreaterThan(0);
+        expect(liveDomAudit.wsFramesChecked).toBeGreaterThan(0);
 
         // T17 active audit: authorized member got sentinel; anonymous & cross-org nonmember MUST be denied; DB & logs MUST have zero leaks.
         const liveAudit = inspectT17Leaks({
@@ -210,7 +239,9 @@ test(
           expect(postAudit.workerLogFindings).toEqual([]);
         }
 
-        await liveBrowserAudit.assertNoBrowserLeaks('post-completion-run-page');
+        const postDomAudit = await liveBrowserAudit.assertNoBrowserLeaks('post-completion-run-page');
+        expect(postDomAudit.authorizedTrialResponsesChecked).toBeGreaterThan(0);
+        expect(postDomAudit.wsFramesChecked).toBeGreaterThan(0);
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
         await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({
           timeout: UI_READY_TIMEOUT_MS,

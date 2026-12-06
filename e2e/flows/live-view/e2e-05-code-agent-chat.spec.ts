@@ -27,6 +27,7 @@ import {
   settleBlockerPreflight,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
   waitForTerminalResultsLoaded,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
@@ -169,7 +170,12 @@ test(
           new RegExp(runDetailPageUrl(environmentId, runTestId, testExecutionId)),
           { timeout: UI_READY_TIMEOUT_MS },
         );
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+        await expect(
+          page
+            .getByTestId('live-run-header')
+            .getByText(LIVE_VIEW_COPY.chipRunningOrFinishing)
+            .first(),
+        ).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
 
@@ -190,7 +196,12 @@ test(
           .getByText(failedTrial!.scenario_name)
           .first()
           .click({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+        await expect(
+          page
+            .getByTestId('live-run-header')
+            .getByText(LIVE_VIEW_COPY.chipRunningOrFinishing)
+            .first(),
+        ).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page.getByTestId('thread-flag-count')).toContainText(/1\s+flag/i, {
@@ -205,6 +216,7 @@ test(
         await expect(page.getByText('issue_refund').first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'chat-live-failed-flag');
 
         const terminalSnapshot = await pollLiveSnapshot(

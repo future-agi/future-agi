@@ -25,6 +25,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForLiveRightPaneLoaded,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -119,6 +120,7 @@ test(
         await expect(toolLogStage.getByText('mcp.apply_credit').first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-live');
 
         // Enable Errors only: successful rows MUST disappear while failed row stays visible.

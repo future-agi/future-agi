@@ -32,6 +32,11 @@ export function auditBrowserT17Capture(
       cacheControl: string;
       bodyText: string;
     }>;
+    wsFrames?: Array<{
+      url: string;
+      pathname: string;
+      payloadText: string;
+    }>;
   },
   options: {
     label?: string;
@@ -46,6 +51,7 @@ export function auditBrowserT17Capture(
   sessionStorageKeysChecked: number;
   responsesChecked: number;
   authorizedTrialResponsesChecked: number;
+  wsFramesChecked: number;
 };
 
 export interface SnapshotMonitorController {

@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { BrowserContext, Page, Response, Route, TestInfo } from '@playwright/test';
+import type { BrowserContext, Page, Response, Route, TestInfo, WebSocket } from '@playwright/test';
 import { expect } from '../../lib/fixtures';
 import type { ApiClient } from '../../lib/api-client';
 import { E2E } from '../../lib/env';
@@ -620,6 +620,10 @@ export const LIVE_VIEW_COPY = {
   stopDialogTitle: 'Stop this run?',
   stopConfirmAction: 'Stop run',
   chipRunning: 'Running',
+  chipPaused: 'Paused',
+  chipFinishing: 'Finishing',
+  chipRunningOrFinishing: /^(Running|Finishing)$/i,
+  chipPausedOrRunning: /^(Paused|Running)$/i,
   chipCompleted: 'Completed',
   chipStopRequested: 'Stop requested',
   chipStopped: 'Stopped',
@@ -1098,14 +1102,17 @@ export function setOrgLiveViewDisabled(
   disabled: boolean,
   options?: { globalDisabled?: boolean },
 ): LiveViewFlagToggleResult {
+  const seedOptions: Record<string, unknown> = {
+    action: 'set_org_live_view_disabled',
+    organization_id: organizationId,
+    disabled,
+  };
+  if (options?.globalDisabled !== undefined) {
+    seedOptions.global_disabled = options.globalDisabled;
+  }
   return runLiveViewSeedScript({
     SEED_SUFFIX: seedSuffix(),
-    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
-      action: 'set_org_live_view_disabled',
-      organization_id: organizationId,
-      disabled,
-      global_disabled: options?.globalDisabled ?? false,
-    }),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify(seedOptions),
   }) as LiveViewFlagToggleResult;
 }
 
@@ -1263,6 +1270,24 @@ export async function waitForTerminalResultsLoaded(
   }
 }
 
+/**
+ * Waits for the Live View Sub-goals and Evals right pane to finish loading
+ * (no skeleton placeholders or error banner remaining) before capturing screenshots.
+ */
+export async function waitForLiveRightPaneLoaded(page: Page): Promise<void> {
+  const rightPane = page.getByTestId('live-right-pane');
+  await expect(rightPane).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+  await expect(page.getByTestId('live-right-pane-loading')).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect(page.getByTestId('live-right-pane-error')).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect(rightPane.locator('.MuiSkeleton-root')).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+}
+
 function resolveDistributedWorkerContainer(backendContainer: string): string | null {
   try {
     const project = execFileSync(
@@ -1413,17 +1438,24 @@ export interface LiveT17BrowserAuditResult {
   sessionStorageKeysChecked: number;
   responsesChecked: number;
   authorizedTrialResponsesChecked: number;
+  wsFramesChecked: number;
 }
 
 export interface LiveT17BrowserAuditHandle {
   assertNoBrowserLeaks: (label: string) => Promise<LiveT17BrowserAuditResult>;
+  getCapturedCounts: () => {
+    responses: number;
+    authorizedTrialResponses: number;
+    wsFrames: number;
+  };
   dispose: () => void;
 }
 
 /**
- * Attaches live T17 browser listeners (console + all textual HTTP response bodies)
- * and audits live DOM (`page.content()`), console, localStorage, sessionStorage,
- * and captured HTTP responses while a call is actively live or on a public share page.
+ * Attaches live T17 browser listeners (console, textual HTTP response bodies,
+ * and /ws/simulate/runs/ WebSocket frames) and audits live DOM (`page.content()`),
+ * console, localStorage, sessionStorage, captured HTTP responses, and WS frames
+ * while a call is actively live or on a public share page.
  */
 export function attachLiveT17BrowserAudit(
   page: Page,
@@ -1434,6 +1466,7 @@ export function attachLiveT17BrowserAudit(
   },
 ): LiveT17BrowserAuditHandle {
   const { executionId, sentinel, allowAuthorizedTrialPath = false } = options;
+  const authorizedTrialPrefix = `/simulate/v3/test-executions/${executionId}/live/trials/`;
   const consoleMessages: string[] = [];
   const capturedResponses: Array<{
     url: string;
@@ -1442,7 +1475,14 @@ export function attachLiveT17BrowserAudit(
     cacheControl: string;
     bodyText: string;
   }> = [];
+  const capturedWsFrames: Array<{
+    url: string;
+    pathname: string;
+    payloadText: string;
+  }> = [];
   const pendingReads = new Set<Promise<void>>();
+  const wsCleanupCallbacks: Array<() => void> = [];
+  let authorizedTrialResponsesSeen = 0;
 
   const onConsole = (message: { text: () => string }) => {
     consoleMessages.push(message.text());
@@ -1476,6 +1516,9 @@ export function attachLiveT17BrowserAudit(
           cacheControl: response.headers()['cache-control'] ?? '',
           bodyText,
         });
+        if (allowAuthorizedTrialPath && pathname.startsWith(authorizedTrialPrefix)) {
+          authorizedTrialResponsesSeen += 1;
+        }
       } catch {
         // Ignore aborted responses during navigation/teardown.
       }
@@ -1484,8 +1527,34 @@ export function attachLiveT17BrowserAudit(
     readPromise.finally(() => pendingReads.delete(readPromise));
   };
 
+  const onWebSocket = (websocket: WebSocket) => {
+    let pathname = '';
+    try {
+      pathname = new URL(websocket.url()).pathname;
+    } catch {
+      return;
+    }
+    if (!pathname.startsWith('/ws/simulate/runs/')) {
+      return;
+    }
+    const onFrameReceived = (frame: { payload: string | Buffer }) => {
+      const payloadText =
+        typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8');
+      capturedWsFrames.push({
+        url: websocket.url(),
+        pathname,
+        payloadText,
+      });
+    };
+    websocket.on('framereceived', onFrameReceived);
+    wsCleanupCallbacks.push(() => {
+      websocket.off('framereceived', onFrameReceived);
+    });
+  };
+
   page.on('console', onConsole);
   page.on('response', onResponse);
+  page.on('websocket', onWebSocket);
 
   const assertNoBrowserLeaks = async (label: string): Promise<LiveT17BrowserAuditResult> => {
     while (pendingReads.size > 0) {
@@ -1517,6 +1586,7 @@ export function attachLiveT17BrowserAudit(
         localStorage: storageSnapshot.localStorage,
         sessionStorage: storageSnapshot.sessionStorage,
         responses: capturedResponses,
+        wsFrames: capturedWsFrames,
       },
       {
         label,
@@ -1529,9 +1599,19 @@ export function attachLiveT17BrowserAudit(
 
   return {
     assertNoBrowserLeaks,
+    getCapturedCounts: () => ({
+      responses: capturedResponses.length,
+      authorizedTrialResponses: authorizedTrialResponsesSeen,
+      wsFrames: capturedWsFrames.length,
+    }),
     dispose: () => {
       page.off('console', onConsole);
       page.off('response', onResponse);
+      page.off('websocket', onWebSocket);
+      for (const cleanup of wsCleanupCallbacks) {
+        cleanup();
+      }
+      wsCleanupCallbacks.length = 0;
     },
   };
 }
@@ -1652,6 +1732,7 @@ export interface InstalledLiveViewMockController {
     runGroupPosts: number;
   };
   setShare: (share: RunShareResponse | null) => void;
+  setLiveViewAllowed: (allowed: boolean) => void;
 }
 
 /**
@@ -1690,7 +1771,7 @@ export async function installLiveViewRoutes(
     return snapshots[clampedIndex];
   };
 
-  const liveViewAllowed = state.liveViewAllowed ?? true;
+  let liveViewAllowed = state.liveViewAllowed ?? true;
 
   await page.route(exactPath(LIVE_VIEW_PATHS.capabilities), (route) =>
     route.fulfill({
@@ -1949,6 +2030,9 @@ export async function installLiveViewRoutes(
     counters,
     setShare: (share: RunShareResponse | null) => {
       activeShare = share;
+    },
+    setLiveViewAllowed: (allowed: boolean) => {
+      liveViewAllowed = allowed;
     },
   };
 }
