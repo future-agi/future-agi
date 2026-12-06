@@ -2860,6 +2860,43 @@ class EvalTemplateBulkDeleteView(APIView):
             return self._gm.bad_request("Evaluation templates could not be deleted")
 
 
+def _user_eval_name_error(cleaned_name, organization, exclude_id=None):
+    """Return the 400 message for an unusable user eval name, or None.
+
+    Shared by create-v2 and update so both answer a bad name with the same
+    specific message instead of failing later in EvalTemplate.clean().
+    ``exclude_id`` leaves the template being updated out of the
+    uniqueness check.
+    """
+    import re
+
+    if not cleaned_name:
+        return "Name is required."
+    if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
+        return "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
+    if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(("-", "_")):
+        return "Name cannot start or end with hyphens (-) or underscores (_)."
+    if "_-" in cleaned_name or "-_" in cleaned_name:
+        return "Name cannot contain consecutive separators (_- or -_)."
+
+    org_matches = EvalTemplate.objects.filter(
+        name=cleaned_name,
+        organization=organization,
+        deleted=False,
+    )
+    system_matches = EvalTemplate.no_workspace_objects.filter(
+        name=cleaned_name,
+        owner=OwnerChoices.SYSTEM.value,
+        deleted=False,
+    )
+    if exclude_id is not None:
+        org_matches = org_matches.exclude(id=exclude_id)
+        system_matches = system_matches.exclude(id=exclude_id)
+    if org_matches.exists() or system_matches.exists():
+        return "An evaluation with this name already exists."
+    return None
+
+
 class EvalTemplateCreateV2View(APIView):
     """
     POST /model-hub/eval-templates/create-v2/
@@ -2909,41 +2946,11 @@ class EvalTemplateCreateV2View(APIView):
 
                 cleaned_name = f"draft-{_uuid.uuid4().hex[:8]}"
             else:
-                # 2. Validate name format
+                # 2-3. Validate name format and uniqueness
                 cleaned_name = req.name.strip()
-                if not cleaned_name:
-                    return self._gm.bad_request("Name is required.")
-                if not re.match(r"^[a-z0-9_-]+$", cleaned_name):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_)."
-                    )
-                if cleaned_name.startswith(("-", "_")) or cleaned_name.endswith(
-                    ("-", "_")
-                ):
-                    return self._gm.bad_request(
-                        "Name cannot start or end with hyphens (-) or underscores (_)."
-                    )
-                if "_-" in cleaned_name or "-_" in cleaned_name:
-                    return self._gm.bad_request(
-                        "Name cannot contain consecutive separators (_- or -_)."
-                    )
-
-                # 3. Check name uniqueness
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned_name,
-                        organization=organization,
-                        deleted=False,
-                    ).exists()
-                    or EvalTemplate.no_workspace_objects.filter(
-                        name=cleaned_name,
-                        owner=OwnerChoices.SYSTEM.value,
-                        deleted=False,
-                    ).exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
+                name_error = _user_eval_name_error(cleaned_name, organization)
+                if name_error:
+                    return self._gm.bad_request(name_error)
 
             # 4. Validate instructions/code (skip for drafts)
             if not is_draft:
@@ -3483,22 +3490,15 @@ class EvalTemplateUpdateView(APIView):
             # Update fields if provided
             # Skip the validation + uniqueness scan when the name is unchanged;
             # autosave otherwise fires the collision query on every keystroke.
+            # Same name rules as create-v2, so a bad name is a specific 400
+            # here instead of a ValidationError from EvalTemplate.clean().
             if req.name is not None and req.name.strip() != template.name:
                 cleaned = req.name.strip()
-                if not re.match(r"^[a-z0-9_-]+$", cleaned):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, hyphens, or underscores."
-                    )
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned, organization=organization, deleted=False
-                    )
-                    .exclude(id=template_id)
-                    .exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
+                name_error = _user_eval_name_error(
+                    cleaned, organization, exclude_id=template.id
+                )
+                if name_error:
+                    return self._gm.bad_request(name_error)
                 template.name = cleaned
 
             # Single source of truth for template format
