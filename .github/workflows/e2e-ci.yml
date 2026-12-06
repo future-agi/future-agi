@@ -83,8 +83,11 @@ jobs:
     # job continues on error too: a lost runner or the job timeout leaves no
     # output (hosted) and does not fail the workflow, so it cannot turn a
     # required aggregate red. No aggregate reads this job's result.
+    # !cancelled() first: a called workflow's first jobs inherit the calling
+    # job's ancestors, so the implicit success() would skip this job below a
+    # skipped caller ancestor and silently keep hosted.
     name: Queue runner pool
-    if: github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true

@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -36,6 +37,411 @@ class BackendOutputTest(unittest.TestCase):
         )
         self.assertIn("-ra", args)
         self.assertIn("--junitxml=junit-${{ matrix.group }}.xml", shard)
+
+
+class QueueRunnerTest(unittest.TestCase):
+    # The GCE pool's runner group admits only the trusted reusable workflow
+    # (future-agi/ci-runner-workflows) at one full commit SHA. No job defined
+    # in this repository requests a self-hosted runner. Backend shards reach
+    # the pool only through backend-queue-gce.yml, which the merge queue's
+    # route job dispatches: the ONLY file here that names the trusted
+    # repository. GitHub resolves a job-level `uses:` whenever it loads a
+    # file, skipped job or not, so backend-ci.yml and backend-queue-ci.yml
+    # must never name it (a bad pin would fail every Backend CI run).
+    TRUSTED = "future-agi/ci-runner-workflows/.github/workflows/backend-shards.yml@"
+    # The merge queue's Blacksmith opt-in (queue-pool, skipped unless
+    # BACKEND_QUEUE_RUNNER is blacksmith) sits above changes, so every job
+    # below it starts with !cancelled() and names its needs' success itself.
+    ROUTED = (
+        "!cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && "
+        "needs.changes.outputs.backend == 'true' && "
+        "inputs.shard_runner == 'gce' && github.event_name == 'merge_group' && "
+        "github.repository == 'future-agi/future-agi' && "
+        "(github.event.merge_group.base_ref == 'refs/heads/dev' || "
+        "github.event.merge_group.base_ref == 'refs/heads/main')"
+    )
+    HOSTED = (
+        "!cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && "
+        "needs.changes.outputs.backend == 'true' && "
+        "(needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted')"
+    )
+
+    @staticmethod
+    def text(name):
+        return (ROOT / ".github/workflows" / name).read_text()
+
+    def jobs(self, name="backend-ci.yml"):
+        jobs = self.text(name).split("\njobs:\n", 1)[1]
+        blocks = re.split(r"^  ([\w-]+):\n", jobs, flags=re.MULTILINE)
+        return dict(zip(blocks[1::2], blocks[2::2], strict=True))
+
+    @staticmethod
+    def condition(body):
+        found = re.search(r"^    if: >-\n((?:      [^\n]*\n)+)", body, re.M)
+        if found:
+            return " ".join(found[1].split())
+        # One line, wrapped in ${{ }} (the form the queue-pool pins require
+        # below a skipped ancestor).
+        found = re.search(r"^    if: \$\{\{ ([^\n]*) \}\}$", body, re.M)
+        return found[1] if found else None
+
+    # The paid Blacksmith label, and the hosted labels every job falls back to.
+    POOL_LABEL = "blacksmith-4vcpu-ubuntu-2404"
+    HOSTED_LABELS = {"ubuntu-latest", "ubuntu-24.04"}
+
+    @staticmethod
+    def permissions(body):
+        found = re.search(r"^    permissions:\n((?:      [^\n]*\n)+)", body, re.M)
+        if not found:
+            return {}
+        return dict(
+            re.fullmatch(r"      ([a-z-]+): (read|write|none)(?: #.*)?", line).groups()
+            for line in found[1].splitlines()
+        )
+
+    def test_the_hosted_files_never_name_the_trusted_repository(self):
+        for name in ("backend-ci.yml", "backend-queue-ci.yml", "retarget-proof.yml"):
+            with self.subTest(workflow=name):
+                self.assertNotIn("ci-runner-workflows", self.text(name))
+                self.assertNotIn("backend-shards.yml", self.text(name))
+        users = [
+            path.name
+            for path in (ROOT / ".github/workflows").iterdir()
+            if path.suffix in {".yml", ".yaml"}
+            and "ci-runner-workflows" in path.read_text()
+        ]
+        self.assertEqual(users, ["backend-queue-gce.yml"])
+
+    def test_every_backend_ci_job_stays_on_hosted_runners(self):
+        # No backend-ci.yml job runs on the GCE pool. Each names a hosted
+        # label, or (the merge queue's Blacksmith opt-in, queue-pool) the
+        # Blacksmith label only when queue-pool answered blacksmith, else a
+        # hosted one. The GCE watchdog, its reader and the hosted rerun are
+        # always hosted.
+        for job, body in self.jobs().items():
+            # Include continuation lines of a folded runs-on scalar.
+            selectors = re.findall(
+                r"^    runs-on:([^\n]*(?:\n      [^\n]*)*)", body, re.M
+            )
+            self.assertEqual(re.findall(r"^    uses: ", body, re.M), [], job)
+            self.assertEqual(len(selectors), 1, job)
+            selector = " ".join(selectors[0].split())
+            if job in ("gce", "gce-result", "gce-rerun"):
+                self.assertIn(selector, self.HOSTED_LABELS, job)
+                continue
+            if selector in self.HOSTED_LABELS:
+                continue
+            pooled = re.fullmatch(
+                r"\$\{\{ (.+) && '([^']+)' \|\| '([^']+)' \}\}", selector
+            )
+            self.assertIsNotNone(pooled, f"{job}: {selector}")
+            self.assertIn(
+                "needs.queue-pool.outputs.pool == 'blacksmith'", pooled[1], job
+            )
+            self.assertEqual(pooled[2], self.POOL_LABEL, job)
+            self.assertIn(pooled[3], self.HOSTED_LABELS, job)
+
+    def test_no_backend_ci_job_asks_for_a_write_permission(self):
+        # Retarget proof calls backend-ci.yml granting actions: read only; a
+        # nested job asking for more fails that whole call at startup.
+        for job, body in self.jobs().items():
+            with self.subTest(job=job):
+                self.assertNotIn("write", self.permissions(body).values())
+        self.assertNotRegex(self.text("backend-ci.yml"), r"(?m)^\s+[a-z-]+: write\b")
+
+    def test_the_gce_shard_workflow_pins_the_trusted_workflow_by_full_sha(self):
+        jobs = self.jobs("backend-queue-gce.yml")
+        self.assertEqual(list(jobs), ["relay", "backend", "pickup", "merge-records"])
+        uses = {
+            job: re.findall(r"^    uses: ([^\n]+)$", body, re.M)
+            for job, body in jobs.items()
+        }
+        self.assertEqual(
+            uses,
+            {
+                "relay": [],
+                "backend": [uses["backend"][0]],
+                "pickup": [],
+                "merge-records": [],
+            },
+        )
+        ref = uses["backend"][0]
+        self.assertTrue(ref.startswith(self.TRUSTED), ref)
+        pin = ref.removeprefix(self.TRUSTED)
+        # Fails until the adoption pin is filled in: never merge a branch, tag
+        # or placeholder reference.
+        self.assertRegex(
+            pin, r"\A[0-9a-f]{40}\Z", "fill in the trusted workflow commit SHA"
+        )
+        self.assertNotRegex(pin, r"\A0+\Z")
+
+    def test_the_gce_shard_workflow_is_dispatch_only_and_least_privilege(self):
+        text = self.text("backend-queue-gce.yml")
+        self.assertIn("\non:\n  workflow_dispatch:\n", text)
+        triggers = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            re.findall(r"(?m)^  ([a-z_]+):$", triggers), ["workflow_dispatch"]
+        )
+        self.assertIn(
+            "\nrun-name: Backend GCE shards for run ${{ inputs.parent_run_id }}"
+            " attempt ${{ inputs.parent_run_attempt }}\n",
+            text,
+        )
+        self.assertIn("\npermissions:\n  contents: read\n", text)
+        jobs = self.jobs("backend-queue-gce.yml")
+        self.assertEqual(
+            self.permissions(jobs["relay"]), {"contents": "read", "actions": "read"}
+        )
+        self.assertEqual(self.permissions(jobs["backend"]), {"contents": "read"})
+        self.assertEqual(
+            self.permissions(jobs["pickup"]), {"contents": "read", "actions": "write"}
+        )
+        # The merge job needs no GITHUB_TOKEN scope (the artifact service
+        # uses the runner's own token), runs on a hosted runner, and runs
+        # only after the shards of a group the relay took, never after a
+        # cancel.
+        merge = jobs["merge-records"]
+        self.assertIn("    permissions: {}\n", merge)
+        self.assertIn("    runs-on: ubuntu-latest\n", merge)
+        self.assertIn("    needs: [relay, backend]\n", merge)
+        self.assertIn(
+            "    if: ${{ !cancelled() && needs.relay.outputs.go == 'true' }}\n", merge
+        )
+        self.assertIn("    name: merge shard records\n", merge)
+        self.assertRegex(
+            merge,
+            r"(?m)^        uses: actions/upload-artifact/merge@[0-9a-f]{40} # v[0-9.]+$",
+        )
+        self.assertIn("          name: gce-shard-records\n", merge)
+        self.assertIn("          delete-merged: false\n", merge)
+        self.assertIn("          separate-directories: true\n", merge)
+        self.assertNotIn("secrets", merge)
+        self.assertNotIn("secrets", jobs["backend"])
+        self.assertIn("    name: backend\n", jobs["backend"])
+        self.assertIn("    if: needs.relay.outputs.go == 'true'\n", jobs["backend"])
+        self.assertIn("    if: needs.relay.outputs.go == 'true'\n", jobs["pickup"])
+        # Pickup follows the parent attempt's watchdog; it judges nothing itself.
+        for line in (
+            "          PARENT_RUN_ID: ${{ inputs.parent_run_id }}\n",
+            "          PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt }}\n",
+            "        run: python3 -I .github/scripts/gce_route.py pickup\n",
+        ):
+            self.assertIn(line, jobs["pickup"])
+        # Every artifact copy in the relay is bounded.
+        download, upload = "actions/download-artifact@", "actions/upload-artifact@"
+        copies = [
+            step
+            for step in re.split(r"(?m)^      - ", jobs["relay"])
+            if download in step or upload in step
+        ]
+        # One fetch (the plan job's bundle: two REST calls), then four
+        # hand-overs (no REST call).
+        self.assertEqual(len(copies), 5)
+        self.assertEqual(sum(download in step for step in copies), 1)
+        for step in copies:
+            with self.subTest(step=step.split("\n", 1)[0]):
+                self.assertIn("        timeout-minutes: 5\n", step)
+        self.assertIn(
+            "    if: github.repository == 'future-agi/future-agi' && "
+            "startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/')\n",
+            jobs["relay"],
+        )
+        for line in (
+            "      shards: ${{ needs.relay.outputs.shards }}\n",
+            "      db_artifact: ${{ needs.relay.outputs.db_artifact }}\n",
+            "      db_recipe: ${{ needs.relay.outputs.db_recipe }}\n",
+        ):
+            self.assertIn(line, jobs["backend"])
+        # The GCE shards select exactly the hosted shards' tests.
+        markers = re.search(
+            r'(?m)^  PYTEST_MARKERS: "([^"]+)"$', self.text("backend-ci.yml")
+        )[1]
+        self.assertIn(f'      pytest_markers: "{markers}"\n', jobs["backend"])
+        # The trusted workflow refuses markers outside this character set
+        # (its leg validation); a new marker must stay inside it.
+        self.assertRegex(markers, r"\A[a-z0-9_ ()]{1,300}\Z")
+        # Every artifact the trusted workflow downloads is copied into this
+        # run, from the bundle the plan job built (backend-ci.yml).
+        for artifact in (
+            "backend-lock-wheels",
+            "temporal-test-server",
+            "test-durations-plan",
+        ):
+            self.assertEqual(
+                jobs["relay"].count(f"          name: {artifact}\n"), 1, artifact
+            )
+            self.assertIn(
+                f"          path: ${{{{ runner.temp }}}}/shard-plan/{artifact}/\n",
+                jobs["relay"],
+            )
+            self.assertIn(f'"$plan/{artifact}', self.jobs()["plan"])
+        db = "          name: ${{ steps.capacity.outputs.db_artifact }}\n"
+        self.assertEqual(jobs["relay"].count(db), 1)
+        self.assertIn(
+            "          path: ${{ runner.temp }}/shard-plan/db/\n", jobs["relay"]
+        )
+        self.assertEqual(jobs["relay"].count("          name: backend-shard-plan\n"), 1)
+
+    def test_hosted_shards_run_unless_the_watchdog_chose_the_pool(self):
+        jobs = self.jobs()
+        # Pin the whole conditions: changing an AND to an OR would otherwise
+        # skip shards or route them unnoticed.
+        self.assertEqual(self.condition(jobs["test"]), self.HOSTED)
+        self.assertIn(
+            "    needs: [changes, plan, shard-runner, queue-pool, gce]\n", jobs["test"]
+        )
+        gce = jobs["gce"]
+        self.assertEqual(self.condition(gce), self.ROUTED)
+        self.assertIn("    name: GCE shards\n", gce)
+        self.assertIn("    needs: [changes, plan]\n", gce)
+        self.assertEqual(self.permissions(gce), {"contents": "read", "actions": "read"})
+        self.assertIn("run: python3 -I .github/scripts/gce_route.py watch\n", gce)
+        self.assertIn("PICKUP_TIMEOUT_MIN: ${{ vars.GCE_PICKUP_TIMEOUT_MIN }}", gce)
+        # The one verdict, published for the GCE run's pickup job and the ops
+        # tooling (gce_route.MARKER_STEP): this step runs only for the pool.
+        self.assertIn(
+            "      - name: Shards run on the GCE pool\n"
+            "        if: steps.watch.outputs.leg == 'gce'\n",
+            gce,
+        )
+        self.assertEqual(gce.count("Shards run on the GCE pool"), 1)
+        result = jobs["gce-result"]
+        self.assertIn("    name: GCE shard results\n", result)
+        self.assertIn(
+            "    if: ${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.run_id != '' }}\n",
+            result,
+        )
+        self.assertEqual(
+            self.permissions(result), {"contents": "read", "actions": "read"}
+        )
+        self.assertIn("      rerun: ${{ steps.result.outputs.rerun }}\n", result)
+        # The preemption ledger never touches the verdict. It also records a
+        # group whose result reader failed (its outcomes unknown), and is
+        # kept then too (!cancelled(): the job has failed by that point).
+        ledger = result.split("      - id: ledger\n", 1)[1]
+        self.assertIn(
+            "        if: ${{ !cancelled() && needs.gce.outputs.leg == 'gce' && (steps.result.outcome == 'success'"
+            " || steps.result.outcome == 'failure') }}\n",
+            ledger,
+        )
+        self.assertIn("          RESULT_OUTCOME: ${{ steps.result.outcome }}\n", ledger)
+        self.assertIn(
+            "        if: ${{ !cancelled() && steps.ledger.outcome == 'success' }}\n",
+            ledger,
+        )
+        self.assertEqual(ledger.count("        continue-on-error: true\n"), 2)
+        # The routed group's REST call total reads route's count from the queue.
+        self.assertIn("          ROUTE_CALLS: ${{ inputs.route_calls }}\n", result)
+        self.assertIn("run: python3 -I .github/scripts/gce_route.py ledger\n", ledger)
+        self.assertIn("          name: gce-preemption-ledger\n", ledger)
+        # A GCE shard proven preempted re-runs hosted, that shard only, with
+        # the hosted shard job's own steps; nothing else re-runs.
+        rerun = jobs["gce-rerun"]
+        self.assertEqual(
+            self.condition(rerun),
+            "!cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && "
+            "needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && "
+            "needs.gce-result.result == 'success' && needs.gce-result.outputs.rerun != ''",
+        )
+        # shard-runner and queue-pool only for the shared steps' off-pool
+        # guard (skipped on this hosted label).
+        self.assertIn(
+            "    needs: [changes, plan, shard-runner, queue-pool, gce, gce-result]\n",
+            rerun,
+        )
+        self.assertIn("    runs-on: ubuntu-24.04\n", rerun)
+        self.assertIn(
+            "      matrix: ${{ fromJSON(needs.gce-result.outputs.rerun) }}\n", rerun
+        )
+        self.assertIn("    timeout-minutes: ${{ matrix.timeout }}\n", rerun)
+        self.assertIn(
+            "    name: ${{ matrix.name }} shard ${{ matrix.group }} (hosted rerun)\n",
+            rerun,
+        )
+        self.assertIn("    steps: *backend_shard_steps\n", rerun)
+        self.assertIn("    steps: &backend_shard_steps\n", jobs["test"])
+        self.assertEqual(self.text("backend-ci.yml").count("*backend_shard_steps"), 1)
+        for job in ("collection", "terminal-parity"):
+            self.assertIn("gce-result, gce-rerun]\n", jobs[job])
+        self.assertIn(
+            "BACKEND_SHARD_RERUN: ${{ needs.gce.outputs.leg == 'gce' && needs.gce-result.outputs.rerun || '' }}",
+            jobs["terminal-parity"],
+        )
+        # The plan hands the exact shard matrix to the GCE run, routed groups only.
+        plan = jobs["plan"]
+        routed = (
+            "        if: inputs.shard_runner == 'gce'"
+            " && github.event_name == 'merge_group'\n"
+        )
+        self.assertEqual(plan.count(routed), 2)
+        self.assertIn('--arg shards "$SHARDS"', plan)
+        self.assertIn("          name: backend-shard-plan\n", plan)
+
+    def test_queue_routes_with_one_variable_and_defaults_to_hosted(self):
+        queue = self.text("backend-queue-ci.yml")
+        self.assertIn(
+            "      shard_runner: ${{ needs.route.outputs.runner == 'gce' && 'gce' || 'hosted' }}\n",
+            queue,
+        )
+        # Only printed, in GCE shard results' group total.
+        self.assertIn("      route_calls: ${{ needs.route.outputs.calls }}\n", queue)
+        route = queue.split("\n  route:\n", 1)[1].split("\n  backend:\n", 1)[0]
+        self.assertEqual(
+            self.condition(route),
+            "(vars.BACKEND_QUEUE_RUNNER == 'gce' || vars.BACKEND_QUEUE_RUNNER == 'overflow') && "
+            "github.repository == 'future-agi/future-agi' && "
+            "github.event.merge_group.base_ref == 'refs/heads/dev'",
+        )
+        self.assertIn("    runs-on: ubuntu-latest\n", route)
+        self.assertIn("    timeout-minutes: 12\n", route)
+        self.assertEqual(
+            self.permissions(route),
+            {"contents": "read", "actions": "write", "pull-requests": "read"},
+        )
+        self.assertIn("THRESHOLD: ${{ vars.OVERFLOW_QUEUED_THRESHOLD }}", route)
+        self.assertIn("MODE: ${{ vars.BACKEND_QUEUE_RUNNER }}", route)
+        # No dispatch (and no wait) when the pool cannot hold a whole group.
+        self.assertIn("MAX: ${{ vars.GCE_MAX_CONCURRENT }}", route)
+        # No dispatch while spot preemption runs above its kill threshold.
+        self.assertIn("KILL_PCT: ${{ vars.GCE_PREEMPT_KILL_PCT }}", route)
+        self.assertIn("run: python3 -I .github/scripts/gce_route.py route\n", route)
+        backend = queue.split("\n  backend:\n", 1)[1]
+        backend = backend.split("\n  backend-tests:\n", 1)[0]
+        # A skipped or failed route never skips the suite.
+        self.assertIn("    needs: route\n    # ", backend)
+        self.assertIn("    if: ${{ !cancelled() }}\n", backend)
+        # Exactly what the called backend-ci.yml's jobs ask for (its
+        # queue-pool job reads each queued pull request), never a write.
+        self.assertEqual(
+            self.permissions(backend),
+            {"contents": "read", "actions": "read", "pull-requests": "read"},
+        )
+        # Only the route job may write, and only to dispatch.
+        self.assertEqual(queue.count(": write"), 1)
+
+    def test_route_behaviour_is_tested_in_the_policy_self_test(self):
+        # The routing, watchdog and pickup decisions are unit-tested on
+        # constructed API payloads (.github/scripts/test_gce_route.py), which
+        # the policy self-test job runs on every Backend CI run.
+        policy = self.jobs()["policy-self-test"]
+        self.assertIn("run: python3 -I .github/scripts/test_gce_route.py\n", policy)
+        self.assertTrue((ROOT / ".github/scripts/test_gce_route.py").is_file())
+
+    def test_no_workflow_requests_a_self_hosted_runner(self):
+        workflows = ROOT / ".github/workflows"
+        for path in workflows.iterdir():
+            if path.suffix in {".yml", ".yaml"}:
+                text = path.read_text().lower()
+                self.assertFalse("fagi-gce" in text, path.name)
+                # The backend shards' off-pool guard also runs on any
+                # self-hosted runner: a check of where it runs, not a request.
+                text = text.replace("runner.environment == 'self-hosted'", "")
+                # A runner label, not prose (release notes mention self-hosted installs).
+                self.assertNotRegex(
+                    text,
+                    r"runs-on:[^\n]*self-hosted|['\"]self-hosted['\"]|\[\s*self-hosted",
+                    path.name,
+                )
 
 
 class MetricsShardTest(unittest.TestCase):

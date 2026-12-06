@@ -875,7 +875,8 @@ class BackendWorkflowTest(unittest.TestCase):
     def test_shards_restore_only_this_runs_copy_of_a_dev_push_dump(self):
         plan = self.workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
         # shard-runner and queue-pool only pick the runner pool (hosted unless opted in).
-        self.assertIn("needs: [changes, plan, shard-runner, queue-pool]", self.shard)
+        # gce is the GCE watchdog; the shards also wait for it.
+        self.assertIn("needs: [changes, plan, shard-runner, queue-pool, gce]", self.shard)
         # One store: a dev-push artifact the plan job reads once per run.
         # actions/cache is not readable from queue refs and evicts at 10 GB.
         for text in (self.shard, self.control, plan):

@@ -33,7 +33,7 @@ const MOVED = {
     'e2e-tests'],
   'python-types': ['changes', 'mypy-baseline', 'python-types-pass'],
 };
-// Kept on their hosted label, with the reason. Both private ones resolve
+// Kept on their hosted label, with the reason. The private ones resolve
 // *ee_checkout, which passes the private package token: even a step that would
 // be skipped in a merge group makes its whole job ineligible. The Docker E2E
 // jobs relocate Docker's data-root before their builds, and that relocation is
@@ -45,7 +45,13 @@ const KEPT_HOSTED = {
   'e2e-ci/skills': 'Docker data-root relocation unverified on the 4-vCPU disk layout',
   'e2e-ci/campaign-executor': 'Docker data-root relocation unverified on the 4-vCPU disk layout',
   'e2e-ci/error-feed': 'Docker data-root relocation unverified on the 4-vCPU disk layout',
+  // A GCE shard's hosted rerun: the test job's own steps (its *ee_checkout too).
+  'backend-ci/gce-rerun': 'private package token',
 };
+// Kept hosted, yet listing queue-pool among their needs: the GCE rerun runs the
+// shard steps, whose off-pool guard reads queue-pool's and shard-runner's
+// outputs (both skipped there), never to pick its own label.
+const GUARD_READS_POOL = new Set(['backend-ci/gce-rerun']);
 // Jobs whose condition used GitHub's implicit success(). Once queue-pool sits
 // among their ancestors (skipped on every run without the opt-in) that would
 // skip them, so they name !cancelled() and each other need's success instead.
@@ -56,6 +62,19 @@ const EXPLICIT_SUCCESS = {
     'error-feed'],
   'python-types': ['changes', 'mypy-baseline'],
 };
+// The only conditions that still run a job below a skipped or failed ancestor:
+// !cancelled() as the whole condition or its leftmost && term, or always().
+// success() alone would still skip it and failure() would run it only on a
+// failure, so neither is accepted, including as a later && term
+// (`!cancelled() && success()` re-applies success() over every ancestor).
+const SURVIVES_SKIPPED = /^(?:\$\{\{ (?:!cancelled\(\)(?: && (?![\s\S]*\b(?:success|failure)\(\))[\s\S]+)?|always\(\)) \}\}|always\(\))$/;
+// Every first job of a called workflow, since it inherits the calling job's ancestors.
+const assertCalledRootsSurvive = (uses, label) => {
+  const called = parse(read(uses.replace(/^\.\//, ''))).jobs;
+  for (const [calledId, job] of Object.entries(called))
+    if (needsOf(job).length === 0)
+      assert.match(String(job.if ?? ''), SURVIVES_SKIPPED, `${label}: ${uses}/${calledId}`);
+};
 
 test('every queue workflow asks one hosted job, run from the target branch, whether the candidate may use the paid pool', () => {
   const reference = parse(read(workflowFile('backend-ci'))).jobs['queue-pool'];
@@ -64,7 +83,12 @@ test('every queue workflow asks one hosted job, run from the target branch, whet
     assert.ok(job, `${name}: queue-pool`);
     // Only under the opt-in, so a skipped pool job (no output) means hosted.
     assert.equal(job.if, OPT_IN, name);
-    for (const ctx of contexts()) assert.equal(evaluate(job.if, ctx), optedIn(ctx), `${name}: ${JSON.stringify(ctx)}`);
+    for (const ctx of contexts()) {
+      assert.equal(evaluate(inner(job.if), ctx), optedIn(ctx), `${name}: ${JSON.stringify(ctx)}`);
+      assert.equal(evaluate(inner(job.if), { ...ctx, cancelled: () => true }), false, `${name}: cancelled`);
+    }
+    // Survives a skipped ancestor of a calling job (backend-queue-ci's route).
+    assert.match(job.if, SURVIVES_SKIPPED, name);
     assert.equal(job['runs-on'], 'ubuntu-latest', name);
     assert.equal(job['timeout-minutes'], 5, name);
     // A lost runner or the job timeout leaves no answer (hosted) and does not
@@ -154,13 +178,6 @@ test('the fork check passes its own tests, and both test runners start them', ()
       assert.ok(harness.on[trigger].paths.includes(file), `${trigger}: ${file}`);
 });
 
-// The only conditions that still run a job below a skipped or failed ancestor:
-// !cancelled() as the whole condition or its leftmost && term, or always().
-// success() alone would still skip it and failure() would run it only on a
-// failure, so neither is accepted, including as a later && term
-// (`!cancelled() && success()` re-applies success() over every ancestor).
-const SURVIVES_SKIPPED = /^(?:\$\{\{ (?:!cancelled\(\)(?: && (?![\s\S]*\b(?:success|failure)\(\))[\s\S]+)?|always\(\)) \}\}|always\(\))$/;
-
 test('a skipped or failed queue-pool never skips a job', () => {
   for (const name of POOL_WORKFLOWS) {
     const text = read(workflowFile(name));
@@ -183,12 +200,7 @@ test('a skipped or failed queue-pool never skips a job', () => {
       assert.match(condition, SURVIVES_SKIPPED, `${name}/${id}: ${condition}`);
       assert.doesNotMatch(condition, /queue-pool/, `${name}/${id}`);
       // A called workflow's first jobs inherit the calling job's ancestors.
-      if (jobs[id].uses) {
-        const called = parse(read(jobs[id].uses.replace(/^\.\//, ''))).jobs;
-        for (const [calledId, job] of Object.entries(called))
-          if (needsOf(job).length === 0)
-            assert.match(String(job.if ?? ''), SURVIVES_SKIPPED, `${jobs[id].uses}/${calledId}`);
-      }
+      if (jobs[id].uses) assertCalledRootsSurvive(jobs[id].uses, `${name}/${id}`);
     }
     for (const id of EXPLICIT_SUCCESS[name] ?? []) {
       const condition = jobs[id].if;
@@ -196,6 +208,16 @@ test('a skipped or failed queue-pool never skips a job', () => {
       for (const need of needsOf(jobs[id]).filter(need => need !== 'queue-pool'))
         assert.ok(condition.includes(`needs.${need}.result == 'success'`), `${name}/${id}: ${need}`);
     }
+  }
+  // The queue wrapper's backend call sits below route (skipped unless the GCE
+  // switch is on): backend-ci's first jobs (queue-pool, shard-runner) must
+  // survive that skipped ancestor, or Blacksmith routing silently turns off.
+  const wrapper = parse(read(workflowFile('backend-queue-ci'))).jobs;
+  const calls = Object.entries(wrapper).filter(([, job]) => job.uses && needsOf(job).length > 0);
+  assert.deepEqual(calls.map(([id]) => id), ['backend']);
+  for (const [id, job] of calls) {
+    assert.match(String(job.if ?? ''), SURVIVES_SKIPPED, `backend-queue-ci/${id}`);
+    assertCalledRootsSurvive(job.uses, `backend-queue-ci/${id}`);
   }
   // Two independent jobs keep their exact old outcome (implicit success over changes, plus the plan flag).
   const backend = parse(read(workflowFile('backend-ci'))).jobs;
@@ -218,8 +240,14 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
     'e2e-ci/skills-journeys': 'skills-e2e-journeys',
   };
   const hostedOnlyWhen = {
-    'backend-ci/shard-runner': "github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow'",
+    'backend-ci/shard-runner': "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}",
     'backend-ci/timings': "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    // The GCE route (BACKEND_QUEUE_RUNNER gce or overflow, never a Blacksmith
+    // value): the dispatcher, its read-only watchdog and the result reader
+    // stay on hosted runners.
+    'backend-queue-ci/route': "(vars.BACKEND_QUEUE_RUNNER == 'gce' || vars.BACKEND_QUEUE_RUNNER == 'overflow') && github.repository == 'future-agi/future-agi' && github.event.merge_group.base_ref == 'refs/heads/dev'",
+    'backend-ci/gce': "${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && (github.event.merge_group.base_ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/main') }}",
+    'backend-ci/gce-result': "${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.run_id != '' }}",
     'backend-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.backend-tests.result == 'success' && needs.changes.outputs.backend == 'true' }}",
     'e2e-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}",
   };
@@ -255,7 +283,7 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
       const actual = job['runs-on'];
       if (Object.hasOwn(KEPT_HOSTED, key)) {
         assert.equal(actual, KEPT_HOSTED[key] === 'private package token' ? HOSTED : 'ubuntu-latest', `${key}: ${KEPT_HOSTED[key]}`);
-        assert.ok(!needsOf(job).includes('queue-pool'), `${key}: reads no pool choice`);
+        assert.ok(!needsOf(job).includes('queue-pool') || GUARD_READS_POOL.has(key), `${key}: reads no pool choice`);
         for (const step of job.steps.filter(step => step.uses?.startsWith('actions/setup-node@')))
           assert.equal(step.with.cache, 'yarn', `${key}: the hosted Yarn cache as before`);
         continue;

@@ -8,11 +8,88 @@ permissions:
   actions: read # terminal parity reads job attempts and artifact digests
 
 jobs:
+  route:
+    # Only while the repository variable BACKEND_QUEUE_RUNNER is 'gce' or
+    # 'overflow', for a merge group into dev (only dev has a merge queue; a
+    # future main queue needs its own review): dispatch "Backend GCE
+    # shards" (backend-queue-gce.yml) onto this merge group's queue branch, so
+    # its shards can run on the GCE runner pool. 'overflow' dispatches only
+    # while at least OVERFLOW_QUEUED_THRESHOLD (default 40) workflow runs are
+    # queued. Nothing is dispatched (hosted, no extra wait) while
+    # GCE_MAX_CONCURRENT is unset, invalid or smaller than one whole group,
+    # while this repository's GITHUB_TOKEN quota is low, or while more than
+    # GCE_PREEMPT_KILL_PCT (default 10) percent of the routed shards of the
+    # trailing 24 hours were lost to spot preemption (the preemption ledger
+    # artifact; the reason is logged). Unset or 'hosted' skips this job:
+    # every shard stays on GitHub-hosted runners. Any API error dispatches
+    # nothing (hosted).
+    #
+    # This file and backend-ci.yml never name the trusted shard workflow's
+    # repository: only the dispatched file does, and GitHub loads it only when
+    # this job dispatches it. Whether the shards then really run on the pool
+    # is decided inside backend-ci.yml by its read-only "GCE shards" watchdog.
+    #
+    # Trusted code: this job runs gce_route.py (and its fork check) from the
+    # landed dev tip (merge_group.base_ref, refs/heads/dev: reviewed, merged
+    # code), never from the merge group's own head and never from base_sha,
+    # which under HEADGREEN can be the unlanded head of the entry ahead, whose
+    # pull requests are members of this group too. So no queued pull request
+    # (this entry's or one ahead) can change the check through
+    # .github/scripts: that bypass is closed. Only .github/scripts is checked
+    # out, without credentials, and no step reads any other checked-out file.
+    # NOT closed: GitHub runs a merge_group workflow from the group's own head
+    # commit (not read back here), so an edit to THIS file in the group is
+    # guarded only by review of /.github/ (gce_route.py, "Residual"). A dev
+    # tip without the script fails this job: nothing is dispatched, the group
+    # runs hosted. Otherwise the landed script decides.
+    name: Route backend shards
+    if: >-
+      (vars.BACKEND_QUEUE_RUNNER == 'gce' || vars.BACKEND_QUEUE_RUNNER == 'overflow') &&
+      github.repository == 'future-agi/future-agi' &&
+      github.event.merge_group.base_ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    # Covers the script's per-operation timeouts (test_gce_route.py pins it):
+    # CALL_CAPS["route"] calls at REQUEST_TIMEOUT_SECONDS (30) each, plus
+    # LEDGER_READS ledger archive fetches at DOWNLOAD_TIMEOUT_SECONDS (60)
+    # each (17 x 30 + 2 x 60 = 630 s), plus the checkout; the ~90 s left is
+    # deliberate headroom. Those are per-socket-operation timeouts, not a
+    # wall clock (a trickling response or slow DNS can take longer); a job
+    # timeout dispatches nothing and fails closed (hosted).
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: write # the one dispatch; the script makes no other write
+      pull-requests: read # the fork check reads pulls/N for every member
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+      # Its counted REST calls, for the group's total in GCE shard results.
+      calls: ${{ steps.route.outputs.calls }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: route
+        name: Dispatch the GCE shard run (any error keeps hosted)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ vars.BACKEND_QUEUE_RUNNER }}
+          THRESHOLD: ${{ vars.OVERFLOW_QUEUED_THRESHOLD }}
+          MAX: ${{ vars.GCE_MAX_CONCURRENT }}
+          KILL_PCT: ${{ vars.GCE_PREEMPT_KILL_PCT }}
+        run: python3 -I .github/scripts/gce_route.py route
+
   backend:
-    # The receipt verifier looks up these jobs as backend / <shard>.
+    # The receipt verifier looks up these jobs as backend / <shard>, in this
+    # run, or in the GCE shard run when the shards ran on the pool (the same
+    # names there: backend-queue-gce.yml calls them from a job named backend).
     name: backend
+    needs: route
+    # Run whether route ran, was skipped (hosted) or failed (hosted).
+    if: ${{ !cancelled() }}
     # A queue can mix internal and fork PRs. Run the whole candidate suite
-    # without forwarding repository secrets into the reusable workflow.
+    # without forwarding repository credentials into the reusable workflow.
     uses: ./.github/workflows/backend-ci.yml
     # Everything the called workflow's jobs ask for. Its queue-pool job also
     # reads each queued pull request's head repository.
@@ -20,6 +97,9 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+    with:
+      shard_runner: ${{ needs.route.outputs.runner == 'gce' && 'gce' || 'hosted' }}
+      route_calls: ${{ needs.route.outputs.calls }}
 
   backend-tests:
     # Reusable workflow checks are prefixed with the caller's job name.
