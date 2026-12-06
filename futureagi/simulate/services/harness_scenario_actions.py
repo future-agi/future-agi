@@ -1111,21 +1111,25 @@ def scenario_revisions(environment: HostedHarnessJob, key: str) -> ScenarioRevis
         )
         first_suites.append(suite_id)
         previous = content
+    truncated = len(revisions) > REVISIONS_MAX
+    # The limit applies first: only the newest revisions, the ones returned, have a lifecycle worked out.
+    shown = list(zip(revisions, first_suites, strict=True))[-REVISIONS_MAX:]
+    suites = HarnessSuiteVersion._base_manager.in_bulk(
+        [suite_id for _, suite_id in shown]
+    )
     environment_version = environment.environment_version
-    for one, suite_id in zip(revisions, first_suites, strict=True):
-        suite = HarnessSuiteVersion._base_manager.filter(id=suite_id).first()
+    for one, suite_id in shown:
         views = scenario_lifecycle(
             environment,
-            suite_version=suite,
+            suite_version=suites.get(suite_id),
             environment_version=environment_version,
             keys=[key],
         )
         one["lifecycle_on_default_environment"] = views.get(key)
-    revisions.reverse()
     return ScenarioRevisions(
         scenario_key=key,
-        revisions=revisions[:REVISIONS_MAX],
-        truncated=len(revisions) > REVISIONS_MAX,
+        revisions=[one for one, _ in reversed(shown)],
+        truncated=truncated,
     )
 
 

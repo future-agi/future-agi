@@ -1,7 +1,11 @@
 """A case's revisions are its distinct contents across saved suite versions."""
 
-import pytest
+from unittest.mock import patch
 
+import pytest
+from django.db import connection
+
+from simulate.models import HarnessSuiteMember
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_scenario_archive_api import _save
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
@@ -15,6 +19,9 @@ from simulate.tests.test_harness_versioning_rollback import _built
 
 pytestmark = pytest.mark.django_db
 BASE = "/simulate/api/harness-environments"
+ACTIONS = "simulate.services.harness_scenario_actions"
+LIFECYCLE = "simulate.services.harness_scenario_lifecycle.scenario_lifecycle"
+SUITE_CASES = "simulate.services.harness_versioning.versions.suite_cases"
 
 
 def test_revisions_by_digest(user, workspace, storage, auth_client):
@@ -35,3 +42,78 @@ def test_revisions_by_digest(user, workspace, storage, auth_client):
     assert len(revisions[0]["suite_versions"]) == 2
     assert revisions[0]["changed_fields"] == ["tests"]
     assert response.json()["truncated"] is False
+
+
+def _edits(auth_client, environment, user, start, count):
+    """``count`` saves, each with a new wording of the first case: one new revision per save."""
+    for at in range(start, start + count):
+        _amend(auth_client, environment, NAMES[0], "tests", f"wording {at}")
+        _save(environment, user, key=f"rv-edit-{at}")
+
+
+def _get_revisions(auth_client, environment):
+    """The revisions response, with every SQL statement the request ran."""
+    statements: list[str] = []
+
+    def record(execute, sql, params, many, context):
+        statements.append(sql)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(record):
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/scenarios/{_key(NAMES[0])}/revisions/"
+        )
+    assert response.status_code == 200, response.content
+    return response.json(), statements
+
+
+def test_revisions_limit_applies_before_lifecycles(
+    user, workspace, storage, auth_client, monkeypatch
+):
+    environment = _built(user, workspace, "rv-limit")
+    _edits(auth_client, environment, user, 1, 3)
+    monkeypatch.setattr(f"{ACTIONS}.REVISIONS_MAX", 2)
+    from simulate.services.harness_scenario_lifecycle import scenario_lifecycle
+    from simulate.services.harness_versioning.versions import suite_cases
+
+    with (
+        patch(LIFECYCLE, wraps=scenario_lifecycle) as counted,
+        patch(SUITE_CASES, wraps=suite_cases) as cases,
+    ):
+        body, statements = _get_revisions(auth_client, environment)
+
+    # Four revisions, two returned: only those two have a lifecycle worked out.
+    assert body["truncated"] is True
+    assert [one["revision"] for one in body["revisions"]] == [4, 3]
+    assert counted.call_count == 2
+    assert all("lifecycle_on_default_environment" in one for one in body["revisions"])
+    # Each lifecycle reads only this case of its suite version.
+    assert cases.call_count == 2
+    assert all(list(call.args[1]) == [_key(NAMES[0])] for call in cases.call_args_list)
+    # Every read of suite members is narrowed to this one case, never the whole suite.
+    table = f'"{HarnessSuiteMember._meta.db_table}"'
+    member_reads = [
+        sql
+        for sql in statements
+        if sql.lstrip().upper().startswith("SELECT") and table in sql
+    ]
+    assert member_reads
+    for sql in member_reads:
+        where = sql.split(" WHERE ", 1)
+        assert len(where) == 2 and '"scenario_key"' in where[1], sql
+
+
+def test_revisions_query_count_does_not_grow_past_the_limit(
+    user, workspace, storage, auth_client, monkeypatch
+):
+    environment = _built(user, workspace, "rv-queries")
+    monkeypatch.setattr(f"{ACTIONS}.REVISIONS_MAX", 2)
+    _edits(auth_client, environment, user, 1, 3)
+    at_four, before = _get_revisions(auth_client, environment)
+    _edits(auth_client, environment, user, 4, 2)
+    at_six, after = _get_revisions(auth_client, environment)
+
+    assert (at_four["truncated"], at_six["truncated"]) == (True, True)
+    assert [one["revision"] for one in at_six["revisions"]] == [6, 5]
+    # Older revisions past the limit cost no lifecycle reads.
+    assert len(after) <= len(before), (len(before), len(after))
