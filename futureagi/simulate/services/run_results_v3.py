@@ -140,11 +140,14 @@ CALL_ROW_METADATA_KEYS = (
 
 
 def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if isinstance(value, int | float) and math.isfinite(float(value)):
-        return float(value)
-    return None
+    try:
+        number = float(value)
+    except OverflowError:
+        # An integer no float can hold reads like any other invalid number.
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _csat_score(metrics: Any) -> float | None:

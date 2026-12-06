@@ -1,6 +1,10 @@
 """PostgreSQL expressions shared by simulation result read models."""
 
+import re
+from decimal import Decimal
+
 from django.db.models import (
+    BooleanField,
     Case,
     Expression,
     F,
@@ -21,6 +25,50 @@ from django.db.models.sql.datastructures import BaseTable
 NUMERIC_JSON_PATTERN = r"^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"
 # A score's text after ``lower(btrim(...))``, which may carry a plus sign.
 NUMERIC_TEXT_PATTERN = r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"
+# Numeric score text outside these bounds reads unmeasured. The length and the
+# exponent keep the numeric range check itself from failing on any PostgreSQL;
+# the range keeps the float8 cast from overflowing or underflowing.
+RANGE_CHECKED_TEXT_PATTERN = (
+    r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?0*[0-9]{1,3})?$"
+)
+MAX_SCORE_TEXT_LENGTH = 1000
+SCORE_MAGNITUDE_RANGE = (Decimal("1e-307"), Decimal("1e308"))
+
+
+def score_text_in_range(text: str) -> bool:
+    """``NormalizedEvalNumber``'s guard, for text matching NUMERIC_TEXT_PATTERN."""
+    if len(text) > MAX_SCORE_TEXT_LENGTH:
+        return False
+    if not re.fullmatch(RANGE_CHECKED_TEXT_PATTERN, text):
+        return False
+    magnitude = Decimal(text).copy_abs()
+    low, high = SCORE_MAGNITUDE_RANGE
+    return not magnitude or low <= magnitude <= high
+
+
+class _ScoreTextInRange(Func):
+    """``score_text_in_range`` for text matching RANGE_CHECKED_TEXT_PATTERN."""
+
+    output_field = BooleanField()
+
+    def as_sql(
+        self,
+        compiler,
+        connection,
+        function=None,
+        template=None,
+        arg_joiner=None,
+        **extra_context,
+    ):
+        text, params = compiler.compile(self.source_expressions[0])
+        low, high = SCORE_MAGNITUDE_RANGE
+        # CASE, so the numeric cast never sees text over the length bound.
+        sql = (
+            f"CASE WHEN length({text}) <= {MAX_SCORE_TEXT_LENGTH} THEN "
+            f"coalesce(nullif(abs(({text})::numeric), 0), 1) BETWEEN {low} AND {high}"
+            " END"
+        )
+        return sql, [*params, *params]
 
 
 class _LateralProjection(BaseTable):
@@ -93,8 +141,13 @@ class NormalizedEvalNumber(Func):
             )
         expression = Case(
             When(
-                Regex(normalized, Value(NUMERIC_TEXT_PATTERN)),
-                then=converted,
+                # Within NUMERIC_TEXT_PATTERN, so text outside it is NULL as before.
+                Regex(normalized, Value(RANGE_CHECKED_TEXT_PATTERN)),
+                # Nested, so the numeric cast only sees text the pattern accepts.
+                then=Case(
+                    When(_ScoreTextInRange(normalized), then=converted),
+                    output_field=FloatField(),
+                ),
             ),
             output_field=FloatField(),
         )

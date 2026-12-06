@@ -323,6 +323,15 @@ SCORING_PARITY_CASES = [
     ("percentage", False, 0.5, {}),
     ("percentage", "NaN", 0.5, {}),
     ("percentage", "-Infinity", 0.5, {}),
+    # Beyond float8's range: unmeasured, where SQL used to fail the cast.
+    ("percentage", "1e400", 0.5, {}),
+    ("percentage", "-1e400", 0.5, {}),
+    ("percentage", "1e-400", 0.5, {}),
+    ("percentage", "9" * 400, 0.5, {}),
+    ("percentage", {"score": " 1E400 "}, 0.5, {}),
+    ("pass_fail", "1e400", 0.5, {}),
+    ("percentage", 10**400, 0.5, {}),
+    ("percentage", "1e-300", 0.5, {}),
 ]
 
 
