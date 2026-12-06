@@ -1182,7 +1182,8 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             ("month", "monthly", timedelta(days=30), rate_limit.month_limit),
         )
         now = timezone.now()
-        counted_calls = APICallLog.objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
+        # Deleting a log must not return budget that was already used.
+        counted_calls = APICallLog.all_objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
         type_filter: dict[str, Any]
         if api_call_type in eval_calls:
             type_filter = {"api_call_type__name__in": eval_calls}
