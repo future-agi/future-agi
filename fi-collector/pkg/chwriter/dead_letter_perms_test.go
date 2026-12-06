@@ -249,6 +249,20 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 			t.Fatal("rows were written through a symlinked dead-letter file name")
 		}
 	})
+
+	t.Run("fifo at the file name", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "spans.jsonl")
+		if err := unix.Mkfifo(path, 0o600); err != nil {
+			t.Skipf("cannot create a FIFO here: %v", err)
+		}
+		var logs strings.Builder
+		w := newWriter(t, path, &logs)
+		// With no reader, a blocking open would hang here under the
+		// dead-letter lock; the append must fail instead.
+		if err := w.appendDeadLetter(rows); !errors.Is(err, ErrDeadLetterWrite) {
+			t.Fatal("append used a FIFO as the dead-letter file")
+		}
+	})
 }
 
 func TestRestrictOwnedModeRefusesStickyDirectory(t *testing.T) {

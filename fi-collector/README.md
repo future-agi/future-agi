@@ -59,9 +59,13 @@ FI_DEAD_LETTER_FILE=dead_letter.jsonl \
 
 `FI_DEAD_LETTER_FILE` must be a clean path: the collector refuses to start
 with a leading `./`, any `.` or `..` component, or repeated or trailing
-separators. The collector never writes rows through a symlink at the file
-name itself; such a write fails and counts as lost rows. A symlinked parent
-directory still works.
+separators. The collector never writes rows through a symlink, FIFO or other
+non-regular file at the file name itself; such a write fails and counts as
+lost rows. A symlinked parent directory still works. At startup and on the
+first append, a dead-letter file the collector owns with a single link is set
+to `0600`; a file with another owner or several links keeps its mode and still
+receives rows, with a warning. Only the default directory
+(`/var/lib/fi-collector`) is set to `0700` at startup.
 
 Set `FI_AUTH_REDIS_ADDR` for quota enforcement, usage metering, and cache
 invalidation. For self-hosted/local deployments without the Cloud usage-event

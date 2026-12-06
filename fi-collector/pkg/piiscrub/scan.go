@@ -1,6 +1,7 @@
 package piiscrub
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
@@ -143,18 +144,20 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 			c.byBudget++
 		case recognize.ValueLimit:
 			c.byCap++
-			if c.request.reserveKey(len(text)) {
-				if c.capped == nil {
-					c.capped = make(map[string]struct{})
-				}
-				c.capped[text] = struct{}{}
+			// Reaching the per-value limit charges that many candidates, so an
+			// attempt records only a few such values. Keep them even when the
+			// cache is full, so a repeat is masked without being charged again.
+			if c.capped == nil {
+				c.capped = make(map[string]struct{})
 			}
+			c.capped[strings.Clone(text)] = struct{}{}
 		}
 		if cacheable && c.request.reserveKey(len(text)) {
 			if c.results == nil {
 				c.results = make(map[scanCacheKey]string)
 			}
-			c.results[key] = out
+			// Clone so a key cut from a larger value retains only its own bytes.
+			c.results[scanCacheKey{text: strings.Clone(text), strict: strict}] = out
 		}
 	}
 	return out, nil

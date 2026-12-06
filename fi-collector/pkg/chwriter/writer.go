@@ -1318,11 +1318,16 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 	defer w.dlMu.Unlock()
 
 	if *dl == nil {
-		// Never follow a symlink in place of the file name, as at startup.
+		// Never follow a symlink in place of the file name, as at startup, and
+		// never block on a FIFO planted there: only a regular file is used.
 		f, err := os.OpenFile(path,
-			os.O_APPEND|os.O_CREATE|os.O_WRONLY|unix.O_NOFOLLOW, 0o600)
+			os.O_APPEND|os.O_CREATE|os.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
 		if err != nil {
 			return nil, err
+		}
+		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+			f.Close()
+			return nil, errors.New("chwriter: dead-letter path is not a regular file")
 		}
 		// OpenFile's mode applies only on creation. Restrict the open file
 		// before appending, including when it was created by an older writer,
