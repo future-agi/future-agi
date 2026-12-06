@@ -125,7 +125,7 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 			if err != nil {
 				slog.Warn("fallback model refused",
 					"plugin", p.Name(),
-					"error", err.Message,
+					"error", rc.RedactForLog(err.Message),
 					"request_id", rc.RequestID,
 				)
 				// The provider resolved for the bound fallback is not called
