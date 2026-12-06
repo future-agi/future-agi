@@ -28,6 +28,12 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services import member_role_service
+from accounts.services.member_rank import (
+    actor_level_from_locked_row,
+    locked_target_level,
+    outranks_level,
+    outranks_target,
+)
 from accounts.services.token_service import accept_pending_invites
 from accounts.views.rbac_views import InviteCreateAPIView
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
@@ -4711,3 +4717,430 @@ class TestReinviteRaceWithAdminRoleUpdate:
         ws_row = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
         assert ws_row.deleted is False
         assert ws_row.level == Level.WORKSPACE_MEMBER
+
+
+# ===================================================================
+# Rank and workspace scope read again under the row locks
+# ===================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRank:
+    """The rank rules shared by the member-changing paths."""
+
+    def test_an_owner_outranks_another_owner(self):
+        assert outranks_level(Level.OWNER, Level.OWNER)
+
+    def test_an_admin_does_not_outrank_another_admin(self):
+        assert not outranks_level(Level.ADMIN, Level.ADMIN)
+
+    def test_an_admin_outranks_a_member(self):
+        assert outranks_level(Level.ADMIN, Level.MEMBER)
+
+    def test_a_target_with_no_row_is_read_from_its_legacy_role(self):
+        owner = User(organization_role="Owner")
+        member = User(organization_role="Member")
+
+        assert locked_target_level(owner, None) == Level.OWNER
+        assert not outranks_target(Level.ADMIN, owner, None)
+        assert outranks_target(Level.ADMIN, member, None)
+
+    def test_a_target_row_is_read_before_the_legacy_role(self):
+        account = User(organization_role="Owner")
+        row = OrganizationMembership(level=Level.MEMBER, role="Member")
+
+        assert locked_target_level(account, row) == Level.MEMBER
+        assert outranks_target(Level.ADMIN, account, row)
+
+    def test_an_active_actor_row_reads_its_level(self):
+        row = OrganizationMembership(
+            level=None, role="Admin", is_active=True, deleted=False
+        )
+
+        assert actor_level_from_locked_row(row) == Level.ADMIN
+
+    @pytest.mark.parametrize(
+        ("is_active", "deleted"), [(False, False), (True, True), (False, True)]
+    )
+    def test_an_actor_row_turned_off_or_removed_reads_zero(self, is_active, deleted):
+        row = OrganizationMembership(
+            level=Level.OWNER, role="Owner", is_active=is_active, deleted=deleted
+        )
+
+        assert actor_level_from_locked_row(row) == 0
+
+    def test_an_actor_with_no_row_reads_zero(self):
+        assert actor_level_from_locked_row(None) == 0
+
+
+def _rows_change_after_the_check(*changes):
+    """Patch the last check ``update_member_role`` makes before its
+    transaction so that, just after it passes, each ``(rows, fields)`` pair
+    in ``changes`` is written with ``rows.update(**fields)``: what the update
+    sees when other changes commit in between."""
+    real = member_role_service._check_sub_admin_level_change
+
+    def _check(**kwargs):
+        real(**kwargs)
+        for rows, fields in changes:
+            rows.update(**fields)
+
+    return patch(
+        "accounts.services.member_role_service._check_sub_admin_level_change",
+        side_effect=_check,
+    )
+
+
+def _org_rows(account, organization):
+    return OrganizationMembership._base_manager.filter(
+        user=account, organization=organization
+    )
+
+
+def _ws_rows(account, workspace):
+    return WorkspaceMembership._base_manager.filter(user=account, workspace=workspace)
+
+
+def _locks_before_the_first_write(queries, model, clause):
+    """``_own_row_locks`` of the statements captured before the first write."""
+    writes = _writes_after(queries, -1)
+    first_write = writes[0] if writes else len(queries.captured_queries)
+    return [i for i in _own_row_locks(queries, model, clause) if i < first_write]
+
+
+def _assert_no_write_after_the_account_lock(queries):
+    sql = [query["sql"] for query in queries.captured_queries]
+    account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
+    assert account_locks, sql
+    # The changes made before the transaction are the only writes.
+    assert not _writes_after(queries, account_locks[0]), sql
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRoleRankUnderLocks:
+    """Under the row locks the actor must still outrank the target, at the
+    level read from the actor's locked row. Below org Admin the workspace
+    scope, the cap below Workspace Admin and the peer Workspace Admin rule
+    are read again from the locked workspace rows. A change that lands after
+    the checks made before the transaction refuses the update before any
+    write."""
+
+    @pytest.fixture
+    def second_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="WS Rank Second",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+    @pytest.fixture
+    def org_admin(self, organization):
+        return _make_user(
+            organization, "rank-orgadmin@futureagi.com", "Admin", Level.ADMIN
+        )
+
+    @pytest.fixture
+    def sub_admin(self, organization, workspace):
+        """Org Member who is Workspace Admin of ``workspace``."""
+        actor = _make_user(
+            organization, "rank-wsadmin@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        return actor
+
+    @pytest.fixture
+    def viewer(self, organization, workspace):
+        """Org Viewer with a Workspace Viewer row in ``workspace``."""
+        target = _make_user(
+            organization, "rank-viewer@futureagi.com", "Viewer", Level.VIEWER
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        return target
+
+    def _update(self, organization, actor, target, path, workspace):
+        """The ``ws_level`` pair, or the target's org level sent unchanged
+        with ``workspace_access``, each setting Workspace Member in
+        ``workspace``."""
+        if path == "ws_level":
+            return member_role_service.update_member_role(
+                organization=organization,
+                actor=actor,
+                target_user_id=target.id,
+                ws_level=Level.WORKSPACE_MEMBER,
+                workspace_id=workspace.id,
+            )
+        return member_role_service.update_member_role(
+            organization=organization,
+            actor=actor,
+            target_user_id=target.id,
+            org_level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+            workspace_access_provided=True,
+        )
+
+    @pytest.mark.parametrize("start_level", [Level.ADMIN, Level.MEMBER])
+    def test_target_raised_to_the_only_owner_is_refused_on_rank_first(
+        self, user, organization, org_admin, start_level
+    ):
+        # After the checks the target becomes the organization's only Owner:
+        # the fixture Owner is lowered to Admin and there is no legacy Owner.
+        # The last-owner check would refuse the demotion too; the rank check
+        # runs first.
+        target = _make_user(
+            organization,
+            "rank-raised@futureagi.com",
+            Level.to_org_string(start_level),
+            start_level,
+        )
+        raised = _rows_change_after_the_check(
+            (
+                _org_rows(target, organization),
+                {"level": Level.OWNER, "role": Level.to_org_string(Level.OWNER)},
+            ),
+            (
+                _org_rows(user, organization),
+                {"level": Level.ADMIN, "role": Level.to_org_string(Level.ADMIN)},
+            ),
+        )
+
+        with raised, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                member_role_service.update_member_role(
+                    organization=organization,
+                    actor=org_admin,
+                    target_user_id=target.id,
+                    org_level=Level.MEMBER,
+                )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        _assert_no_write_after_the_account_lock(queries)
+        target_row = _org_rows(target, organization).get()
+        assert (target_row.level, target_row.role) == (Level.OWNER, "Owner")
+
+    def test_actor_lowered_below_admin_after_the_check_is_scoped(
+        self, organization, workspace, second_workspace, org_admin, viewer
+    ):
+        # The check before the transaction saw an org Admin and applied no
+        # workspace scope. Under the locks the actor is a Member who
+        # administers no workspace, so the entry is refused.
+        before = sorted(
+            (str(row.workspace_id), row.level, row.is_active)
+            for row in WorkspaceMembership._base_manager.filter(user=viewer)
+        )
+        lowered = _membership_changes_after_the_check(
+            org_admin,
+            organization,
+            level=Level.MEMBER,
+            role=Level.to_org_string(Level.MEMBER),
+        )
+
+        with lowered, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._update(
+                    organization,
+                    org_admin,
+                    viewer,
+                    "workspace_access",
+                    second_workspace,
+                )
+
+        assert refused.value.code == "WS_ADMIN_REQUIRED"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        sql = [query["sql"] for query in queries.captured_queries]
+        assert _own_row_locks(queries, WorkspaceMembership, "FOR UPDATE"), sql
+        _assert_no_write_after_the_account_lock(queries)
+        after = sorted(
+            (str(row.workspace_id), row.level, row.is_active)
+            for row in WorkspaceMembership._base_manager.filter(user=viewer)
+        )
+        assert after == before
+        assert not _ws_rows(viewer, second_workspace).exists()
+        assert _org_rows(viewer, organization).get().level == Level.VIEWER
+
+    @pytest.mark.parametrize("path", ["ws_level", "workspace_access"])
+    def test_actor_workspace_admin_row_lowered_after_the_check_is_refused(
+        self, organization, workspace, sub_admin, viewer, path
+    ):
+        lowered = _rows_change_after_the_check(
+            (
+                _ws_rows(sub_admin, workspace),
+                {
+                    "level": Level.WORKSPACE_MEMBER,
+                    "role": Level.to_ws_string(Level.WORKSPACE_MEMBER),
+                },
+            ),
+        )
+
+        with lowered, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._update(organization, sub_admin, viewer, path, workspace)
+
+        assert refused.value.code == "WS_ADMIN_REQUIRED"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        _assert_no_write_after_the_account_lock(queries)
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
+        assert _org_rows(viewer, organization).get().level == Level.VIEWER
+
+    @pytest.mark.parametrize("path", ["ws_level", "workspace_access"])
+    def test_target_made_workspace_admin_after_the_check_is_refused(
+        self, organization, workspace, sub_admin, viewer, path
+    ):
+        raised = _rows_change_after_the_check(
+            (
+                _ws_rows(viewer, workspace),
+                {
+                    "level": Level.WORKSPACE_ADMIN,
+                    "role": Level.to_ws_string(Level.WORKSPACE_ADMIN),
+                },
+            ),
+        )
+
+        with raised, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._update(organization, sub_admin, viewer, path, workspace)
+
+        assert refused.value.code == "WS_ROLE_MODIFY_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        _assert_no_write_after_the_account_lock(queries)
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_ADMIN
+        assert _org_rows(viewer, organization).get().level == Level.VIEWER
+
+    def test_sub_admin_update_takes_the_locks_in_order(
+        self, user, organization, workspace, sub_admin, viewer
+    ):
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=viewer.email,
+            level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            changes = self._update(
+                organization, sub_admin, viewer, "workspace_access", workspace
+            )
+
+        assert changes["org_level"] == {"old": Level.VIEWER, "new": Level.VIEWER}
+        sql = [query["sql"] for query in queries.captured_queries]
+        writes = _writes_after(queries, -1)
+        assert writes, sql
+        first_write = writes[0]
+        account_locks = _locks_before_the_first_write(
+            queries, User, "FOR NO KEY UPDATE"
+        )
+        invite_locks = _locks_before_the_first_write(
+            queries, OrganizationInvite, "FOR UPDATE"
+        )
+        membership_locks = _locks_before_the_first_write(
+            queries, OrganizationMembership, "FOR UPDATE"
+        )
+        ws_locks = _locks_before_the_first_write(
+            queries, WorkspaceMembership, "FOR UPDATE"
+        )
+        # One statement each for the accounts, the membership rows and the
+        # workspace rows, the actor's taken with the target's. (The writes
+        # that follow take their own locks, update_or_create among them.)
+        assert len(account_locks) == 1, sql
+        assert len(membership_locks) == 1, sql
+        assert len(ws_locks) == 1, sql
+        assert invite_locks, sql
+        assert (
+            account_locks[0]
+            < invite_locks[0]
+            < membership_locks[0]
+            < ws_locks[0]
+            < first_write
+        ), sql
+        for position in (account_locks[0], membership_locks[0], ws_locks[0]):
+            assert str(sub_admin.pk) in sql[position], sql[position]
+        assert str(viewer.pk) in sql[account_locks[0]], sql[account_locks[0]]
+        assert str(viewer.pk) in sql[ws_locks[0]], sql[ws_locks[0]]
+        ws_table = f'"{WorkspaceMembership._meta.db_table}"'
+        pk_order = f'ORDER BY {ws_table}."{WorkspaceMembership._meta.pk.column}" ASC'
+        assert pk_order in sql[ws_locks[0]], sql[ws_locks[0]]
+        assert not any("FOR SHARE" in statement for statement in sql), sql
+
+    def test_org_admin_update_locks_its_row_and_no_workspace_rows(
+        self, organization, workspace, org_admin, viewer
+    ):
+        with CaptureQueriesContext(connection) as queries:
+            self._update(organization, org_admin, viewer, "workspace_access", workspace)
+
+        sql = [query["sql"] for query in queries.captured_queries]
+        account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
+        membership_locks = _own_row_locks(queries, OrganizationMembership, "FOR UPDATE")
+        assert account_locks, sql
+        assert membership_locks, sql
+        assert str(org_admin.pk) in sql[account_locks[0]], sql[account_locks[0]]
+        assert str(org_admin.pk) in sql[membership_locks[0]], sql[membership_locks[0]]
+        # At org Admin and above the workspace rows are not locked up front;
+        # the writes lock the rows they write.
+        assert not _locks_before_the_first_write(
+            queries, WorkspaceMembership, "FOR UPDATE"
+        ), sql
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUpdateUserRoleToolRank:
+    """The assistant's role tool goes through ``update_member_role``, so the
+    rank rule applies to it with the actor's level read from the actor's
+    membership row: an Owner through the legacy role only, with no row,
+    is refused."""
+
+    def test_legacy_owner_with_no_row_cannot_set_a_workspace_level(
+        self, organization, workspace
+    ):
+        from ai_tools.base import ToolContext
+        from ai_tools.tools.users.update_user_role import UpdateUserRoleTool
+
+        legacy_owner = User.objects.create_user(
+            email="rank-legacy-owner@futureagi.com",
+            password="pass123",
+            name="Legacy Owner",
+            organization=organization,
+            organization_role="Owner",
+        )
+        # A Workspace Admin seat in ``workspace``, so the workspace scope
+        # check made before the transaction passes and the rank check is
+        # what refuses.
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=workspace,
+            user=legacy_owner,
+            role=Level.to_ws_string(Level.WORKSPACE_ADMIN),
+            level=Level.WORKSPACE_ADMIN,
+            is_active=True,
+        )
+        target = _make_user(
+            organization, "rank-tool-target@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        assert not _org_rows(legacy_owner, organization).exists()
+        context = ToolContext(
+            user=legacy_owner, organization=organization, workspace=workspace
+        )
+
+        result = UpdateUserRoleTool().run(
+            {
+                "user_id": str(target.id),
+                "new_role": "workspace_member",
+                "level": "workspace",
+                "workspace_id": str(workspace.id),
+            },
+            context,
+        )
+
+        assert result.is_error, result.content
+        assert result.error_code == "PERMISSION_DENIED", result.content
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in result.content
+        assert _ws_rows(target, workspace).get().level == Level.WORKSPACE_VIEWER

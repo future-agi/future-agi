@@ -525,8 +525,9 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
+    # Only an Owner outranks an Admin, so an Owner demotes them.
     actor = _acting_context(
-        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
     )
     target = _member_in_the_organization(
         tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
@@ -550,6 +551,31 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     )
     refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content
+
+
+def test_an_admin_cannot_demote_a_peer_admin_through_the_assistant(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(target.id), "new_role": "Member", "level": "org"},
+        actor,
+    )
+
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=target, organization=tool_context.organization
+    )
+    assert (membership.level, membership.role) == (Level.ADMIN, "Admin")
 
 
 def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_context):
