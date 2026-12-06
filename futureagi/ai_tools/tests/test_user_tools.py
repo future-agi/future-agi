@@ -1354,12 +1354,329 @@ def test_an_invite_for_a_new_address_writes_the_invite_before_the_account(
     assert user_locks, sqls
     assert membership_locks, sqls
     assert seat_locks, sqls
-    # No account yet, so no account row to contend on: the invite is looked
-    # up and written first, then the account is made and locked, then its
-    # membership rows, then its seats.
+    # No account yet: the invite is looked up and written first, then the
+    # account is made and locked, then its membership rows, then its seats.
+    # An account another request makes meanwhile is the retry's case,
+    # pinned in the next test.
     assert invite_locks[0] < invite_inserts[0] < user_inserts[0], sqls
     assert user_inserts[0] < user_locks[0] < membership_locks[0], sqls
     assert membership_locks[0] < seat_locks[0], sqls
+
+
+def _miss_account_lookups(mocker, email, *, times, queries=None):
+    """The invite tool's account lookup for ``email`` misses its first
+    ``times`` calls, as a read made before another request's account insert
+    commits does; every other lookup is the real one. Returns the list the
+    patch fills, one entry per lookup of ``email``: the number of queries
+    ``queries`` had captured before it, or None without ``queries``."""
+    from accounts.models.user import User
+
+    real_get = User.objects.get
+    lookups = []
+
+    def get(*args, **kwargs):
+        if kwargs.get("email") == email and "organization" in kwargs:
+            lookups.append(None if queries is None else len(queries.captured_queries))
+            if len(lookups) <= times:
+                raise User.DoesNotExist
+        return real_get(*args, **kwargs)
+
+    mocker.patch.object(User.objects, "get", side_effect=get)
+    return lookups
+
+
+def test_an_invite_retries_an_address_whose_account_appeared_meanwhile(
+    tool_context, mocker
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+
+    # The account a Members page member create made for the address after
+    # the tool's first lookup missed it. The first attempt's own account
+    # insert then fails on the unique email, a real IntegrityError.
+    member = _member_in_the_organization(tool_context)
+    users = f'"{User._meta.db_table}"'
+    tables = {
+        users: "account",
+        f'"{OrganizationInvite._meta.db_table}"': "invite",
+        f'"{OrganizationMembership._meta.db_table}"': "membership",
+        f'"{WorkspaceMembership._meta.db_table}"': "seat",
+    }
+
+    with CaptureQueriesContext(connection) as queries:
+        starts = _miss_account_lookups(mocker, member.email, times=1, queries=queries)
+        result = run_tool(
+            "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+        )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert "IntegrityError" not in result.content
+    assert "duplicate key" not in result.content
+    # Two attempts: the first missed the account and tried to insert one;
+    # the retry found it and took the existing-account path.
+    assert len(starts) == 2, starts
+    sqls = [q["sql"] for q in queries.captured_queries]
+    first, retry = sqls[starts[0] : starts[1]], sqls[starts[1] :]
+    assert any(sql.startswith("INSERT") and users in sql for sql in first), first
+    assert not any(sql.startswith("INSERT") and users in sql for sql in retry)
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    # The retry locks the account first, then the invite, the membership and
+    # the seats: no account lock taken after the invite's.
+    order = _first_lock_order(retry, tables)
+    assert order == ["account", "invite", "membership", "seat"], retry
+    assert User.objects.filter(email=member.email).count() == 1
+    # The invite the first attempt wrote was rolled back with it: one invite
+    # for the address, the retry's, accepted by the account.
+    [invite] = OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    )
+    assert (invite.status, invite.accepted_by_id) == (
+        InviteStatus.ACCEPTED,
+        member.id,
+    )
+
+
+# The invite tool's report for an address whose second attempt also fails on
+# a unique key or a deadlock. It promises nothing about trying again.
+_CONFLICT_MESSAGE = (
+    "This address could not be invited because it conflicts with an existing "
+    "account or invite."
+)
+
+
+def test_an_invite_reports_a_second_unique_key_failure_without_the_db_text(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import User
+
+    member = _member_in_the_organization(tool_context)
+    # Both attempts miss the account, so both account inserts fail on the
+    # unique email.
+    lookups = _miss_account_lookups(mocker, member.email, times=2)
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    assert len(lookups) == 2, lookups
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": member.email, "error": _CONFLICT_MESSAGE}
+    ], result.content
+    assert "IntegrityError" not in result.content
+    assert "duplicate key" not in result.content
+    assert User.objects.filter(email=member.email).count() == 1
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    ).exists()
+
+
+class _DriverError(Exception):
+    """A driver error carrying its SQLSTATE as ``pgcode`` only, as psycopg2's
+    errors do."""
+
+
+def _driver_error(message, pgcode):
+    cause = _DriverError(message)
+    cause.pgcode = pgcode
+    return cause
+
+
+def _psycopg_deadlock():
+    """psycopg 3's own deadlock error, whose SQLSTATE ``sqlstate`` holds."""
+    from psycopg import errors
+
+    return errors.DeadlockDetected("deadlock detected")
+
+
+def _pgcode_only_deadlock():
+    return _driver_error("deadlock detected", "40P01")
+
+
+_STATEMENT_TIMEOUT = "canceling statement due to statement timeout"
+
+
+def _operational_error(cause, message="deadlock detected"):
+    """An OperationalError as Django raises it, wrapping the driver's error
+    as ``__cause__`` (none when ``cause`` is None)."""
+    from django.db import OperationalError
+
+    error = OperationalError(message)
+    error.__cause__ = cause
+    return error
+
+
+def _fail_account_inserts(mocker, error):
+    """Every account insert the invite tool makes raises ``error``. Returns
+    the mock, to count those inserts."""
+    from accounts.models.user import User
+
+    return mocker.patch.object(User.objects, "create_user", side_effect=error)
+
+
+@pytest.mark.parametrize(
+    "make_cause",
+    [_psycopg_deadlock, _pgcode_only_deadlock],
+    ids=["psycopg-sqlstate", "pgcode-only"],
+)
+def test_an_invite_retries_an_address_after_a_deadlock(
+    tool_context, mocker, make_cause
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
+
+    # The database failed the first attempt on a deadlock with a Members page
+    # member create for the address, whose account the first lookup missed
+    # and which committed once this attempt was rolled back.
+    member = _member_in_the_organization(tool_context)
+    lookups = _miss_account_lookups(mocker, member.email, times=1)
+    inserts = _fail_account_inserts(mocker, _operational_error(make_cause()))
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert "deadlock" not in result.content.lower()
+    # Tried once more: the retry found the account and made none.
+    assert len(lookups) == 2, lookups
+    assert inserts.call_count == 1
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    assert User.objects.filter(email=member.email).count() == 1
+    [invite] = OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    )
+    assert (invite.status, invite.accepted_by_id) == (
+        InviteStatus.ACCEPTED,
+        member.id,
+    )
+
+
+def test_an_invite_reports_a_second_deadlock_without_the_db_text(tool_context, mocker):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    member = _member_in_the_organization(tool_context)
+    # Both attempts miss the account, and the database fails both account
+    # inserts on a deadlock.
+    lookups = _miss_account_lookups(mocker, member.email, times=2)
+    inserts = _fail_account_inserts(mocker, _operational_error(_psycopg_deadlock()))
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    assert len(lookups) == 2, lookups
+    assert inserts.call_count == 2
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": member.email, "error": _CONFLICT_MESSAGE}
+    ], result.content
+    assert "deadlock" not in result.content.lower()
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    "make_cause",
+    [lambda: _driver_error(_STATEMENT_TIMEOUT, "57014"), lambda: None],
+    ids=["other-sqlstate", "no-cause"],
+)
+def test_an_invite_does_not_retry_another_operational_error(
+    tool_context, mocker, make_cause
+):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    # The first attempt's account insert fails with an OperationalError that
+    # is not a deadlock: a cancelled query (SQLSTATE 57014), or one with no
+    # driver error at all.
+    member = _member_in_the_organization(tool_context)
+    lookups = _miss_account_lookups(mocker, member.email, times=1)
+    error = _operational_error(make_cause(), _STATEMENT_TIMEOUT)
+    inserts = _fail_account_inserts(mocker, error)
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    # One attempt only, reported with the error's own text, as before.
+    assert len(lookups) == 1, lookups
+    assert inserts.call_count == 1
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": member.email, "error": _STATEMENT_TIMEOUT}
+    ], result.content
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    ).exists()
+
+
+def test_an_invite_retried_as_its_block_ends_reports_one_row(tool_context, mocker):
+    import contextlib
+
+    from django.db import IntegrityError, transaction
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    # The first attempt runs to its end, its result row built, and then
+    # fails with a unique-key error as its atomic block ends, as a failure
+    # raised when the block's savepoint or transaction is ended would. That
+    # attempt is rolled back and retried; only the retry's row is reported.
+    member = _member_in_the_organization(tool_context)
+    real_atomic = transaction.atomic
+    depth = []
+    ends = []
+
+    @contextlib.contextmanager
+    def failing_end(*args, **kwargs):
+        depth.append(None)
+        try:
+            with real_atomic(*args, **kwargs):
+                yield
+                # Only the tool's own per-address block, the outermost one
+                # entered through this patch, not the ones nested in it.
+                if len(depth) == 1:
+                    ends.append(None)
+                    if len(ends) == 1:
+                        raise IntegrityError("duplicate key value")
+        finally:
+            depth.pop()
+
+    def atomic(*args, **kwargs):
+        # A bare decorator use is handed to the real atomic unchanged.
+        if args and callable(args[0]):
+            return real_atomic(*args, **kwargs)
+        return failing_end(*args, **kwargs)
+
+    mocker.patch.object(transaction, "atomic", new=atomic)
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    assert len(ends) == 2, ends
+    assert result.data["errors"] == [], result.content
+    assert [r["email"] for r in result.data["results"]] == [member.email]
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    [invite] = OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    )
+    assert (invite.status, invite.accepted_by_id) == (
+        InviteStatus.ACCEPTED,
+        member.id,
+    )
 
 
 def _first_lock_order(sqls, tables):

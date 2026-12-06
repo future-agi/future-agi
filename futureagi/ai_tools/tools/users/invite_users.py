@@ -34,6 +34,31 @@ class _AddressRefused(Exception):
     written for that address is kept."""
 
 
+# Reported for an address whose second attempt also fails on a unique key or
+# a deadlock. It does not promise that trying again works: the conflict can
+# be a lasting one, such as an inactive account of another organization at
+# the address, which the account insert meets on every attempt.
+_CONFLICT_MESSAGE = (
+    "This address could not be invited because it conflicts with an existing "
+    "account or invite."
+)
+
+# The SQLSTATE Postgres fails a transaction with when it breaks a deadlock.
+_DEADLOCK_SQLSTATE = "40P01"
+
+
+def _is_deadlock(error):
+    """Whether a database error is Postgres failing the transaction on a
+    deadlock. Django wraps the driver's error as ``__cause__``; the SQLSTATE
+    is read from it, or from the error itself, as ``sqlstate`` (psycopg 3)
+    or ``pgcode`` (psycopg2). An error with neither is not a deadlock."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code == _DEADLOCK_SQLSTATE:
+            return True
+    return False
+
+
 def _entries_in_live_workspaces(entries, organization):
     """The workspace entries of a pending invite that name an active, not
     deleted workspace of this organization, the filter a requested workspace
@@ -89,7 +114,7 @@ class InviteUsersTool(BaseTool):
     input_model = InviteUsersInput
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
-        from django.db import transaction
+        from django.db import IntegrityError, OperationalError, transaction
 
         from accounts.models.organization_invite import (
             InviteStatus,
@@ -187,8 +212,12 @@ class InviteUsersTool(BaseTool):
         results = []
         errors = []
 
-        for email in params.emails:
-            email = email.lower().strip()
+        # Each address, with whether it may still be tried once more after a
+        # unique-key failure or a deadlock (see the handler below). A retry
+        # goes back to the front, so results keep the order of the request.
+        queue = [(email.lower().strip(), True) for email in params.emails]
+        while queue:
+            email, may_retry = queue.pop(0)
             try:
                 # Every refusal below raises inside this block, so nothing
                 # written for the address before it, an account or the
@@ -204,11 +233,23 @@ class InviteUsersTool(BaseTool):
                     # or a membership while waiting on the other. A Members
                     # page invite takes no account lock and takes the
                     # invite, then the membership, the order used here.
-                    # When the address has no account yet there is no
-                    # account row to contend on: the pending invite is
-                    # locked, or written, first, then the account made for
-                    # it, its membership rows and its seats, the order a
-                    # Members page invite writes them in.
+                    # When the address has no account yet, the pending
+                    # invite is locked, or written, first, then the account
+                    # made for it, its membership rows and its seats. That
+                    # can still meet a Members page member create for the
+                    # same address, which inserts the account and then the
+                    # invite in one transaction. Once that one commits, the
+                    # account insert here fails on the unique email; if it
+                    # has not, the two can wait on each other's unique keys
+                    # until the database fails one of them on a deadlock.
+                    # A unique-key failure or a deadlock rolls back this
+                    # attempt, the invite it wrote included, and the address
+                    # is tried once more from the top (below). When the
+                    # unique-key failure came from such a member create, that
+                    # request has committed, so the lookup finds the account
+                    # and takes it first. After a deadlock it may not have
+                    # yet, and some conflicts last, so that retry can fail in
+                    # turn; then the address is reported as conflicting.
                     try:
                         found_user = User.objects.get(email=email, organization=org)
                     except User.DoesNotExist:
@@ -486,19 +527,39 @@ class InviteUsersTool(BaseTool):
                         for entry in workspace_access
                     ]
 
-                    results.append(
-                        {
-                            "email": email,
-                            "status": status,
-                            "role": workspace_role,
-                            "organization_role": Level.to_org_string(invite_level),
-                            "workspaces": [seat["workspace"] for seat in written],
-                            "workspace_roles": written,
-                        }
-                    )
+                    row = {
+                        "email": email,
+                        "status": status,
+                        "role": workspace_role,
+                        "organization_role": Level.to_org_string(invite_level),
+                        "workspaces": [seat["workspace"] for seat in written],
+                        "workspace_roles": written,
+                    }
+
+                # Recorded only once the address's atomic block has ended
+                # without an error, so an attempt that fails as the block
+                # ends, and is retried, leaves no row of its own.
+                results.append(row)
 
             except _AddressRefused as refusal:
                 errors.append({"email": email, "error": str(refusal)})
+            except (IntegrityError, OperationalError) as failure:
+                # A unique key taken by another write for this address since
+                # it was read, such as a Members page member create making
+                # the account, or the database failing this attempt on a
+                # deadlock with such a write. The atomic block above has
+                # already rolled this attempt back, so it holds no row of
+                # the address now. The address is tried once more from the
+                # top, account lookup first, and not with a lock added here
+                # after the invite's. A second failure is reported without
+                # the database's text. Any other OperationalError is
+                # reported as before, with its own text.
+                if isinstance(failure, OperationalError) and not _is_deadlock(failure):
+                    errors.append({"email": email, "error": str(failure)})
+                elif may_retry:
+                    queue.insert(0, (email, False))
+                else:
+                    errors.append({"email": email, "error": _CONFLICT_MESSAGE})
             except Exception as e:
                 errors.append({"email": email, "error": str(e)})
 
