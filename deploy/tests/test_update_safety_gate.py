@@ -672,6 +672,14 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.source_registry({**self.sources, 'unknown': True})
 
+    def test_placeholder_reviewer_in_review_row_refuses(self):
+        self.write('DROP TABLE spans')
+        self.review()
+        gate.review_rows(self.reviews, registry(), 'reviews.json')
+        self.reviews['changes'][0]['declaration']['reviewer'] = 'PENDING-OWNER'
+        with self.assertRaisesRegex(gate.GateError, 'placeholder'):
+            gate.review_rows(self.reviews, registry(), 'reviews.json')
+
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
         covered = gate.check_source_coverage(ROOT, sources)
@@ -710,7 +718,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db', 'CREATE USER', 360),
+            ('89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a', 'CREATE USER', 360),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
     }
@@ -1031,7 +1039,11 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/backend-ci.yml").read_text()
         self.assertIn('git show "$policy:$file"', text)
         self.assertIn('update_safety: ${{ steps.filter.outputs.update_safety }}', text)
-        self.assertIn("if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true'", text)
+        self.assertIn(
+            "if: ${{ !cancelled() && needs.changes.result == 'success' && "
+            "(needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true') }}",
+            text,
+        )
         # Shebang, not suffix, makes this a scanned input. The planner's complete
         # diff fixtures exercise this source outside the old backend roots.
         content = b'#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"\n'
@@ -1205,6 +1217,21 @@ class DeclarationTests(unittest.TestCase):
                            ('large_volume_rehearsal', 1), ('tables', ['unknown:table'])):
             with self.subTest(key=key, value=value), self.assertRaises(gate.GateError):
                 gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
+
+    def test_placeholder_reviewer_fails(self):
+        for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
+                     "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
+                     "placeholder", "xxx", "someone", "reviewer-login"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
+    def test_real_looking_reviewer_passes(self):
+        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
+                     "tbd-team"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
 
     def test_duplicate_and_unknown_registry_fail(self):
         duplicate = registry()

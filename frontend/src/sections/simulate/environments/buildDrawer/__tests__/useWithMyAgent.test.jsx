@@ -18,7 +18,13 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
       ],
       total: 1,
     },
@@ -188,7 +194,7 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "A case can only be graded if your agent has the tool it needs — pair each world tool with yours.",
+        "A case can only be graded if your agent has the tool it needs. Pair each world tool with yours.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("World tool")).toBeInTheDocument();

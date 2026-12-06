@@ -15,6 +15,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections
 from django.db.models import Q
 from django.http import Http404
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from jinja2.sandbox import SandboxedEnvironment
 from rest_framework import viewsets
@@ -28,6 +29,14 @@ from model_hub.serializers.decision_models import (
     ModelListQuerySerializer,
     ModelListResponseSerializer,
 )
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
@@ -37,7 +46,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
-    missing_provider_key_message,
+    provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
@@ -217,6 +226,15 @@ def _resolve_tools_for_request(request, tools):
 
 PROVIDERS_WITH_JSON = ["vertex_ai", "azure", "bedrock", "sagemaker"]
 
+
+class _DisallowedProviderKeyFields(Exception):
+    """A provider key config is refused on save, with a fixed message."""
+
+    def __init__(self, message=DISALLOWED_CREDENTIAL_FIELDS):
+        self.message = message
+        super().__init__(message)
+
+
 # Re-export for backward compatibility - prefer importing from column_utils directly
 from model_hub.utils.column_utils import OUTPUT_FORMAT_TO_DATA_TYPE as DATA_TYPE_MAP
 from model_hub.utils.column_utils import (
@@ -259,13 +277,51 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             context["workspace"] = workspace
         return context
 
+    def _check_stored_provider_key(self, provider, instance):
+        """An update that keeps the stored credential (for example one that
+        only changes the provider) must leave a credential usable for the
+        effective provider."""
+        stored_json = instance.actual_json
+        if self._provider_uses_json_config(provider):
+            if isinstance(stored_json, dict) and stored_json:
+                if disallowed_credential_fields(stored_json):
+                    raise _DisallowedProviderKeyFields()
+                error = custom_model_credential_error(provider, stored_json)
+            else:
+                error = plain_key_credential_error(provider, instance.actual_key)
+        elif isinstance(stored_json, dict) and stored_json:
+            error = API_KEY_REQUIRED
+        else:
+            error = plain_key_credential_error(provider, instance.actual_key)
+        if error:
+            raise _DisallowedProviderKeyFields(error)
+
     def _normalize_provider_key_payload(self, data, instance=None):
         payload = data.copy() if hasattr(data, "copy") else dict(data)
         provider = payload.get("provider") or getattr(instance, "provider", None)
 
         if not self._provider_uses_json_config(provider):
-            if "key" in payload:
+            # These providers take a plain key; a config_json sent with one is
+            # checked for refused settings, then never stored.
+            config_json = payload.get("config_json")
+            if isinstance(config_json, str):
+                try:
+                    config_json = json.loads(config_json)
+                except json.JSONDecodeError:
+                    config_json = None
+            if disallowed_credential_fields(config_json):
+                raise _DisallowedProviderKeyFields()
+            if is_secret_reference(payload.get("key")):
+                raise _DisallowedProviderKeyFields()
+            if instance is None:
+                # A new key must be a usable plain key for this provider.
+                error = plain_key_credential_error(provider, payload.get("key"))
+                if error:
+                    raise _DisallowedProviderKeyFields(error)
+            if "key" in payload or "config_json" in payload:
                 payload["config_json"] = None
+            elif instance is not None:
+                self._check_stored_provider_key(provider, instance)
             return payload
 
         has_config_json = "config_json" in payload and payload.get(
@@ -277,6 +333,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         has_key = "key" in payload and payload.get("key") not in (None, "")
 
         if not has_config_json and not has_key:
+            if instance is None:
+                # A new JSON key must carry its provider's credentials.
+                raise _DisallowedProviderKeyFields(
+                    custom_model_credential_error(provider, {}) or API_KEY_REQUIRED
+                )
+            self._check_stored_provider_key(provider, instance)
             return payload
 
         config_json = (
@@ -289,6 +351,15 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             isinstance(value, dict) for value in config_json.values()
         ):
             raise ValidationError("Invalid JSON format for config_json")
+        # Settings that would pick the platform's identity or reroute the call
+        # are refused when saved; run time drops them from older keys.
+        if disallowed_credential_fields(config_json):
+            raise _DisallowedProviderKeyFields()
+        # A JSON key must hold its provider's own credentials (for Vertex AI a
+        # service account key); otherwise calls would run on the environment.
+        credential_error = custom_model_credential_error(provider, config_json)
+        if credential_error:
+            raise _DisallowedProviderKeyFields(credential_error)
 
         payload["config_json"] = config_json
         payload["key"] = None
@@ -307,6 +378,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         try:
             payload = self._normalize_provider_key_payload(request.data)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -314,14 +387,19 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if serializer.is_valid():
             validated_data = serializer.validated_data
 
-            # First try to get existing API key
+            # First try to get the existing key saved at exactly this scope. A
+            # workspace save never touches the organization-level key (NULL
+            # workspace) that other workspaces fall back to.
             try:
                 config_json = validated_data.get("config_json")
+                workspace = self._request_workspace(request)
+                if workspace is not None:
+                    scope = {"workspace": workspace}
+                else:
+                    scope = {"workspace__isnull": True}
                 api_key = (
                     self.get_queryset()
-                    .filter(
-                        provider=validated_data.get("provider"),
-                    )
+                    .filter(provider=validated_data.get("provider"), **scope)
                     .first()
                 )
                 if api_key:
@@ -333,9 +411,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                         api_key.key = validated_data.get("key")
                         api_key.config_json = None
                     api_key.user = request.user
-                    workspace = self._request_workspace(request)
-                    if workspace is not None:
-                        api_key.workspace = workspace
+                    if api_key.workspace_id is None:
+                        api_key.disable_auto_workspace_assignment = True
                     api_key.save()
                 else:
                     # Create new key if not found
@@ -363,11 +440,38 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             )
         return self._gm.bad_request(parse_serialized_errors(serializer))
 
+    def _org_key_refusal(self, request, instance):
+        """Every workspace falls back to the organization-level key (no
+        workspace), so only an organization admin may change or remove it."""
+        from tfc.constants.levels import Level
+
+        if instance.workspace_id is not None:
+            return None
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        level = request.user.get_membership_level(organization)
+        if level is not None and level >= Level.ADMIN:
+            return None
+        return self._gm.forbidden_response(
+            "Only an organization admin can change the organization-wide key."
+        )
+
     def perform_update(self, serializer):
-        serializer.save(**self._save_context(self.request))
+        # An update keeps the key's own scope: the organization-level key (no
+        # workspace) is never moved into the workspace that edits it, neither
+        # here nor by the save signals that fill an empty workspace.
+        context = self._save_context(self.request)
+        context.pop("workspace", None)
+        if serializer.instance.workspace_id is None:
+            serializer.instance.disable_auto_workspace_assignment = True
+        serializer.save(**context)
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
@@ -393,6 +497,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=False)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -404,6 +510,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=True)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -417,6 +525,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         and excludes it from the default manager (`objects`) queries.
         """
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
         instance.delete()
         return self._gm.success_response("success")
 
@@ -2031,8 +2142,7 @@ class PreviewRunPromptColumnView(APIView):
                         remaining_rows=remaining_rows,
                     )
                     responses.extend(
-                        [f"Error: {missing_provider_key_message(exc.provider)}"]
-                        * remaining_rows
+                        [f"Error: {provider_key_error_message(exc)}"] * remaining_rows
                     )
                     break
                 except Exception as e:
@@ -2476,6 +2586,29 @@ class LiteLLMModelListView(APIView):
 
     @validated_request(
         query_serializer=ModelListQuerySerializer,
+        # DRF pagination reads the raw query string and owns page validation.
+        manual_parameters=[
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_query_param,
+                openapi.IN_QUERY,
+                description="1-based page number. The URL also accepts `last`.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+                default=1,
+            ),
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_size_query_param,
+                openapi.IN_QUERY,
+                description=(
+                    "Number of results per page. Invalid or non-positive values "
+                    "use the default page size of 10."
+                ),
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+            ),
+        ],
         responses={
             200: ModelListResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,

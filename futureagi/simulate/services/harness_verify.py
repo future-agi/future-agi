@@ -75,19 +75,8 @@ def _stored(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=environment.id
         )
-        before = chosen = held_back(locked)
-        lock = _pair_lock(locked)
-        if _behind(chosen, locked.suite_version_id, lock):
-            chosen = (
-                _carried(locked, chosen, shown)
-                if lock is None
-                else _test_split(chosen, lock, shown)
-            )
-        elif chosen is not None:
-            seen = set(chosen.seen_keys).union(shown - set(chosen.scenario_keys))
-            chosen = replace(chosen, seen_keys=tuple(sorted(seen)))
-        if read and chosen is not None:
-            chosen = replace(chosen, read_keys=chosen.seen_keys)
+        before = held_back(locked)
+        chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
         if chosen is not None and chosen != before:
             metadata = dict(locked.payload.get("metadata") or {})
             metadata[HELD_BACK_METADATA_KEY] = {
@@ -102,6 +91,32 @@ def _stored(
             locked.payload = {**locked.payload, "metadata": metadata}
             locked.save(update_fields=["payload", "updated_at"])
     environment.payload = locked.payload
+    return chosen
+
+
+def _next(
+    environment: HostedHarnessJob,
+    chosen: HeldBack | None,
+    lock: LockedVersionSplits | None,
+    shown: frozenset[str],
+    *,
+    read: bool,
+) -> HeldBack | None:
+    """The set ``_stored`` stores in place of ``chosen``: carried to the environment's
+    default suite or its pair's ``lock`` when behind, with ``shown`` among its seen
+    cases, and on a coding agent's call (``read``) every seen case marked read. Reads
+    the database only; stores nothing."""
+    if _behind(chosen, environment.suite_version_id, lock):
+        chosen = (
+            _carried(environment, chosen, shown)
+            if lock is None
+            else _test_split(chosen, lock, shown)
+        )
+    elif chosen is not None:
+        seen = set(chosen.seen_keys).union(shown - set(chosen.scenario_keys))
+        chosen = replace(chosen, seen_keys=tuple(sorted(seen)))
+    if read and chosen is not None:
+        chosen = replace(chosen, read_keys=chosen.seen_keys)
     return chosen
 
 
@@ -223,6 +238,26 @@ def read_held_back(
     return _stored(environment, keys, read=True)
 
 
+def preview_held_back(environment: HostedHarnessJob) -> HeldBack | None:
+    """What ``read_held_back`` of ``environment`` with nothing ``shown`` would return
+    now, read from ``environment`` as given, without marking or storing anything: a
+    call that may still be refused reads the cases it may show from it first.
+    ``None`` without a suite version."""
+    chosen = held_back(environment)
+    if chosen is None and environment.suite_version_id is None:
+        return None
+    return _next(environment, chosen, _pair_lock(environment), frozenset(), read=True)
+
+
+def preview_required_held_back(environment: HostedHarnessJob) -> HeldBack:
+    """``preview_held_back`` for a call ``require_held_back`` would refuse without a
+    suite version: refused the same way, before anything is marked."""
+    chosen = preview_held_back(environment)
+    if chosen is None:
+        raise no_held_back()
+    return chosen
+
+
 def require_default_suite(
     environment: HostedHarnessJob, suite_version_id: UUID | None
 ) -> HeldBack:
@@ -296,6 +331,7 @@ def start_verify(
                 suite_version_id=chosen.suite_version_id,
             ),
             verify=True,
+            apply_policy=False,
         )
         if created:
             if chosen.locked_version_id is not None:

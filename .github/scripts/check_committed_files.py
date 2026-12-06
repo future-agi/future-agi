@@ -1,13 +1,16 @@
 """Reject newly added or changed executable and oversized Git blobs."""
 
 import argparse
+import hashlib
 import os
+import re
 import signal
 import subprocess
 import sys
 
 LIMIT = 5 * 1024 * 1024
 ALLOWLIST = ".github/large-file-allowlist.txt"
+CHECKER = ".github/scripts/check_committed_files.py"
 MAGICS = (
     (b"\x7fELF", "ELF"),
     (b"MZ", "PE"),
@@ -57,6 +60,36 @@ def allowlist(ref):
             )
         paths.add(path)
     return paths
+
+
+def present(ref, path):
+    return bool(git("ls-tree", "-z", ref, "--", path))
+
+
+def trusted_allowlist(base, head, bootstrap_sha256):
+    """The target's allowlist, which a candidate cannot extend.
+
+    The one exception is a target that predates this policy, with neither the
+    checker nor an allowlist: it takes the candidate's allowlist only when its
+    bytes are the reviewed ones (bootstrap_sha256). Any other bytes fail the
+    check. Once the target carries either file, its own allowlist decides.
+    """
+    if bootstrap_sha256 is None or present(base, ALLOWLIST) or present(base, CHECKER):
+        return allowlist(base)
+    if not present(head, ALLOWLIST):
+        return set()
+    digest = hashlib.sha256(git("show", f"{head}:{ALLOWLIST}")).hexdigest()
+    if digest != bootstrap_sha256:
+        raise ValueError(
+            f"{ALLOWLIST} is not the reviewed bootstrap allowlist (sha256 {digest})"
+        )
+    return allowlist(head)
+
+
+def sha256_hex(value):
+    if not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise argparse.ArgumentTypeError("expected a lowercase hex SHA-256")
+    return value
 
 
 def changed_blobs(merge_base, head):
@@ -116,13 +149,19 @@ def main(argv=None):
     parser.add_argument(
         "--head", default="HEAD", help="Candidate commit (default: HEAD)"
     )
+    parser.add_argument(
+        "--bootstrap-allowlist-sha256",
+        type=sha256_hex,
+        help="Reviewed bytes of the candidate allowlist, used only for a target "
+        "that has neither the checker nor an allowlist",
+    )
     args = parser.parse_args(argv)
     try:
         base, head = commit(args.base), commit(args.head)
         bases = git("merge-base", "--all", base, head).splitlines()
         if len(bases) != 1:
             raise ValueError("Expected a unique merge base")
-        allowed = allowlist(base)
+        allowed = trusted_allowlist(base, head, args.bootstrap_allowlist_sha256)
         allowlist(head)  # Validate proposed entries without granting exemptions.
         changes = list(changed_blobs(bases[0].decode("ascii"), head))
         oids = dict.fromkeys(oid for path, oid in changes if path not in allowed)

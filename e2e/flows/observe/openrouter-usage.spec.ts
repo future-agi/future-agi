@@ -484,11 +484,18 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       // The session header uses the same cost formatter as the trace drawer;
       // 11 + 10 + 9 microdollars must not expose Float64 accumulation noise.
       await expect(drawer.getByText('Total Cost: $0.00003', { exact: true })).toBeVisible({ timeout: UI_READY });
+      // SessionConversation: one User and one Agent turn per trace, in session
+      // order, each keyed `${traceId}:${role}` and holding exactly its message.
+      const turns = drawer.getByTestId('session-turn');
+      await expect.poll(() => turns.evaluateAll(els => els.map(el => el.getAttribute('data-turn-key'))), { timeout: UI_READY })
+        .toEqual(shared.flatMap(c => [`${c.seeded.traceId}:user`, `${c.seeded.traceId}:agent`]));
       for (const c of shared) {
-        for (const message of [c.input, c.output]) {
-          const bubble = drawer.getByText(message, { exact: true });
+        for (const [role, message] of [['user', c.input], ['agent', c.output]]) {
+          const turn = drawer.locator(`[data-testid="session-turn"][data-turn-key="${c.seeded.traceId}:${role}"]`);
+          const bubble = turn.getByText(message, { exact: true });
           await bubble.scrollIntoViewIfNeeded();
           await expect(bubble).toBeVisible({ timeout: UI_READY });
+          await expect(drawer.getByText(message, { exact: true })).toHaveCount(1, { timeout: UI_READY });
         }
       }
       await testInfo.attach('session-history-desktop', { body: await page.screenshot(), contentType: 'image/png' });

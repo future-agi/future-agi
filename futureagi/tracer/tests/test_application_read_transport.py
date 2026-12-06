@@ -373,10 +373,9 @@ def test_stream_captures_application_mode_across_context_exit(
 
 
 def test_diagnostic_stream_created_outside_context_stays_bounded_inside_it(monkeypatch):
-    from tracer.services.clickhouse import native_read_stream
-
     owner, native, connection, socket = native_client(monkeypatch)
-    frozen_clock(monkeypatch, native_read_stream)
+    # A frozen clock keeps the 25ms budget from draining on a slow runner.
+    monkeypatch.setattr(client_module.time, "monotonic", lambda: 0.0)
     stream = owner.execute_read_block_stream("SELECT 1", timeout_ms=25)
     with application_read_context():
         with stream as blocks:

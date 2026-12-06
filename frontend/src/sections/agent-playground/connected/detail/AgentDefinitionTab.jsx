@@ -13,7 +13,7 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
+import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -31,8 +31,26 @@ import ParticipantsCard from "./ParticipantsCard";
 import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
+import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
+
+const TRACED = new Set(["traceai", "opentelemetry"]);
+
+const PLATFORM_SDK = "platform";
+
+const storedNote = ({ origin, storedAt, sdkVersion }, source) => {
+  const on = format(new Date(storedAt), "dd-MM-yyyy");
+  if (
+    isPlatformSource(source) &&
+    (origin === "reading" || sdkVersion === PLATFORM_SDK)
+  )
+    return source === "phone"
+      ? `Entered by you on ${on}`
+      : `Read from ${sourceLabel(source)} on ${on}`;
+  if (origin !== "reading") return `Stored by SDK ${sdkVersion} on ${on}`;
+  return `Read from the code on ${on} · SDK ${sdkVersion}`;
+};
 
 function DefinitionRow({ row }) {
   const [expanded, setExpanded] = useState(false);
@@ -270,9 +288,18 @@ export default function AgentDefinitionTab() {
   const loading = !agent || isLoading || stored.isLoading;
   const isCode = kind === "source";
   const details = stored.data;
+  const traced = TRACED.has(details?.agent?.instrumentation);
+  const tracingUnknown = isCode && stored.isError;
+  const traceMode = traced ? "link" : tracingUnknown ? "both" : "setup";
   const facts = factsOf(agent ?? {}, version ?? {}, details?.agent);
   const source = agent?.source ?? version?.config?.provider;
+  const isPhone = source === "phone";
   const readFrom = source ? sourceLabel(source) : null;
+  const provenance = isPhone
+    ? "Read-only · entered by you"
+    : readFrom
+      ? `Read-only · read from ${readFrom}`
+      : "Read-only";
   // Facts wait for the selected version, so another version's never show
   // under its label.
   const factsNote =
@@ -296,11 +323,7 @@ export default function AgentDefinitionTab() {
     configRows = storedAgentRows(details);
     configNote = (
       <>
-        <Note>
-          {details.origin === "reading"
-            ? `Read from the code on ${format(new Date(details.storedAt), "dd-MM-yyyy")} · SDK ${details.sdkVersion}`
-            : `Stored by SDK ${details.sdkVersion} on ${format(new Date(details.storedAt), "dd-MM-yyyy")}`}
-        </Note>
+        <Note>{storedNote(details, source)}</Note>
         {details.setupStale && (
           <Note tone="warning">
             This setup may be out of date. The agent changed after it was
@@ -354,9 +377,11 @@ export default function AgentDefinitionTab() {
             color: "text.secondary",
           }}
         >
-          {isCode
-            ? "Not linked"
-            : "Not linked · turn observability on to pull its calls in"}
+          {!isCode
+            ? "Not linked · turn observability on to pull its calls in"
+            : traced || tracingUnknown
+              ? "Not linked"
+              : "Not traced · its code has no traceAI or OpenTelemetry"}
         </Typography>
         {isCode && (
           <CustomTooltip
@@ -373,7 +398,11 @@ export default function AgentDefinitionTab() {
                 disabled={!canEdit}
                 onClick={() => setConnecting(true)}
               >
-                Link a project
+                {traced
+                  ? "Link a project"
+                  : tracingUnknown
+                    ? "Connect traces"
+                    : "Set up tracing"}
               </Button>
             </span>
           </CustomTooltip>
@@ -382,7 +411,7 @@ export default function AgentDefinitionTab() {
     ),
   };
   const links = [
-    observeRow,
+    ...(isPhone ? [] : [observeRow]),
     {
       label: "Environments",
       node: environments.isLoading ? (
@@ -465,7 +494,7 @@ export default function AgentDefinitionTab() {
           )
         )}
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {readFrom ? `Read-only · read from ${readFrom}` : "Read-only"}
+          {provenance}
         </Typography>
       </Stack>
       {loading ? (
@@ -511,13 +540,25 @@ export default function AgentDefinitionTab() {
           )}
         </>
       )}
+      {agent && !isPhone && (
+        <AgentEnvValues
+          key={agentId}
+          agentId={agentId}
+          agent={agent}
+          versionId={versionId}
+          canEdit={canEdit}
+        />
+      )}
       {version?.participants ? (
         <ParticipantsCard participants={version.participants} />
       ) : null}
-      {agent ? (
-        <ObservabilityToggle agent={agent} />
-      ) : (
+      {!agent || (isCode && stored.isLoading) ? (
         <ObservabilityToggleSkeleton />
+      ) : (
+        !isPhone &&
+        (!isCode || traced || agent.observabilityEnabled) && (
+          <ObservabilityToggle agent={agent} isCode={isCode} />
+        )
       )}
       {isCode && versionId && (
         <CodeCard
@@ -529,6 +570,7 @@ export default function AgentDefinitionTab() {
       {agent && isCode && (
         <ConnectTracesDrawer
           agent={agent}
+          mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
           canEdit={canEdit}

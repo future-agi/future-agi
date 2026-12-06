@@ -98,13 +98,14 @@ cd <repo root>
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
-# 1. PostgreSQL schema, system evals and Temporal schedules.
+# 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
 #    Run the image's own entrypoint with SERVICE_TYPE=bootstrap rather than a
 #    hand-written `manage.py migrate`: the bootstrap path is what also seeds
-#    system evals and registers Temporal schedules, and ordinary startup now
-#    deliberately does neither. All three overrides are required; together
-#    they are the explicit operator authorization -- the overlay pins this job to
-#    `migrate --check` with NO_STARTUP_DB_MUTATIONS=true, and both the
+#    system evals and built-in personas and registers Temporal schedules, and
+#    ordinary startup now deliberately does none of these. All three overrides
+#    are required; together they are the explicit operator authorization -- the
+#    overlay pins this job to `migrate --check` with NO_STARTUP_DB_MUTATIONS=true,
+#    and both the
 #    entrypoint and Django's own startup guard refuse a bare `migrate` without
 #    them.
 $COMPOSE run --rm \
@@ -156,12 +157,17 @@ Order matters: PostgreSQL migrations, then native ClickHouse tables, then the
 PeerDB snapshot/CDC pair, then the observed indexes. Step 4 depends on step 3's
 mirrors existing, which is why it waits rather than assuming.
 
-Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`
-and `register_temporal_schedules` and exit 0 with "One-shot database bootstrap
-completed successfully"; an install whose step 1 stopped at `migrate` has no
-system evals and no registered schedules. In between, `seed_ready_environments`
-downloads the ready environments from GitHub and registers them; without egress
-to github.com it logs "seed_ready_environments failed (continuing)" and the
+Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`,
+`seed_system_personas` and `register_temporal_schedules` and exit 0 with "One-shot
+database bootstrap completed successfully"; an install whose step 1 stopped at
+`migrate` has no system evals, no built-in personas and no registered schedules.
+`seed_system_personas` only adds the missing built-in personas: it never deletes
+or overwrites a row, and only reports a built-in persona that differs from its
+template, is not in the template, or is duplicated. A built-in persona that was
+soft-deleted is added again, and the output names the deleted row. It fails the
+step if any of the 18 could not be added or is still missing afterwards. In
+between, `seed_ready_environments` downloads the ready environments from GitHub
+and registers them; without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
 install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
@@ -431,7 +437,7 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin.
+Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 
@@ -524,8 +530,9 @@ remove them later, use a dedicated override that replaces the `ports` list
 `AGENTCC_GATEWAY_INTERNAL_URL` set to `https://agentcc-gateway:8443` to the
 `x-gateway-urls` environment, so every service above calls the gateway over
 HTTPS (they all set the HTTP URLs through `x-backend-env`). Mount a CA bundle directory and set
-`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
-trust; it replaces the image's trust store, so include the public roots
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
+trust (`SSL_CERT_FILE` is required: clients that pin the checked address,
+such as integration host URLs, read only it or `SSL_CERT_DIR`); it replaces the image's trust store, so include the public roots
 (e.g. append the issuing CA to the system bundle) when the backend also
 calls public providers;
 the gateway certificate needs the `agentcc-gateway` DNS name. For an HTTPS-only

@@ -19,10 +19,12 @@ from simulate.serializers.response.agent_version import (
     AgentVersionChangeResponseSerializer,
     AgentVersionCompatibilityResponseSerializer,
     AgentVersionProductionResponseSerializer,
+    AgentVersionValuesResponseSerializer,
 )
 from simulate.services import agent_versions
 from simulate.services.agent_compatibility import environment_compatibility
 from simulate.services.agent_overview import version_list_context
+from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
@@ -134,14 +136,33 @@ class AgentVersionChangeView(_AgentVersionView):
         reject_unknown_fields=True,
     )
     def post(self, request, agent_id, *args, **kwargs):
+        from simulate.services.harness_agent_versions import staged_credential_files
+        from simulate.services.harness_credentials import request_scope
+
         agent = self._agent(request, agent_id)
+        changes = dict(request.validated_data)
+        staged = changes.pop("files", None)
+        if staged:
+            organization, scope_workspace = request_scope(request)
+            changes["secret_files"] = staged_credential_files(
+                organization, staged, workspace=scope_workspace
+            )
         change = agent_versions.change_version(
-            agent, user=request.user, **request.validated_data
+            agent,
+            user=request.user,
+            workspace=request_workspace(request),
+            **changes,
         )
         body = {
             "version": change.version,
             "created": change.created,
             "up_to_date": not change.created,
+            "missing_required_names": agent_versions.missing_required(change.version),
+            "followers_to_rebuild": (
+                agent_versions.followers_to_rebuild(change.version)
+                if request.validated_data["kind"] == agent_versions.KIND_CREDENTIALS
+                else 0
+            ),
         }
         return Response(
             AgentVersionChangeResponseSerializer(
@@ -244,6 +265,25 @@ class AgentVersionCompatibilityView(_AgentVersionView):
         body = {"environment_id": str(environment.id), "version_id": str(version.id)}
         body.update(environment_compatibility(environment, version))
         return Response(AgentVersionCompatibilityResponseSerializer(body).data)
+
+
+class AgentVersionValuesView(_AgentVersionView):
+    """GET /agent-definitions/{id}/versions/{vid}/values/: the version's value names."""
+
+    @validated_request(
+        responses={
+            200: AgentVersionValuesResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+        },
+    )
+    def get(self, request, agent_id, version_id, *args, **kwargs):
+        agent = self._agent(request, agent_id)
+        version = self._version(agent, version_id)
+        return Response(
+            AgentVersionValuesResponseSerializer(
+                agent_versions.version_values(version)
+            ).data
+        )
 
 
 class AgentBuildPreflightView(_AgentVersionView):

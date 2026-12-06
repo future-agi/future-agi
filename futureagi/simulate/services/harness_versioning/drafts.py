@@ -560,9 +560,9 @@ def _resealed(
 
 
 def _default_authoring(head: HostedHarnessJob) -> archives.SplitArchive | None:
-    key = str(
-        ((head.payload or {}).get("metadata") or {}).get("authoring_object_key") or ""
-    )
+    key = archives.own_authoring_key(head)
+    if not key:
+        return None
     try:
         return archives.split_authoring(
             archives.read_archive(archives.get_archive(key))
@@ -687,6 +687,9 @@ def record_draft(
     from simulate.services.hosted_harness_conversation import (
         require_checkpoint_scenarios,
     )
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     wanted = set(DRAFT_PIECES if pieces is None else pieces)
     checked = wanted | set(checked or ())
@@ -1133,7 +1136,9 @@ def compose_workspace(
             if sealed is not None:
                 break
     if sealed is None and metadata.get("default_pair_sealed") is not False:
-        key = str(metadata.get("authoring_object_key") or "")
+        key = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         if key:
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
@@ -1261,7 +1266,9 @@ def _save_pair(
             )
             if pair:
                 return pair
-        current = str(metadata.get("authoring_object_key") or "")
+        current = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         default_suite = locked.suite_version
         default = _default_authoring(locked)
         target_environment = piece_files(locked, "environment", environment_version)
@@ -1294,6 +1301,7 @@ def _save_pair(
         ):
             try:
                 sealed = _sealed(
+                    locked,
                     archives.split_authoring(
                         archives.read_archive(archives.get_archive(current))
                     ),
@@ -1509,10 +1517,19 @@ def require_source_scenario_pair(
             409,
             piece="suite",
         )
-    latest = (
-        generations.order_by("-basis__environment__revision")
-        .values("state", "basis", "result")
-        .first()
+    from simulate.services.harness_source_generation import refused_before_generation
+
+    # A generation refused for unsaved scenario edits before any paid call generated
+    # nothing to pair with, so Save of those edits is not held for it.
+    latest = next(
+        (
+            one
+            for one in generations.order_by("-basis__environment__revision").values(
+                "state", "error", "basis", "result"
+            )
+            if not refused_before_generation(one)
+        ),
+        None,
     )
     if latest is None:
         return
@@ -1676,6 +1693,9 @@ def save_drafts(
     is gated by readiness, not by Validate: its runs measure the cases it adds.
     """
     pieces = set(requests)
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
     with transaction.atomic():
         locked = lock_environment(environment)
         replayed = replayed_save(locked, idempotency_key, pieces)
@@ -1701,7 +1721,8 @@ def save_drafts(
         if not for_agent_fix and must_validate(locked, expected_review_digest):
             raise version_error(
                 "validation_required",
-                "Validate these changes first, then save the validated versions",
+                "Validate these changes first (via Validate in the UI or"
+                " POST .../drafts/validate/), then save the validated versions.",
                 409,
             )
         opened = open_drafts(locked, pieces)
@@ -1984,11 +2005,36 @@ def draft_rows(environment: HostedHarnessJob):
                 **scenario_fields(document, pair["key"]),
             )
         one.draft_change = pair.get("change")
-        # What the unsaved case cites, so the list can show its sources before it is saved.
+        # Carry unsaved citations, must-pass, and negative controls onto draft rows before Save.
         one.draft_sources = list(document.get("sources") or [])
+        one.draft_must_pass = document.get("must_pass") is True
+        one.draft_negative_controls = [
+            dict(control)
+            for control in document.get("negative_controls") or []
+            if isinstance(control, Mapping)
+        ]
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown
+
+
+def draft_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` the suite draft's scenarios hold, without loading its rows."""
+    if not drafts_apply(environment):
+        return set()
+    head = environment_head(environment)
+    draft = fresh_draft(head, "suite") if head is not None else None
+    if draft is None:
+        return set()
+    documents = draft.documents or {}
+    tokens = {document_token(one) for one in documents.get("scenarios") or []}
+    wanted = set(keys)
+    return {
+        str(pair["key"])
+        for pair in documents.get("pairs") or []
+        if str(pair.get("key")) in wanted
+        and document_token({"scenario_key": pair.get("doc_key")}) in tokens
+    }
 
 
 def draft_changes(environment: HostedHarnessJob) -> dict[str, Any]:
