@@ -1,11 +1,14 @@
 """Service layer for ``MemberRoleUpdateAPIView``."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, NamedTuple, Optional
 from uuid import UUID
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
+from psycopg import errors as psycopg_errors
 
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -16,19 +19,82 @@ from accounts.services.member_rank import actor_level_from_locked_row, outranks_
 from tfc.constants.levels import Level
 from tfc.permissions.utils import can_invite_at_level, get_org_membership
 
+# The ``error_codes`` key of a role update that lost a deadlock and was
+# rolled back whole: nothing was written, and the same request may be sent
+# again.
+ROLE_UPDATE_CONFLICT_RETRY = "ROLE_UPDATE_CONFLICT_RETRY"
+# Seconds a caller is told to wait before it sends the request again.
+ROLE_UPDATE_RETRY_AFTER_S = 1
+# PostgreSQL's SQLSTATE for deadlock_detected.
+_DEADLOCK_SQLSTATE = "40P01"
+
 
 class MemberRoleUpdateError(Exception):
     """Domain error raised by ``update_member_role``.
 
     ``code`` is the ``error_codes`` key the caller maps to its transport.
     ``status_code`` is the HTTP status to use (400 for input/state errors,
-    403 for authz).
+    403 for authz, 409 for a deadlock the update lost). ``retryable`` is
+    set only on that 409: the transaction was rolled back whole, so the
+    caller may send the same request again after
+    ``ROLE_UPDATE_RETRY_AFTER_S`` seconds.
     """
 
-    def __init__(self, code: str, status_code: int = 400):
+    def __init__(self, code: str, status_code: int = 400, *, retryable: bool = False):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
+        self.retryable = retryable
+
+
+def _is_deadlock(exc: OperationalError) -> bool:
+    """Whether ``exc`` is PostgreSQL's deadlock_detected (SQLSTATE 40P01).
+
+    Django raises its own ``OperationalError`` from the driver's error, so
+    the driver's error is ``__cause__``. psycopg 3, which the repo uses,
+    raises ``errors.DeadlockDetected`` and exposes the code as
+    ``sqlstate``; psycopg2 exposes it as ``pgcode``. Both are read."""
+    cause = exc.__cause__
+    if cause is None:
+        return False
+    if isinstance(cause, psycopg_errors.DeadlockDetected):
+        return True
+    return _DEADLOCK_SQLSTATE in (
+        getattr(cause, "sqlstate", None),
+        getattr(cause, "pgcode", None),
+    )
+
+
+@contextmanager
+def _deadlock_refused_as_retryable() -> Iterator[None]:
+    """Turn a deadlock raised in the block into a retryable refusal.
+
+    Entered just outside the ``transaction.atomic`` that takes the row
+    locks and makes the writes, so by the time the error reaches it that
+    block has already rolled back: nothing the update wrote is kept. It is
+    never caught inside the block, at a savepoint that would keep the
+    writes made before it. That covers a deadlock on
+    any statement of the block and one raised at its commit (by a deferred
+    foreign key check).
+
+    Only when that ``atomic`` is the outermost transaction on the
+    connection. Neither caller opens one around the update (the REST view
+    and the assistant's tool), and ``ATOMIC_REQUESTS`` is not set, so in
+    both the block is the whole transaction and is rolled back on the
+    server. Inside a caller's transaction the block is a savepoint: the
+    caller's transaction still holds the locks taken before it, so a
+    retry there is not clean, and the error is raised unchanged for the
+    caller's own transaction boundary to roll back. Every other
+    ``OperationalError`` is raised unchanged too."""
+    outermost = not transaction.get_connection().in_atomic_block
+    try:
+        yield
+    except OperationalError as exc:
+        if outermost and _is_deadlock(exc):
+            raise MemberRoleUpdateError(
+                ROLE_UPDATE_CONFLICT_RETRY, status_code=409, retryable=True
+            ) from exc
+        raise
 
 
 def update_member_role(
@@ -60,6 +126,23 @@ def update_member_role(
     acts at level 0 (``actor_level_from_locked_row``), as the route's
     permission check reads it. Member removal is different: it falls back
     to the legacy role for the actor.
+
+    A deadlock the update loses (SQLSTATE 40P01) rolls the whole
+    transaction back and is raised as a retryable ``MemberRoleUpdateError``
+    with ``ROLE_UPDATE_CONFLICT_RETRY`` and status 409 (see
+    ``_deadlock_refused_as_retryable``). Known limits, both handled by that
+    retryable error until every writer of these rows saves them in one
+    order (the single seat-writer order follow-up):
+
+    1. A single workspace edit (``ws_level`` + ``workspace_id``) below org
+       Admin locks the target's workspace rows in pk order, while a
+       multi-workspace invite writer saves the same target's rows one by
+       one in workspace order. Each can hold one of the target's rows and
+       wait for another.
+    2. A batch invite holds a target's workspace row, then saves the org
+       membership row of an invitee it turns back on, while a role edit of
+       that invitee holds that org membership row and then waits on a row
+       the invite holds.
     """
     try:
         target_membership = OrganizationMembership.objects.get(
@@ -92,7 +175,10 @@ def update_member_role(
 
     changes: dict[str, Any] = {}
 
-    with transaction.atomic():
+    # The deadlock conversion sits outside the atomic block, so a deadlock
+    # is turned into the retryable refusal only once the block (the whole
+    # transaction) has rolled back.
+    with _deadlock_refused_as_retryable(), transaction.atomic():
         # Lock order, as on every member-changing path: the account rows, then
         # the target's pending invites (pk order), then the membership rows,
         # then, below org Admin, the target's workspace membership rows. The

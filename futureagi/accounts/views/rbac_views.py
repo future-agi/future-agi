@@ -17,7 +17,10 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
+from accounts.serializers.contracts import (
+    ACCOUNTS_ERROR_RESPONSES,
+    AccountsErrorResponseSerializer,
+)
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
     InviteCreateResponseSerializer,
@@ -1049,7 +1052,12 @@ class MemberRoleUpdateAPIView(APIView):
 
     @validated_request(
         request_serializer=MemberRoleUpdateSerializer,
-        responses={200: MemberRoleUpdateResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+        responses={
+            200: MemberRoleUpdateResponseSerializer,
+            **ACCOUNTS_ERROR_RESPONSES,
+            # A deadlock the update lost, rolled back; sent with Retry-After.
+            409: AccountsErrorResponseSerializer,
+        },
         reject_unknown_fields=True,
     )
     def post(self, request):
@@ -1077,6 +1085,16 @@ class MemberRoleUpdateAPIView(APIView):
                 workspace_access_provided="workspace_access" in request.data,
             )
         except member_role_service.MemberRoleUpdateError as exc:
+            if exc.retryable:
+                # A deadlock the update lost: rolled back whole, safe to send
+                # again.
+                response = gm.custom_error_response(
+                    exc.status_code, get_error_message(exc.code), code=exc.code
+                )
+                response["Retry-After"] = str(
+                    member_role_service.ROLE_UPDATE_RETRY_AFTER_S
+                )
+                return response
             if exc.status_code == 403:
                 return gm.forbidden_response(get_error_message(exc.code))
             return gm.bad_request(get_error_message(exc.code))

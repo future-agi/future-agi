@@ -17,9 +17,10 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import connection, transaction
+from django.db import OperationalError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from psycopg import errors as psycopg_errors
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -4150,6 +4151,25 @@ class TestMemberRoleSubAdminRecheck:
 # ===================================================================
 
 THREAD_TIMEOUT_S = 30
+# How long a paused writer waits for the test to release it: well over every
+# wait the test makes while the writer is paused, so the writer goes on only
+# when the test releases it, or, far over time, with ``_Release.timed_out``.
+PAUSE_TIMEOUT_S = 4 * THREAD_TIMEOUT_S
+
+
+class _Release(threading.Event):
+    """The test's release of a paused writer, which waits on it in
+    ``hold``. ``timed_out`` is set when the writer stopped waiting and went
+    on before the test released it: a check that something finished while
+    the writer was paused reads it to show the writer was still paused."""
+
+    def __init__(self):
+        super().__init__()
+        self.timed_out = False
+
+    def hold(self):
+        if not self.wait(PAUSE_TIMEOUT_S):
+            self.timed_out = True
 
 
 def _run_in_thread(target):
@@ -4211,7 +4231,7 @@ def _accept_pauses_after_the_membership_write(locked, release):
         row = real(*args, **kwargs)
         if not locked.is_set():
             locked.set()
-            release.wait(THREAD_TIMEOUT_S)
+            release.hold()
         return row
 
     return patch.object(manager, "get", get_and_hold)
@@ -4262,7 +4282,7 @@ class TestInviteAcceptRaceWithRoleUpdate:
         invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
         access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def sign_in_accept():
             # Signing in accepts every pending invite of the account.
@@ -4622,7 +4642,7 @@ def _invite_pauses_before_the_membership_write(locked, release):
     def hold_then_write(self, *args, **kwargs):
         if not locked.is_set():
             locked.set()
-            release.wait(THREAD_TIMEOUT_S)
+            release.hold()
         return real(self, *args, **kwargs)
 
     return patch.object(InviteCreateAPIView, "_dual_write_legacy", hold_then_write)
@@ -4655,7 +4675,7 @@ class TestReinviteRaceWithAdminRoleUpdate:
         inviter_client = _make_client(inviter, workspace)
         access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def reinvite():
             # The same org level, and the invite's workspace access.
@@ -5270,23 +5290,6 @@ class TestMemberRoleRankUnderLocks:
         ), sql
 
 
-def _seat_write_pauses_after_the_first(account, written, locked, release):
-    """Pause just after the first ``WorkspaceMembership.save`` of a row of
-    ``account``: the writer then holds that row's lock and has not written
-    the next one. ``written`` records the workspace of the row it paused on.
-    Every other save runs through, the role update's among them."""
-    real = WorkspaceMembership.save
-
-    def save_and_hold(self, *args, **kwargs):
-        real(self, *args, **kwargs)
-        if str(self.user_id) == str(account.pk) and not locked.is_set():
-            written.append(self.workspace_id)
-            locked.set()
-            release.wait(THREAD_TIMEOUT_S)
-
-    return patch.object(WorkspaceMembership, "save", save_and_hold)
-
-
 def _org_row_save_pauses_before(account, locked, release):
     """Pause the first ``OrganizationMembership.save`` of a row of
     ``account``, before it writes. Every other save runs through."""
@@ -5295,7 +5298,7 @@ def _org_row_save_pauses_before(account, locked, release):
     def hold_then_save(self, *args, **kwargs):
         if str(self.user_id) == str(account.pk) and not locked.is_set():
             locked.set()
-            release.wait(THREAD_TIMEOUT_S)
+            release.hold()
         return real(self, *args, **kwargs)
 
     return patch.object(OrganizationMembership, "save", hold_then_save)
@@ -5314,7 +5317,7 @@ def _seat_insert_pauses_after(account, written, locked, release):
         if inserting and str(self.user_id) == str(account.pk) and not locked.is_set():
             written.append(self.workspace_id)
             locked.set()
-            release.wait(THREAD_TIMEOUT_S)
+            release.hold()
 
     return patch.object(WorkspaceMembership, "save", save_and_hold)
 
@@ -5327,7 +5330,7 @@ def _seat_write_pauses_before(account, locked, release):
     def hold_then_save(self, *args, **kwargs):
         if str(self.user_id) == str(account.pk) and not locked.is_set():
             locked.set()
-            release.wait(THREAD_TIMEOUT_S)
+            release.hold()
         return real(self, *args, **kwargs)
 
     return patch.object(WorkspaceMembership, "save", hold_then_save)
@@ -5350,7 +5353,7 @@ def _seat_write_pauses_after_the_one_in(account, workspace, saves, locked, relea
         is_account = str(self.user_id) == str(account.pk)
         if is_account and str(self.workspace_id) == str(workspace.id):
             locked.set()
-            release.wait(THREAD_TIMEOUT_S)
+            release.hold()
 
     return patch.object(WorkspaceMembership, "save", save_and_hold)
 
@@ -5416,24 +5419,11 @@ class TestActorReinviteRaceWithRoleUpdate:
         from ai_tools.tools.users.invite_users import InviteUsersTool
 
         suffix = uuid.uuid4().hex[:8]
-        # The workspace ids sort in the order the rows are created, so the
-        # invite reads ``named`` first whether its query scans the table or
-        # the primary key.
-        named_id, other_id = sorted([uuid.uuid4(), uuid.uuid4()])
-        named = Workspace.objects.create(
-            id=named_id,
-            name=f"WS Reinvite Named {suffix}",
-            organization=organization,
-            is_active=True,
-            created_by=user,
-        )
-        other = Workspace.objects.create(
-            id=other_id,
-            name=f"WS Reinvite Other {suffix}",
-            organization=organization,
-            is_active=True,
-            created_by=user,
-        )
+        # The invite's workspace query has no order, so it may write the
+        # actor's rows in either workspace first; the pause below is on the
+        # row in ``named`` whichever comes first.
+        named = _another_workspace(organization, user, f"WS Reinvite Named {suffix}")
+        other = _another_workspace(organization, user, f"WS Reinvite Other {suffix}")
         inviter = _make_user(
             organization, f"rr-inviter-{suffix}@futureagi.com", "Admin", Level.ADMIN
         )
@@ -5442,11 +5432,13 @@ class TestActorReinviteRaceWithRoleUpdate:
         )
         actor_org_row = _org_rows(actor, organization).get()
         # The actor is Workspace Admin of both. Its row in ``named``, which
-        # the invite writes first, has the higher pk: an update that locked
-        # the actor's row in ``named`` would wait on the invite, and one that
-        # locked both in pk order would take the row in ``other`` first, then
-        # wait on the invite for the row in ``named``, while the invite waits
-        # on it for the row in ``other``.
+        # the invite holds when it pauses, has the higher pk: an update that
+        # locked the actor's row in ``named`` would wait on the invite. One
+        # that locked both in pk order would take the row in ``other`` first
+        # and then wait on the invite for the row in ``named``: with the
+        # invite writing ``named`` first, the invite would then wait on it for
+        # the row in ``other``; with ``other`` first, the update would wait on
+        # the invite at once. Either way it would not finish in the pause.
         low_pk, high_pk = sorted([uuid.uuid4(), uuid.uuid4()])
         for ws, pk in ((named, high_pk), (other, low_pk)):
             WorkspaceMembership.no_workspace_objects.create(
@@ -5467,9 +5459,9 @@ class TestActorReinviteRaceWithRoleUpdate:
         _add_ws_membership(target, named, organization, Level.WORKSPACE_VIEWER)
         if target_in_other:
             _add_ws_membership(target, other, organization, Level.WORKSPACE_VIEWER)
-        written = []
+        saves = []
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def reinvite_actor():
             context = ToolContext(
@@ -5500,7 +5492,8 @@ class TestActorReinviteRaceWithRoleUpdate:
         updating = None
         held_while_paused = None
         finished_while_paused = False
-        with _seat_write_pauses_after_the_first(actor, written, locked, release):
+        still_paused = False
+        with _seat_write_pauses_after_the_one_in(actor, named, saves, locked, release):
             inviting, invite_outcome = _run_in_thread(reinvite_actor)
             try:
                 assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
@@ -5513,15 +5506,21 @@ class TestActorReinviteRaceWithRoleUpdate:
                 # first.
                 updating.join(THREAD_TIMEOUT_S)
                 finished_while_paused = not updating.is_alive()
+                # Only the test releases the invite, so it was paused all along.
+                still_paused = inviting.is_alive() and not release.timed_out
             finally:
                 release.set()
                 inviting.join(THREAD_TIMEOUT_S)
                 if updating is not None:
                     updating.join(THREAD_TIMEOUT_S)
 
-        # The invite held the actor's row in ``named`` when the update ran.
-        assert written == [named.id], written
+        # The invite held the actor's row in ``named`` when the update ran,
+        # having saved only the actor's rows, in either workspace order.
+        assert saves[-1] == (str(actor.pk), str(named.id), False), saves
+        assert {user_id for user_id, _, _ in saves} == {str(actor.pk)}, saves
+        assert {ws_id for _, ws_id, _ in saves} <= {str(named.id), str(other.id)}
         assert held_while_paused, "the invite did not hold the actor's row"
+        assert still_paused, "the invite went on before the test released it"
         assert finished_while_paused, update_outcome
         assert not inviting.is_alive(), "the invite did not finish"
         assert not updating.is_alive(), "the role update did not finish"
@@ -5585,7 +5584,7 @@ class TestActorReinviteRaceWithRoleUpdate:
         invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
         inviter_client = _make_client(inviter, workspace)
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def batch_reinvite():
             return inviter_client.post(
@@ -5613,6 +5612,7 @@ class TestActorReinviteRaceWithRoleUpdate:
         updating = None
         held_while_paused = None
         finished_while_paused = False
+        still_paused = False
         # The request pauses after it wrote the actor's row and before it
         # saves the target's org membership.
         with _org_row_save_pauses_before(target, locked, release):
@@ -5625,6 +5625,8 @@ class TestActorReinviteRaceWithRoleUpdate:
                 updating, update_outcome = _run_in_thread(role_update)
                 updating.join(THREAD_TIMEOUT_S)
                 finished_while_paused = not updating.is_alive()
+                # Only the test releases the request, so it was paused all along.
+                still_paused = inviting.is_alive() and not release.timed_out
             finally:
                 release.set()
                 inviting.join(THREAD_TIMEOUT_S)
@@ -5632,6 +5634,7 @@ class TestActorReinviteRaceWithRoleUpdate:
                     updating.join(THREAD_TIMEOUT_S)
 
         assert held_while_paused, "the request did not hold the actor's row"
+        assert still_paused, "the request went on before the test released it"
         assert finished_while_paused, update_outcome
         assert not inviting.is_alive(), "the request did not finish"
         assert not updating.is_alive(), "the role update did not finish"
@@ -5711,7 +5714,7 @@ class TestActorReinviteRaceWithRoleUpdate:
         inviter_client = _make_client(inviter, workspace)
         saves = []
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def batch_invite():
             return inviter_client.post(
@@ -5833,7 +5836,7 @@ class TestActorReinviteRaceWithRoleUpdate:
         )
         inviter_client = _make_client(inviter, workspace)
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def batch_invite():
             return inviter_client.post(
@@ -5938,7 +5941,7 @@ class TestActorReinviteRaceWithRoleUpdate:
         creator_client = _make_client(creator, workspace)
         written = []
         locked = threading.Event()
-        release = threading.Event()
+        release = _Release()
 
         def create_workspace():
             return creator_client.post(
@@ -5953,6 +5956,7 @@ class TestActorReinviteRaceWithRoleUpdate:
 
         updating = None
         finished_while_paused = False
+        still_paused = False
         with _seat_insert_pauses_after(actor, written, locked, release):
             creating, create_outcome = _run_in_thread(create_workspace)
             try:
@@ -5962,12 +5966,15 @@ class TestActorReinviteRaceWithRoleUpdate:
                 )
                 updating.join(THREAD_TIMEOUT_S)
                 finished_while_paused = not updating.is_alive()
+                # Only the test releases the request, so it was paused all along.
+                still_paused = creating.is_alive() and not release.timed_out
             finally:
                 release.set()
                 creating.join(THREAD_TIMEOUT_S)
                 if updating is not None:
                     updating.join(THREAD_TIMEOUT_S)
 
+        assert still_paused, "the request went on before the test released it"
         assert finished_while_paused, update_outcome
         assert not creating.is_alive(), "the request did not finish"
         assert not updating.is_alive(), "the role update did not finish"
@@ -6051,3 +6058,275 @@ class TestUpdateUserRoleToolRank:
         assert result.error_code == "PERMISSION_DENIED", result.content
         assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in result.content
         assert _ws_rows(target, workspace).get().level == Level.WORKSPACE_VIEWER
+
+
+# ===================================================================
+# A deadlock the role update loses comes back as a retryable refusal
+# ===================================================================
+
+
+def _operational_error_from(cause):
+    """A Django ``OperationalError`` raised from the driver error ``cause``,
+    as Django raises one."""
+    error = OperationalError(str(cause))
+    error.__cause__ = cause
+    return error
+
+
+class _Psycopg2Deadlock(Exception):
+    """A driver error that carries the deadlock SQLSTATE only as psycopg2's
+    ``pgcode``."""
+
+    pgcode = "40P01"
+
+
+def _seat_writes_then_raise(error):
+    """Patch the step of ``update_member_role`` that writes the target's
+    workspace rows so that it writes them, after the target's org membership
+    row was written, and then raises ``error``: a statement late in the
+    transaction failing after earlier writes. The patch records its
+    calls."""
+    real = member_role_service._apply_workspace_access
+
+    def _write_then_raise(**kwargs):
+        real(**kwargs)
+        raise error
+
+    return patch(
+        "accounts.services.member_role_service._apply_workspace_access",
+        side_effect=_write_then_raise,
+    )
+
+
+def _member_state(target, organization, invite):
+    """Everything an org level change of ``target`` writes: the org
+    membership row, every workspace row, the account's legacy role and the
+    pending invite."""
+    org_row = (
+        _org_rows(target, organization)
+        .values_list("level", "role", "is_active", "deleted")
+        .get()
+    )
+    seats = WorkspaceMembership._base_manager.filter(user=target).values_list(
+        "workspace_id", "level", "role", "is_active", "deleted"
+    )
+    account_role = (
+        User.objects.filter(pk=target.pk)
+        .values_list("organization_role", flat=True)
+        .get()
+    )
+    invite_row = (
+        OrganizationInvite.objects.filter(pk=invite.pk)
+        .values_list("status", "level", "workspace_access")
+        .get()
+    )
+    return org_row, sorted(seats), account_role, invite_row
+
+
+def _assert_wrote_before_the_error(queries):
+    """The update wrote the target's org membership row and workspace rows
+    under its locks before the patched step raised."""
+    sql = [query["sql"] for query in queries.captured_queries]
+    account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
+    assert account_locks, sql
+    after_the_locks = set(_writes_after(queries, account_locks[0]))
+    assert after_the_locks & set(_row_writes(queries, OrganizationMembership)), sql
+    assert after_the_locks & set(_row_writes(queries, WorkspaceMembership)), sql
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRoleDeadlockRetry:
+    """A deadlock the role update loses (SQLSTATE 40P01) rolls its whole
+    transaction back and comes back as a retryable refusal: 409 with
+    ``ROLE_UPDATE_CONFLICT_RETRY`` and Retry-After on the REST route. Any
+    other database error is raised unchanged, and so is a deadlock inside a
+    caller's transaction. The error is forced by a patch after the update
+    has written rows. The tests run outside a test transaction, so the
+    update's atomic block is the outermost one, as in a request."""
+
+    def _target_with_an_invite(self, user, organization, workspace):
+        """A Member with Workspace Member rows in ``workspace`` and a second
+        workspace, and a pending invite at Member."""
+        suffix = uuid.uuid4().hex[:8]
+        second = _another_workspace(organization, user, f"WS Deadlock {suffix}")
+        target = _make_user(
+            organization, f"dl-target-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_MEMBER)
+        _add_ws_membership(target, second, organization, Level.WORKSPACE_MEMBER)
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.MEMBER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        return target, invite
+
+    def _demote(self, organization, actor, target, workspace):
+        """The owner sets ``target`` to Viewer with Workspace Viewer access
+        to ``workspace`` only, through the service."""
+        set_workspace_context(organization=organization)
+        return member_role_service.update_member_role(
+            organization=organization,
+            actor=actor,
+            target_user_id=target.id,
+            org_level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+            ],
+            workspace_access_provided=True,
+        )
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        "cause",
+        [
+            psycopg_errors.DeadlockDetected("deadlock detected"),
+            _Psycopg2Deadlock("deadlock detected"),
+        ],
+        ids=["psycopg", "pgcode"],
+    )
+    def test_deadlock_is_a_409_with_retry_after_and_writes_nothing(
+        self, auth_client, user, organization, workspace, cause
+    ):
+        target, invite = self._target_with_an_invite(user, organization, workspace)
+        before = _member_state(target, organization, invite)
+
+        with (
+            _seat_writes_then_raise(_operational_error_from(cause)) as patched,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            resp = auth_client.post(
+                ORG_ROLE_URL,
+                {
+                    "user_id": str(target.id),
+                    "org_level": Level.VIEWER,
+                    "workspace_access": [
+                        {
+                            "workspace_id": str(workspace.id),
+                            "level": Level.WORKSPACE_VIEWER,
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert patched.called
+        _assert_wrote_before_the_error(queries)
+        assert resp.status_code == status.HTTP_409_CONFLICT, resp.json()
+        body = resp.json()
+        assert body["code"] == member_role_service.ROLE_UPDATE_CONFLICT_RETRY, body
+        assert body["message"] == get_error_message("ROLE_UPDATE_CONFLICT_RETRY")
+        assert resp["Retry-After"] == str(member_role_service.ROLE_UPDATE_RETRY_AFTER_S)
+        # The whole transaction rolled back: nothing it wrote is kept.
+        assert _member_state(target, organization, invite) == before
+        # The same request, sent again, goes through.
+        resp = auth_client.post(
+            ORG_ROLE_URL,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+                ],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        assert _org_rows(target, organization).get().level == Level.VIEWER
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deadlock_from_the_service_is_a_retryable_refusal(
+        self, user, organization, workspace
+    ):
+        target, invite = self._target_with_an_invite(user, organization, workspace)
+        before = _member_state(target, organization, invite)
+        cause = psycopg_errors.DeadlockDetected("deadlock detected")
+
+        with _seat_writes_then_raise(_operational_error_from(cause)) as patched:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._demote(organization, user, target, workspace)
+
+        assert patched.called
+        assert refused.value.code == member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+        assert refused.value.status_code == status.HTTP_409_CONFLICT
+        assert refused.value.retryable is True
+        assert refused.value.__cause__.__cause__ is cause
+        assert _member_state(target, organization, invite) == before
+
+    @pytest.mark.django_db(transaction=True)
+    def test_other_database_error_is_raised_unchanged(
+        self, user, organization, workspace
+    ):
+        target, invite = self._target_with_an_invite(user, organization, workspace)
+        before = _member_state(target, organization, invite)
+        error = _operational_error_from(
+            psycopg_errors.QueryCanceled("canceling statement due to timeout")
+        )
+
+        with _seat_writes_then_raise(error) as patched:
+            with pytest.raises(OperationalError) as raised:
+                self._demote(organization, user, target, workspace)
+
+        assert patched.called
+        assert raised.value is error
+        assert _member_state(target, organization, invite) == before
+
+    @pytest.mark.django_db(transaction=True)
+    def test_other_database_error_on_the_route_is_not_a_retryable_409(
+        self, auth_client, user, organization, workspace
+    ):
+        # The route lets it through to the API's database error handling
+        # (a 503), not the role update's retryable refusal.
+        target, invite = self._target_with_an_invite(user, organization, workspace)
+        before = _member_state(target, organization, invite)
+        error = _operational_error_from(
+            psycopg_errors.QueryCanceled("canceling statement due to timeout")
+        )
+
+        with _seat_writes_then_raise(error) as patched:
+            resp = auth_client.post(
+                ORG_ROLE_URL,
+                {
+                    "user_id": str(target.id),
+                    "org_level": Level.VIEWER,
+                    "workspace_access": [
+                        {
+                            "workspace_id": str(workspace.id),
+                            "level": Level.WORKSPACE_VIEWER,
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert patched.called
+        assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.json()
+        assert resp.json()["code"] != member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+        assert "Retry-After" not in resp
+        assert _member_state(target, organization, invite) == before
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deadlock_inside_a_callers_transaction_is_raised_unchanged(
+        self, user, organization, workspace
+    ):
+        # Inside a caller's transaction the update's block is a savepoint,
+        # and the caller's transaction boundary handles the error.
+        target, invite = self._target_with_an_invite(user, organization, workspace)
+        before = _member_state(target, organization, invite)
+        error = _operational_error_from(
+            psycopg_errors.DeadlockDetected("deadlock detected")
+        )
+
+        with _seat_writes_then_raise(error) as patched:
+            with pytest.raises(OperationalError) as raised, transaction.atomic():
+                self._demote(organization, user, target, workspace)
+
+        assert patched.called
+        assert raised.value is error
+        assert _member_state(target, organization, invite) == before
