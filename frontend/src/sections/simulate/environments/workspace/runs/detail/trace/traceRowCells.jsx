@@ -9,11 +9,13 @@ import {
   TruncTooltip,
 } from "../../../scenarios/ScenarioTableCells";
 import {
+  REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
+  callRowOutcome,
   isCallLive,
+  isCallNotStarted,
   numCellSx,
-  runOutcome,
   subGoalLabel,
   subGoalOutcome,
 } from "./traceTable.constants";
@@ -24,6 +26,7 @@ import {
   Score,
   UnscoredEval,
 } from "./traceCells";
+import TraceCheckLines from "./TraceCheckLines";
 
 // One call's cells, shared by the run's calls table and the run compare table
 // so a call reads the same on both.
@@ -138,7 +141,13 @@ SubGoalVerdicts.propTypes = {
 };
 
 function CallDetailsBody({ task: t, durationAdornment }) {
-  const outcome = runOutcome(t.status);
+  const notStarted = isCallNotStarted(t);
+  const outcome = callRowOutcome(t);
+  const reasonLine = notStarted
+    ? "Not charged"
+    : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
+      ? t.outcomeReason
+      : null;
   return (
     <Box minWidth={0}>
       <Stack
@@ -175,12 +184,12 @@ function CallDetailsBody({ task: t, durationAdornment }) {
       </Stack>
       <Stack direction="row" alignItems="center" spacing={0.75}>
         <StatusBadge
-          status={t.status}
+          status={outcome.status}
           label={outcome.label}
           role={outcome.role}
           variant="dot"
         />
-        {t.durationMs != null && (
+        {!notStarted && t.durationMs != null && (
           <>
             <Box
               sx={{
@@ -197,7 +206,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           </>
         )}
       </Stack>
-      {t.outcomeReason && (
+      {reasonLine && (
         <Typography
           sx={{
             typography: "s3",
@@ -205,12 +214,34 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             wordBreak: "break-word",
           }}
         >
-          {t.outcomeReason}
+          {reasonLine}
         </Typography>
       )}
-      {t.subGoalResults?.length > 0 && (
-        <SubGoalVerdicts goals={t.subGoalResults} sx={{ mt: 1 }} />
+      {t.requiredEvalsFailed?.length > 0 && (
+        <CustomTooltip
+          show
+          arrow
+          title={`${t.requiredEvalsFailed.join(", ")}. ${REQUIRED_EVAL_COPY.tip}`}
+        >
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Iconify
+              icon="solar:danger-circle-linear"
+              width={12}
+              sx={{ color: "status.warning.fg", flexShrink: 0 }}
+            />
+            <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+              {REQUIRED_EVAL_COPY.flag(t.requiredEvalsFailed)}
+            </Typography>
+          </Stack>
+        </CustomTooltip>
       )}
+      <TraceCheckLines
+        notEvaluated={t.scoringStatus === "not_applicable"}
+        subGoals={t.subGoalResults}
+        requiredEvals={(t.evalResults || []).filter(
+          (result) => result.required,
+        )}
+      />
     </Box>
   );
 }
@@ -312,9 +343,7 @@ export function TraceCell({
           onClick={open}
           {...span}
         >
-          <SubTasksCell
-            subTasks={(t.subGoalResults || []).map(subGoalLabel)}
-          />
+          <SubTasksCell subTasks={(t.subGoalResults || []).map(subGoalLabel)} />
         </TableCell>
       );
     case "idealOutcome":

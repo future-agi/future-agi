@@ -67,14 +67,25 @@ PlanRow.propTypes = {
   children: PropTypes.node,
 };
 
-/* One line of a part, with where it came from at the end. */
-export function PlanLine({ children, src, empty = false }) {
+/* One line of a part, with where it came from at the end. Flush drops the side inset. */
+export function PlanLine({
+  children,
+  src,
+  empty = false,
+  actions = null,
+  flush = false,
+}) {
   return (
     <Stack
       direction="row"
       alignItems="center"
       spacing={0.5}
-      sx={{ px: 1.5, minHeight: 36, "&:hover": { bgcolor: "action.hover" } }}
+      sx={{
+        px: flush ? 0 : 1.5,
+        minHeight: 36,
+        // An empty line is a note, not something to act on, so it doesn't light up.
+        ...(!empty && { "&:hover": { bgcolor: "action.hover" } }),
+      }}
     >
       <Typography
         component="div"
@@ -101,6 +112,7 @@ export function PlanLine({ children, src, empty = false }) {
           {src}
         </Typography>
       )}
+      {actions}
     </Stack>
   );
 }
@@ -108,6 +120,8 @@ PlanLine.propTypes = {
   children: PropTypes.node,
   src: PropTypes.string,
   empty: PropTypes.bool,
+  actions: PropTypes.node,
+  flush: PropTypes.bool,
 };
 
 export const Quiet = ({ children }) => (

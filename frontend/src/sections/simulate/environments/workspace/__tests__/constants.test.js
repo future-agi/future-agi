@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 
 import {
   WORKSPACE_TABS,
+  WORKSPACE_TAB_GROUPS,
+  WORKSPACE_SUB_TAB_LABEL,
   GAP_AREA_TO_TAB,
   WORKSPACE_COPY,
 } from "../workspace.constants";
@@ -32,6 +34,39 @@ describe("workspace tab constants", () => {
     });
   });
 
+  it("labels the World & tools tab and gives no tab a hover hint", () => {
+    const world = WORKSPACE_TABS.find((t) => t.id === "world");
+    expect(world.label).toBe("World & tools");
+    WORKSPACE_TABS.forEach((tab) => expect(tab.hint).toBeUndefined());
+  });
+
+  it("groups the rail as Overview, World, Scenarios, Evaluations, Runs and History", () => {
+    expect(WORKSPACE_TAB_GROUPS.map((g) => g.label)).toEqual([
+      "Overview",
+      "World",
+      "Scenarios",
+      "Evaluations",
+      "Runs",
+      "History",
+    ]);
+    expect(WORKSPACE_TAB_GROUPS.find((g) => g.id === "setup").children).toEqual(
+      ["world", "contract", "actors", "composition"],
+    );
+    expect(WORKSPACE_TAB_GROUPS.find((g) => g.id === "runs").children).toEqual([
+      "runs",
+      "improvements",
+    ]);
+    expect(WORKSPACE_SUB_TAB_LABEL.runs).toBe("Simulations");
+  });
+
+  it("puts every view in one group, except Settings", () => {
+    const grouped = WORKSPACE_TAB_GROUPS.flatMap((g) => g.children);
+    expect(new Set(grouped).size).toBe(grouped.length);
+    expect(
+      WORKSPACE_TABS.map((t) => t.id).filter((id) => !grouped.includes(id)),
+    ).toEqual(["settings"]);
+  });
+
   it("badges the counted tabs with their state key", () => {
     const badged = WORKSPACE_TABS.filter((t) => t.badge);
     expect(badged.map((t) => t.badge)).toEqual([
@@ -44,8 +79,12 @@ describe("workspace tab constants", () => {
 });
 
 describe("setup-gap to tab mapping", () => {
-  it("routes contract gaps to Contract and grading gaps to Evaluations", () => {
-    expect(GAP_AREA_TO_TAB).toEqual({ Contract: "contract", Grading: "evals" });
+  it("routes contract gaps to Contract, grading gaps to Evaluations and tool gaps to World & tools", () => {
+    expect(GAP_AREA_TO_TAB).toEqual({
+      Contract: "contract",
+      Grading: "evals",
+      Tools: "world",
+    });
   });
 
   it("only maps gaps onto tabs the workspace actually renders", () => {

@@ -1214,6 +1214,7 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
 
     class _Job:
         id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
         payload = {
             "retry": {
                 "max_infrastructure_attempts": 2,
@@ -1253,6 +1254,75 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
     usage.assert_called_once()
     assert usage.call_args.args[0] == str(user.organization.id)
     assert usage.call_args.args[1]["agent"]["connector"] == "auto"
+
+
+@pytest.mark.django_db
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
+@pytest.mark.parametrize(
+    "detected, alias, stored",
+    [
+        pytest.param(["vapi"], "VAPI_API_KEY", "vapi", id="vapi"),
+        pytest.param(["retell"], "RETELL_API_KEY", "retell", id="retell"),
+        # The key's name alone leaves the job on ``auto``.
+        pytest.param([], "VAPI_API_KEY", "auto", id="names-only"),
+    ],
+)
+def test_create_stores_the_provider_connector_the_source_scan_settles(
+    user, workspace, detected, alias, stored
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {
+            alias: {
+                "key": "harness-provider-key",
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "version": "1",
+            }
+        },
+    }
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {"retry": _v1_payload()["retry"]}
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        patch(
+            "simulate.services.harness_provider.serialize_job",
+            return_value={"job": {"job_id": _Job.id}},
+        ),
+        patch(
+            "simulate.services.harness_provider._validate_required_credential_files",
+            return_value=(detected, [], 3, []),
+        ),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+        patch("simulate.services.harness_usage.require_harness_source_call_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"settle-{stored}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    # Stored on the job as admitted, before its agent version is made from it.
+    assert create.call_args.args[1]["agent"]["connector"] == stored
 
 
 @pytest.mark.django_db
@@ -1714,6 +1784,76 @@ def test_source_upload_rejects_a_lone_archive(user):
     assert "archives are not supported" in response.json()["detail"]
 
 
+_SOURCE_STORES = [
+    ("hosted", "simulate.services.hosted_harness_gateway.store_source_archive"),
+    ("sandbox", "simulate.services.harness_sandbox.HarnessSandboxClient.upload_source"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("provider", "store"), _SOURCE_STORES)
+def test_source_upload_accepts_exactly_the_file_limit(user, provider, store):
+    """1000 files, as the frontend's MAX_UPLOAD_FILES allows, each with its path."""
+    client = APIClient()
+    client.force_authenticate(user=user)
+    paths = [f"src/f{i}.py" for i in range(1000)]
+    expected = {"source_id": str(uuid4()), "name": "agent", "file_count": 1000}
+
+    with (
+        override_settings(HARNESS_PROVIDER=provider),
+        patch(store, return_value={**expected, "source_fingerprint": None}) as put,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            {
+                "files": [SimpleUploadedFile(f"f{i}.py", b"x") for i in range(1000)],
+                "paths": paths,
+                "name": "agent",
+            },
+            format="multipart",
+        )
+
+    assert response.status_code == 201, response.content[:200]
+    assert response.json()["file_count"] == 1000
+    assert put.call_args.args[-2:] == (paths, "agent")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("provider", "store"), _SOURCE_STORES)
+@pytest.mark.parametrize("over", ["files", "fields"])
+def test_source_upload_over_the_part_limits_is_a_json_error(
+    user, settings, provider, store, over
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    if over == "files":
+        count = settings.DATA_UPLOAD_MAX_NUMBER_FILES + 1
+        files = [SimpleUploadedFile(f"f{i}.py", b"x") for i in range(count)]
+    else:
+        count = settings.DATA_UPLOAD_MAX_NUMBER_FIELDS + 10
+        files = [SimpleUploadedFile("f0.py", b"x")]
+
+    with override_settings(HARNESS_PROVIDER=provider), patch(store) as put:
+        response = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            {
+                "files": files,
+                "paths": [f"src/f{i}.py" for i in range(count)],
+                "name": "agent",
+            },
+            format="multipart",
+        )
+
+    assert response.status_code == 400
+    assert response["Content-Type"].startswith("application/json")
+    body = response.json()
+    assert {"status", "type", "code", "detail", "message"} <= set(body)
+    assert body["status"] is False
+    assert body["code"] == "source_file_limit_exceeded"
+    assert "at most 1000 files" in body["detail"]
+    put.assert_not_called()
+
+
 @pytest.mark.django_db
 @override_settings(HARNESS_PROVIDER="daytona")
 def test_environments_list_reports_absent_contract_as_null(user, workspace):
@@ -1739,6 +1879,91 @@ def test_environments_list_reports_absent_contract_as_null(user, workspace):
     assert row["tools_count"] is None
     assert row["description"] is None
     assert row["scenario_count"] == 10
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="daytona")
+def test_environment_detail_preserves_data_schema_for_contract_ui(user, workspace):
+    job, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(),
+        idempotency_key="env-detail-schema",
+        workspace=workspace,
+    )
+    job.stage_outputs = [
+        {
+            "kind": "contract",
+            "data": {
+                "agent": "support-agent",
+                "one_liner": "Looks orders up",
+                "modality": "chat",
+                "domain": {"id": "order-support", "label": "Order Support"},
+                "tools": [
+                    {
+                        "name": "lookup_order",
+                        "args": ["order_id"],
+                        "origin": {
+                            "kind": "code",
+                            "path": "support/tools.py",
+                            "line": 4,
+                        },
+                    }
+                ],
+                "tool_entrypoints": [
+                    {
+                        "tool": "lookup_order",
+                        "mode": "import",
+                        "module": "support.tools",
+                        "callable": "lookup_order",
+                        "source": {
+                            "path": "support/tools.py",
+                            "line_start": 4,
+                            "line_end": 5,
+                            "code": "def lookup_order(order_id):\n    return orders[order_id]",
+                        },
+                    }
+                ],
+                "data_store": {
+                    "kind": "postgres",
+                    "host": "orders-db",
+                    "database": "support",
+                },
+                "data_schema": {
+                    "orders": {
+                        "id": "TEXT PRIMARY KEY",
+                        "status": "TEXT NOT NULL",
+                    }
+                },
+                "data_schema_columns": {
+                    "orders": [
+                        {"name": "id", "type": "TEXT", "pk": True, "nullable": False}
+                    ]
+                },
+            },
+        }
+    ]
+    job.state = job.State.COMPLETED
+    job.current_stage = "completed"
+    job.save(update_fields=["stage_outputs", "state", "current_stage", "updated_at"])
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get(
+        f"/simulate/api/harness-environments/{job.id}/",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == 200, response.content
+    contract = response.json()["contract"]
+    assert contract["data_store"]["database"] == "support"
+    assert contract["data_schema"] == {
+        "orders": {"id": "TEXT PRIMARY KEY", "status": "TEXT NOT NULL"}
+    }
+    assert contract["domain"]["label"] == "Order Support"
+    assert contract["data_schema_columns"]["orders"][0]["pk"] is True
+    assert contract["tools"][0]["origin"]["path"] == "support/tools.py"
+    assert contract["tool_entrypoints"][0]["source"]["line_start"] == 4
+    assert contract["tool_entrypoints"][0]["callable"] == "lookup_order"
 
 
 @pytest.mark.django_db
@@ -2098,3 +2323,39 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
     assert "20 executions" in refused.value.message
+
+
+def test_sandbox_preflight_answers_every_declared_field():
+    from simulate.serializers.harness_job import HarnessPreflightResponseSerializer
+    from simulate.services.harness_provider import _sandbox_preflight_body
+
+    body = _sandbox_preflight_body(
+        {
+            "source": {"kind": "github"},
+            "agent": {"connector": "auto"},
+            "runtime": {"parallelism": 1},
+        },
+        {
+            "ready_to_submit": True,
+            "credentials": {
+                "requirements": [
+                    {
+                        "environment_name": "GOOGLE_APPLICATION_CREDENTIALS",
+                        "kind": "file",
+                        "required": True,
+                        "status": "configured",
+                    }
+                ]
+            },
+            "packaging": {},
+        },
+    )
+
+    declared = {
+        name
+        for name, field in HarnessPreflightResponseSerializer().fields.items()
+        if field.required
+    }
+    assert declared <= set(body)
+    assert body["rejected"] == []
+    assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]

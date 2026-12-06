@@ -177,27 +177,62 @@ export function normalizeSwaggerSchema(schema) {
 
 // Run Epoch from an Error Feed issue sends these nested objects as null. drf-yasg
 // writes x-nullable beside no $ref, so the nullable ones are named here.
-const EPOCH_NULLABLE_REFS = ["issue", "report", "failure", "plan", "diagnosis"];
+const EPOCH_NULLABLE_REFS = [
+  "issue",
+  "report",
+  "failure",
+  "plan",
+  "diagnosis",
+  "baseline_run",
+  "checked_version",
+  "current_agent_version",
+  "closed_by",
+];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
   // With no environment picked the plan has no ship readiness.
-  AgentFixIssuePlan: ["environment", "blocked", "issue_scenarios", "ship"],
+  AgentFixIssuePlan: [
+    "environment",
+    "blocked",
+    "issue_scenarios",
+    "ship",
+    "linked_agent",
+    "diagnosis",
+  ],
   // A pull request that can open has no reason it can't.
   AgentFixShipReadiness: ["blocked"],
   // A launch nothing refuses has neither refusal; a run whose environment has no
   // agent version has no agent, and an agent Epoch can't change ships nothing.
-  AgentFixLaunchOptions: ["blocked", "variations_blocked", "agent", "ship"],
+  AgentFixLaunchOptions: [
+    "blocked",
+    "variations_blocked",
+    "agent",
+    "ship",
+    "must_pass_summary",
+  ],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
   // failed one has a failure.
   AgentFixRun: EPOCH_NULLABLE_REFS,
-  AgentFixRunDetail: EPOCH_NULLABLE_REFS,
-  // Only an attempt from a person's own coding agent has an outside candidate.
-  AgentFixRequest: ["outside_candidate"],
-  // An Epoch that ended with no winner names none.
-  AgentFixReport: [],
+  AgentFixRunDetail: [...EPOCH_NULLABLE_REFS, "recheck_preview"],
+  // Only an attempt from a person's own coding agent, verify-change, or re-check has these.
+  AgentFixRequest: ["outside_candidate", "verify_change", "recheck"],
+  // An Epoch that ended with no winner names none; only budget-capped runs carry stopped_at_budget.
+  AgentFixReport: ["stopped_at_budget"],
+  AgentFixRecheckSpec: [],
+  AgentFixRecheckPreview: [],
+  AgentFixNotify: [],
+  AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
+  AgentFixCandidateDetail: ["verdict"],
+  AgentFixCheckRun: [],
+  AgentFixBaselineRun: [],
+  AgentFixCheckedVersion: [],
+  AgentFixVerifyChangeSpec: [],
+  AgentFixVerifyAgentVersion: [],
+  AgentFixVerifyBaselineRun: [],
+  AgentFixVerifyOptions: ["counts", "blocked"],
   AgentFixOverride: ["by"],
   // A candidate whose patch could not be read has no change line.
   AgentFixCandidateWording: ["changes"],
@@ -222,10 +257,99 @@ const HARNESS_READINESS_NULLABLE_REFS = {
   WorkerBoundary: ["fix"],
   HarnessCapabilityFix: ["recheck"],
 };
+// An evidence import's review, its cases and their detail send these as null: no
+// project or dataset for a transcript import, no Epoch yet or nothing that blocks one,
+// not stopped, a case that is no variant or merged into nothing, a source that cannot be
+// read now, and a case with no draft or notes yet. EvidenceImportCase itself is
+// patched in the post-processing below, with the import it is part of.
+const EVIDENCE_IMPORT_NULLABLE_REFS = {
+  EvidenceImportReview: [
+    "source_name",
+    "project_id",
+    "dataset_id",
+    "epoch_blocker",
+    "epoch",
+  ],
+  EvidenceProgress: ["stopped_reason"],
+  EvidenceEpoch: [
+    "baseline_run_id",
+    "baseline_run_test_id",
+    "fix_run_id",
+    "ending",
+  ],
+  EvidenceReviewCase: ["variant_of", "merged_into"],
+  EvidenceImportCaseDetail: [
+    "changed_since_import",
+    "duplicate_of",
+    "started_at",
+    "ended_at",
+    "draft",
+    "notes",
+  ],
+  EvidenceDraft: ["fixture", "door_problem"],
+  EvidenceImportListItem: ["source_name"],
+  EvidenceDatasetColumns: ["expected"],
+  EvidenceImportRunEpoch: ["cost_limit_usd"],
+};
+const RUN_BUDGET_NULLABLE_REFS = {
+  HarnessRunCostEstimate: [],
+  RunCostSummary: [],
+  RunCostDetail: [],
+  RunCostByAction: [],
+  SimulationRunPolicy: [],
+  SimulationRunPolicyWrite: [],
+  RunLimitRefusal: [],
+};
+// Existing definitions where only the listed fields should become nullable,
+// keeping the rest of each definition's schema unchanged.
+const NULLABLE_FIELDS_ONLY = {
+  RunExecution: ["cost"],
+  HarnessJobRead: ["cost"],
+  HarnessRunCreate: ["max_credits"],
+  HarnessRunCreateResponse: ["max_credits"],
+  ExecuteRunTest: ["max_credits"],
+  RunTestExecutionResponse: ["max_credits"],
+  CallExecutionRerun: ["max_credits"],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
+  ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  ...RUN_BUDGET_NULLABLE_REFS,
+  // No nested refs; listed so a member's issue ids and a last page's next keep null.
+  HarnessSuiteMember: [],
+  HarnessSuiteMemberPage: [],
+  // First and last pages use null links rather than omitting them.
+  AgentDefinitionListPaginatedResponse: [],
+  // An agent without linked observability has no Observe project.
+  AgentDefinitionListResponse: ["observe_project"],
+  // Client libraries: notice is null when no deprecated client is active;
+  // replacement is null for current, maintained and unidentified rows.
+  ClientLibraryItem: ["replacement"],
+  ClientNotice: ["replacement"],
+  ClientRegistryEntry: [],
+  ClientLibrariesResponse: ["notice"],
+  // Workspace settings as code: nullable fields on plan changes, apply results,
+  // pending/unpromoted plans, and managed setting items.
+  PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
+  ChangeResult: [
+    "error_code",
+    "message",
+    "object_id",
+    "after_hash",
+    "new_version_id",
+    "removed_at",
+  ],
+  ConfigPlanResponse: [
+    "source_workspace",
+    "source_plan_ref",
+    "created_by",
+    "applied_by",
+    "applied_at",
+  ],
+  CreatePlanRequest: ["source_workspace_id"],
+  ManagedSettingItem: ["last_plan"],
 };
 
 function hasNullableFields(name) {
@@ -248,21 +372,40 @@ function hasNullableFields(name) {
   );
 }
 
+// Orval reads readOnly from the property itself: it sets the readonly modifier and
+// keeps the field out of request bodies. The null union carries readOnly (as
+// normalizeSwaggerSchema does) and writeOnly, so wrapping a field keeps its direction.
+// Orval also reads readOnly from an array or inline object schema to make its
+// elements or properties readonly, so an array or inline object branch keeps it too.
+function nullUnion(property) {
+  const annotations = {};
+  const branch = { ...property };
+  const keepsReadOnly =
+    !Object.hasOwn(branch, "$ref") &&
+    (branch.type === "array" ||
+      branch.type === "object" ||
+      Object.hasOwn(branch, "properties"));
+  for (const key of ["readOnly", "writeOnly"]) {
+    if (Object.hasOwn(branch, key)) {
+      annotations[key] = branch[key];
+      if (!(key === "readOnly" && keepsReadOnly)) delete branch[key];
+    }
+  }
+  return { ...annotations, anyOf: [branch, { type: "null" }] };
+}
+
 // A scalar field's x-nullable becomes a null union. A definition's own x-nullable
 // only says how drf-yasg first met it, so it is dropped: the nested objects that are
 // sent as null are the ones NULLABLE_REFS names.
-function withNullableFields(name, schema) {
-  const fields = NULLABLE_REFS[name] || [];
+export function withNullableFields(name, schema) {
+  const fields = NULLABLE_REFS[name] || NULLABLE_FIELDS_ONLY[name] || [];
   if (!hasNullableFields(name) && !fields.length) return schema;
   const { "x-nullable": _definitionNullable, ...definition } = schema;
   const properties = hasNullableFields(name)
     ? Object.fromEntries(
         Object.entries(definition.properties || {}).map(([key, property]) => {
           const { "x-nullable": nullable, ...rest } = property;
-          return [
-            key,
-            nullable === true ? { anyOf: [rest, { type: "null" }] } : rest,
-          ];
+          return [key, nullable === true ? nullUnion(rest) : rest];
         }),
       )
     : { ...definition.properties };
@@ -274,7 +417,8 @@ function withNullableFields(name, schema) {
     }
     // A scalar's own x-nullable may already have made it a null union above.
     if (!properties[field].anyOf?.some((one) => one.type === "null")) {
-      properties[field] = { anyOf: [properties[field], { type: "null" }] };
+      const { "x-nullable": _fieldNullable, ...rest } = properties[field];
+      properties[field] = nullUnion(rest);
     }
   }
   return { ...(hasNullableFields(name) ? definition : schema), properties };
@@ -306,6 +450,21 @@ function normalizeManagementSpec(spec) {
   // Skills: portable nullable unions and nullable objects with defaults. A
   // field-specific transform retains all the target's other schema overrides.
   const sharedNullableFields = {
+    HarnessRunSummary: ["pass_rate", "trial_pass_rate", "graded_pass_rate"],
+    TestExecutionItemResponse: [
+      "pass_rate",
+      "trial_pass_rate",
+      "graded_pass_rate",
+    ],
+    AnalyticsSummary: ["pass_rate", "trial_pass_rate"],
+    // Analytics rows are emitted with null rates when no calls are graded.
+    Risk: ["pass_rate"],
+    ReliabilityRow: ["pass_rate"],
+    EvaluationSummary: ["pass_rate"],
+    ProviderBreakdown: ["pass_rate"],
+    ModalityBreakdown: ["pass_rate"],
+    Trend: ["pass_rate"],
+    SimulateRunV3CallsSummary: ["pass_rate"],
     PromptRunModelConfiguration: ["response_format", "model"],
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],
@@ -339,6 +498,8 @@ function normalizeManagementSpec(spec) {
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
+          // A populated evaluation graph bucket may have no resolved verdict.
+          name === "FetchGraphResponse" ||
           name.startsWith("AgentVersion") ||
           name.startsWith("StoredAgent") ||
           // Only an agent whose model is set by a setting has one, so most send null;
@@ -911,6 +1072,19 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${name}.${field} nullable`,
       );
     }
+    // A drafted scenario's fixture and door problem are any JSON the builder wrote, or
+    // null when it wrote none.
+    for (const jsonAlias of [
+      "EvidenceDraftApiFixture",
+      "EvidenceDraftApiDoorProblem",
+    ]) {
+      schemas = assertReplace(
+        schemas,
+        `export type ${jsonAlias} = { [key: string]: unknown } | null;`,
+        `export type ${jsonAlias} = JsonValueApi;`,
+        `${jsonAlias} → recursive JSON value`,
+      );
+    }
     schemas = assertReplace(
       schemas,
       "export type SQLResultApiRowsItemItem = { [key: string]: unknown };",
@@ -1264,6 +1438,20 @@ export type ${jsonAlias} = JsonValueApi;`,
       "readonly label?: string | null;",
       "RunVersionLabelApi.label nullable",
     );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly git_ref?: string;",
+      "readonly git_ref?: string | null;",
+      "RunVersionLabelApi.git_ref nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly commit_sha?: string;",
+      "readonly commit_sha?: string | null;",
+      "RunVersionLabelApi.commit_sha nullable",
+    );
     // Orval drops Swagger 2.0 x-nullable: a nudge's versions, outcome and answer are
     // null until they apply, and a file's counts and reasons when unknown.
     for (const [typeName, fields] of [
@@ -1345,6 +1533,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         );
       }
     }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TestExecutionItemResponseApi {",
+      "unfinished?: RunUnfinishedApi;",
+      "unfinished?: RunUnfinishedApi | null;",
+      "TestExecutionItemResponseApi.unfinished nullable",
+    );
 
     for (const metadataType of [
       "SpanListMetadataApi",
@@ -1838,7 +2033,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only'])`, "blocked_code"],
+      [`"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`, "blocked_code"],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,
@@ -1878,6 +2073,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${response} split and locked version nullable`,
       );
     }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateRunTestsExecutionsListResponse = zod.object({",
+      /("unfinished": zod\.object\(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\))\.optional\(\)/,
+      "$1.nullish()",
+      "SimulateRunTestsExecutionsListResponse unfinished nullable",
+    );
     // The same nullable nudge fields.
     for (const response of [
       "SimulateApiHarnessEnvironmentsNudgesResponseItem",
@@ -2142,6 +2344,14 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         );
       }
     }
+    // A case's draft holds the builder's fixture and door problem as any JSON, or null.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse = zod.object({",
+      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      "jsonValueSchema",
+      "evidence case draft JSON values → recursive JSON value",
+    );
     // Add sends a null draft id for a piece with no open draft.
     zod = assertReplaceRegexInNamedBlock(
       zod,

@@ -98,8 +98,9 @@ class PushRequest(ReleaseRequest):
     labels = s.ListField(
         child=s.RegexField(limits.LABEL_RE), max_length=limits.MAX_LABELS, default=list
     )
+    # Omitted tags keep the skill's current tags; only a supplied list replaces them.
     tags = s.ListField(
-        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, default=list
+        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, required=False
     )
     acknowledge_warnings = s.BooleanField(default=False)
 
@@ -125,6 +126,11 @@ class DraftRequest(HubSerializer):
     revision = s.IntegerField(min_value=0)
 
 
+class DiscardDraftQuery(HubSerializer):
+    # Same compare-and-swap as a save: zero means "I hold no live draft".
+    revision = s.IntegerField(min_value=0)
+
+
 class RestoreRequest(HubSerializer):
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
 
@@ -136,6 +142,7 @@ class RemoveLabelRequest(ArchiveRequest):
 class SetLabelRequest(RemoveLabelRequest, ReleaseRequest):
     version = s.IntegerField(min_value=1)
     note = s.CharField(max_length=500, allow_blank=True, default="")
+    require_note_without_evidence = s.BooleanField(default=False, required=False)
 
 
 class PageQuery(HubSerializer):
@@ -153,6 +160,74 @@ class LibraryQuery(PageQuery):
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
 
 
+FRONTMATTER_VALUE_OPS = {"equals", "contains", "not_equals", "not_contains"}
+FRONTMATTER_PRESENCE_OPS = {"is_set", "is_not_set"}
+
+
+class SkillLibraryQuery(LibraryQuery):
+    """Skill-only filters; agent contexts share LibraryQuery but have no frontmatter."""
+
+    frontmatter_key = s.RegexField(
+        limits.FRONTMATTER_KEY_RE,
+        max_length=limits.MAX_FRONTMATTER_KEY,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "SKILL.md frontmatter key in the latest version. Use dots for nested "
+            "keys, such as metadata.owner: up to 4 segments of letters, digits, "
+            "_ or -."
+        ),
+    )
+    frontmatter_op = s.ChoiceField(
+        choices=[
+            "equals",
+            "contains",
+            "is_set",
+            "not_equals",
+            "not_contains",
+            "is_not_set",
+        ],
+        required=False,
+        help_text=(
+            "How frontmatter_key is matched; defaults to equals. contains ignores "
+            "case. not_equals and not_contains also match skills whose latest "
+            "frontmatter lacks the key. Skills without a published version never "
+            "match."
+        ),
+    )
+    frontmatter_value = s.CharField(
+        max_length=limits.MAX_FRONTMATTER_VALUE,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Value for equals, contains and their negations; omit it for is_set "
+            "and is_not_set. Non-text values compare by their JSON text."
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        for field in ("frontmatter_key", "frontmatter_value"):
+            if attrs.get(field) == "":
+                attrs.pop(field)
+        if "frontmatter_key" not in attrs:
+            if "frontmatter_op" in attrs or "frontmatter_value" in attrs:
+                raise s.ValidationError(
+                    {"frontmatter_key": "Choose a frontmatter key to filter by."}
+                )
+            return attrs
+        op = attrs.get("frontmatter_op", "equals")
+        if op in FRONTMATTER_VALUE_OPS and "frontmatter_value" not in attrs:
+            raise s.ValidationError(
+                {"frontmatter_value": "Enter a value for this frontmatter match."}
+            )
+        if op in FRONTMATTER_PRESENCE_OPS and "frontmatter_value" in attrs:
+            raise s.ValidationError(
+                {"frontmatter_value": "Leave the value empty for presence matches."}
+            )
+        return attrs
+
+
 class SelectorQuery(HubSerializer):
     label = s.CharField(required=False)  # type: ignore[assignment]  # DRF removes field declarations.
     version = s.IntegerField(min_value=1, required=False)
@@ -168,7 +243,7 @@ class ResolveQuery(SelectorQuery):
     include_content = s.BooleanField(default=False)
     file_offset = s.IntegerField(
         min_value=0,
-        max_value=limits.MAX_FILES,
+        max_value=limits.STORED_MAX_FILES,
         default=0,
         help_text="Zero-based file offset. Pin version when following next_file_offset.",
     )
@@ -191,7 +266,9 @@ class DownloadQuery(SelectorQuery):
             raise s.ValidationError("Choose skill names or a tag.")
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         if "version" in attrs and (len(names) != 1 or attrs.get("tag")):
             raise s.ValidationError(
@@ -329,7 +406,9 @@ class ImportRequest(ImportPreviewRequest):
             attrs[field] = value
         if len(attrs["selected"]) > limits.MAX_IMPORT_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Import up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Import up to {limits.MAX_IMPORT_SKILLS} skills at a time.",
+                status=413,
             )
         return attrs
 
@@ -487,6 +566,7 @@ class SkillSummary(HubSerializer):
     created_at = s.DateTimeField()
     fetches_7d = s.SerializerMethodField()
     file_count = s.SerializerMethodField()
+    used_by = s.SerializerMethodField()
 
     @swagger_serializer_method(serializer_or_field=s.IntegerField(allow_null=True))
     def get_latest_version(self, obj):
@@ -504,6 +584,20 @@ class SkillSummary(HubSerializer):
             counts.get(obj.pk, 0)
             if counts is not None
             else fetches_7d_map([obj.pk]).get(obj.pk, 0)
+        )
+
+    def get_used_by(self, obj) -> int:
+        counts = self.context.get("used_by_counts")
+        if counts is not None:
+            return int(counts.get(obj.pk, 0))
+        from simulate.services.agent_skills import skills_used_by_counts
+
+        return int(
+            skills_used_by_counts(
+                [obj.pk],
+                organization_id=obj.organization_id,
+                workspace_id=obj.workspace_id,
+            ).get(obj.pk, 0)
         )
 
     def _latest_version(self, obj):
@@ -540,6 +634,36 @@ class SkillPermissions(HubSerializer):
     can_run_tests = s.BooleanField()
 
 
+class SkillAttachedAgentSelector(HubSerializer):
+    label = s.CharField(required=False)  # type: ignore[assignment]
+    version_id = s.UUIDField(required=False)
+
+
+class SkillAttachedAgentProject(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    id = s.UUIDField()
+    name = s.CharField()
+
+
+class SkillAttachedAgent(HubSerializer):
+    agent_id = s.UUIDField()
+    agent_name = s.CharField()
+    agent_version_id = s.UUIDField()
+    agent_version_number = s.IntegerField()
+    source = s.CharField(allow_null=True)  # type: ignore[assignment]
+    managed_by_environment = s.BooleanField(default=False)
+    observe_project = SkillAttachedAgentProject(allow_null=True)
+    selector = SkillAttachedAgentSelector()
+    selector_kind = s.ChoiceField(choices=["label", "version"])
+    label = s.CharField(allow_null=True)  # type: ignore[assignment]
+    resolved_version_id = s.UUIDField(allow_null=True)
+    resolved_version_number = s.IntegerField(allow_null=True)
+    display = s.CharField()
+    attached_at = s.DateTimeField()
+
+
 class SkillDetail(SkillSummary):
     source = s.JSONField()  # type: ignore[assignment]
     created_by = Person(allow_null=True)
@@ -547,6 +671,7 @@ class SkillDetail(SkillSummary):
     latest = s.SerializerMethodField()
     drafts = s.SerializerMethodField()
     permissions = s.SerializerMethodField()
+    agents = s.SerializerMethodField()
 
     @swagger_serializer_method(serializer_or_field=DraftSummary(many=True))
     def get_drafts(self, obj):
@@ -562,6 +687,24 @@ class SkillDetail(SkillSummary):
     def get_latest(self, obj):
         latest = self._latest_version(obj)
         return VersionSummary(latest).data if latest else None
+
+    def _agents(self, obj):
+        cache = self.context.setdefault("_agents_by_skill", {})
+        if obj.pk not in cache:
+            from simulate.services.agent_skills import agents_using_skill
+
+            cache[obj.pk] = agents_using_skill(obj)
+        return cache[obj.pk]
+
+    def get_used_by(self, obj) -> int:
+        counts = self.context.get("used_by_counts")
+        if counts is not None:
+            return int(counts.get(obj.pk, 0))
+        return len(self._agents(obj))
+
+    @swagger_serializer_method(serializer_or_field=SkillAttachedAgent(many=True))
+    def get_agents(self, obj):
+        return SkillAttachedAgent(self._agents(obj), many=True).data
 
 
 class Stats(HubSerializer):
@@ -818,6 +961,19 @@ class Template(HubSerializer):
     description = s.CharField()
     tags = s.ListField(child=s.CharField())
     files = TemplateFile(many=True)
+
+
+class Limits(HubSerializer):
+    """The configured bounds the UI states and checks, read from the limits module."""
+
+    max_tags = s.IntegerField(source="MAX_TAGS")
+    max_files = s.IntegerField(source="MAX_FILES")
+    max_file_bytes = s.IntegerField(source="MAX_FILE_BYTES")
+    max_version_bytes = s.IntegerField(source="MAX_VERSION_BYTES")
+    max_zip_bytes = s.IntegerField(source="MAX_ZIP_BYTES")
+    max_unzipped_bytes = s.IntegerField(source="MAX_UNZIPPED_BYTES")
+    max_import_skills = s.IntegerField(source="MAX_IMPORT_SKILLS")
+    max_loose_files = s.IntegerField(source="MAX_LOOSE_FILES")
 
 
 class ImportOmission(HubSerializer):

@@ -45,6 +45,23 @@ class MembersTests(unittest.TestCase):
             mc.members(fake(commits), REPO, "base", "m3", limit=3)
         self.assertEqual(len(mc.members(fake(commits), REPO, "base", "m3", limit=4)), 4)
 
+    def test_the_default_limit_allows_a_deep_queue(self):
+        def chain(length):
+            return {
+                f"m{i}": commit(
+                    mc.merge_subject(i, "o", "b"), f"m{i - 1}" if i else "base", f"h{i}"
+                )
+                for i in range(length)
+            }
+
+        self.assertEqual(mc.MAX_MEMBERS, 100)
+        found = mc.members(fake(chain(66)), REPO, "base", "m65")
+        self.assertEqual(found[0], (65, "h65"))
+        self.assertEqual(len(found), 66)
+        self.assertEqual(len(mc.members(fake(chain(100)), REPO, "base", "m99")), 100)
+        with self.assertRaises(mc.NotAChain):
+            mc.members(fake(chain(101)), REPO, "base", "m100")
+
     def test_the_subject_the_train_writes_matches(self):
         self.assertEqual(mc.MERGE_SUBJECT.match(mc.merge_subject(4493, "org", "chore/x"))[1], "4493")
 

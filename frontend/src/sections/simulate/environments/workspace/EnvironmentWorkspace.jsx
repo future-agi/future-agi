@@ -15,14 +15,22 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEnvironmentBuildLogs } from "src/api/simulate-environments/sandboxLogs";
+import {
+  LogsDrawer,
+  firstErrorOf,
+} from "src/sections/simulate/components/logs";
 import {
   useEnvironment,
   canRunHeader,
   stageOutputsToWorld,
+  harnessEnvironmentKey,
   harnessEnvironmentQuery,
   useHarnessJob,
+  designOf,
 } from "src/api/simulate-environments/environment";
 import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
+import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
@@ -30,7 +38,10 @@ import {
   refreshAfterRunStart,
   runSimulationTarget,
 } from "src/api/simulate-environments/runs";
-import { environmentVersionsKey } from "src/api/simulate-environments/versions";
+import {
+  environmentVersionsKey,
+  useEnvironmentVersions,
+} from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -57,8 +68,12 @@ import DesignProgress from "src/pages/dashboard/harness/DesignProgress";
 import ReviewTheDesign from "./adaptation/ReviewTheDesign";
 import CustomizeTheCopy from "./customize/CustomizeTheCopy";
 import WorkspaceHeader from "./WorkspaceHeader";
-import SystemBanners from "./SystemBanners";
+import DesignReviewStage from "./designReview/DesignReviewStage";
+import ReviewSources from "./designReview/ReviewSources";
+import BuildStrip from "./designReview/BuildStrip";
+import { REVIEW_COPY } from "./designReview/designReview.constants";
 import AgentMoveBanner from "./AgentMoveBanner";
+import ContinueFixingBanner from "./ContinueFixingBanner";
 import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
@@ -74,10 +89,29 @@ import { forkEnvironment as buildFork } from "./helpers/forkEnvironment";
 import { WORKSPACE_COPY } from "./workspace.constants";
 import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
+import BuildStoppedStrip from "./BuildStoppedStrip";
+import {
+  buildStartTime,
+  landedOf,
+  stepOfStage,
+  stopSentence,
+  stoppedStep,
+  stoppingStep,
+  tabWaits,
+} from "./buildSteps";
 import DesignWorkspace from "../design/DesignWorkspace";
-import { designApproved, designQuestion } from "../design/designQuestion";
+import {
+  designApproved,
+  designQuestion,
+  typeQuestion,
+} from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
+
+const SOURCE_REVIEW_STAGES = [
+  "awaiting_source_review",
+  "source_review_dispatch_pending",
+];
 
 const EXECUTION_PATTERN = {
   path: `${paths.dashboard.simulate.environments.root}/:envId/runs/:testId/:executionId`,
@@ -157,6 +191,17 @@ export default function EnvironmentWorkspace() {
   // once the env is ready; the build view below never reads envState.
   const building = !!env && env.buildStatus === BUILD_STATUS.BUILDING;
   const buildFailed = !!env && env.buildStatus === BUILD_STATUS.FAILED;
+  const [buildLogsOpen, setBuildLogsOpen] = useState(false);
+  const [buildLogsFocusLineId, setBuildLogsFocusLineId] = useState(null);
+  const buildLogsQuery = useEnvironmentBuildLogs(envId, {
+    enabled: Boolean(backed && envId && (buildLogsOpen || buildFailed)),
+    live: Boolean(building && buildLogsOpen),
+  });
+  const buildLog = buildLogsQuery.data ?? null;
+  const openBuildLogs = (focusLineId = null) => {
+    setBuildLogsFocusLineId(focusLineId || null);
+    setBuildLogsOpen(true);
+  };
   const { envState, patch, canRun } = useEnvState(
     envId,
     building || buildFailed ? undefined : bootstrapState,
@@ -171,18 +216,30 @@ export default function EnvironmentWorkspace() {
   } = useCreditExhaustion({ feature: "hosted_harness" });
   const jobQuery = useHarnessJob(envId, { enabled: backed });
   const metadata = jobQuery.data?.job?.metadata || {};
+  const design = designOf(metadata);
   const reviewId = metadata.source_review?.id || metadata.source_review_id;
   const jobStage = jobQuery.data?.status?.stage;
   // A design reports awaiting_approval for its source review and for its proposal; the review
   // is the one while its source review is still open.
   const reviewOpen =
     Boolean(reviewId) &&
-    !["accepted", "cancelled", "expired"].includes(metadata.source_review?.state);
+    !["accepted", "cancelled", "expired"].includes(
+      metadata.source_review?.state,
+    );
+  const designReviewStatus = metadata.design_review?.status;
+  const reviewSources = metadata.review_sources || [];
+  const sourcedReview =
+    Boolean(reviewId) &&
+    reviewSources.length > 0 &&
+    !design &&
+    (["reading", "awaiting_approval"].includes(designReviewStatus) ||
+      (designReviewStatus === "approved" &&
+        SOURCE_REVIEW_STAGES.includes(jobStage)));
+  const sourcedReady = sourcedReview && designReviewStatus !== "reading";
   const reviewStage =
-    ["awaiting_source_review", "source_review_dispatch_pending"].includes(
-      jobStage,
-    ) ||
-    (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen);
+    !sourcedReview &&
+    (SOURCE_REVIEW_STAGES.includes(jobStage) ||
+      (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
   const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
@@ -199,10 +256,19 @@ export default function EnvironmentWorkspace() {
   const changesReviewOpen = searchParams.has("reviewChanges");
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async ({ ids, trials, picks, seed, split }) => {
-      // Run-all names no scenarios, so a suite past 1,000 can start; a composition
+    mutationFn: async ({
+      ids,
+      trials,
+      picks,
+      seed,
+      split,
+      exclude,
+      maxCredits,
+    }) => {
+      // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
+      const leftOut = new Set(exclude || []);
       const scenarioIds =
         ids === undefined && !split && unscorable.size
           ? (
@@ -210,8 +276,12 @@ export default function EnvironmentWorkspace() {
                 mode: "all",
                 pick: runnableScenarioKey,
               })
-            ).filter((key) => key && !unscorable.has(key))
+            ).filter((key) => key && !unscorable.has(key) && !leftOut.has(key))
           : ids;
+      const excludeIds =
+        scenarioIds === undefined && !split && leftOut.size
+          ? [...leftOut]
+          : undefined;
       const selection = JSON.stringify([
         env.id,
         scenarioIds ?? null,
@@ -221,6 +291,8 @@ export default function EnvironmentWorkspace() {
         picks?.suite ?? null,
         seed ?? null,
         split ?? null,
+        excludeIds ?? null,
+        maxCredits ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -236,6 +308,8 @@ export default function EnvironmentWorkspace() {
         picks,
         seed,
         split,
+        excludeIds,
+        maxCredits,
       );
     },
     onSuccess: (run) => {
@@ -248,6 +322,7 @@ export default function EnvironmentWorkspace() {
           run.run_test_id,
           run.test_execution_id,
         ),
+        run.job_id ? { state: { harnessJobId: run.job_id } } : undefined,
       );
     },
     onError: (error, { picks }) => {
@@ -270,9 +345,21 @@ export default function EnvironmentWorkspace() {
       enqueueSnackbar(errorMessage(error), { variant: "error" });
     },
   });
+  const lockedRepeats =
+    env?.benchmarkRelease?.isLocked && env?.benchmarkRelease?.repeats > 0
+      ? env.benchmarkRelease.repeats
+      : null;
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
-  const startRun = (ids, trials, { initialPicks, seed } = {}) => {
+  // The open plan's scenarios, as ticked in its list or in the scenarios table; both read them from here.
+  const setRunPlanKeys = (ids, exclude) =>
+    setRunDialog((open) => open && { ...open, ids, exclude });
+  const startRun = (
+    ids,
+    trials = 1,
+    { initialPicks, seed, exclude, maxCredits } = {},
+  ) => {
+    const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
@@ -282,14 +369,31 @@ export default function EnvironmentWorkspace() {
       runRequests.current += 1;
       setRunDialog({
         ids,
-        trials,
+        exclude,
+        trials: effectiveTrials,
         initialPicks,
         seed,
+        maxCredits,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials, seed });
+    runMutation.mutate({
+      ids,
+      trials: effectiveTrials,
+      seed,
+      exclude,
+      maxCredits,
+    });
+  };
+  // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
+  const startRunFromTab = (ids, trials, options = {}) => {
+    if (runDialog && !options.initialPicks) {
+      setRunPlanKeys(ids, options.exclude);
+      openRunPlan();
+      return;
+    }
+    startRun(ids, trials, options);
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
@@ -301,8 +405,11 @@ export default function EnvironmentWorkspace() {
     const request = runRequests.current;
     setRunDialog((open) => open && { ...open, request, collapsed: false });
   };
-  // Only one drawer shows at a time: the run plan waits as its tab.
+  // Only one drawer shows at a time: the run plan waits as its tab, and comes back when the review closes if the
+  // review folded it.
+  const [reviewFoldedPlan, setReviewFoldedPlan] = useState(false);
   const openReview = () => {
+    setReviewFoldedPlan(Boolean(runDialog && !runDialog.collapsed));
     setRunDialog((open) => open && { ...open, collapsed: true });
     setSearchParams(
       (current) => {
@@ -313,6 +420,16 @@ export default function EnvironmentWorkspace() {
       { replace: true },
     );
   };
+  // The review closes from its own drawer: on that close, bring back the plan it folded.
+  const reviewWasOpen = useRef(changesReviewOpen);
+  useEffect(() => {
+    const closed = reviewWasOpen.current && !changesReviewOpen;
+    reviewWasOpen.current = changesReviewOpen;
+    if (!closed) return;
+    if (reviewFoldedPlan)
+      setRunDialog((open) => open && { ...open, collapsed: false });
+    setReviewFoldedPlan(false);
+  }, [changesReviewOpen, reviewFoldedPlan]);
   const fixChat = useFixInChat(env?.id, {
     enabled: planned,
     turns: chat.turns,
@@ -327,14 +444,34 @@ export default function EnvironmentWorkspace() {
       open
       env={env}
       scenarioIds={runDialog.ids}
+      excludeIds={runDialog.exclude}
+      unscorableKeys={[...unscorable]}
       trials={runDialog.trials || 1}
+      // The detail the Evaluations tab reads, so an evaluation added from the plan shows in it at once.
+      evaluations={
+        backed ? evalDetailQuery.data?.evaluations?.selected : envState?.evals
+      }
+      onScenarioIdsChange={setRunPlanKeys}
+      onTrialsChange={(trials) =>
+        setRunDialog((open) => open && { ...open, trials })
+      }
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
+      initialMaxCredits={runDialog.maxCredits}
       onClose={() => setRunDialog(null)}
       onOpenAgentVersions={() => {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
       }}
+      // The Contract tab lists each worker with its tools; the plan folds to its edge tab, picks kept.
+      onViewWorkers={
+        executionMatch
+          ? undefined
+          : () => {
+              setTab("contract");
+              setRunDialog((open) => open && { ...open, collapsed: true });
+            }
+      }
       // The run page has no builder chat; the workspace page does.
       onGoToChat={
         executionMatch
@@ -348,14 +485,25 @@ export default function EnvironmentWorkspace() {
       onCollapsedChange={(collapsed) =>
         setRunDialog((open) => open && { ...open, collapsed })
       }
-      onSubmit={(_overrides, ids, resolved, seed, split) =>
+      onSubmit={(
+        _overrides,
+        ids,
+        resolved,
+        seed,
+        split,
+        exclude,
+        submittedTrials,
+        maxCredits,
+      ) =>
         runMutation.mutate({
           ids,
-          trials: runDialog.trials,
+          exclude,
+          trials: lockedRepeats ?? submittedTrials ?? runDialog.trials,
           // Pin what the user reviewed, even if the server defaults move.
           picks: resolved,
           seed,
           split,
+          maxCredits,
         })
       }
       submitting={runMutation.isPending}
@@ -379,9 +527,59 @@ export default function EnvironmentWorkspace() {
   // neutral skeleton before.
   const derivedWorld = stageOutputsToWorld(progress.job?.stage_outputs || []);
 
+  const buildStage = jobQuery.data?.status?.stage;
+  const jobStatus = jobQuery.data?.status;
+  const jobEvents = jobQuery.data?.events;
+  const readsAgent = !env?.designApproved;
+  const stopping = building && Boolean(jobStatus?.cancel_requested_at);
+  const liveStep = stopping
+    ? stoppingStep({
+        events: jobEvents,
+        outputs: jobQuery.data?.stage_outputs,
+        designApproved: Boolean(env?.designApproved),
+      })
+    : building
+      ? stepOfStage(buildStage, { readsAgent })
+      : null;
+  const stopStep = buildFailed
+    ? stoppedStep(jobStatus, {
+        events: jobEvents,
+        outputs: jobQuery.data?.stage_outputs,
+        designApproved: Boolean(env?.designApproved),
+      })
+    : null;
+  const buildVersions = useEnvironmentVersions(envId, {
+    enabled: backed && building && Boolean(env?.versioning?.enabled),
+  });
+  const landed = landedOf(env, liveStep || stopStep, {
+    versions:
+      Boolean(stopStep) ||
+      Boolean(buildVersions.data && !buildVersions.data.empty),
+  });
+  const waitsByTab = liveStep
+    ? tabWaits(liveStep, { landed })
+    : stopStep
+      ? tabWaits(stopStep, {
+          stopped: true,
+          reason: stopSentence(jobStatus, stopStep),
+          landed,
+        })
+      : {};
+  const buildStartedAt = buildStartTime(jobStatus, {
+    events: jobEvents,
+    approvedAt: env?.designApproved
+      ? jobQuery.data?.job?.metadata?.design_review?.approved_at
+      : null,
+  });
+  useEffect(() => {
+    if (building && buildStage)
+      queryClient.invalidateQueries({
+        queryKey: harnessEnvironmentKey(envId),
+      });
+  }, [building, buildStage, envId, queryClient]);
   // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
   // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
-  const designJob = metadata.design ? jobQuery.data : null;
+  const designJob = design ? jobQuery.data : null;
   const designPanel = designJob ? (
     <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
       <DesignProgress
@@ -517,13 +715,61 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
+  if ((env?.awaitingApproval && !design && !reviewStage) || sourcedReady) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          height: "100%",
+          minHeight: 0,
+        }}
+      >
+        <WorkspaceHeader
+          env={env}
+          envState={envState}
+          canRun={false}
+          runBlockedReason={REVIEW_COPY.runBlocked}
+          locked
+        />
+        {creditBanner}
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <ChatSplitPane
+            chat={({ collapse, open, collapseRef }) => (
+              <BuilderConsole
+                turns={chat.turns}
+                running={false}
+                onSend={chat.send}
+                onStop={chat.stop}
+                canStop={false}
+                frozen
+                frozenReason={REVIEW_COPY.chatBlocked}
+                emptyMessage={REVIEW_COPY.chatBlocked}
+                answerWithOptions={chat.answerWithOptions}
+                onCollapse={collapse}
+                collapseRef={collapseRef}
+                active={open}
+              />
+            )}
+          >
+            <DesignReviewStage
+              key={env.id}
+              envId={env.id}
+              sources={sourcedReady ? { reviewId, items: reviewSources } : null}
+            />
+          </ChatSplitPane>
+        </Box>
+      </Box>
+    );
+  }
+
   // Still deriving OR terminally failed: the workspace header over the two-pane
   // build stage (console + hero/pipeline). A failed build keeps this layout —
   // the chat stays usable and the pipeline shows which stage failed — but the
   // hero animation freezes and the header reads "Failed" (LivePill), rather than
   // a dead-end error page. Run is gated off and Fork is hidden (locked) until it
   // goes Live, at which point buildStatus flips and the branch below takes over.
-  if (building || buildFailed) {
+  if ((building || buildFailed) && (!backed || design || reviewStage)) {
     const buildingEnv = {
       ...env,
       name: evalDetailQuery.data?.overview?.name || metadata.name || env.name,
@@ -533,8 +779,8 @@ export default function EnvironmentWorkspace() {
     const designState = Object.values(DESIGN_STATE).includes(stage)
       ? stage
       : null;
-    const question =
-      metadata.design && designQuestion(designJob?.conversation);
+    const question = design && designQuestion(designJob?.conversation);
+    const typeAsk = design && typeQuestion(designJob?.conversation);
     const awaiting = designState
       ? designState === DESIGN_STATE.AWAITING_APPROVAL
       : stage === "awaiting_source_review" || question;
@@ -545,8 +791,8 @@ export default function EnvironmentWorkspace() {
     // Waiting with no proposal to show yet still reads as the design page.
     const drafting = designState
       ? building && !question && !reviewStage
-      : Boolean(metadata.design) &&
-        !metadata.design.resume_from &&
+      : Boolean(design) &&
+        !design.resume_from &&
         building &&
         !reviewStage &&
         !question &&
@@ -554,7 +800,7 @@ export default function EnvironmentWorkspace() {
         !designProgress(conversation).has("approved");
     // Until the design is approved nothing is built, so Cancel names the design.
     buildingEnv.beforeDesignApproval =
-      Boolean(metadata.design) && (reviewStage || Boolean(question) || drafting);
+      Boolean(design) && (reviewStage || Boolean(question) || drafting);
     return (
       <Box
         sx={{
@@ -591,23 +837,34 @@ export default function EnvironmentWorkspace() {
           }
           locked
           backed={backed}
-          allowBuildRename={Boolean(metadata.design)}
+          allowBuildRename={Boolean(design)}
         />
         {creditBanner}
         {refusalLine}
         {question ||
         drafting ||
         (reviewId && reviewStage) ||
-        (metadata.design && buildFailed) ? (
+        (design && buildFailed) ? (
           <DesignWorkspace
+            envId={envId}
             chat={chat}
             canEdit={canEdit}
             question={question}
+            typeAsk={typeAsk || null}
             drafting={drafting}
             progress={designPanel}
-            requirements={metadata.design?.requirements}
-            modality={metadata.design?.modality}
+            requirements={design?.requirements}
+            modality={design?.modality}
             sourceReviewId={reviewId}
+            designBuild={Boolean(design)}
+            agent={
+              metadata.agent_definition_id && metadata.agent_version_id
+                ? {
+                    definitionId: metadata.agent_definition_id,
+                    versionId: metadata.agent_version_id,
+                  }
+                : null
+            }
             review={
               reviewId && reviewStage ? (
                 <SourceReviewPanel
@@ -615,9 +872,9 @@ export default function EnvironmentWorkspace() {
                   reviewId={reviewId}
                   ownerId={envId}
                   canEdit={canEdit}
-                  defaultPersonalDataMode={metadata.design?.personal_data_mode}
+                  defaultPersonalDataMode={design?.personal_data_mode}
                   acceptLabel={
-                    metadata.design
+                    design
                       ? "Approve sources and design environment"
                       : "Approve sources and start build"
                   }
@@ -631,11 +888,11 @@ export default function EnvironmentWorkspace() {
           />
         ) : (
           <>
-            {!metadata.design && designPanel}
+            {!design && designPanel}
             <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
               <BuildingStage
                 progress={progress}
-                design={metadata.design}
+                design={design}
                 conversation={designJob?.conversation}
                 chat={chat}
                 env={env}
@@ -699,6 +956,7 @@ export default function EnvironmentWorkspace() {
               envState,
               backed,
               onStartRun: startRun,
+              trialsInPlan: planned,
               runStarting: runMutation.isPending,
               creditBanner,
             }}
@@ -714,7 +972,8 @@ export default function EnvironmentWorkspace() {
   const locked = source === "client" && !!envState.seededFromTemplate;
 
   const activeTab = tab;
-  const onTabChange = (id) => setTab(id);
+  // `extra` and `opts` ride through to setTab, e.g. a replacing navigation.
+  const onTabChange = (id, extra, opts) => setTab(id, extra, opts);
 
   const onFork = () => {
     const fork = buildFork(env, envState, new Date().toISOString());
@@ -722,15 +981,19 @@ export default function EnvironmentWorkspace() {
     navigate(paths.dashboard.simulate.environments.detail(fork.env.id));
   };
 
-  // A backed env's run gate reads the server scenario count, not the seeded
-  // client list, which keeps the count from first load.
+  // A backed env's run gate reads the server scenario count minus unscorable cases,
+  // not the seeded client list, which keeps the count from first load.
+  const runnableScenarioCount =
+    backedScenarioCount != null
+      ? Math.max(0, backedScenarioCount - unscorable.size)
+      : null;
   const runnable =
     roleCanRun &&
     canRunHeader(
       source,
       env,
-      backedScenarioCount != null
-        ? !!envState.agent && backedScenarioCount > 0
+      runnableScenarioCount != null
+        ? !!envState.agent && runnableScenarioCount > 0
         : canRun,
     );
   const runReason = (reason) =>
@@ -740,13 +1003,11 @@ export default function EnvironmentWorkspace() {
   // yields its Run/Repeats while one is active ("one primary at a time").
   const selectionActive = (selection.count ?? selection.ids.length) > 0;
 
-  // While the environment is still deriving, the builder can't accept edits —
-  // the console freezes until it goes Live. SystemBanners reads the same value.
   const envLive = env.buildStatus === BUILD_STATUS.READY;
   const attachable =
     backed &&
     jobQuery.data &&
-    !metadata.design &&
+    !design &&
     !metadata.adaptation &&
     envLive &&
     canEdit &&
@@ -773,11 +1034,19 @@ export default function EnvironmentWorkspace() {
   const backedName = evalDetailQuery.data?.overview?.name;
   const renamed = Boolean(env && backed && backedName);
   const displayEnv =
-    renamed || composition
+    renamed || composition || designJob
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          // Built by the builder from a design: it has no agent of its own.
+          // Its suite is what an agent is fitted and adapted to.
+          ...(designJob
+            ? {
+                fromDesign: true,
+                suiteId: metadata.design_result?.suite?.id || null,
+              }
+            : {}),
         }
       : env;
 
@@ -808,11 +1077,14 @@ export default function EnvironmentWorkspace() {
           stores: backedDetail.world?.stores ?? [],
           amendments: backedDetail.contract?.amendments ?? [],
           dependencies: backedDetail.contract?.dependencies ?? [],
+          runtimeDependencies:
+            backedDetail.contract?.runtime_dependencies ?? [],
         }
       : undefined;
   // Real capability-graph branches for a backed env: tools names,
   // real_use_cases (flows), world.personas names, hard_constraints (guardrails).
-  // Empty arrays render the graph's honest "none yet" instead of a fixture.
+  // A branch with nothing in it is left out of the graph, never filled with a
+  // fixture.
   const graphData =
     backed && backedDetail
       ? {
@@ -826,6 +1098,26 @@ export default function EnvironmentWorkspace() {
           guardrails: backedDetail.contract?.hard_constraints ?? [],
         }
       : undefined;
+
+  const contractScenarios =
+    backed && Array.isArray(backedDetail?.scenarios)
+      ? backedDetail.scenarios.map(toScenarioRow)
+      : undefined;
+
+  const contractChat =
+    backed && !chat.frozen
+      ? {
+          send: chat.send,
+          busy: Boolean(
+            chat.running ||
+              chat.inFlight ||
+              chat.waiting ||
+              chat.draftsBlocked ||
+              chatSaving,
+          ),
+          live: envLive,
+        }
+      : null;
 
   // A backed env's tabs all read the detail. Until it lands, or if it fails,
   // the job poll alone would fill them with a guessed channel, no agent, zero
@@ -853,10 +1145,17 @@ export default function EnvironmentWorkspace() {
         env={displayEnv}
         envState={envState}
         canRun={
-          !designJob && runnable && !runMutation.isPending && !detailBlock
+          !designJob &&
+          !building &&
+          !buildFailed &&
+          runnable &&
+          !runMutation.isPending &&
+          !detailBlock
         }
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
+            (building && WORKSPACE_COPY.buildingTooltip) ||
+            (buildFailed && WORKSPACE_COPY.failedTooltip) ||
             detailBlock ||
             blockedReason(
               envState,
@@ -869,7 +1168,15 @@ export default function EnvironmentWorkspace() {
         locked={locked}
         backed={source === "harness"}
         onFork={onFork}
-        onStartRun={startRun}
+        // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
+        onStartRun={planned ? openRunPlan : startRun}
+        trialsInPlan={planned}
+        onOpenBuildLog={backed ? () => openBuildLogs(null) : undefined}
+        buildLogMeta={
+          displayEnv?.defaultVersion?.label ||
+          backedDetail?.default_version?.label ||
+          undefined
+        }
         selectionActive={selectionActive}
         scenarioCount={
           backedScenarioCount != null
@@ -879,14 +1186,58 @@ export default function EnvironmentWorkspace() {
       />
       {creditBanner}
       {refusalLine}
+      {building && (
+        <BuildStrip
+          name={displayEnv.name}
+          step={liveStep}
+          stopping={stopping}
+          startedAt={buildStartedAt}
+          readsAgent={readsAgent}
+          onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
+        />
+      )}
+      {building && sourcedReview && (
+        <Box sx={{ px: 2 }}>
+          <ReviewSources
+            envId={env.id}
+            reviewId={reviewId}
+            items={reviewSources}
+            canEdit={canEdit}
+            waiting
+            listOnly
+          />
+        </Box>
+      )}
+      {stopStep && (
+        <BuildStoppedStrip
+          envId={envId}
+          status={jobStatus}
+          step={stopStep}
+          counts={{
+            tools: backedDetail?.contract?.tools?.length || 0,
+            tables: backedDetail?.world?.tables?.length || 0,
+            scenarios: backedDetail?.overview?.scenario_count || 0,
+          }}
+          credits={jobQuery.data?.consumption?.ai_credits ?? undefined}
+          readsAgent={readsAgent}
+          designApproved={Boolean(env.designApproved)}
+          agentId={displayEnv.testSubject?.id}
+          buildLog={buildLog}
+          onOpenLogs={
+            backed
+              ? () => openBuildLogs(firstErrorOf(buildLog)?.line?.id || null)
+              : undefined
+          }
+        />
+      )}
       {designPanel}
 
-      <SystemBanners env={env} envState={envState} patch={patch} />
       {!detailLoading && !detailFailed && (
         <>
           <VersionBar
             env={env}
             envState={envState}
+            building={building}
             onHistory={(kind) => setTab("versions", { kind })}
             action={
               <WorkspaceDraftBar
@@ -905,6 +1256,7 @@ export default function EnvironmentWorkspace() {
               setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" })
             }
           />
+          <ContinueFixingBanner ready={envLive} />
         </>
       )}
 
@@ -973,8 +1325,18 @@ export default function EnvironmentWorkspace() {
               overviewCounts={overviewCounts}
               overviewWorld={overviewWorld}
               graphData={graphData}
-              onStartRun={startRun}
+              contractChat={contractChat}
+              contractScenarios={contractScenarios}
+              tabWaits={waitsByTab}
+              onStartRun={startRunFromTab}
               runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
+              runPlan={
+                runDialog
+                  ? { keys: runDialog.ids, exclude: runDialog.exclude }
+                  : null
+              }
+              trialsInPlan={planned}
+              onRunPlanKeysChange={setRunPlanKeys}
               canRun={runnable && !runMutation.isPending}
               runBlockedReason={runReason(
                 blockedReason(
@@ -990,6 +1352,28 @@ export default function EnvironmentWorkspace() {
         </ChatSplitPane>
       </Box>
       {runDialogEl}
+      {backed && (
+        <LogsDrawer
+          open={buildLogsOpen}
+          onClose={() => setBuildLogsOpen(false)}
+          log={buildLog}
+          loading={buildLogsQuery.isLoading}
+          error={buildLogsQuery.error}
+          title={buildLog?.title || "Build log"}
+          subtitle={
+            buildLog?.live || building
+              ? "Live while it builds"
+              : "The last build of this environment"
+          }
+          focusLineId={buildLogsFocusLineId}
+          emptyText="No build log recorded for this environment yet."
+          onDownload={buildLog ? buildLogsQuery.download : undefined}
+          onLoadMore={
+            buildLogsQuery.hasMore ? buildLogsQuery.loadMore : undefined
+          }
+          loadingMore={Boolean(buildLogsQuery.loadingMore)}
+        />
+      )}
     </Box>
   );
 }

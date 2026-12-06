@@ -520,10 +520,10 @@ def test_legacy_span_eval_reads_in_the_given_or_config_project():
     assert _legacy_eval_span_project_id("", config) == OWN
 
 
-def test_runner_span_read_uses_span_row_or_version_config_project(monkeypatch):
+def test_runner_span_read_uses_only_the_span_rows_project(monkeypatch):
     """The tag-triggered runner reads its span in the Postgres span row's
-    project, or in the project of the version's eval configs when that row
-    cannot be read; it never reads unscoped."""
+    project. When that row cannot be read there is no project (the runner
+    treats the span as missing); the eval configs are never consulted."""
     from django.db import DatabaseError
 
     from tracer.utils import eval as eval_module
@@ -546,23 +546,30 @@ def test_runner_span_read_uses_span_row_or_version_config_project(monkeypatch):
                 raise self._error
             return self._value
 
+    def _no_config_lookup(*_a, **_kw):
+        raise AssertionError("the runner's span project came from an eval config")
+
+    monkeypatch.setattr(
+        eval_module.CustomEvalConfig,
+        "objects",
+        SimpleNamespace(filter=_no_config_lookup, get=_no_config_lookup),
+    )
     monkeypatch.setattr(
         eval_module.ObservationSpan, "no_workspace_objects", _Chain(value=OWN)
     )
-    monkeypatch.setattr(eval_module.CustomEvalConfig, "objects", _Chain(value=FOREIGN))
-    tags = [{"type": "OBSERVATION_SPAN_TYPE", "custom_eval_config_id": "cfg"}]
-    assert eval_module._runner_span_project_id("span-1", tags) == OWN
+    assert eval_module._runner_span_project_id("span-1") == OWN
+
+    monkeypatch.setattr(
+        eval_module.ObservationSpan, "no_workspace_objects", _Chain(value=None)
+    )
+    assert eval_module._runner_span_project_id("span-1") is None
 
     monkeypatch.setattr(
         eval_module.ObservationSpan,
         "no_workspace_objects",
         _Chain(error=DatabaseError("legacy table gone")),
     )
-    assert eval_module._runner_span_project_id("span-1", json.dumps(tags)) == FOREIGN
-
-    monkeypatch.setattr(eval_module.CustomEvalConfig, "objects", _Chain(value=None))
-    with pytest.raises(eval_module.ObservationSpan.DoesNotExist):
-        eval_module._runner_span_project_id("span-1", tags)
+    assert eval_module._runner_span_project_id("span-1") is None
 
 
 def test_voice_conversation_span_is_read_in_the_callers_projects(monkeypatch):

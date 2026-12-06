@@ -1,5 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SourceReviewPanel from "../SourceReviewPanel";
 import { sourceReviewKey } from "src/api/simulate-environments/sourceImports";
@@ -26,6 +30,25 @@ const repair = {
   revision: 2,
   draft_digest: preview.draft_digest,
   preview,
+};
+const privateText = {
+  ...repair,
+  preview: {
+    ...preview,
+    sources: [
+      {
+        pin: { source_id: "private", role: "reference" },
+        filename: "Requests.txt",
+      },
+    ],
+    diagnostics: [
+      {
+        code: "source_privacy_unresolved",
+        severity: "blocking",
+        span: { source_id: "private", page: 3 },
+      },
+    ],
+  },
 };
 const policyId = "src_3bdd:page:1:statement";
 const orderRule = "Responses must include “order number”";
@@ -99,6 +122,17 @@ describe("Prebuild source review", () => {
       "This review is not available.",
     );
     expect(screen.queryByText("orders.csv")).toBeNull();
+  });
+
+  it("offers Retry when the review can't be loaded, and shows it once Retry loads it", async () => {
+    api.get.mockRejectedValueOnce(new Error("The review could not load."));
+    mount();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The review could not load.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("orders.csv")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("keeps inferred-schema edits out of a review pinned to a template table", async () => {
@@ -300,6 +334,73 @@ describe("Prebuild source review", () => {
     ]);
   });
 
+  it("hands its accept to another page's button when asked, without its own Cancel or Approve", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onAcceptable = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    const drop = await screen.findByRole("checkbox", { name: refundRule });
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel review" })).toBeNull();
+    const ready = onAcceptable.mock.calls.at(-1)[0];
+    expect(ready).toMatchObject({
+      state: "ready",
+      ready: true,
+      body: {
+        review_id: "review-1",
+        expected_revision: 2,
+        expected_draft_digest: preview.draft_digest,
+        expected_schema_digest: "sha256:schema",
+      },
+    });
+    fireEvent.click(drop);
+    const changed = onAcceptable.mock.calls.at(-1)[0];
+    expect(changed.body.idempotency_key).not.toBe(ready.body.idempotency_key);
+    expect(changed.body.decisions.policy_reviews[0].rules.at(-1).decision).toBe(
+      "reference_only",
+    );
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("takes back its ready report when it goes away, so a removed source can't enable Approve", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onAcceptable = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("checkbox", { name: refundRule });
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({ ready: true });
+    unmount();
+    expect(onAcceptable).toHaveBeenLastCalledWith(null);
+  });
+
   it("waits on an accept the server finishes in the background, then reports it once", async () => {
     const onAccepted = vi.fn();
     serverReview = { ...repair, state: "ready", preview: policyPreview };
@@ -415,25 +516,7 @@ describe("Prebuild source review", () => {
     ["Replace (suggested)", "synthetic_text_sources"],
     ["Remove personal details", "redact_text_sources"],
   ])("repairs a flagged text source with %s", async (label, field) => {
-    serverReview = {
-      ...repair,
-      preview: {
-        ...preview,
-        sources: [
-          {
-            pin: { source_id: "private", role: "reference" },
-            filename: "Requests.txt",
-          },
-        ],
-        diagnostics: [
-          {
-            code: "source_privacy_unresolved",
-            severity: "blocking",
-            span: { source_id: "private", page: 3 },
-          },
-        ],
-      },
-    };
+    serverReview = privateText;
     api.post.mockResolvedValue({
       data: { ...serverReview, state: "ready", revision: 3 },
     });
@@ -455,6 +538,90 @@ describe("Prebuild source review", () => {
       idempotency_key: expect.any(String),
       [field]: ["private"],
     });
+  });
+
+  it("keeps Prepare again busy and the old preview on screen while the sources are read again", async () => {
+    let answer;
+    api.post.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    mount();
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    const busy = () => {
+      expect(
+        screen.getByRole("button", { name: /Prepare again/ }),
+      ).toBeDisabled();
+      expect(screen.getByText("orders.csv")).toBeInTheDocument();
+      expect(
+        screen.getByText("Reading the sources again with your changes…"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Reading sources…")).toBeNull();
+    };
+    busy();
+    // The answer remounts the review; its "reading" state keeps the button busy.
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    serverReview = { ...repair, state: "reading", revision: 3 };
+    answer({ data: serverReview });
+    // The reading review hides the column controls once it has remounted.
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("combobox", { name: "Identify records by" }),
+      ).toBeNull(),
+    );
+    busy();
+  });
+
+  it("forgets Prepare again once its answer skips reading, so a later read isn't the button's", async () => {
+    api.post.mockImplementationOnce(async () => {
+      serverReview = { ...repair, revision: 3 };
+      return { data: serverReview };
+    });
+    mount();
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
+    try {
+      act(() => focusManager.setFocused(false));
+      serverReview = { ...repair, state: "reading", revision: 4 };
+      // Coming back to the tab refetches; the review is now being read for another reason.
+      act(() => focusManager.setFocused(true));
+      expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Prepare again/ }),
+      ).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("a personal data Apply re-reads without bringing up Prepare again", async () => {
+    serverReview = privateText;
+    api.post.mockImplementationOnce(async () => {
+      serverReview = { ...privateText, state: "reading", revision: 3 };
+      return { data: serverReview };
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Apply personal data choice for Requests.txt",
+      }),
+    );
+    expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Prepare again/ })).toBeNull();
   });
 
   it("groups empty columns and shows the identity suggestion next to its repair", async () => {

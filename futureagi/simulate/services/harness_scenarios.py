@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from itertools import count
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -24,6 +25,7 @@ from django.db.models import (
 from django.db.models.functions import Replace
 from django.utils import timezone
 
+from simulate.models.evidence_import import HarnessScenarioLabel
 from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.test_execution import CallExecution
 from simulate.types import ScenarioCallActor
@@ -123,7 +125,6 @@ _LIST_FIELDS = frozenset({"sub_goals", "persona.languages", "keywords"})
 # Which model column a dotted property reads from, and the key path inside it.
 _COLUMNS = {"persona": "persona", "coverage": "coverage"}
 
-# Persona name is absent: names are unique per suite, so it would only produce groups of one.
 GROUP_BY = {
     "goal": "use_case",
     "sub_goal": "sub_goals",
@@ -136,12 +137,26 @@ GROUP_BY = {
 GROUPINGS: tuple[dict[str, str], ...] = (
     {"value": "goal", "label": "Use case"},
     {"value": "sub_goal", "label": "Sub-goal"},
+    {"value": "persona", "label": "Persona"},
     {"value": "accent", "label": "Accent"},
     {"value": "age", "label": "Age"},
     {"value": "attack", "label": "Attack"},
     {"value": "task", "label": "Task"},
+    {"value": "suite", "label": "Suite"},
+    {"value": "tag", "label": "Tag"},
+    {"value": "batch", "label": "Batch"},
+    {"value": "source", "label": "Source"},
+    {"value": "added_by", "label": "Added by"},
     {"value": "", "label": "No grouping"},
 )
+
+# Scenarios-tab-only row groupings kept out of GROUP_BY so run_results_v3 SQL annotations stay unchanged.
+SCENARIO_LIST_GROUP_BY = {"persona": "persona.name"}
+PROVENANCE_GROUP_BY = {"source": "provenance_source", "added_by": "added_by.name"}
+
+# Groupings the scenario list reads from a scenario's label (HarnessScenarioLabel), not
+# from the scenario: a run's results do not group by them.
+LABEL_GROUP_BY = {"suite": "suite", "tag": "tags"}
 
 # Used only when `group_by` is absent; an explicitly empty `group_by` means one flat list.
 DEFAULT_GROUP_BY = "goal"
@@ -997,11 +1012,24 @@ def pair_scenarios(
     # while active-suite reads and new Run selection no longer expose it.
     if prune:
         # An archived row keeps its identity, runs and evidence: it is never pruned.
-        HostedHarnessScenario.no_workspace_objects.filter(job=job).exclude(
-            scenario_key__in=seen
-        ).exclude(archived_at__isnull=False).update(
-            deleted=True, deleted_at=timezone.now()
+        prunable = (
+            HostedHarnessScenario.no_workspace_objects.filter(job=job)
+            .exclude(scenario_key__in=seen)
+            .exclude(archived_at__isnull=False)
         )
+        pruned_keys = list(prunable.values_list("scenario_key", flat=True))
+        if pruned_keys:
+            now = timezone.now()
+            prunable.update(deleted=True, deleted_at=now)
+            from simulate.services.harness_named_suites import (
+                remove_scenarios_from_named_suites,
+            )
+
+            remove_scenarios_from_named_suites(
+                environment=job,
+                scenario_keys=pruned_keys,
+                removed_at=now,
+            )
     return pairs
 
 
@@ -1180,7 +1208,9 @@ def _filtered_rows(rows: ScenarioRows, params) -> ScenarioRows:
 
 
 def apply_filters(queryset: QuerySet, params) -> QuerySet:
-    """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix negates."""
+    """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix
+    negates, and a text field's `__contains`, `__not_contains` or `__starts_with` key matches
+    part of it, ignoring case."""
     if isinstance(queryset, ScenarioRows):
         return _filtered_rows(queryset, params)
     for field, path, values, negated, lookup in _filter_terms(params):
@@ -1383,8 +1413,9 @@ def scenario_row(
     targets: list[FaultTarget] | None,
     fault_targets: list[FaultTarget],
     actor_cast: list[ActorRecord],
+    label: HarnessScenarioLabel | None = None,
 ) -> dict[str, Any]:
-    """One list row. Safe on a scenario indexed before any call was made. Its actors are resolved against the
+    """One list row, with the suite and tags of its ``label``. Safe on a scenario indexed before any call was made. Its actors are resolved against the
     environment's cast, its faults against ``fault_targets`` as the harness applies them, and a scenario that cannot
     work on this agent as set says why (``targets`` is ``door_targets``)."""
     # Imported here: harness_tool_reach loads hosted_harness, whose import chain reaches back to this module.
@@ -1422,6 +1453,19 @@ def scenario_row(
         "call_execution_id": (
             str(row.call_execution_id) if row.call_execution_id else None
         ),
+        "suite": label.suite if label else "",
+        "tags": list(label.tags or []) if label else [],
+    }
+
+
+def scenario_labels(environment: HostedHarnessJob) -> dict[str, HarnessScenarioLabel]:
+    """The suite and tags people gave the environment's scenarios when adding them,
+    by scenario key: one query, for the page's rows and the group totals."""
+    return {
+        label.scenario_key: label
+        for label in HarnessScenarioLabel.no_workspace_objects.filter(
+            environment=environment
+        )
     }
 
 
@@ -1449,9 +1493,41 @@ def apply_ordering(queryset: QuerySet, ordering: str) -> QuerySet:
     return queryset.order_by(ordering)
 
 
+def _batch_sort_key(row: Mapping[str, Any]) -> tuple[int, float, str, int]:
+    batch = row.get("batch")
+    number = int(row.get("number") or 0)
+    if not isinstance(batch, Mapping) or not batch.get("id"):
+        return (1, 0.0, "", number)
+    raw_added_at = batch.get("added_at")
+    timestamp = 0.0
+    if isinstance(raw_added_at, datetime):
+        timestamp = raw_added_at.timestamp()
+    elif isinstance(raw_added_at, str) and raw_added_at:
+        try:
+            timestamp = datetime.fromisoformat(
+                raw_added_at.replace("Z", "+00:00")
+            ).timestamp()
+        except ValueError:
+            timestamp = 0.0
+    return (0, -timestamp, str(batch.get("id") or ""), number)
+
+
 def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
     """Tag each row with its group and order the page by it."""
-    field = GROUP_BY.get(group_by)
+    if group_by == "batch":
+        from simulate.selectors.harness_scenario_batches import batch_display_label
+
+        batch_tagged = [
+            {**row, "group": batch_display_label(row.get("batch"))} for row in rows
+        ]
+        batch_tagged.sort(key=_batch_sort_key)
+        return batch_tagged
+    field = (
+        GROUP_BY.get(group_by)
+        or SCENARIO_LIST_GROUP_BY.get(group_by)
+        or LABEL_GROUP_BY.get(group_by)
+        or PROVENANCE_GROUP_BY.get(group_by)
+    )
     if not field:
         return rows
     head, _, tail = field.partition(".")
@@ -1466,9 +1542,45 @@ def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
 
 
 def group_counts(
-    rows: list[dict[str, Any]], queryset: QuerySet | None = None, group_by: str = ""
+    rows: list[dict[str, Any]],
+    queryset: QuerySet | None = None,
+    group_by: str = "",
+    labels: Mapping[str, HarnessScenarioLabel] | None = None,
+    tags: Mapping[str, list[str]] | None = None,
+    provenance: Mapping[str, Mapping[str, Any]] | None = None,
+    batch_groups: Mapping[str, tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """The sections on this page: `count` on the page, `total` in the whole filtered suite."""
+    """The sections on this page: `count` on the page, `total` in the whole filtered suite.
+    A label grouping counts through ``labels`` (``scenario_labels``)."""
+    if group_by == "batch":
+        from simulate.models.harness_scenario_batches import UNBATCHED_GROUP_KEY
+
+        batch_sections: list[tuple[str, dict[str, Any]]] = []
+        for row in rows:
+            name = row.get("group")
+            if name is None:
+                continue
+            batch_info = row.get("batch")
+            section_key = (
+                str(batch_info["id"])
+                if isinstance(batch_info, Mapping) and batch_info.get("id")
+                else UNBATCHED_GROUP_KEY
+            )
+            if batch_sections and batch_sections[-1][0] == section_key:
+                batch_sections[-1][1]["count"] += 1
+            else:
+                batch_sections.append(
+                    (section_key, {"key": section_key, "name": name, "count": 1})
+                )
+        if queryset is not None and batch_sections and batch_groups is not None:
+            totals_by_key: dict[str, int] = {}
+            for key in queryset.values_list("scenario_key", flat=True):
+                group_key, _label = batch_groups.get(key) or (UNBATCHED_GROUP_KEY, "")
+                totals_by_key[group_key] = totals_by_key.get(group_key, 0) + 1
+            for section_key, section in batch_sections:
+                section["total"] = totals_by_key.get(section_key, section["count"])
+        return [section for _, section in batch_sections]
+
     sections: list[dict[str, Any]] = []
     for row in rows:
         name = row.get("group")
@@ -1481,11 +1593,31 @@ def group_counts(
     if queryset is None or not sections:
         return sections
 
-    field = GROUP_BY.get(group_by)
-    if not field:
+    field = GROUP_BY.get(group_by) or SCENARIO_LIST_GROUP_BY.get(group_by)
+    if group_by == "tag" and tags is not None:
+        values: Iterable[Any] = (
+            tags.get(key) for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif group_by in LABEL_GROUP_BY:
+        found = labels or {}
+        values = (
+            getattr(found.get(key), LABEL_GROUP_BY[group_by], None)
+            for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif group_by in PROVENANCE_GROUP_BY and provenance is not None:
+        head, _, tail = PROVENANCE_GROUP_BY[group_by].partition(".")
+        values = (
+            ((provenance.get(key) or {}).get(head) or {}).get(tail)
+            if tail
+            else (provenance.get(key) or {}).get(head)
+            for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif field:
+        values = queryset.values_list(_orm_path(field), flat=True)
+    else:
         return sections
     totals: dict[str, int] = {}
-    for held in queryset.values_list(_orm_path(field), flat=True):
+    for held in values:
         for value in (held if isinstance(held, list) else [held]) or [None]:
             name = value or "Ungrouped"
             totals[name] = totals.get(name, 0) + 1

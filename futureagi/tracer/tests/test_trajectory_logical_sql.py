@@ -576,6 +576,8 @@ def _refusal_sites():
 def _sampling_query(cls):
     query = cls.__new__(cls)
     query.task = SimpleNamespace(project_id=PROJECT_ID)
+    # Legacy attribute semantics; __init__ is skipped, so set it here.
+    query._span_attrs = None
     return query
 
 
@@ -630,6 +632,42 @@ def test_promoted_attribute_refusal_sites_ask_about_their_own_scope(site, monkey
     ):
         sites[site]("input.value")
     assert asked == [frozenset({PROJECT_ID})]
+
+
+@pytest.mark.parametrize("key", ["input.value", SENTINEL_PROMOTED_OUTPUT_KEY])
+def test_sampling_overflow_semantics_refuse_before_resolving(key):
+    """Overflow-v1 policies resolve span attributes from attributes_extra
+    too, so the refusal must run first: a promoted key or sentinel never
+    reaches the overflow expressions while the store is readable."""
+    from unittest.mock import MagicMock
+
+    from tracer.services.eval_tasks.sampling.query import SamplingQuery
+
+    query = _sampling_query(SamplingQuery)
+    query._span_attrs = MagicMock()
+    with (
+        pinned_read_state(READY),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        query.attribute({"key": key, "source": "span"})
+    assert caught.value.code == "logical_attribute_unsupported:eval_task_sampling"
+    query._span_attrs.resolve.assert_not_called()
+
+
+def test_sampling_overflow_semantics_resolve_other_keys():
+    from unittest.mock import MagicMock
+
+    from tracer.services.eval_tasks.sampling.query import SamplingQuery
+
+    query = _sampling_query(SamplingQuery)
+    query._span_attrs = MagicMock()
+    query._span_attrs.resolve.return_value = ("present", "value")
+    with pinned_read_state(READY):
+        assert query.attribute({"key": "user.tier", "source": "span"}) == (
+            "present",
+            "value",
+        )
+    query._span_attrs.resolve.assert_called_once_with("user.tier")
 
 
 @pytest.mark.parametrize(

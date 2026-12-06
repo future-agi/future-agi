@@ -5,6 +5,7 @@ chdb tables only; no network services, authentication, rollups, or production da
 """
 
 import json
+import re
 import socket
 from collections import defaultdict
 from copy import deepcopy
@@ -1432,3 +1433,83 @@ def test_native_dashboard_fallback_resolves_winners_before_exact_time(
         if roots:
             assert values  # This fixture never relies on an all-NULL average.
             assert actual[0]["value"] == sum(values) / len(values)
+
+
+@pytest.mark.parametrize(
+    "key,kind,operation,value,expected",
+    [
+        ("metadata.retry_count", "number", "greater_than", 2, ("three", "seven")),
+        ("metadata.retry_count", "number", "less_than", 3, ("zero", "two")),
+        ("metadata.retry_count", "number", "between", [2, 3], ("two", "three")),
+        ("metadata.vip", "boolean", "equals", True, ("two", "seven")),
+        ("metadata.vip", "boolean", "equals", False, ("three",)),
+    ],
+)
+def test_native_dashboard_dotted_metadata_scalars_filter_typed_maps(
+    root_final_native, key, kind, operation, value, expected
+):
+    """TH-11542: ingest-derived ``metadata.<key>`` scalars filter by typed Map."""
+    run, insert = root_final_native
+    start, end = END.replace(minute=15), END.replace(minute=30)
+    # name: (attrs_number, attrs_bool, attrs_string, latency_ms). Missing keys,
+    # text-typed values and undotted keys must never match (Map defaults 0/false).
+    seeds = {
+        "zero": ({"metadata.retry_count": 0}, {}, {}, 10),
+        "two": ({"metadata.retry_count": 2}, {"metadata.vip": 1}, {}, 20),
+        "three": ({"metadata.retry_count": 3}, {"metadata.vip": 0}, {}, 40),
+        "seven": ({"metadata.retry_count": 7}, {"metadata.vip": 1}, {}, 80),
+        "missing": ({}, {}, {}, 160),
+        "wrong-type": ({}, {}, {"metadata.retry_count": "2", "metadata.vip": "1"}, 320),
+        "undotted": ({"retry_count": 1}, {"vip": 1}, {}, 640),
+    }
+    for name, (numbers, flags, strings, latency) in seeds.items():
+        insert(
+            project_id=PROJECT,
+            id=name,
+            start_time=END.replace(minute=20),
+            attrs_number=numbers,
+            attrs_bool=flags,
+            attrs_string=strings,
+            latency_ms=latency,
+        )
+    body = _config(filtered=False)
+    body.update(
+        breakdowns=[],
+        time_range={"custom_start": start.isoformat(), "custom_end": end.isoformat()},
+        filters=[
+            {
+                "column_id": key,
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": kind,
+                    "filter_op": operation,
+                    "filter_value": value,
+                },
+            }
+        ],
+        metrics=[
+            {
+                "id": "latency",
+                "name": "latency",
+                "type": "system_metric",
+                "source": "traces",
+                "aggregation": "avg",
+                "filters": [],
+            }
+        ],
+    )
+    builder = _builder(body)
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    typed_map = {"number": "attrs_number", "boolean": "attrs_bool"}[kind]
+    symbol = {"greater_than": ">", "less_than": "<", "between": "BETWEEN"}
+    tail = r"AND%\((\w+)\)s" if operation == "between" else ""
+    match = re.search(
+        rf"{typed_map}\[%\((\w+)\)s\]{symbol.get(operation, '=')}%\((\w+)\)s{tail}",
+        "".join(sql.split()),
+    )
+    assert match and params[match[1]] == key
+    bounds = [params[name] for name in match.groups()[1:]]
+    assert bounds == (value if operation == "between" else [value])
+    actual = run(sql, params)
+    assert len(actual) == 1
+    assert actual[0]["value"] == sum(seeds[n][3] for n in expected) / len(expected)

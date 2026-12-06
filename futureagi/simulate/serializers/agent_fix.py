@@ -1,11 +1,17 @@
 import math
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
-from simulate.models import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from simulate.models import (
+    AgentFixCandidate,
+    AgentFixIssueJob,
+    AgentFixRun,
+    HostedHarnessJob,
+)
 from simulate.models.harness_versioning import TaskSplit
 from simulate.pydantic_schemas.agent_fix import (
     ALLOWED_MODELS_MAX,
@@ -27,12 +33,19 @@ from simulate.pydantic_schemas.agent_fix import (
 )
 from simulate.selectors.agent_fix import (
     agent_identity,
+    agent_moved_on,
     base_check_runs,
+    current_agent_version_view,
+    estimated_seconds_remaining,
     eval_review,
     fix_step,
+    is_continuable,
     is_retryable,
     limited_validation,
+    lineage_budget_usd,
+    lineage_spent_usd,
     overridable_regressions,
+    recheck_preview,
     verdict_tiers,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs, live_issue
@@ -42,11 +55,25 @@ from simulate.selectors.agent_fix_outside import (
     hidden_epoch,
     hidden_verdict,
 )
+from simulate.selectors.agent_fix_verify import (
+    aggregated_verify_candidates,
+    check_run_cost_credits,
+    checked_version_view,
+    is_verify_change,
+    is_verify_mode,
+    usd_to_credits,
+    verify_baseline_view,
+    verify_chain,
+)
 from simulate.selectors.agent_fix_wording import (
     FixNames,
     candidate_wording,
     flaky_protected,
     stored_files,
+)
+from simulate.selectors.evidence_import import MAX_SOURCES
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsSerializer,
 )
 from simulate.serializers.harness_environment import HarnessVersionPersonSerializer
 from simulate.services.harness_environment import environment_name
@@ -56,6 +83,8 @@ class CreditsField(serializers.FloatField):
     """US dollars billed, read as credits: 1 credit is $0.01."""
 
     def to_representation(self, value):
+        if value is None:
+            return None
         return round(float(value) * 100, 2)
 
 
@@ -103,6 +132,8 @@ class AgentFixLaunchSerializer(serializers.Serializer):
     )
     # The most the agent may spend per conversation, in US dollars; none by default.
     cost_limit_usd = serializers.FloatField(required=False, allow_null=True)
+    # Email the caller once when this Epoch finishes.
+    notify_me = serializers.BooleanField(required=False, default=False)
 
     def validate_cost_limit_usd(self, value):
         if value is not None and not (math.isfinite(value) and value > 0):
@@ -115,6 +146,11 @@ class AgentFixListQuerySerializer(serializers.Serializer):
         required=False,
         help_text="The environment whose epochs to list; left out, the epochs of every"
         " environment in the workspace.",
+    )
+    agent_definition_id = serializers.UUIDField(
+        required=False,
+        help_text="The agent whose epochs to list; left out, the epochs of every"
+        " agent in the workspace.",
     )
     search = serializers.CharField(
         required=False,
@@ -162,6 +198,42 @@ class AgentFixOutsideCandidateSerializer(serializers.Serializer):
     changed_files = AgentFixChangedFileSerializer(many=True, required=False)
 
 
+class AgentFixVerifyChangeSpecSerializer(serializers.Serializer):
+    """A user-selected agent version verified without a coding sandbox."""
+
+    candidate_agent_version_id = serializers.UUIDField()
+    candidate_version_number = serializers.IntegerField(
+        allow_null=True, required=False, default=None
+    )
+    summary = serializers.CharField(allow_blank=True, required=False, default="")
+    number = serializers.IntegerField(
+        min_value=1, max_value=OUTSIDE_ATTEMPTS_MAX, default=1
+    )
+
+
+class AgentFixRecheckSpecSerializer(serializers.Serializer):
+    """A stale winning patch re-checked on the environment's current agent version."""
+
+    source_fix_run_id = serializers.UUIDField()
+    source_fix_run_number = serializers.IntegerField(
+        allow_null=True, required=False, default=None
+    )
+    source_candidate_id = serializers.UUIDField()
+    target_agent_version_id = serializers.UUIDField()
+    target_version_number = serializers.IntegerField(
+        allow_null=True, required=False, default=None
+    )
+    reused_baseline_run_id = serializers.UUIDField(
+        allow_null=True, required=False, default=None
+    )
+    rebased_candidate_version_id = serializers.UUIDField(
+        allow_null=True, required=False, default=None
+    )
+    rebased_base_commit = serializers.CharField(
+        allow_blank=True, required=False, default=""
+    )
+
+
 class AgentFixRequestSerializer(serializers.Serializer):
     target_scenario_keys = serializers.ListField(child=serializers.CharField())
     # A fix started before protected cases existed has none.
@@ -196,6 +268,31 @@ class AgentFixRequestSerializer(serializers.Serializer):
     # Set when the epoch verifies a fix a person's own coding agent submitted.
     outside_candidate = AgentFixOutsideCandidateSerializer(
         allow_null=True, default=None
+    )
+    # Set when the run verifies a user-selected agent version without a sandbox.
+    verify_change = AgentFixVerifyChangeSpecSerializer(
+        allow_null=True, required=False, default=None
+    )
+    # Set when the run re-checks a stale winner's patch on a newer agent version.
+    recheck = AgentFixRecheckSpecSerializer(
+        allow_null=True, required=False, default=None
+    )
+    # Present when this Epoch continued an earlier out-of-budget Epoch.
+    continued_from_budget_credits = CreditsField(
+        source="continued_from_budget_usd",
+        allow_null=True,
+        required=False,
+        default=None,
+    )
+    lineage_budget_credits = CreditsField(
+        source="lineage_budget_usd",
+        allow_null=True,
+        required=False,
+        default=None,
+    )
+    # Optional user-edited diagnosis text carried from an Error Feed issue.
+    diagnosis_override = serializers.CharField(
+        allow_null=True, allow_blank=True, required=False, default=None
     )
 
 
@@ -244,6 +341,7 @@ class AgentFixDiagnosisSerializer(serializers.Serializer):
 
 
 class AgentFixAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField(required=False, allow_null=True, default=None)
     name = serializers.CharField()
     kind = serializers.CharField()
     version_id = serializers.UUIDField()
@@ -288,6 +386,13 @@ class AgentFixFlakyProtectedSerializer(serializers.Serializer):
     runs = serializers.IntegerField(min_value=1)
 
 
+class AgentFixStoppedAtBudgetSerializer(serializers.Serializer):
+    """Progress recorded when an Epoch stopped at its budget cap."""
+
+    tried = serializers.IntegerField(min_value=0)
+    of = serializers.IntegerField(min_value=0)
+
+
 class AgentFixReportSerializer(serializers.Serializer):
     ending = serializers.CharField(allow_null=True)
     summary = serializers.CharField(allow_blank=True)
@@ -296,11 +401,17 @@ class AgentFixReportSerializer(serializers.Serializer):
     flaky_protected = AgentFixFlakyProtectedSerializer(
         many=True, required=False, default=list
     )
+    stopped_at_budget = AgentFixStoppedAtBudgetSerializer(
+        allow_null=True, required=False, default=None
+    )
 
 
 class AgentFixFailureSerializer(serializers.Serializer):
     code = serializers.CharField()
     message = serializers.CharField()
+    conflicting_files = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class AgentFixLaunchBlockedSerializer(AgentFixFailureSerializer):
@@ -338,6 +449,13 @@ class AgentFixCheckRunSerializer(serializers.Serializer):
     # The engine's name for the run ("baseline", "c2-target"), for display.
     label = serializers.CharField(source="fix_label")
     state = serializers.CharField()
+    cost_credits = serializers.SerializerMethodField()
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.FloatField(allow_null=True)
+    )
+    def get_cost_credits(self, run: HostedHarnessJob) -> float | None:
+        return check_run_cost_credits(run, costs=self.context.get("check_run_costs"))
 
 
 class AgentFixOverrideSerializer(serializers.Serializer):
@@ -363,23 +481,52 @@ def _hidden(context: dict, fix_run: AgentFixRun) -> set[str]:
 
 
 class AgentFixCandidateSerializer(serializers.ModelSerializer):
+    attempt = serializers.SerializerMethodField()
     agent_version_id = serializers.UUIDField()
     version_number = serializers.IntegerField(source="agent_version.version_number")
     verdict = AgentFixVerdictSerializer(allow_null=True)
     # Blank until a pull request is opened for it, so not always a URL.
     pull_request_url = serializers.CharField(allow_blank=True)
     check_runs = serializers.SerializerMethodField()
+    cost_credits = serializers.SerializerMethodField()
     override = serializers.SerializerMethodField()
+
+    @swagger_serializer_method(serializer_or_field=serializers.IntegerField())
+    def get_attempt(self, candidate: AgentFixCandidate) -> int:
+        return int(getattr(candidate, "_chain_attempt", candidate.attempt))
+
+    def _candidate_check_runs(
+        self, candidate: AgentFixCandidate
+    ) -> list[HostedHarnessJob]:
+        owner = getattr(candidate, "_chain_fix_run", None) or candidate.fix_run
+        runs = getattr(owner, "check_run_list", None) or []
+        return [
+            run for run in runs if run.agent_version_id == candidate.agent_version_id
+        ]
 
     @swagger_serializer_method(
         serializer_or_field=AgentFixCheckRunSerializer(many=True)
     )
-    def get_check_runs(self, candidate: AgentFixCandidate) -> list[dict]:
-        runs = candidate.fix_run.check_run_list
-        mine = [
-            run for run in runs if run.agent_version_id == candidate.agent_version_id
+    def get_check_runs(self, candidate: AgentFixCandidate) -> list[dict[str, Any]]:
+        return list(
+            AgentFixCheckRunSerializer(
+                self._candidate_check_runs(candidate), many=True, context=self.context
+            ).data
+        )
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.FloatField(allow_null=True)
+    )
+    def get_cost_credits(self, candidate: AgentFixCandidate) -> float | None:
+        costs = self.context.get("check_run_costs")
+        values = [
+            cost
+            for run in self._candidate_check_runs(candidate)
+            if (cost := check_run_cost_credits(run, costs=costs)) is not None
         ]
-        return AgentFixCheckRunSerializer(mine, many=True).data
+        if not values:
+            return None
+        return round(sum(values), 2)
 
     @swagger_serializer_method(serializer_or_field=AgentFixOverrideSerializer)
     def get_override(self, candidate: AgentFixCandidate) -> dict:
@@ -414,6 +561,7 @@ class AgentFixCandidateSerializer(serializers.ModelSerializer):
             "outcome",
             "verdict",
             "check_runs",
+            "cost_credits",
             "override",
             "pull_request_url",
             "created_at",
@@ -476,6 +624,26 @@ class AgentFixEpochIssueSerializer(serializers.Serializer):
     title = serializers.CharField(allow_null=True)
 
 
+class AgentFixBaselineRunSerializer(serializers.Serializer):
+    """Baseline run identity for an Epoch or change verification."""
+
+    id = serializers.UUIDField()
+    run_id = serializers.UUIDField(allow_null=True)
+    number = serializers.IntegerField(allow_null=True)
+    agent_version_id = serializers.UUIDField(allow_null=True)
+    agent_version_label = serializers.CharField(allow_null=True)
+    agent_version_number = serializers.IntegerField(allow_null=True)
+
+
+class AgentFixCheckedVersionSerializer(serializers.Serializer):
+    """Latest verified candidate's agent version."""
+
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField(allow_null=True)
+    label = serializers.CharField(allow_null=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
+    ref = serializers.CharField(allow_null=True)
+
+
 class AgentFixRunSerializer(serializers.ModelSerializer):
     """An epoch. A list passes ``issue_links`` (selectors.agent_fix_issue.jobs_of_epochs
     for its page) in the context, so its issues are read once.
@@ -493,14 +661,17 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     report = AgentFixReportSerializer(allow_null=True)
     failure = AgentFixFailureSerializer(allow_null=True)
     # The engine's model calls and the sealed check runs, as billed.
-    spent_credits = CreditsField(source="fix_spent_usd")
+    spent_credits = serializers.SerializerMethodField()
     # What the limit is held against: the spend plus a worst case for each unsealed check run.
-    committed_credits = CreditsField(source="committed_usd")
-    candidates = AgentFixCandidateSerializer(many=True)
+    committed_credits = serializers.SerializerMethodField()
+    candidates = serializers.SerializerMethodField()
     check_runs = serializers.SerializerMethodField()
     # The fix's place among the environment's fixes, and its run's among its runs.
     number = serializers.IntegerField(allow_null=True)
     source_run_number = serializers.IntegerField(allow_null=True)
+    mode = serializers.SerializerMethodField()
+    baseline_run = serializers.SerializerMethodField()
+    checked_version = serializers.SerializerMethodField()
     step = serializers.SerializerMethodField()
     plan = AgentFixPlanSerializer(allow_null=True)
     diagnosis = AgentFixDiagnosisSerializer(allow_null=True)
@@ -524,16 +695,127 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     issue = serializers.SerializerMethodField()
     # Run from an Error Feed issue, which `issue` alone can't say once the issue is gone.
     from_issue = serializers.SerializerMethodField()
+    # Honest time-left estimate while active; null until >=1 check run completes.
+    estimated_seconds_remaining = serializers.SerializerMethodField()
+    # Whether the requesting user will receive an email when this Epoch finishes.
+    notify_me = serializers.SerializerMethodField()
+    # Whether Raise budget and continue can start a continuation from this Epoch.
+    continuable = serializers.SerializerMethodField()
+    # Total spend and authorized cap across this Epoch's lineage (retries/continuations).
+    lineage_spent_credits = serializers.SerializerMethodField()
+    lineage_budget_credits = serializers.SerializerMethodField()
+    # Whether the environment's default agent version moved past this Epoch's base.
+    agent_moved_on = serializers.SerializerMethodField()
+    current_agent_version = serializers.SerializerMethodField()
+    # User disposition orthogonal to state so Reopen restores the original ending.
+    closed_as = serializers.SerializerMethodField()
+    closed_at = serializers.DateTimeField(allow_null=True)
+    closed_by = HarnessVersionPersonSerializer(allow_null=True)
+
+    def _verify_chain_runs(self, fix_run: AgentFixRun) -> list[AgentFixRun]:
+        if not is_verify_mode(fix_run):
+            return [fix_run]
+        preloaded: dict[UUID, list[AgentFixRun]] | None = self.context.get(
+            "verify_chains"
+        )
+        if preloaded is not None and fix_run.id in preloaded:
+            return preloaded[fix_run.id]
+        cached: dict[UUID, list[AgentFixRun]] = self.context.setdefault(
+            "_verify_chains", {}
+        )
+        if fix_run.id not in cached:
+            cached[fix_run.id] = verify_chain(fix_run)
+        return cached[fix_run.id]
+
+    def _candidates(self, fix_run: AgentFixRun) -> list[AgentFixCandidate]:
+        cached: dict[UUID, list[AgentFixCandidate]] = self.context.setdefault(
+            "_candidates_by_run", {}
+        )
+        if fix_run.id not in cached:
+            cached[fix_run.id] = aggregated_verify_candidates(
+                fix_run, chain=self._verify_chain_runs(fix_run)
+            )
+        return cached[fix_run.id]
+
+    @swagger_serializer_method(serializer_or_field=serializers.FloatField())
+    def get_spent_credits(self, fix_run: AgentFixRun) -> float:
+        if is_verify_mode(fix_run):
+            total = sum(
+                (
+                    getattr(run, "fix_spent_usd", None)
+                    if getattr(run, "fix_spent_usd", None) is not None
+                    else run.spent_usd
+                )
+                or Decimal(0)
+                for run in self._verify_chain_runs(fix_run)
+            )
+            return usd_to_credits(Decimal(total))
+        spent = getattr(fix_run, "fix_spent_usd", None)
+        return usd_to_credits(
+            Decimal(spent if spent is not None else fix_run.spent_usd)
+        )
+
+    @swagger_serializer_method(serializer_or_field=serializers.FloatField())
+    def get_committed_credits(self, fix_run: AgentFixRun) -> float:
+        if is_verify_mode(fix_run):
+            total = sum(
+                (
+                    getattr(run, "committed_usd", None)
+                    if getattr(run, "committed_usd", None) is not None
+                    else run.spent_usd
+                )
+                or Decimal(0)
+                for run in self._verify_chain_runs(fix_run)
+            )
+            return usd_to_credits(Decimal(total))
+        committed = getattr(fix_run, "committed_usd", None)
+        return usd_to_credits(
+            Decimal(committed if committed is not None else fix_run.spent_usd)
+        )
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixCandidateSerializer(many=True)
+    )
+    def get_candidates(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
+        return list(
+            AgentFixCandidateSerializer(
+                self._candidates(fix_run), many=True, context=self.context
+            ).data
+        )
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.ChoiceField(choices=["epoch", "verify"])
+    )
+    def get_mode(self, fix_run: AgentFixRun) -> str:
+        return "verify" if is_verify_mode(fix_run) else "epoch"
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixBaselineRunSerializer(allow_null=True)
+    )
+    def get_baseline_run(self, fix_run: AgentFixRun) -> dict | None:
+        view = verify_baseline_view(
+            fix_run, source_run_links=self.context.get("source_run_links")
+        )
+        return AgentFixBaselineRunSerializer(view).data if view is not None else None
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixCheckedVersionSerializer(allow_null=True)
+    )
+    def get_checked_version(self, fix_run: AgentFixRun) -> dict | None:
+        view = checked_version_view(fix_run, candidates=self._candidates(fix_run))
+        return AgentFixCheckedVersionSerializer(view).data if view is not None else None
 
     @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
     def get_retryable(self, fix_run: AgentFixRun) -> bool:
+        if is_verify_change(fix_run):
+            return False
         return is_retryable(fix_run)
 
     @swagger_serializer_method(
         serializer_or_field=serializers.BooleanField(allow_null=True)
     )
     def get_counted(self, fix_run: AgentFixRun) -> bool | None:
-        if not (fix_run.request or {}).get("outside_candidate"):
+        if not is_verify_mode(fix_run):
             return None
         return counts_as_attempt(fix_run)
 
@@ -559,6 +841,53 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     def get_from_issue(self, fix_run: AgentFixRun) -> bool:
         """Run from an Error Feed issue, even once the issue is gone."""
         return self._issue_job(fix_run) is not None
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_estimated_seconds_remaining(self, fix_run: AgentFixRun) -> int | None:
+        return estimated_seconds_remaining(fix_run)
+
+    @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
+    def get_notify_me(self, fix_run: AgentFixRun) -> bool:
+        user_id = self.context.get("user_id")
+        if not user_id:
+            return False
+        return str(user_id) in (fix_run.notify_user_ids or ())
+
+    @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
+    def get_continuable(self, fix_run: AgentFixRun) -> bool:
+        return is_continuable(fix_run)
+
+    @swagger_serializer_method(serializer_or_field=serializers.FloatField())
+    def get_lineage_spent_credits(self, fix_run: AgentFixRun) -> float:
+        preloaded: dict[UUID, Decimal] | None = self.context.get("lineage_spent_by_run")
+        if preloaded is not None and fix_run.id in preloaded:
+            return usd_to_credits(preloaded[fix_run.id])
+        return usd_to_credits(lineage_spent_usd(fix_run))
+
+    @swagger_serializer_method(serializer_or_field=serializers.FloatField())
+    def get_lineage_budget_credits(self, fix_run: AgentFixRun) -> float:
+        return usd_to_credits(lineage_budget_usd(fix_run))
+
+    @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
+    def get_agent_moved_on(self, fix_run: AgentFixRun) -> bool:
+        return agent_moved_on(fix_run, candidates=self._candidates(fix_run))
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixCheckedVersionSerializer(allow_null=True)
+    )
+    def get_current_agent_version(self, fix_run: AgentFixRun) -> dict | None:
+        view = current_agent_version_view(fix_run)
+        return AgentFixCheckedVersionSerializer(view).data if view is not None else None
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.ChoiceField(
+            choices=AgentFixRun.ClosedAs.values, allow_null=True
+        )
+    )
+    def get_closed_as(self, fix_run: AgentFixRun) -> str | None:
+        return fix_run.closed_as or None
 
     def _issue_job(self, fix_run: AgentFixRun) -> AgentFixIssueJob | None:
         """The issue job the epoch came from: a list's ``issue_links``, or read once
@@ -606,9 +935,13 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(
         serializer_or_field=AgentFixCheckRunSerializer(many=True)
     )
-    def get_check_runs(self, fix_run: AgentFixRun) -> list[dict]:
+    def get_check_runs(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
         """The base version's runs; each candidate lists its own."""
-        return AgentFixCheckRunSerializer(base_check_runs(fix_run), many=True).data
+        return list(
+            AgentFixCheckRunSerializer(
+                base_check_runs(fix_run), many=True, context=self.context
+            ).data
+        )
 
     def to_representation(self, fix_run: AgentFixRun) -> dict:
         data = super().to_representation(fix_run)
@@ -621,6 +954,9 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "number",
+            "mode",
+            "baseline_run",
+            "checked_version",
             "environment_id",
             "environment",
             "source_run_id",
@@ -639,6 +975,16 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             "failure",
             "retried_from_id",
             "retryable",
+            "continuable",
+            "lineage_spent_credits",
+            "lineage_budget_credits",
+            "estimated_seconds_remaining",
+            "notify_me",
+            "agent_moved_on",
+            "current_agent_version",
+            "closed_as",
+            "closed_at",
+            "closed_by",
             "attempt_of_id",
             "counted",
             "limited_validation",
@@ -661,13 +1007,25 @@ class AgentFixEvalWarningSerializer(serializers.Serializer):
     base_trials = serializers.IntegerField()
 
 
+class AgentFixRecheckPreviewSerializer(serializers.Serializer):
+    """Cost and baseline-reuse preview before starting a stale re-check."""
+
+    reuses_baseline = serializers.BooleanField()
+    baseline_run_id = serializers.UUIDField(allow_null=True)
+    baseline_run_number = serializers.IntegerField(allow_null=True)
+    steps = serializers.IntegerField(min_value=1)
+    scenario_count = serializers.IntegerField(min_value=0)
+    estimated_credits = serializers.FloatField(min_value=0)
+    target_agent_version = AgentFixCheckedVersionSerializer()
+
+
 class AgentFixRunDetailSerializer(AgentFixRunSerializer):
     """One fix's read. The warnings read every call of its graded check runs, so a list
     leaves them out."""
 
     eval_warnings = serializers.SerializerMethodField()
     eval_grading = serializers.SerializerMethodField()
-    candidates = AgentFixCandidateDetailSerializer(many=True)
+    candidates = serializers.SerializerMethodField()
     # The protected scenarios the fix could not be held to, word for word as its pull
     # request says them.
     flaky_protected_text = serializers.SerializerMethodField()
@@ -675,6 +1033,17 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
     # with no name is left out, so its key is never shown. Only a read that names the
     # held-back cases (held_back_visible) names them here too.
     scenario_names = serializers.SerializerMethodField()
+    recheck_preview = serializers.SerializerMethodField()
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixCandidateDetailSerializer(many=True)
+    )
+    def get_candidates(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
+        return list(
+            AgentFixCandidateDetailSerializer(
+                self._candidates(fix_run), many=True, context=self.context
+            ).data
+        )
 
     def to_representation(self, instance: AgentFixRun) -> dict:
         self._review = eval_review(instance)
@@ -687,9 +1056,9 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
     @swagger_serializer_method(
         serializer_or_field=AgentFixEvalWarningSerializer(many=True)
     )
-    def get_eval_warnings(self, fix_run: AgentFixRun) -> list[dict]:
+    def get_eval_warnings(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
         warnings = [one.model_dump() for one in self._review.warnings]
-        return AgentFixEvalWarningSerializer(warnings, many=True).data
+        return list(AgentFixEvalWarningSerializer(warnings, many=True).data)
 
     @swagger_serializer_method(
         serializer_or_field=serializers.ListField(child=serializers.CharField())
@@ -723,6 +1092,19 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
     def get_eval_grading(self, fix_run: AgentFixRun) -> str:
         return self._review.grading.value
 
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixRecheckPreviewSerializer(allow_null=True)
+    )
+    def get_recheck_preview(self, fix_run: AgentFixRun) -> dict | None:
+        if not self.context.get("held_back_visible", False):
+            return None
+        preview = recheck_preview(fix_run)
+        return (
+            AgentFixRecheckPreviewSerializer(preview).data
+            if preview is not None
+            else None
+        )
+
     class Meta(AgentFixRunSerializer.Meta):
         fields = [
             *AgentFixRunSerializer.Meta.fields,
@@ -730,6 +1112,7 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
             "eval_grading",
             "flaky_protected_text",
             "scenario_names",
+            "recheck_preview",
         ]
 
 
@@ -772,6 +1155,29 @@ class AgentFixMakeDefaultSerializer(serializers.Serializer):
 
 class AgentFixPullRequestSerializer(serializers.Serializer):
     pull_request_url = serializers.URLField()
+
+
+class AgentFixNotifySerializer(serializers.Serializer):
+    enabled = serializers.BooleanField(required=False, allow_null=True, default=None)
+
+
+class AgentFixNotifyResponseSerializer(serializers.Serializer):
+    notify_me = serializers.BooleanField()
+
+
+class AgentFixContinueSerializer(serializers.Serializer):
+    budget_credits = serializers.IntegerField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    notify_me = serializers.BooleanField(required=False, default=False)
+
+
+class AgentFixRecheckRequestSerializer(serializers.Serializer):
+    notify_me = serializers.BooleanField(required=False, default=False)
+
+
+class AgentFixDispositionSerializer(serializers.Serializer):
+    closed_as = serializers.ChoiceField(
+        choices=AgentFixRun.ClosedAs.choices, allow_null=True
+    )
 
 
 # The engine's calls from its sandbox. The services take the pydantic contract
@@ -846,6 +1252,9 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
     last_error = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
     )
+    stopped_at_budget = AgentFixStoppedAtBudgetSerializer(
+        required=False, allow_null=True, default=None
+    )
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
@@ -904,6 +1313,7 @@ class AgentFixLaunchDefaultsSerializer(serializers.Serializer):
     surfaces = serializers.ListField(
         child=serializers.ChoiceField(choices=[one.value for one in Surface])
     )
+    locked_paths = serializers.ListField(child=serializers.CharField(), default=list)
     budget_credits = serializers.IntegerField()
     max_minutes = serializers.IntegerField()
     # The models the run's spans show the agent called; empty when the agent is not
@@ -928,6 +1338,14 @@ class AgentFixLaunchLimitsSerializer(serializers.Serializer):
     # Fewer failing cases than this can only end with limited validation.
     verified_cases_min = serializers.IntegerField()
     scenarios_max = serializers.IntegerField()
+
+
+class AgentFixMustPassSummarySerializer(serializers.Serializer):
+    """Total must-pass scenarios in the suite and how many passing baseline scenarios
+    are re-run with each candidate."""
+
+    total = serializers.IntegerField(min_value=0)
+    rerun_with_candidate = serializers.IntegerField(min_value=0)
 
 
 class AgentFixLaunchOptionsSerializer(serializers.Serializer):
@@ -967,6 +1385,20 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The label of the run's locked version; null off a locked version.",
     )
+    agent_constraints = AgentEpochConstraintsSerializer(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Effective Epoch constraints configured on the agent; null when no"
+        " agent version is linked.",
+    )
+    must_pass_summary = serializers.SerializerMethodField()
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentFixMustPassSummarySerializer(allow_null=True)
+    )
+    def get_must_pass_summary(self, _options: Any) -> dict[str, int] | None:
+        return self.context.get("must_pass_summary")
 
 
 # A person's own coding agent: the brief it fixes a run from, its submitted attempt, and
@@ -1126,3 +1558,103 @@ class AgentFixAttemptVerdictSerializer(serializers.Serializer):
     # What the attempt changed, file by file: compare with `git diff --numstat` on the
     # tree its coding agent tested.
     changed_files = AgentFixChangedFileSerializer(many=True)
+
+
+class AgentFixIssueRunSerializer(AgentFixLaunchSerializer):
+    """Run Epoch after the review: the drafted scenarios kept, and the launch form's
+    settings. The baseline takes the place of the launch form's run and scenarios."""
+
+    REPLACED_BY_BASELINE = (
+        "source_run_id",
+        "target_scenario_keys",
+        "protected_scenario_keys",
+    )
+
+    case_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=MAX_SOURCES,
+        help_text="The import's cases to keep: drafted ones, and repeats of scenarios"
+        " the suite already holds.",
+    )
+    diagnosis_override = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        max_length=4000,
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for name in self.REPLACED_BY_BASELINE:
+            del fields[name]
+        return fields
+
+
+class AgentFixIssueDefaultsSerializer(serializers.Serializer):
+    surfaces = AgentFixLaunchSurfaceSerializer(many=True)
+    locked_paths = serializers.ListField(child=serializers.CharField(), default=list)
+    budget_credits = serializers.IntegerField()
+    budget_credits_max = serializers.IntegerField()
+    max_minutes_max = serializers.IntegerField()
+    reply_latency_margin_pct = serializers.IntegerField()
+    cost_margin_pct = serializers.IntegerField()
+    agent_constraints = AgentEpochConstraintsSerializer(
+        allow_null=True, required=False, default=None
+    )
+
+
+class AgentFixVerifyOptionsQuerySerializer(serializers.Serializer):
+    environment_id = serializers.UUIDField(required=False)
+    source_run_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs):
+        if not attrs.get("environment_id") and not attrs.get("source_run_id"):
+            raise serializers.ValidationError(
+                "Provide either environment_id or source_run_id."
+            )
+        return attrs
+
+
+class AgentFixVerifyAgentVersionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField(allow_null=True)
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    ref = serializers.CharField(allow_null=True)
+    is_default = serializers.BooleanField()
+    created_at = serializers.DateTimeField()
+
+
+class AgentFixVerifyBaselineRunSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    number = serializers.IntegerField(allow_null=True)
+    agent_version_id = serializers.UUIDField(allow_null=True)
+    agent_version_label = serializers.CharField(allow_null=True)
+    finished_at = serializers.DateTimeField(allow_null=True)
+    scenario_count = serializers.IntegerField()
+    failed_count = serializers.IntegerField()
+
+
+class AgentFixVerifyCountsSerializer(serializers.Serializer):
+    total = serializers.IntegerField(min_value=0)
+    held_back = serializers.IntegerField(min_value=0)
+    must_pass = serializers.IntegerField(min_value=0)
+
+
+class AgentFixVerifyOptionsSerializer(serializers.Serializer):
+    environment = AgentFixLaunchEnvironmentSerializer()
+    agent_versions = AgentFixVerifyAgentVersionSerializer(many=True)
+    baseline_runs = AgentFixVerifyBaselineRunSerializer(many=True)
+    selected_run_id = serializers.UUIDField(allow_null=True)
+    counts = AgentFixVerifyCountsSerializer(allow_null=True)
+    attempts = AgentFixOutsideAttemptsSerializer()
+    blocked = AgentFixFailureSerializer(allow_null=True)
+
+
+class AgentFixVerifyCreateSerializer(serializers.Serializer):
+    source_run_id = serializers.UUIDField()
+    agent_version_id = serializers.UUIDField()
+    summary = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=OUTSIDE_SUMMARY_MAX
+    )

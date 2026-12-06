@@ -271,10 +271,37 @@ def _active_read_columns() -> tuple[str, ...]:
     return _TRAJECTORY_READ_COLUMNS if _projects_pointers() else _READ_COLUMNS
 
 
-def _active_select_sql(include_heavy: bool) -> str:
-    if _projects_pointers():
-        return _TRAJECTORY_SELECT_SQL if include_heavy else _TRAJECTORY_LEAN_SELECT_SQL
-    return _SELECT_SQL if include_heavy else _LEAN_SELECT_SQL
+def _active_select_sql(
+    include_heavy: bool,
+    *,
+    include_simulation_mark: bool = False,
+) -> str:
+    # One read-state decision per call (_projects_pointers), so the SQL and
+    # its decoding/hydration agree on whether the 040 pointer columns exist.
+    if include_heavy:
+        return _TRAJECTORY_SELECT_SQL if _projects_pointers() else _SELECT_SQL
+    if not include_simulation_mark:
+        return (
+            _TRAJECTORY_LEAN_SELECT_SQL if _projects_pointers() else _LEAN_SELECT_SQL
+        )
+    from tracer.services.simulation_visibility import (
+        RESOURCE_MARK_KEY,
+        SIMULATION_ORIGIN_VALUE,
+        resource_mark_sql,
+    )
+
+    sim_resource_expr = (
+        f"if({resource_mark_sql(schema='v2')}, "
+        f"'{{\"{RESOURCE_MARK_KEY}\":\"{SIMULATION_ORIGIN_VALUE}\"}}', '') "
+        "AS resource_attrs"
+    )
+    cols = _active_read_columns()
+    return ", ".join(
+        sim_resource_expr
+        if col == "toJSONString(resource_attrs) AS resource_attrs"
+        else ("''" if col in _HEAVY_COLUMNS else col)
+        for col in cols
+    )
 
 
 # ClickHouse 25.3 turns skip indexes OFF under FINAL by default. A trace-id-keyed
@@ -1298,15 +1325,18 @@ class CHSpanReader:
         return {str(sid): str(pid) for sid, pid in rows}
 
     # ─── One trace's curated fields (the `traces` store the list endpoints read)
-    def get_trace_row(
-        self, trace_id: str, *, project_id: str | None = None
-    ) -> dict | None:
-        """Read one trace's curated fields from the CH ``traces`` table by id."""
-        where = ["id = %(tid)s", "is_deleted = 0"]
-        params: dict[str, Any] = {"tid": str(trace_id)}
-        if project_id:
-            where.append("project_id = %(pid)s")
-            params["pid"] = str(project_id)
+    def get_trace_row(self, trace_id: str, *, project_id: str) -> dict | None:
+        """Read one trace's curated fields from the CH ``traces`` table by
+        (project, id).
+
+        ``project_id`` is required: a trace id can be held by several projects
+        and organizations, so an id-only read could return another tenant's
+        row. A missing (``None`` / empty) project reads nothing and returns
+        ``None``."""
+        if not project_id:
+            return None
+        where = ["id = %(tid)s", "is_deleted = 0", "project_id = %(pid)s"]
+        params: dict[str, Any] = {"tid": str(trace_id), "pid": str(project_id)}
         keys = (
             "id",
             "project_id",
@@ -1508,6 +1538,7 @@ class CHSpanReader:
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
         include_heavy: bool = True,
+        include_simulation_mark: bool = False,
         limit: int | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(trace_id__in=trace_ids).
@@ -1546,7 +1577,10 @@ class CHSpanReader:
             params["pids"] = pids
         if limit is not None:
             params["limit"] = int(limit)
-        select = _active_select_sql(include_heavy)
+        select = _active_select_sql(
+            include_heavy,
+            include_simulation_mark=include_simulation_mark,
+        )
         rows = self._client.query(
             f"SELECT {select} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
@@ -3078,13 +3112,28 @@ class CHSpanReader:
         """
         if lower > upper:
             return []
+        from tracer.services.simulation_visibility import (
+            marked_row_sql,
+            unmarked_row_sql,
+        )
+
         start_floor = lower - self._CANDIDATE_START_FLOOR
+        unmarked_sql = unmarked_row_sql(map_column="attrs_string")
+        marked_sql = marked_row_sql(map_column="attrs_string")
         rows = self._client.query(
             "SELECT toString(trace_id) AS tid, min(created_at) AS ca FROM spans "
             "WHERE project_id = %(p)s AND parent_span_id = '' "
             "  AND is_deleted = 0 "
+            f"  AND {unmarked_sql} "
             "  AND start_time >= %(start_floor)s "
             "  AND created_at >= %(lower)s AND created_at <= %(upper)s "
+            "  AND trace_id NOT IN ("
+            "      SELECT DISTINCT trace_id FROM spans "
+            "      WHERE project_id = %(p)s "
+            "        AND is_deleted = 0 "
+            "        AND start_time >= %(start_floor)s "
+            f"        AND {marked_sql}"
+            "  ) "
             "GROUP BY tid",
             parameters={
                 "p": str(project_id),

@@ -369,7 +369,7 @@ describe("harnessJobToEnvironment — only the real world, no fixture fill", () 
 });
 
 describe("harnessJobToEnvironment", () => {
-  it("does not expose environment versioning on a design job", () => {
+  it("does not expose environment versioning on a design job until an agent is connected", () => {
     const design = {
       ...COMPLETED_JOB,
       job: {
@@ -382,12 +382,24 @@ describe("harnessJobToEnvironment", () => {
       versioning: { enabled: true, nudges_enabled: true },
     };
 
-    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(false);
-    expect(harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports).toBe(true);
+    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(
+      false,
+    );
+    expect(
+      harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports,
+    ).toBe(true);
     expect(harnessJobToEnvironment(design).env.versioning).toEqual({
       enabled: false,
       nudges_enabled: true,
     });
+
+    design.job.metadata.release_composition = { suite: { id: "suite-1" } };
+    const { env: connected } = harnessJobToEnvironment(design);
+    expect(connected.versioning).toEqual({
+      enabled: true,
+      nudges_enabled: true,
+    });
+    expect(connected.supportsEvidenceImports).toBe(true);
   });
 
   it("reads platform from the top-level detail response", () => {
@@ -407,10 +419,23 @@ describe("harnessJobToEnvironment", () => {
     expect(env.buildProgress.total).toBeGreaterThan(0);
   });
 
-  // "running" is past connecting_agent in the pipeline, so the world is derived
-  // and the build experience must give way to the workspace.
-  it("reads a running job as a built environment, not one still building", () => {
-    expect(harnessJobToEnvironment(RUNNING_JOB).env.buildStatus).toBe("ready");
+  it("reads a job as Reading only while its design review reads the agent", () => {
+    const at = (metadata) =>
+      harnessJobToEnvironment({
+        ...BUILDING_JOB,
+        job: { ...BUILDING_JOB.job, metadata },
+        status: { ...BUILDING_JOB.status, stage: "understanding_agent" },
+      }).env.status;
+    expect(at({ design_review: { status: "reading" } })).toBe(
+      ENV_STATUS.READING,
+    );
+    expect(at({ name: "Building Environment" })).toBe(ENV_STATUS.BUILDING);
+  });
+
+  it("reads a running job as still building, through the release checks", () => {
+    expect(harnessJobToEnvironment(RUNNING_JOB).env.buildStatus).toBe(
+      "building",
+    );
   });
 
   it("marks a terminal-failed job as failed (not building) and carries the failure", () => {
@@ -953,6 +978,14 @@ describe("jobRefetchInterval", () => {
       0,
     );
     expect(jobRefetchInterval(idle, 1000 + SAVE_GRACE_MS)).toBe(false);
+  });
+
+  it("polls slowly while the design waits for approval", () => {
+    const parked = { status: { stage: "awaiting_approval" } };
+    expect(jobRefetchInterval(parked, 0)).toBe(30000);
+    expect(jobRefetchInterval({ status: { stage: "authoring" } }, 0)).toBe(
+      2000,
+    );
   });
 
   it("does not poll a finished environment whose chat was never busy here", () => {

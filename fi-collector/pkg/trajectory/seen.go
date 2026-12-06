@@ -79,14 +79,14 @@ func (it Item) ToRow(now time.Time) map[string]any {
 //
 // Redis layout (one format for reuse age, committer and store epoch):
 //
-//	traj:seen:v2:{project}:{storeEpoch}:{scope}:{gen}   HASH item_hash -> value
+//	traj:seen:v2:{project}:{storeEpoch}:{scope}[:r{generationSeconds}]:{gen} HASH item_hash -> value
 //
 // gen = floor(unix(persisted_at) / R) with R = max_reuse_age / 2, so a key
 // holds the items committed during one R-long generation. value is the
 // committer token (first 16 hex of sha1(billing key), or "*" for requests
 // without a single billing key), plus "|r" when the commit was a refresh.
-// Every field is written with HSETNX, so the first committer of a generation
-// always wins. HSETNX and EXPIREAT run in one MULTI/EXEC, so each key expires
+// Only absent fields are written, so the first committer of a generation
+// always wins. Reservation precedes the atomic field writes and EXPIREAT, so each key expires
 // at (gen+4)*R + 1h and no read ever touches a TTL: every entry has a hard age
 // bound. A commit whose usage event is a known duplicate (unbilled) records
 // nothing.
@@ -139,13 +139,8 @@ const (
 	SeenContractTTL     = 24 * time.Hour
 	SeenContractRefresh = time.Hour
 
-	// SeenDefaultRedisMaxFraction caps the Redis memory the seen store may grow
-	// into, as a fraction of Redis maxmemory. The seen store shares Redis with
-	// the billing usage stream and quota counters, so once used_memory is above
-	// the limit the store stops writing (reads continue; the cost is only lost
-	// cross-pod dedup, never correctness). An absolute cap
-	// (SeenOptions.RedisMaxBytes) applies only when it is set explicitly,
-	// because used_memory counts the whole instance, not the seen keys.
+	// SeenDefaultRedisMaxFraction reserves at most this share of maxmemory
+	// for shared seen data. Unrelated keys do not consume the store budget.
 	SeenDefaultRedisMaxFraction = 0.7
 
 	seenKeyPrefix      = "traj:seen:v2:"
@@ -154,6 +149,7 @@ const (
 	seenEpochCacheTTL  = 5 * time.Second
 	seenEpochRetry     = time.Second
 	seenMemProbeTTL    = 10 * time.Second
+	seenMemProbeMaxAge = 2 * seenMemProbeTTL
 	seenKeySlack       = time.Hour
 	seenRedisTimeout   = 500 * time.Millisecond
 	seenLogInterval    = 30 * time.Second
@@ -313,15 +309,14 @@ type SeenOptions struct {
 	// ProjectMaxReuseAge overrides MaxReuseAge for the __project__ scope
 	// (0 -> MaxReuseAge; same clamp).
 	ProjectMaxReuseAge time.Duration
-	// RedisMaxBytes, when positive, stops Redis writes while Redis used_memory
-	// (the whole instance) is above it. 0 or negative: no absolute cap.
+	// RedisMaxBytes optionally caps seen-store reservations in bytes.
 	RedisMaxBytes int64
-	// RedisMaxFraction stops Redis writes while used_memory is above this
-	// fraction of maxmemory (0 -> SeenDefaultRedisMaxFraction, negative
-	// disables). It has no effect while Redis has no maxmemory.
+	// RedisMaxFraction also caps reservations at this share of Redis maxmemory
+	// (0 -> default; negative disables the fractional cap).
 	RedisMaxFraction float64
-	// MemoryProbe reports Redis used_memory and maxmemory. nil -> INFO memory.
-	// A probe error does not stop writes; it is counted and logged.
+	// MemoryProbe supplies validated INFO samples (including eviction policy).
+	// The default probe validates policy and both numeric fields. used_memory
+	// is required for a complete sample, not used as seen-store occupancy.
 	MemoryProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	// Logger receives rate-limited trajectory_seen_* events (nil -> slog.Default()).
 	Logger *slog.Logger
@@ -346,11 +341,15 @@ type lruEntry struct {
 	value      string // committer value of that commit
 	storeEpoch string
 	projEpoch  uint32
+	// confirmed is false when the shared Redis admission was denied. Such an
+	// entry remains a local, unconfirmed hint, but Redis must win if it has state.
+	confirmed bool
 }
 
 // SeenStore provides 2-tier (pod-local LRU + optional shared Redis) seen
-// state for trajectory items. rdb == nil gives an LRU-only store. Redis errors
-// fail open: the affected items are classed New and written again.
+// state for trajectory items. rdb == nil gives an LRU-only store. Redis lookup
+// errors fail open: the affected items are classed New and written again.
+// Shared seen writes require a usable memory sample when a budget is enabled.
 type SeenStore struct {
 	rdb      *redis.Client
 	rSession time.Duration // generation length for session/trace scopes
@@ -369,18 +368,23 @@ type SeenStore struct {
 	entries   map[ItemKey]*list.Element
 	projEpoch map[string]uint32
 	projCount map[string]int
+	// projFence changes whenever a project's seen state is erased or
+	// forgotten (InvalidateProject, EraseProject, Forget). A Redis read or
+	// shared write that started before the change must not refill the LRU.
+	projFence map[string]uint64
 
-	epochMu     sync.Mutex
+	epochGate   chan struct{}
 	epoch       string
 	epochKnown  bool
 	epochAt     time.Time
 	epochFailed bool
 	epochFailAt time.Time
 
-	memMu    sync.Mutex
-	memAt    time.Time
-	memValid bool
-	memOver  bool
+	memGate   chan struct{} // bounds the wait for another caller refreshing INFO
+	memCap    int64
+	memAt     time.Time // start of the latest probe, successful or not
+	memValid  bool      // at least one probe attempted
+	memReason string    // empty only for a usable, under-budget probe result
 
 	logMu   sync.Mutex
 	lastLog map[string]time.Time
@@ -449,6 +453,8 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		log:       logger,
 		writerID:  writerID,
 		memProbe:  opts.MemoryProbe,
+		memGate:   make(chan struct{}, 1),
+		epochGate: make(chan struct{}, 1),
 		maxBytes:  maxBytes,
 		maxFrac:   maxFrac,
 		cap:       lruCap,
@@ -456,10 +462,15 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		entries:   make(map[ItemKey]*list.Element, min(lruCap, 4096)),
 		projEpoch: make(map[string]uint32),
 		projCount: make(map[string]int),
+		projFence: make(map[string]uint64),
 		lastLog:   make(map[string]time.Time),
 	}
 	if s.memProbe == nil && rdb != nil {
-		s.memProbe = func(ctx context.Context) (int64, int64, error) { return redisInfoMemory(ctx, rdb) }
+		s.memProbe = func(ctx context.Context) (int64, int64, error) {
+			client := s.probeClient(ctx)
+			defer client.Close()
+			return redisInfoMemory(ctx, client)
+		}
 	}
 	return s
 }
@@ -516,9 +527,23 @@ func (s *SeenStore) MaxReuseAge() time.Duration {
 	return 2 * max(s.rSession, s.rProject)
 }
 
-// SeenKey returns the Redis key for one generation of a scope.
+// SeenKey returns the Redis key for one generation of the default (12-hour)
+// generation length. It remains exported for diagnostics and compatibility;
+// store operations use seenKey so different configuration epochs cannot alias.
 func SeenKey(projectID, storeEpoch, scopeID string, gen int64) string {
-	return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
+	return seenKey(projectID, storeEpoch, scopeID, gen, 12*time.Hour)
+}
+
+// seenKey includes the generation length in the namespace. A numeric generation
+// is not portable across collectors configured with different reuse windows.
+func seenKey(projectID, storeEpoch, scopeID string, gen int64, r time.Duration) string {
+	// Preserve the established namespace for the default generation length;
+	// non-default configurations get an explicit length component so their
+	// numeric generations cannot alias.
+	if r == 12*time.Hour {
+		return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
+	}
+	return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":r" + strconv.FormatInt(int64(r/time.Second), 10) + ":" + strconv.FormatInt(gen, 10)
 }
 
 func seenExpireAt(gen int64, r time.Duration) time.Time {
@@ -603,24 +628,40 @@ func (s *SeenStore) epochState(ctx context.Context) (epoch string, ok bool) {
 	if s.rdb == nil {
 		return seenLocalEpoch, true
 	}
+	rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
+	defer cancel()
+	select {
+	case s.epochGate <- struct{}{}:
+		defer func() { <-s.epochGate }()
+	case <-rctx.Done():
+		return "", false
+	}
+	if rctx.Err() != nil {
+		return "", false
+	}
 	now := s.now()
-	s.epochMu.Lock()
-	defer s.epochMu.Unlock()
 	if s.epochKnown && !s.epochFailed && now.Sub(s.epochAt) < seenEpochCacheTTL && !now.Before(s.epochAt) {
 		return s.epoch, true
 	}
 	if s.epochFailed && now.Sub(s.epochFailAt) < seenEpochRetry && !now.Before(s.epochFailAt) {
 		return "", false
 	}
-	rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
-	defer cancel()
-	pipe := s.rdb.Pipeline()
-	pipe.SetNX(rctx, SeenEpochKey, newSeenEpoch(), 0)
+	client := s.probeClient(rctx)
+	defer client.Close()
+	pipe := client.Pipeline()
+	// Only an entirely new epoch AND accounting namespace may bootstrap
+	// empty reservations. Losing accounting alone must never mint headroom.
+	candidate := newSeenEpoch()
+	pipe.MSetNX(rctx, SeenEpochKey, candidate, seenBudgetKey, "1;", seenBudgetWitness, "0")
+	pipe.SetNX(rctx, SeenEpochKey, candidate, 0)
 	get := pipe.Get(rctx, SeenEpochKey)
 	_, err := pipe.Exec(rctx)
 	v := ""
 	if err == nil {
 		v, err = get.Result()
+	}
+	if err == nil {
+		err = rctx.Err()
 	}
 	if err == nil && v == "" {
 		err = errors.New("empty store epoch")
@@ -691,6 +732,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 
 	inSlice := make(map[ItemKey]struct{}, len(items))
 	var misses []int
+	fence := make(map[string]uint64)
 	s.mu.Lock()
 	for i, it := range items {
 		d := &res.Decisions[i]
@@ -707,6 +749,12 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		}
 		if elem, ent := s.liveEntryLocked(k, epoch); ent != nil {
 			g := seenGen(now, s.genLen(k.ScopeID))
+			// A denied shared admission is only a local fallback hint.
+			// Read Redis before using it so a remote winner always wins.
+			if !ent.confirmed && s.rdb != nil {
+				misses = append(misses, i)
+				continue
+			}
 			switch {
 			case ent.gen >= g-1:
 				s.ll.MoveToFront(elem)
@@ -723,6 +771,9 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			continue
 		}
 		misses = append(misses, i)
+	}
+	for _, i := range misses {
+		fence[items[i].ProjectID] = s.projFence[items[i].ProjectID]
 	}
 	s.mu.Unlock()
 	if len(misses) == 0 {
@@ -755,7 +806,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		g := seenGen(now, s.genLen(sk.scopeID))
 		gens[gi] = g
 		for back := 0; back < 4; back++ {
-			cmds[gi][back] = pipe.HMGet(rctx, SeenKey(sk.projectID, epoch, sk.scopeID, g-int64(back)), fields...)
+			cmds[gi][back] = pipe.HMGet(rctx, seenKey(sk.projectID, epoch, sk.scopeID, g-int64(back), s.genLen(sk.scopeID)), fields...)
 		}
 	}
 	_, pipeErr := pipe.Exec(rctx)
@@ -789,6 +840,15 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			}
 			continue
 		}
+		if s.projFence[sk.projectID] != fence[sk.projectID] {
+			// The project was erased or forgotten while this read was in
+			// flight: its reply predates the erasure. Reuse nothing and do
+			// not refill the LRU from it.
+			for _, i := range idx {
+				res.Decisions[i].Class, res.Decisions[i].Write = SeenNew, true
+			}
+			continue
+		}
 		for j, i := range idx {
 			var recent, older []string
 			newestGen, newestVal, hit := int64(0), "", false
@@ -807,6 +867,19 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 				}
 			}
 			d := &res.Decisions[i]
+			if !hit {
+				// Redis had no state: a denied local entry may classify the
+				// item, but it is never promoted without fresh admission.
+				if elem, ent := s.liveEntryLocked(items[i].Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
+					s.ll.MoveToFront(elem)
+					if ent.gen >= gens[gi]-1 {
+						d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
+					} else {
+						d.Class, d.Write = classifySeen(caller, nil, []string{ent.value})
+					}
+					continue
+				}
+			}
 			d.Class, d.Write = classifySeen(caller, recent, older)
 			if hit {
 				// Warm the LRU with the generation the hit was committed in, never now.
@@ -891,40 +964,27 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 		gens[i] = seenGen(at, s.genLen(c.item.ScopeID))
 	}
 	winners := append([]string(nil), values...)
-	fromRedis := false
-
-	if s.rdb != nil && s.redisWritable(ctx) {
-		rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
-		defer cancel()
-		// MULTI/EXEC: a key never exists without its EXPIREAT.
-		pipe := s.rdb.TxPipeline()
-		gets := make([]*redis.StringCmd, len(uniq))
-		expired := make(map[string]struct{})
-		for i, c := range uniq {
-			key := SeenKey(c.item.ProjectID, epoch, c.item.ScopeID, gens[i])
-			pipe.HSetNX(rctx, key, c.item.ItemHash, values[i])
-			gets[i] = pipe.HGet(rctx, key, c.item.ItemHash)
-			if _, done := expired[key]; !done {
-				expired[key] = struct{}{}
-				pipe.ExpireAt(rctx, key, seenExpireAt(gens[i], s.genLen(c.item.ScopeID)))
-			}
+	fromRedis := make([]bool, len(uniq))
+	var fence map[string]uint64
+	if s.rdb != nil {
+		fence = make(map[string]uint64)
+		s.mu.Lock()
+		for _, c := range uniq {
+			fence[c.item.ProjectID] = s.projFence[c.item.ProjectID]
 		}
-		if _, err := pipe.Exec(rctx); err != nil && !errors.Is(err, redis.Nil) {
-			s.redisErr.Add(1)
-			s.logRateLimited("write", slog.LevelWarn, "trajectory_seen_redis_error", "op", "commit", "err", err.Error())
-		} else {
-			fromRedis = true
-			for i, g := range gets {
-				if v, err := g.Result(); err == nil && v != "" {
-					winners[i] = v
-				}
-			}
+		s.mu.Unlock()
+		if limit, ok := s.sharedWriteLimit(ctx); ok {
+			s.writeShared(ctx, limit, epoch, uniq, gens, winners, fromRedis)
 		}
 	}
 
 	s.mu.Lock()
 	for i, c := range uniq {
-		s.mergeLocked(c.item.Key(), gens[i], winners[i], epoch, fromRedis)
+		if fence != nil && s.projFence[c.item.ProjectID] != fence[c.item.ProjectID] {
+			// Erased or forgotten while the shared write was in flight.
+			continue
+		}
+		s.mergeLocked(c.item.Key(), gens[i], winners[i], epoch, fromRedis[i])
 	}
 	s.mu.Unlock()
 }
@@ -940,25 +1000,39 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 			if ent.projEpoch != pe {
 				s.projCount[k.ProjectID]++
 			}
-			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch = gen, value, storeEpoch, pe
+			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch, ent.confirmed = gen, value, storeEpoch, pe, s.rdb == nil || authoritative
 			s.ll.MoveToFront(elem)
 			return
 		}
 		switch {
 		case gen > ent.gen:
-			ent.gen, ent.value = gen, value
+			// A newer local-only commit is a fresh decision: it is confirmed
+			// only if this commit was admitted (or the store is local-only).
+			ent.gen, ent.value, ent.confirmed = gen, value, s.rdb == nil || authoritative
 		case gen == ent.gen && authoritative:
-			ent.value = value
+			ent.value, ent.confirmed = value, true
 		}
 		s.ll.MoveToFront(elem)
 		return
 	}
 	if s.ll.Len() >= s.cap {
-		if oldest := s.ll.Back(); oldest != nil {
-			s.removeLocked(oldest)
+		// Unconfirmed local fallbacks are evicted before confirmed entries, so
+		// denied admissions cannot displace durable shared state indefinitely.
+		var victim *list.Element
+		for elem := s.ll.Back(); elem != nil; elem = elem.Prev() {
+			if !elem.Value.(*lruEntry).confirmed {
+				victim = elem
+				break
+			}
+		}
+		if victim == nil {
+			victim = s.ll.Back()
+		}
+		if victim != nil {
+			s.removeLocked(victim)
 		}
 	}
-	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe})
+	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe, confirmed: s.rdb == nil || authoritative})
 	s.projCount[k.ProjectID]++
 }
 
@@ -975,77 +1049,9 @@ func (s *SeenStore) removeLocked(elem *list.Element) {
 	}
 }
 
-// redisWritable reports whether Redis memory is under the seen-store budget.
-// The answer is cached for seenMemProbeTTL. A probe error allows writes.
 func (s *SeenStore) redisWritable(ctx context.Context) bool {
-	if s.memProbe == nil || (s.maxBytes <= 0 && s.maxFrac < 0) {
-		return true
-	}
-	now := s.now()
-	s.memMu.Lock()
-	defer s.memMu.Unlock()
-	if !s.memValid || now.Sub(s.memAt) >= seenMemProbeTTL || now.Before(s.memAt) {
-		pctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
-		used, maxMem, err := s.memProbe(pctx)
-		cancel()
-		s.memAt, s.memValid = now, true
-		if err != nil {
-			s.probeErrs.Add(1)
-			s.memOver = false
-			s.logRateLimited("memprobe", slog.LevelWarn, "trajectory_seen_redis_memory_probe_unavailable", "err", err.Error())
-		} else {
-			over := s.maxBytes > 0 && used > s.maxBytes
-			if s.maxFrac > 0 && maxMem > 0 && float64(used) > s.maxFrac*float64(maxMem) {
-				over = true
-			}
-			s.memOver = over
-		}
-	}
-	if s.memOver {
-		s.budgetSkips.Add(1)
-		s.logRateLimited("budget", slog.LevelWarn, "trajectory_seen_redis_budget_exceeded",
-			"max_bytes", s.maxBytes, "max_fraction", s.maxFrac)
-		return false
-	}
-	return true
-}
-
-// redisInfoMemory reads used_memory and maxmemory from INFO memory.
-func redisInfoMemory(ctx context.Context, rdb *redis.Client) (int64, int64, error) {
-	txt, err := rdb.Info(ctx, "memory").Result()
-	if err != nil {
-		return 0, 0, err
-	}
-	return parseRedisInfoMemory(txt)
-}
-
-func parseRedisInfoMemory(txt string) (used, maxBytes int64, err error) {
-	foundUsed := false
-	for _, line := range strings.Split(txt, "\n") {
-		line = strings.TrimSpace(line)
-		name, val, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		switch name {
-		case "used_memory":
-			n, perr := strconv.ParseInt(val, 10, 64)
-			if perr != nil {
-				return 0, 0, fmt.Errorf("used_memory: %w", perr)
-			}
-			used, foundUsed = n, true
-		case "maxmemory":
-			n, perr := strconv.ParseInt(val, 10, 64)
-			if perr != nil {
-				return 0, 0, fmt.Errorf("maxmemory: %w", perr)
-			}
-			maxBytes = n
-		}
-	}
-	if !foundUsed {
-		return 0, 0, errors.New("INFO memory has no used_memory")
-	}
-	return used, maxBytes, nil
+	_, ok := s.sharedWriteLimit(ctx)
+	return ok
 }
 
 func (s *SeenStore) logRateLimited(kind string, level slog.Level, msg string, args ...any) {
@@ -1079,6 +1085,7 @@ func (s *SeenStore) InvalidateProject(projectID string) int {
 	n := s.projCount[projectID]
 	delete(s.projCount, projectID)
 	s.projEpoch[projectID]++
+	s.projFence[projectID]++
 	return n
 }
 
@@ -1164,9 +1171,14 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 		return
 	}
 	s.mu.Lock()
+	fenced := make(map[string]bool)
 	for _, it := range items {
 		if elem, ok := s.entries[it.Key()]; ok {
 			s.removeLocked(elem)
+		}
+		if !fenced[it.ProjectID] {
+			fenced[it.ProjectID] = true
+			s.projFence[it.ProjectID]++
 		}
 	}
 	s.mu.Unlock()
@@ -1174,6 +1186,21 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 	if s.rdb == nil {
 		return
 	}
+	// A Check that started after the removal above may read fields before the
+	// HDEL below removes them and refill the LRU; once Redis has been updated,
+	// remove the items again and fence reads still in flight.
+	defer func() {
+		s.mu.Lock()
+		for _, it := range items {
+			if elem, ok := s.entries[it.Key()]; ok {
+				s.removeLocked(elem)
+			}
+		}
+		for pid := range fenced {
+			s.projFence[pid]++
+		}
+		s.mu.Unlock()
+	}()
 	epoch, ok := s.epochState(ctx)
 	if !ok {
 		return
@@ -1195,7 +1222,7 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 	for _, sk := range order {
 		g := seenGen(now, s.genLen(sk.scopeID))
 		for back := int64(0); back < 4; back++ {
-			pipe.HDel(rctx, SeenKey(sk.projectID, epoch, sk.scopeID, g-back), groups[sk]...)
+			pipe.HDel(rctx, seenKey(sk.projectID, epoch, sk.scopeID, g-back, s.genLen(sk.scopeID)), groups[sk]...)
 		}
 	}
 	if _, err := pipe.Exec(rctx); err != nil {
@@ -1214,7 +1241,7 @@ func (s *SeenStore) StartupCheck(ctx context.Context) error {
 	defer cancel()
 	err := s.rdb.Ping(rctx).Err()
 	if err == nil {
-		err = s.rdb.HMGet(rctx, SeenKey(seenProbeProjectID, seenLocalEpoch, ProjectScopeID, 0), "probe").Err()
+		err = s.rdb.HMGet(rctx, seenKey(seenProbeProjectID, seenLocalEpoch, ProjectScopeID, 0, s.genLen(ProjectScopeID)), "probe").Err()
 	}
 	if err != nil {
 		s.log.Warn("trajectory seen store Redis check failed; nothing is reused until Redis answers",
@@ -1295,7 +1322,11 @@ func (s *SeenStore) EraseProject(ctx context.Context, projectID string) (int, er
 		return 0, err
 	}
 	s.InvalidateProject(projectID)
-	return EraseProjectSeenKeys(ctx, s.rdb, projectID)
+	n, err := EraseProjectSeenKeys(ctx, s.rdb, projectID)
+	// A Check that started after the first invalidation may have read keys
+	// before they were unlinked; invalidate again so it cannot refill.
+	s.InvalidateProject(projectID)
+	return n, err
 }
 
 // SeenContract is the value of one writer's field in SeenContractKey.
