@@ -71,3 +71,35 @@ async def test_improvement_rejects_empty_change_plan(completion, plan):
         improve_id="example-improvement", error="The change plan is empty."
     )
     ws_manager.send_improve_prompt_completed_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("plan", ["", " \n\t"])
+def test_sync_improvement_rejects_empty_change_plan(monkeypatch, plan):
+    generator = prompt_generate.PromptGenerator()
+    monkeypatch.setattr(
+        generator, "_understand_intention", Mock(return_value="Shorter, please.")
+    )
+    monkeypatch.setattr(
+        generator, "_identify_changes_preservation", Mock(return_value=plan)
+    )
+    refine = Mock()
+    monkeypatch.setattr(generator, "_execute_improvement", refine)
+    sent = Mock()
+    monkeypatch.setattr(prompt_generate, "call_websocket", sent)
+
+    generator._improve_prompt(
+        original_prompt="Describe {{shape}}.",
+        improvement_suggestions="Limit the answer to one sentence.",
+        improve_id="example-improvement",
+        organization_id="org-1",
+    )
+
+    messages = [call.kwargs["message"] for call in sent.call_args_list]
+    assert messages[-1] == {
+        "improve_id": "example-improvement",
+        "status": "error",
+        "type": "improve_prompt",
+        "error": "The change plan is empty.",
+    }
+    assert not any(message.get("status") == "completed" for message in messages)
+    refine.assert_not_called()

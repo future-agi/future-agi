@@ -965,6 +965,8 @@ class PromptGenerator:
                 organization_id=organization_id,
                 current_activity="validate_planning",
             )
+            if not change_plan.strip():
+                raise ValueError("The change plan is empty.")
 
             # Legacy stage 3 (mock): Generate Initial Draft
             if improve_id:
