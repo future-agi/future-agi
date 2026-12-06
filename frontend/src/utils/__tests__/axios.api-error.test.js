@@ -272,13 +272,84 @@ describe("api_error emission and sampling", () => {
     expect(events()).toEqual([]);
   });
 
-  it("keeps the caller's error when sending fails", async () => {
+  // trackEvent catches a failing SDK call itself, so this case does not
+  // depend on the interceptor's guard; the cases below do.
+  it("keeps the caller's error when the SDK call fails", async () => {
     mocks.capture.mockImplementation(() => {
       throw new Error("synthetic transport failure");
     });
     await expect(
       onError(httpError(request("/tracer/project/42/"), 503, { detail: "x" })),
     ).rejects.toMatchObject({ statusCode: 503, detail: "x" });
+  });
+
+  // These failures are thrown synchronously inside trackApiError, before
+  // trackEvent is reached, so only the interceptor's own guard keeps them from
+  // replacing the caller's error.
+  const analyticsFailure = new Error("synthetic analytics failure");
+  const throwAnalyticsFailure = () => {
+    throw analyticsFailure;
+  };
+
+  it.each([
+    [
+      "while timing a final 5xx",
+      503,
+      () => {
+        const config = request("/tracer/project/42/");
+        const startedAt = vi.fn(throwAnalyticsFailure);
+        // Read only by trackApiError in the error path.
+        Object.defineProperty(config, "_apiErrorStartedAt", {
+          get: startedAt,
+          enumerable: true,
+        });
+        return { config, thrower: startedAt };
+      },
+    ],
+    [
+      "while sampling a final 4xx",
+      404,
+      () => {
+        Math.random.mockImplementation(throwAnalyticsFailure);
+        return { config: request("/tracer/project/42/"), thrower: Math.random };
+      },
+    ],
+  ])(
+    "keeps the caller's error when the event throws %s",
+    async (_label, status, arrange) => {
+      const { config, thrower } = arrange();
+      const outcome = await onError(httpError(config, status, { detail: "x" })).then(
+        () => {
+          throw new Error("expected the request to be rejected");
+        },
+        (rejection) => rejection,
+      );
+      expect(thrower).toHaveBeenCalled();
+      expect(outcome).not.toBe(analyticsFailure);
+      expect(outcome).toStrictEqual({
+        detail: "x",
+        statusCode: status,
+        transportCode: status >= 500 ? "ERR_BAD_RESPONSE" : "ERR_BAD_REQUEST",
+      });
+      expect(events()).toEqual([]);
+    },
+  );
+
+  it("keeps the refresh failure as the caller's error when the event throws", async () => {
+    Math.random.mockImplementation(throwAnalyticsFailure);
+    const refusal = { statusCode: 401 };
+    mocks.refreshTokenRequest.mockRejectedValue(refusal);
+    const outcome = await onError(
+      httpError(request("/accounts/user-info/"), 401),
+    ).then(
+      () => {
+        throw new Error("expected the request to be rejected");
+      },
+      (rejection) => rejection,
+    );
+    expect(Math.random).toHaveBeenCalled();
+    expect(outcome).toBe(refusal);
+    expect(events()).toEqual([]);
   });
 });
 
