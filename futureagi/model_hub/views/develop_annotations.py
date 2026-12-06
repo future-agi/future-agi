@@ -1806,10 +1806,7 @@ class UserViewSet(viewsets.ModelViewSet):
         adding any access control — the membership check below already blocks
         foreign orgs, so the coupling was pure breakage (TH-6156).
         """
-        from accounts.models.organization_membership import (
-            OrganizationMembership,
-            org_admin_q,
-        )
+        from accounts.models.organization_membership import OrganizationMembership
 
         # Same rule as User.get_membership and the central RBAC helpers: only an
         # active, non-deleted org membership grants access. A workspace row on
@@ -1825,7 +1822,10 @@ class UserViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         try:
-            from accounts.models.organization_membership import OrganizationMembership
+            from accounts.models.organization_membership import (
+                OrganizationMembership,
+                org_admin_q,
+            )
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]

@@ -39,6 +39,53 @@ def test_only_the_templates_workspace_grants_access(user, organization, workspac
     assert user.can_access_workspace(other)
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_legacy_workspace_admin_row_does_not_open_every_workspace(
+    user, organization, workspace
+):
+    from django.contrib.auth import get_user_model
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from model_hub.models.run_prompt import PromptTemplate
+    from sockets.template_scope import template_workspace_access
+    from tfc.constants.levels import Level
+
+    # The caller's organization row is the ("workspace_admin", 8) pair an old
+    # data migration stored; the caller has no row in the template's workspace.
+    OrganizationMembership.no_workspace_objects.filter(user=user).update(
+        role="workspace_admin", level=Level.ADMIN
+    )
+    other = Workspace.no_workspace_objects.create(
+        name="Other", organization=organization, created_by=user
+    )
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=user, workspace=other
+    ).update(is_active=False)
+    template = PromptTemplate.no_workspace_objects.create(
+        name="Synthetic template", organization=organization, workspace=other
+    )
+    # Another member of the organization is Admin: the check reads the caller's
+    # own row, not any Admin row of the organization.
+    admin = get_user_model().objects.create_user(
+        email="synthetic-admin@example.test",
+        password="testpass123",
+        name="synthetic-admin",
+        organization=organization,
+        organization_role="Admin",
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=organization,
+        role="Admin",
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    can_subscribe = async_to_sync(template_workspace_access)
+    assert can_subscribe(user.pk, organization.pk, template.pk) is False
+    assert can_subscribe(admin.pk, organization.pk, template.pk) is True
+
+
 @pytest.fixture
 def consumer():
     socket = DataConsumer()
