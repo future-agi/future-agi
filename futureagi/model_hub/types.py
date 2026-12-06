@@ -642,30 +642,6 @@ class EvalFeedbackResponse(BaseModel):
 
 
 # =============================================================================
-# Trace/Session Eval Types (Phase 11)
-# =============================================================================
-
-
-class TraceEvalRequest(BaseModel):
-    """Request for POST /model-hub/eval-templates/{id}/run-on-trace/"""
-
-    trace_id: str
-    model: str = "turing_large"
-    pass_context: bool = False
-
-
-class TraceEvalResponse(BaseModel):
-    """Response for POST /model-hub/eval-templates/{id}/run-on-trace/"""
-
-    template_id: str
-    trace_id: str
-    score: float | None = None
-    passed: bool | None = None
-    reason: str | None = None
-    status: str = "completed"
-
-
-# =============================================================================
 # Version Comparison Types (Phase 12)
 # =============================================================================
 
