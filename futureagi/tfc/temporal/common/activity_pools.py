@@ -24,7 +24,7 @@ import contextvars
 import os
 import threading
 import time
-from typing import NamedTuple
+from typing import NamedTuple, cast, overload
 
 import structlog
 from django.core.exceptions import ImproperlyConfigured
@@ -176,7 +176,7 @@ class CountingPool(concurrent.futures.ThreadPoolExecutor):
         with self._count_lock:
             return self._in_flight
 
-    def _release(self, call: int | None) -> None:
+    def _release(self, call: int) -> None:
         with self._count_lock:
             # Still here only if a queued call was cancelled before it ran.
             self._waiting_since.pop(call, None)
@@ -244,7 +244,10 @@ class RoutingExecutor(CountingPool):
 
     def __init__(self, pools: dict[str, CountingPool], max_workers: int | None):
         super().__init__(
-            "default", PoolSpec(max_workers, None), thread_name_prefix="asyncio"
+            "default",
+            # None keeps the stdlib default; CountingPool resolves it.
+            PoolSpec(cast(int, max_workers), None),
+            thread_name_prefix="asyncio",
         )
         self.pools = pools
 
@@ -365,6 +368,18 @@ async def _report_forever(
 
 # A thread count or cap outside this range is a typo, not a size.
 MAX_POOL_SETTING = 256
+
+
+@overload
+def _env_count(
+    env, name: str, default: int, *, maximum: int = MAX_POOL_SETTING
+) -> int: ...
+
+
+@overload
+def _env_count(
+    env, name: str, default: None, *, maximum: int = MAX_POOL_SETTING
+) -> int | None: ...
 
 
 def _env_count(
