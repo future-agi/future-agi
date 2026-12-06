@@ -9117,6 +9117,7 @@
               "upload",
               "credentials",
               "manual",
+              "skills",
               "move"
             ]
           },
@@ -9169,6 +9170,28 @@
               "minLength": 1
             },
             "maxItems": 200
+          },
+          "files": {
+            "description": "Credential files staged through secret-files/, by their refs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/SecretReference"
+            },
+            "maxItems": 10
+          },
+          "attach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/AgentVersionSkillAttachItem"
+            }
+          },
+          "detach": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 200
           }
         },
         "additionalProperties": false,
@@ -9177,6 +9200,39 @@
           "kind"
         ],
         "definitions": {
+          "AgentVersionSkillAttachItem": {
+            "required": [
+              "skill_id",
+              "selector"
+            ],
+            "type": "object",
+            "properties": {
+              "skill_id": {
+                "title": "Skill id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "selector": {
+                "$ref": "#/definitions/AgentVersionSkillSelector"
+              }
+            }
+          },
+          "AgentVersionSkillSelector": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "title": "Label",
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              "version_id": {
+                "title": "Version id",
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
           "HarnessAgentConfigChange": {
             "type": "object",
             "properties": {
@@ -9195,6 +9251,52 @@
               "target_speaks_first": {
                 "title": "Target speaks first",
                 "type": "boolean"
+              }
+            }
+          },
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout"
+                ]
               }
             }
           }
@@ -9222,7 +9324,10 @@
             "provider",
             "assistant_id",
             "secret_values",
-            "remove_names"
+            "remove_names",
+            "files",
+            "attach",
+            "detach"
           ]
         }
       },
@@ -13438,6 +13543,12 @@
               "test"
             ],
             "description": "The split of the locked version the run would run; absent previews the scenarios selected."
+          },
+          "trials": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 20
           }
         },
         "additionalProperties": false,
@@ -13464,7 +13575,8 @@
             "suite_version_id",
             "scenario_keys",
             "exclude_scenario_keys",
-            "split"
+            "split",
+            "trials"
           ],
           "body": []
         }
@@ -13578,6 +13690,20 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "integer",
+                "maximum": 2147483647,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -13613,7 +13739,8 @@
             "seed",
             "agent_version_id",
             "environment_version_id",
-            "suite_version_id"
+            "suite_version_id",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -22304,6 +22431,11 @@
             "type": "string",
             "default": "",
             "maxLength": 500
+          },
+          "require_note_without_evidence": {
+            "title": "Require note without evidence",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -22334,7 +22466,8 @@
             "expected_digest",
             "evidence_run_id",
             "version",
-            "note"
+            "note",
+            "require_note_without_evidence"
           ]
         }
       },
