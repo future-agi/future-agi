@@ -728,7 +728,12 @@ class PinPlaceTest(unittest.TestCase):
         self.assertNotIn("paths", pr)
         jobs = text.split("\njobs:\n", 1)[1]
         plan = jobs[jobs.index("\n  plan:\n") : jobs.index("\n  test:\n")]
-        self.assertIn("    if: needs.changes.outputs.backend == 'true'\n", plan)
+        # A draft pull request's run skips plan; marking it ready runs it.
+        self.assertIn(
+            "    if: needs.changes.outputs.backend == 'true'"
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft)\n",
+            plan,
+        )
         step = plan.split(
             "      - name: Test CI asset verification and failure paths\n", 1
         )[1].split("\n      - ", 1)[0]
@@ -2240,7 +2245,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.outputs.any == 'true'"
             " && contains(needs.changes.outputs.db || '',"
-            """ '"restore":true') }}\n""",
+            """ '"restore":true')"""
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
             job,
         )
         # A job's own condition cannot read its matrix: GitHub would refuse

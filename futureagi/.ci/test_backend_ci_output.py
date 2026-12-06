@@ -141,7 +141,8 @@ class ExtendedOverlayTest(unittest.TestCase):
 
     def test_internal_backend_runs_select_the_whole_directory(self):
         self.assertIn(
-            "    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'\n",
+            "    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'"
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft)\n",
             self.job,
         )
         self.assertNotIn("        extended-overlay,\n", self.gate.split("    if:")[0])

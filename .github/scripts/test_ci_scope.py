@@ -941,14 +941,21 @@ class CandidateScope(unittest.TestCase):
                 "compose",
             ],
         )
-        gate = (
-            "    if: ${{ !cancelled() && (needs.changes.result != 'success'"
-            " || needs.changes.outputs.collector != 'false') }}\n"
+        scope = (
+            "!cancelled() && (needs.changes.result != 'success'"
+            " || needs.changes.outputs.collector != 'false')"
+        )
+        # A draft's run skips the heavy jobs (e2e/scripts/draft-skip.test.mjs);
+        # compose runs on drafts too, so it carries no draft term.
+        not_draft = (
+            " && (github.event_name != 'pull_request'"
+            " || !github.event.pull_request.draft)"
         )
         for job in names[1:]:
             head = workflow_job(text, job).split("    steps:", 1)[0]
+            draft = "" if job == "compose" else not_draft
             self.assertIn("    needs: changes\n", head, job)
-            self.assertIn(gate, head, job)
+            self.assertIn(f"    if: ${{{{ {scope}{draft} }}}}\n", head, job)
 
     def test_diverged_pr_selects_head_diff_but_records_actual_merge_tree(self):
         self.git("checkout", "-qb", "work")
@@ -1007,18 +1014,44 @@ class CandidateScope(unittest.TestCase):
         # becomes its workflow's newest suite for the head commit, and GitHub
         # then ignores the older suite's required check, so the PR cannot be
         # enqueued (#4332, #4001). These workflows therefore never start on
-        # one, and nothing in them depends on such an event.
-        for workflow, job, check in (
-            ("backend-ci", "backend-tests", "Backend Tests Pass"),
-            ("e2e-ci", "e2e-tests", "E2E Tests Pass"),
-            ("python-lint", "python-lint-pass", "Python Lint Pass"),
+        # one, and nothing in them depends on such an event. Backend CI and
+        # E2E CI also start on ready_for_review: a draft's runs skip their
+        # heavy jobs, and marking it ready starts the full run. Their gate is
+        # never skipped: it runs, and its draft step fails it on a draft's run.
+        draft_step = (
+            "      - name: Fail while the pull request is a draft\n"
+            "        if: ${{ !cancelled() && github.event_name == 'pull_request'"
+            " && github.event.pull_request.draft }}\n"
+        )
+        for workflow, job, check, types, draft in (
+            (
+                "backend-ci",
+                "backend-tests",
+                "Backend Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                True,
+            ),
+            (
+                "e2e-ci",
+                "e2e-tests",
+                "E2E Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                True,
+            ),
+            (
+                "python-lint",
+                "python-lint-pass",
+                "Python Lint Pass",
+                "opened, synchronize, reopened",
+                False,
+            ),
         ):
             text = (SCRIPTS.parent / "workflows" / (workflow + ".yml")).read_text()
             with self.subTest(workflow=workflow):
                 self.assertRegex(
                     text,
                     r"(?m)^  pull_request:\n(?:    #.*\n)*"
-                    r"    types: \[opened, synchronize, reopened\]\n",
+                    rf"    types: \[{re.escape(types)}\]\n",
                 )
                 for expression in (
                     "github.event.action",
@@ -1032,6 +1065,8 @@ class CandidateScope(unittest.TestCase):
                 )[1]
                 self.assertRegex(block, rf"(?m)^    name: {check}( #.*)?$")
                 self.assertIn("    if: ${{ always() }}\n", block)
+                if draft:
+                    self.assertIn(draft_step, block)
                 suffix = (
                     "-candidate"
                     if workflow == "python-lint"
@@ -1085,7 +1120,7 @@ class CandidateScope(unittest.TestCase):
         )
         text = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
         self.assertIn(
-            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled]",
+            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]",
             text,
         )
         self.assertIn(metadata + " && github.run_id || 'candidate'", text)
@@ -1137,7 +1172,9 @@ class CandidateScope(unittest.TestCase):
                 == 0
             )
 
-        dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        span = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        # Job names only: drop YAML comments between the needs list and the condition.
+        dependencies = "\n".join(line.split("#", 1)[0] for line in span.splitlines())
         with self.subTest(case="required dependencies"):
             self.assertEqual(
                 set(re.findall(r"[a-z][a-z0-9-]*", dependencies)), set(required)
