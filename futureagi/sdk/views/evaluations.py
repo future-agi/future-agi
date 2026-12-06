@@ -528,7 +528,7 @@ class StandaloneEvalView_v2(APIView):
             # A replay never runs, meters or emits usage.
             try:
                 return replay_response(self._gm, claim, stored, organization, workspace)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - request boundary
                 logger.error(
                     "sdk_eval_idempotency_replay_failed", error_type=type(e).__name__
                 )
