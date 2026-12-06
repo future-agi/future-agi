@@ -1277,18 +1277,12 @@ class UserRoleUpdateAPIView(APIView):
                     # Prevent demoting the last owner. Only active owners are
                     # counted, so the check applies only to an active target;
                     # lowering a pending Owner invitee leaves the count as is.
-                    if (
-                        new_level < Level.OWNER
-                        and target_level >= Level.OWNER
-                        and target_is_active
+                    # Whether the target is an active Owner is read under the
+                    # locks, not from the level read before them.
+                    if new_level < Level.OWNER and is_last_active_owner(
+                        target_user, organization
                     ):
-                        # The target's account and the legacy Owner accounts,
-                        # then the Owner membership rows, locked and counted.
-                        lock_owner_accounts(organization, target_user.pk)
-                        try:
-                            _enforce_not_last_owner(organization)
-                        except MemberRoleUpdateError:
-                            return self._gm.bad_request("Cannot demote the last owner")
+                        return self._gm.bad_request("Cannot demote the last owner")
 
                     target_user.organization_role = new_role
                     target_user.save()

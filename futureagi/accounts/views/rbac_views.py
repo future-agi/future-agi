@@ -1081,13 +1081,15 @@ class MemberRemoveAPIView(APIView):
 
         with transaction.atomic():
             # Last owner guard: the target's account and the legacy Owner
-            # accounts, then the Owner membership rows, locked and counted.
-            if target_membership.level_or_legacy >= Level.OWNER:
-                member_role_service.lock_owner_accounts(organization, user_id)
-                try:
-                    member_role_service._enforce_not_last_owner(organization)
-                except member_role_service.MemberRoleUpdateError:
-                    return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
+            # accounts, then the Owner membership rows, locked; whether the
+            # target is an Owner is read under those locks.
+            from accounts.views.workspace_management import is_last_active_owner
+
+            target_account = User.objects.filter(id=user_id).first()
+            if target_account is not None and is_last_active_owner(
+                target_account, organization
+            ):
+                return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
 
             was_active = target_membership.is_active
             target_user = User.objects.filter(id=user_id).first()
