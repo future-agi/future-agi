@@ -370,6 +370,24 @@ class MCPConnector(BaseModel):
             cleared.append("auth_header_value")
         return cleared
 
+    def reset_verification(self) -> list[str]:
+        """Forget what was learned from the current server: verification and the
+        discovered and enabled tools, so the connector is not offered again
+        until a fresh discovery against its new server.
+
+        Nothing is saved; returns the reset field names for ``update_fields``.
+        """
+        self.is_verified = False
+        self.discovered_tools = []
+        self.enabled_tool_names = []
+        self.last_discovery_at = None
+        return [
+            "is_verified",
+            "discovered_tools",
+            "enabled_tool_names",
+            "last_discovery_at",
+        ]
+
 
 class FalconFile(models.Model):
     """A file uploaded by a user in a Falcon AI conversation."""

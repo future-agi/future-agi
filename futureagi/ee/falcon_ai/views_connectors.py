@@ -247,6 +247,7 @@ class MCPConnectorDetailView(APIView):
             cleared = connector.clear_credentials(
                 keep_header_value="auth_header_value" in request.validated_data
             )
+            cleared += connector.reset_verification()
             update_fields += [f for f in cleared if f not in update_fields]
 
         if update_fields:

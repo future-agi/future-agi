@@ -112,3 +112,11 @@ class MCPConnectorAdmin(admin.ModelAdmin):
     list_filter = ("transport", "auth_type", "is_active", "is_verified", "created_at")
     search_fields = ("name", "server_url")
     readonly_fields = ("id", "created_at", "updated_at")
+
+    def save_model(self, request, obj, form, change):
+        # A new server never inherits the old server's credentials or tools.
+        changed = set(form.changed_data or ())
+        if change and changed & {"server_url", "transport"}:
+            obj.clear_credentials(keep_header_value="auth_header_value" in changed)
+            obj.reset_verification()
+        super().save_model(request, obj, form, change)
