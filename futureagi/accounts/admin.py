@@ -121,6 +121,16 @@ class CustomUserAdmin(UserAdmin):
             super().get_queryset(request).select_related("organization", "invited_by")
         )
 
+    # Accounts are turned off, not deleted: untick "active" instead. Deleting a
+    # row also deletes everything that cascades from it.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
     def save_model(self, request, obj, form, change):
         if change and not obj.is_active:
             # Unticking "active" on an account that is on records staff as

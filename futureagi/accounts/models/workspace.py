@@ -84,9 +84,10 @@ class WorkspaceMembership(BaseModel):
     )
     granted_at = models.DateTimeField(auto_now_add=True, null=True)
 
+    # Removing the inviter keeps the membership, like ``granted_by``.
     invited_by = models.ForeignKey(
         "accounts.User",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="invited_workspace_members",

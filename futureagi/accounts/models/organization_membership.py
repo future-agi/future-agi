@@ -42,10 +42,11 @@ class OrganizationMembership(BaseModel):
         help_text="Integer RBAC level. Null means legacy role string is authoritative.",
     )
 
-    # Who invited this user to the organization
+    # Who invited this user to the organization. Removing the inviter keeps
+    # the membership.
     invited_by = models.ForeignKey(
         "accounts.User",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="invited_organization_members",
