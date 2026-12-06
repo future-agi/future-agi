@@ -397,7 +397,7 @@ class WhyBalanceSerializer(serializers.Serializer):
 
 class WhyAlsoMovedSerializer(serializers.Serializer):
     metric = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     without = serializers.FloatField(allow_null=True)
     unit = serializers.CharField()
 
