@@ -47,7 +47,7 @@ def call_type(request, organization):
 
 
 def _logged(organization, call_type, source):
-    APICallLog.objects.create(
+    return APICallLog.objects.create(
         organization=organization,
         api_call_type=call_type,
         cost=0,
@@ -64,6 +64,28 @@ def test_an_organization_at_its_limit_is_limited(organization, call_type):
     _logged(organization, call_type, "simulate")
 
     assert _limited(organization, call_type, "simulate") is True
+
+
+def test_soft_deleting_a_log_preserves_the_limit_and_reset(organization, call_type):
+    RateLimit.objects.filter(api_call_type=call_type).update(minute_limit=2)
+    first = _logged(organization, call_type, "simulate")
+    assert _limited(organization, call_type, "simulate") is False
+
+    _logged(organization, call_type, "simulate")
+    limited, config = check_if_api_call_is_rate_limited(
+        organization, call_type.name, "simulate"
+    )
+    assert limited is True
+    assert config["reset_at"] == (first.created_at + timedelta(minutes=1)).isoformat()
+
+    updated = APICallLog.objects.filter(pk=first.pk).update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    assert updated == 1
+    after_deletion = check_if_api_call_is_rate_limited(
+        organization, call_type.name, "simulate"
+    )
+    assert after_deletion == (True, config)
 
 
 def test_unset_minute_limit_still_checks_hourly_window(organization, call_type):
@@ -195,7 +217,7 @@ def test_reset_lookup_failure_preserves_denial_without_guessing(
         minute_limit=1, hour_limit=100, day_limit=100, month_limit=100
     )
     _logged(organization, call_type, "simulate")
-    original_exclude = APICallLog.objects.exclude
+    original_exclude = APICallLog.all_objects.exclude
 
     class ResetLookupFails:
         def __init__(self, queryset):
@@ -212,7 +234,7 @@ def test_reset_lookup_failure_preserves_denial_without_guessing(
             raise DatabaseError("reset timestamp unavailable")
 
     monkeypatch.setattr(
-        APICallLog.objects,
+        APICallLog.all_objects,
         "exclude",
         lambda **kwargs: ResetLookupFails(original_exclude(**kwargs)),
     )
