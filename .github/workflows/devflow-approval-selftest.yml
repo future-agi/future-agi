@@ -15,6 +15,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to the PR cancels the older run. Reruns and any other event get
+  # their own slot, so rerunning an old SHA cannot cancel newer work.
+  group: "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+
 jobs:
   self-test:
     runs-on: ubuntu-latest

@@ -12,6 +12,9 @@ jobs:
   # Comprehensive testing for main branch
   comprehensive-tests:
     runs-on: ubuntu-latest
+    # Measured on 25 successful runs (to 4 Dec): median 16.8, max 51.9 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 105
     defaults:
       run:
         working-directory: frontend
@@ -51,6 +54,8 @@ jobs:
   # Build and security for production
   build-and-security:
     runs-on: ubuntu-latest
+    # Same install and build as build-check in frontend-develop.yml: same cap.
+    timeout-minutes: 30
     needs: comprehensive-tests
     defaults:
       run:
@@ -87,6 +92,7 @@ jobs:
   # Production readiness check
   production-ready:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [comprehensive-tests, build-and-security]
     steps:
       - name: Production Deployment Ready
