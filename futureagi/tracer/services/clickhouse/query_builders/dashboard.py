@@ -2422,29 +2422,39 @@ class DashboardQueryBuilder:
                 if self.workspace_id
                 else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
             )
+            # Choose the latest attempt the way the main metric does, then
+            # keep it only if it recorded its project.
             cross_source = f"""
                 (
                     SELECT *, toUInt8(1) AS eval_matched
                     FROM (
-                        SELECT {_usage_eval_latest_projection(scan_alias)}
-                        FROM usage_apicalllog AS {scan_alias}
-                        PREWHERE {cross_scope}
-                          AND {scan_alias}.source_id = %({param_key})s
-                          AND {scan_alias}.created_at >=
-                              %(start_date)s - INTERVAL 1 DAY
-                          AND {scan_alias}.created_at <
-                              %(end_date)s + INTERVAL 1 DAY
-                        ORDER BY {scan_alias}._peerdb_version DESC
-                        LIMIT 1 BY {scan_alias}.id
-                    ) AS {latest_alias}
-                    WHERE {latest_alias}._peerdb_is_deleted = 0
-                      AND {latest_alias}.deleted = 0
-                      AND {latest_alias}.status = 'success'
-                      AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}')
-                      AND {latest_alias}.eval_trace_id != ''
-                    ORDER BY {latest_alias}.created_at DESC,
-                             {latest_alias}.id DESC
-                    LIMIT 1 BY {latest_alias}.eval_project_id, {latest_alias}.eval_trace_id
+                        SELECT {latest_alias}.*
+                        FROM (
+                            SELECT {_usage_eval_latest_projection(scan_alias)}
+                            FROM usage_apicalllog AS {scan_alias}
+                            PREWHERE {cross_scope}
+                              AND {scan_alias}.source_id = %({param_key})s
+                              AND {scan_alias}.created_at >=
+                                  %(start_date)s - INTERVAL 1 DAY
+                              AND {scan_alias}.created_at <
+                                  %(end_date)s + INTERVAL 1 DAY
+                            ORDER BY {scan_alias}._peerdb_version DESC
+                            LIMIT 1 BY {scan_alias}.id
+                        ) AS {latest_alias}
+                        LEFT JOIN ({_visible_trace_keys()}) AS {latest_alias}_visible
+                          ON {latest_alias}_visible.recorded_project_id = {latest_alias}.eval_project_id
+                         AND {latest_alias}_visible.trace_id = toUUIDOrZero({latest_alias}.eval_trace_id)
+                        WHERE {latest_alias}._peerdb_is_deleted = 0
+                          AND {latest_alias}.deleted = 0
+                          AND {latest_alias}.status = 'success'
+                          AND {latest_alias}.eval_trace_id != ''
+                          AND ifNull({latest_alias}_visible.matched, 0) = 1
+                        ORDER BY {latest_alias}.created_at DESC,
+                                 {latest_alias}.id DESC
+                        LIMIT 1 BY {latest_alias}_visible.owner_project_id,
+                                   {latest_alias}.eval_trace_id
+                    )
+                    WHERE eval_project_id != toUUID('{NIL_UUID}')
                 ) AS {ev_alias}
             """
             joins.append(

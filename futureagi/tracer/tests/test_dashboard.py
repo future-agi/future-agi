@@ -5974,16 +5974,21 @@ class TestDashboardQueryBuilder:
         assert "if((ev_bd1.eval_score >= 1.0" in sql
         assert "if((ev_f0.eval_score >= 1.0" in sql
         assert "ifNull(ev_f0.eval_matched, 0) = 1" in sql
+        compact_sql = " ".join(sql.split())
         for alias in ("ev_bd1", "ev_f0"):
             latest = f"usage_cross_{alias}_latest"
-            assert f"LIMIT 1 BY {latest}.eval_project_id, {latest}.eval_trace_id" in sql
+            # The latest attempt is chosen per visible owner and trace, as in
+            # the main metric, before rows without a recorded project drop out.
+            assert f"ifNull({latest}_visible.matched, 0) = 1" in compact_sql
+            assert (
+                f"LIMIT 1 BY {latest}_visible.owner_project_id, "
+                f"{latest}.eval_trace_id ) WHERE eval_project_id != "
+                "toUUID('00000000-0000-0000-0000-000000000000') ) AS "
+                f"{alias}" in compact_sql
+            )
             assert (
                 f"ON {alias}.eval_project_id = e.eval_project_id "
                 f"AND {alias}.eval_trace_id = e.eval_trace_id" in sql
-            )
-            assert (
-                f"{latest}.eval_project_id != "
-                "toUUID('00000000-0000-0000-0000-000000000000')" in sql
             )
         assert "'Passed', 'Failed'" in sql
         assert params["_evf_0_val"] == ["Passed"]

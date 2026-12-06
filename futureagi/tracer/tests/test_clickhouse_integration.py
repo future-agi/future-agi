@@ -1032,9 +1032,11 @@ class TestEvalScoreMaterialization:
         seed(main, shared, 208, None)
         assert_buckets("(not set) / (not set)")
 
-        # The stamped rerun replaces the sole-owner legacy attempt.
+        # The stamped rerun replaces the sole-owner legacy attempt. The
+        # companion picks its latest attempt the same way: unstamped 207 is
+        # newer than stamped 206, so the label is not taken from 206.
         seed(main, legacy, 210, first)
-        assert_buckets(f"{first} / Failed")
+        assert_buckets(f"{first} / (not set)")
 
     def test_backfill_leaves_the_score_index_agreeing_with_the_rows(
         self, ch_eval_output_rows
