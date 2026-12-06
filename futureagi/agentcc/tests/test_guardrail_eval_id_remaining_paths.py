@@ -420,8 +420,10 @@ def test_other_definition_is_pushed_as_stored(
 def test_editor_copy_of_a_running_definition_is_the_same_check(
     auth_client: APIClient, organization: Organization
 ) -> None:
-    # The settings editor stores every synced row under its own policy.
-    _policy(organization, "protect", [ON])
+    # The settings editor stores every synced row under its own policy. A lower
+    # priority makes the editor's copy run whatever the database's name
+    # collation, so the test does not depend on how names with "_" sort.
+    _policy(organization, "protect", [ON], priority=50)
     _synced(organization)
     with patch(ORG_PUSH, return_value=True):
         copied = {**_active(organization).guardrails}
