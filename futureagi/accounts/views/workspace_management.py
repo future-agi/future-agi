@@ -65,13 +65,19 @@ from accounts.serializers.workspace import (
     WorkspaceListSerializer,
 )
 from accounts.services import member_role_service
-from accounts.services.member_role_service import _has_pending_invite
+from accounts.services.member_role_service import (
+    MemberRoleUpdateError,
+    _enforce_not_last_owner,
+    _has_pending_invite,
+    lock_owner_accounts,
+)
 from accounts.services.workspace_membership import (
     create_workspace_membership,
     resolve_org_membership,
 )
 from accounts.utils import (
     generate_password,
+    lock_owner_memberships,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     resolve_org,
@@ -162,6 +168,63 @@ def clear_user_redis_cache(user_id):
     except Exception as e:
         logger.error(f"Error clearing Redis cache for user {user_id}: {str(e)}")
         return False
+
+
+def _is_active_org_owner(user, organization, legacy_owner_ids) -> bool:
+    """Whether ``user`` is an active Owner of ``organization``, read from the
+    database under the locks, the way ``_enforce_not_last_owner`` counts:
+    one of ``legacy_owner_ids`` (``lock_owner_accounts``), or an active
+    membership row at Owner. The instance's unsaved fields are not read."""
+    if str(user.pk) in {str(owner_id) for owner_id in legacy_owner_ids}:
+        return True
+    membership = OrganizationMembership.objects.filter(
+        user_id=user.pk, organization=organization, is_active=True
+    ).first()
+    return membership is not None and membership.level_or_legacy >= Level.OWNER
+
+
+def is_last_active_owner(target_user, organization) -> bool:
+    """Lock ``target_user``'s account (with the legacy Owner accounts), then
+    return True if it is the organization's last active Owner
+    (``_enforce_not_last_owner``).
+
+    Call inside the transaction that then demotes, removes or deactivates
+    ``target_user``, before that write. The account row is locked first, as
+    in ``update_member_role``.
+    """
+    # The target's account with the legacy Owner accounts, in one statement
+    # in id order, before any membership row.
+    legacy_owner_ids = lock_owner_accounts(organization, target_user.pk)
+    if not _is_active_org_owner(target_user, organization, legacy_owner_ids):
+        return False
+    try:
+        _enforce_not_last_owner(organization)
+    except MemberRoleUpdateError:
+        return True
+    return False
+
+
+def lock_pending_invites(organization, emails):
+    """Lock the pending invites in ``organization`` to any of ``emails``
+    (compared without case), in pk order, and return them.
+
+    Every member-changing path takes its locks in one order: the account rows,
+    then the pending invites, then the membership rows (an actor's own seat
+    included). Call inside a transaction, after the named accounts are locked
+    and before any membership row is."""
+    lowered = [email.lower() for email in emails]
+    if not lowered:
+        return []
+    return list(
+        OrganizationInvite.objects.select_for_update()
+        .annotate(email_lower=Lower("target_email"))
+        .filter(
+            organization=organization,
+            email_lower__in=lowered,
+            status=InviteStatus.PENDING,
+        )
+        .order_by("pk")
+    )
 
 
 class WorkspaceListAPIView(APIView):
@@ -470,12 +533,13 @@ class WorkspaceInviteAPIView(APIView):
                         get_error_message("CANNOT_INVITE_ADDRESS")
                     )
 
-            # Lock order: the named accounts first, then the actor's seats,
-            # then the named accounts' org rows, seats and invites, as the
-            # accept view and the other invite routes take them. A pending
-            # invitee's account row is written when a raise resets its accept
-            # links. The actor's own account is locked with them, in the same
-            # pk order, when their seats are locked next: those seats can be
+            # Lock order, as on every member-changing path and in
+            # OrganizationInvite.accept(): the named accounts first, then
+            # their pending invites (pk order), then the actor's seats, then
+            # the named accounts' org rows and seats. A pending invitee's
+            # account row is written when a raise resets its accept links.
+            # The actor's own account is locked with them, in the same pk
+            # order, as their seats are locked below: those seats can be
             # named seats of a concurrent request.
             named_or_actor = Q(email_lower__in=lowered)
             if not has_org_permission:
@@ -485,6 +549,7 @@ class WorkspaceInviteAPIView(APIView):
                 .filter(named_or_actor)
                 .order_by("pk")
             )
+            lock_pending_invites(organization, lowered)
             if not has_org_permission:
                 actor_ws_levels = actor_seat_levels(lock=True)
                 if not manages_every_selected_workspace(actor_ws_levels):
@@ -1339,7 +1404,9 @@ class UserRoleUpdateAPIView(APIView):
             target_level = (
                 target_membership.level_or_legacy
                 if target_membership
-                else Level.STRING_TO_LEVEL.get(target_user.organization_role or "", 0)
+                else Level.ORG_STRING_TO_LEVEL.get(
+                    target_user.organization_role or "", 0
+                )
             )
             # Only accounts with no membership row at all are read from the
             # legacy user fields. A target whose rows here are all deleted is
@@ -1383,11 +1450,43 @@ class UserRoleUpdateAPIView(APIView):
                     )
 
                 new_level = Level.from_string(new_role)
+
+                # Assign only at or below your own level, and change only
+                # members below you (owners may change owners). change_org_role
+                # checks the rank again under the locks, a pending invite's
+                # level included.
+                if not can_invite_at_level(actor_level, new_level) or (
+                    actor_level < Level.OWNER and target_level >= actor_level
+                ):
+                    return self._gm.forbidden_response(
+                        get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                    )
+
                 try:
                     with transaction.atomic():
-                        # Lock order: the account first, so the grants read
-                        # below are the ones the change starts from.
-                        target_user.lock_row()
+                        # Lock order, as on every member-changing path: the
+                        # target's account with the legacy Owner accounts (one
+                        # statement, id order), then the target's pending
+                        # invites (pk order), then the target's membership row
+                        # with the active Owner rows (one statement, pk
+                        # order). The grants read below are then the ones the
+                        # change starts from.
+                        lock_owner_accounts(organization, target_user.pk)
+                        lock_pending_invites(organization, [target_user.email])
+                        lock_owner_memberships(
+                            organization,
+                            target_membership.pk if target_membership else None,
+                        )
+                        # Prevent demoting the last owner. Only active owners
+                        # are counted, so the check applies only to an active
+                        # target; lowering a pending Owner invitee leaves the
+                        # count as is. Whether the target is an active Owner
+                        # is read under the locks, not from the level read
+                        # before them.
+                        if new_level < Level.OWNER and is_last_active_owner(
+                            target_user, organization
+                        ):
+                            return self._gm.bad_request("Cannot demote the last owner")
                         grants_before = member_role_service.pending_invite_grants(
                             organization, target_user
                         )
@@ -1477,10 +1576,18 @@ class UserRoleUpdateAPIView(APIView):
                     actor_ws_membership.level_or_legacy if actor_ws_membership else 0
                 )
                 # Below org Admin, only an admin of this workspace may change
-                # its roles, as on the members endpoint.
+                # its roles, as on the members endpoint, and only to a role
+                # below workspace admin.
                 if actor_level < Level.ADMIN and actor_ws_level < Level.WORKSPACE_ADMIN:
                     return self._gm.forbidden_response(
                         get_error_message("WS_ADMIN_REQUIRED")
+                    )
+                if (
+                    actor_level < Level.ADMIN
+                    and workspace_level >= Level.WORKSPACE_ADMIN
+                ):
+                    return self._gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
                 actor_effective_level = max(actor_level, actor_ws_level)
 
@@ -1530,10 +1637,12 @@ class UserRoleUpdateAPIView(APIView):
                 # inviter. The actor's rank is the one read above, which counts
                 # the legacy user fields.
                 with transaction.atomic():
-                    # Lock order: the account, its org rows, its workspace
-                    # rows, then the invite, as the accept view and
-                    # OrganizationInvite.accept() take them.
+                    # Lock order, as on every member-changing path and in
+                    # OrganizationInvite.accept(): the account, its pending
+                    # invites (pk order), then its org rows and its workspace
+                    # rows.
                     target_user.lock_row()
+                    lock_pending_invites(organization, [target_user.email])
                     list(
                         OrganizationMembership.all_objects.select_for_update().filter(
                             user=target_user, organization=organization
@@ -1835,32 +1944,12 @@ class DeleteUserAPIView(APIView):
                     )
             else:
                 # Organization-level deletion - remove from all workspaces and delete user
-                # Prevent deleting the last owner
-                if target_user.organization_role == OrganizationRoles.OWNER:
-                    with transaction.atomic():
-                        owner_count = (
-                            User.objects.select_for_update()
-                            .filter(
-                                organization=organization,
-                                organization_role=OrganizationRoles.OWNER,
-                                is_active=True,
-                            )
-                            .count()
-                        )
-                        if owner_count <= 1:
-                            return self._gm.bad_request("Cannot delete the last owner")
+                with transaction.atomic():
+                    # Prevent deleting the last owner, counted from the
+                    # membership rows before anything is written.
+                    if is_last_active_owner(target_user, organization):
+                        return self._gm.bad_request("Cannot delete the last owner")
 
-                        # Clear Redis cache for immediate logout
-                        clear_user_redis_cache(target_user_id)
-
-                        # Remove from all workspaces
-                        WorkspaceMembership.no_workspace_objects.filter(
-                            user=target_user, workspace__organization=organization
-                        ).update(is_active=False, deleted=True)
-
-                        # Delete user
-                        target_user.delete()
-                else:
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
@@ -1932,73 +2021,36 @@ class DeactivateUserAPIView(APIView):
             if target_user == user:
                 return self._gm.bad_request("Cannot deactivate your own account")
 
-            # Prevent deactivating the last owner
-            if target_user.organization_role == OrganizationRoles.OWNER:
-                with transaction.atomic():
-                    owner_count = (
-                        User.objects.select_for_update()
-                        .filter(
-                            organization=organization,
-                            organization_role=OrganizationRoles.OWNER,
-                            is_active=True,
-                        )
-                        .count()
-                    )
-                    if owner_count <= 1:
-                        return self._gm.bad_request("Cannot deactivate the last owner")
+            with transaction.atomic():
+                # Lock order: the account row, then its membership rows, as
+                # in MemberReactivateAPIView. Prevent deactivating the last
+                # owner, counted from the membership rows before anything is
+                # written.
+                if is_last_active_owner(target_user, organization):
+                    return self._gm.bad_request("Cannot deactivate the last owner")
 
-                    # Lock order: the account row, then its membership rows,
-                    # as in MemberReactivateAPIView.
-                    target_user.lock_row()
-
-                    # Clear Redis cache for immediate logout
-                    clear_user_redis_cache(target_user_id)
-
-                    # Deactivate organization membership for this org
-                    OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, organization=organization
-                    ).update(is_active=False)
-
-                    # Deactivate all workspace memberships for this user in this org
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=target_user, workspace__organization=organization
-                    ).update(is_active=False)
-
-                    # Only deactivate user globally if they have no other active org memberships
-                    has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, is_active=True
-                    ).exists()
-                    if not has_other_orgs:
-                        # Recorded as this organization's, so only it can
-                        # turn the account back on.
-                        target_user.deactivate_account(organization.id)
-            else:
                 # Clear Redis cache for immediate logout
                 clear_user_redis_cache(target_user_id)
 
-                with transaction.atomic():
-                    # Lock order: the account row, then its membership rows,
-                    # as in MemberReactivateAPIView.
-                    target_user.lock_row()
+                # Deactivate organization membership for this org
+                OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, organization=organization
+                ).update(is_active=False)
 
-                    # Deactivate organization membership for this org
-                    OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, organization=organization
-                    ).update(is_active=False)
+                # Deactivate all workspace memberships for this user in this org
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user=target_user, workspace__organization=organization
+                ).update(is_active=False)
 
-                    # Deactivate all workspace memberships for this user in this org
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=target_user, workspace__organization=organization
-                    ).update(is_active=False)
-
-                    # Only deactivate user globally if they have no other active org memberships
-                    has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, is_active=True
-                    ).exists()
-                    if not has_other_orgs:
-                        # Recorded as this organization's, so only it can
-                        # turn the account back on.
-                        target_user.deactivate_account(organization.id)
+                # Only deactivate user globally if they have no other active
+                # org memberships
+                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, is_active=True
+                ).exists()
+                if not has_other_orgs:
+                    # Recorded as this organization's, so only it can
+                    # turn the account back on.
+                    target_user.deactivate_account(organization.id)
 
             # The membership bulk updates above send no model signal.
             from sockets.membership import close_sockets_for_membership
@@ -2705,37 +2757,44 @@ class ManageTeamView(APIView):
     def _add_user_to_workspace(self, user, workspace, role, invited_by):
         """Helper method to add user to workspace"""
         try:
-            # Check if user is already a member of this workspace
-            existing_membership = WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace, user=user, is_active=True
-            ).first()
-
             level = Level.from_string(role)
-            if existing_membership is None:
-                existing_membership = WorkspaceMembership.all_objects.filter(
-                    workspace=workspace, user=user, deleted=True
-                ).first()
-                if existing_membership is None:
-                    create_workspace_membership(
-                        workspace=workspace,
-                        user=user,
-                        role=role,
-                        level=level,
-                        invited_by=invited_by,
-                        is_active=True,
-                    )
-                    return
-                existing_membership.deleted = False
-                existing_membership.is_active = True
-                existing_membership.invited_by = invited_by
+            with transaction.atomic():
+                # Lock order, as on every member-changing path: the account,
+                # its pending invites (pk order), which the write below
+                # changes too, then the membership rows.
+                user.lock_row()
+                lock_pending_invites(workspace.organization, [user.email])
 
-            member_role_service.set_member_workspace_role(
-                organization=workspace.organization,
-                target_user=user,
-                membership=existing_membership,
-                role=role,
-                level=level,
-            )
+                # Check if user is already a member of this workspace
+                existing_membership = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace, user=user, is_active=True
+                ).first()
+
+                if existing_membership is None:
+                    existing_membership = WorkspaceMembership.all_objects.filter(
+                        workspace=workspace, user=user, deleted=True
+                    ).first()
+                    if existing_membership is None:
+                        create_workspace_membership(
+                            workspace=workspace,
+                            user=user,
+                            role=role,
+                            level=level,
+                            invited_by=invited_by,
+                            is_active=True,
+                        )
+                        return
+                    existing_membership.deleted = False
+                    existing_membership.is_active = True
+                    existing_membership.invited_by = invited_by
+
+                member_role_service.set_member_workspace_role(
+                    organization=workspace.organization,
+                    target_user=user,
+                    membership=existing_membership,
+                    role=role,
+                    level=level,
+                )
         except Exception as e:
             logger.error(
                 f"Failed to add user {user.email} to workspace {workspace.name}: {str(e)}"

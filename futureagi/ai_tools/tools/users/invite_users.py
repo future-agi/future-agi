@@ -62,6 +62,7 @@ class InviteUsersTool(BaseTool):
             membership_level,
         )
         from accounts.utils import generate_password
+        from accounts.views.workspace_management import lock_pending_invites
         from tfc.constants.levels import Level
         from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
@@ -191,6 +192,10 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
+                    # Then the target's pending invites, in pk order, before
+                    # any org row or seat; the later reads of them re-lock
+                    # rows already held.
+                    lock_pending_invites(org, [target_user.email])
                     grants_before = pending_invite_grants(org, target_user)
                     waiting = pending_workspace_invitee_rows(
                         org, [target_user.email.lower()], user_ids=[target_user.pk]

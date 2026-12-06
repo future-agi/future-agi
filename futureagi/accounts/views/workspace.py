@@ -30,6 +30,8 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateResponseSerializer,
 )
 from accounts.services.member_role_service import (
+    MemberRoleUpdateError,
+    _refuse_peer_workspace_admin_rows,
     actor_may_rewrite_pending_invites,
     actor_outranks_pending_invites,
     assign_pending_workspace_seat,
@@ -46,9 +48,11 @@ from accounts.services.workspace_membership import (
 )
 from accounts.utils import (
     generate_password,
+    lock_account_and_membership,
     resolve_org,
     resolve_org_role,
 )
+from accounts.views.workspace_management import lock_pending_invites
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.permissions.utils import can_assign_workspace_level, can_invite_at_level
@@ -243,10 +247,11 @@ class WorkspaceManagementView(APIView):
                 f"Invalid role. Must be either an organization-level role ({', '.join([r.value for r in organization_level_roles])}) or a workspace-level role ({', '.join([r.value for r in workspace_level_roles])})"
             )
 
-        # Lock order: the named accounts first, then their org rows, seats and
-        # invites, as the accept view and the other invite routes take them.
-        # A pending invitee's account row is written when a new seat resets
-        # its accept links.
+        # Lock order, as on every member-changing path and in
+        # OrganizationInvite.accept(): the named accounts first, then their
+        # pending invites (pk order), then their org rows and seats. A pending
+        # invitee's account row is written when a new seat resets its accept
+        # links.
         lowered = [email.lower() for email in emails]
         locked_accounts = (
             User.objects.select_for_update(no_key=True)
@@ -255,6 +260,11 @@ class WorkspaceManagementView(APIView):
             .order_by("pk")
         )
         locked_ids = {account.pk for account in locked_accounts}
+        # Only the locked accounts' invites: an account made after the lock
+        # above is reported back below, not handled.
+        lock_pending_invites(
+            organization, [account.email for account in locked_accounts]
+        )
         # Each address is matched to the locked account stored with exactly
         # that address; failing that, to the one locked account with it in
         # another case. Two accounts that differ only in case, neither named
@@ -263,9 +273,7 @@ class WorkspaceManagementView(APIView):
         locked_by_folded_email: dict[str, list[User]] = {}
         for account in locked_accounts:
             locked_by_exact_email[account.email] = account
-            locked_by_folded_email.setdefault(account.email.lower(), []).append(
-                account
-            )
+            locked_by_folded_email.setdefault(account.email.lower(), []).append(account)
         # An account made for one of the addresses after the lock above is
         # not locked; it is reported back rather than handled, so no org row
         # or seat is locked ahead of its account.
@@ -942,13 +950,13 @@ class WorkspaceMembershipView(APIView):
             assignments.append((user_email, user_role, ws_level))
 
         emails = [email for email, _, _ in assignments]
-        # Lock order: the named accounts first, then the actor's seat, then
-        # the named accounts' org rows, seats and invites, as the accept view
-        # and the other invite routes take them. A pending invitee's account
-        # row is written when a raise resets its accept links. The actor's
-        # own account is locked with them, in the same pk order, when their
-        # seat is locked next: that seat can be a named seat of a concurrent
-        # request.
+        # Lock order, as on every member-changing path and in
+        # OrganizationInvite.accept(): the named accounts first, then their
+        # pending invites (pk order), then the actor's seat, then the named
+        # accounts' org rows and seats. A pending invitee's account row is
+        # written when a raise resets its accept links. The actor's own
+        # account is locked with them, in the same pk order, as their seat is
+        # locked below: that seat can be a named seat of a concurrent request.
         named_or_actor = Q(email_lower__in=emails)
         if not has_org_permission:
             named_or_actor |= Q(pk=user.pk)
@@ -958,6 +966,7 @@ class WorkspaceMembershipView(APIView):
             .filter(named_or_actor)
             .order_by("pk")
         )
+        lock_pending_invites(organization, emails)
         if not has_org_permission:
             actor_ws_level = actor_seat_level(lock=True)
             if actor_ws_level < Level.WORKSPACE_ADMIN:
@@ -1326,29 +1335,99 @@ class WorkspaceMembershipView(APIView):
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        try:
-            membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=member_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        # Only a member of this workspace is looked up, so no other account's
+        # row is locked below.
+        target_user = User.objects.filter(
+            id=member_id,
+            workspace_memberships__workspace=workspace,
+            workspace_memberships__is_active=True,
+        ).first()
+        if target_user is None:
             return self._gm.not_found("User not found in workspace")
 
-        # Prevent removing the last admin
-        if membership.role == OrganizationRoles.WORKSPACE_ADMIN:
-            admin_count = WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace,
-                role=OrganizationRoles.WORKSPACE_ADMIN,
-                is_active=True,
-            ).count()
-            if admin_count <= 1:
-                return self._gm.bad_request(
-                    "Cannot remove the last admin from workspace"
+        with transaction.atomic():
+            # The member's account row, then the membership rows, in the order
+            # the other member-changing paths take them. Everything below is
+            # read after these locks, so a removal of the same member running
+            # alongside is seen before anything is decided.
+            lock_account_and_membership(organization, target_user)
+            # The member's row here and every active Workspace Admin row of
+            # this workspace, in one statement in id order, so two removals of
+            # different admins wait on each other and the second counts what
+            # the first left, and neither holds a row the other needs first.
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
+                    workspace=workspace,
+                    is_active=True,
                 )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            try:
+                membership = WorkspaceMembership.no_workspace_objects.get(
+                    workspace=workspace, user_id=member_id, is_active=True
+                )
+            except WorkspaceMembership.DoesNotExist:
+                return self._gm.not_found("User not found in workspace")
 
-        # Soft delete membership
-        membership.is_active = False
-        membership.save()
+            # Below org Admin, the rules of WorkspaceMemberRemoveAPIView,
+            # checked before any write: org Admins and Owners and other
+            # Workspace Admins stay, and so does a member's last workspace.
+            if not has_org_permission:
+                refusal = self._sub_admin_removal_refusal(
+                    organization, workspace, member_id
+                )
+                if refusal is not None:
+                    return refusal
+
+            # Prevent removing the last admin
+            if membership.role == OrganizationRoles.WORKSPACE_ADMIN:
+                admin_count = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
+                    role=OrganizationRoles.WORKSPACE_ADMIN,
+                    is_active=True,
+                ).count()
+                if admin_count <= 1:
+                    return self._gm.bad_request(
+                        "Cannot remove the last admin from workspace"
+                    )
+
+            # Soft delete membership
+            membership.is_active = False
+            membership.save()
 
         return self._gm.success_response(
             {"message": "User removed from workspace successfully"}
         )
+
+    def _sub_admin_removal_refusal(self, organization, workspace, member_id):
+        """The answer refusing a removal by a Workspace Admin below org Admin,
+        or None when the removal may go ahead. Called with the member's
+        account and membership rows locked, so the rows it counts are read
+        after any removal of the same member that ran first."""
+        target_org_membership = OrganizationMembership.no_workspace_objects.filter(
+            user_id=member_id, organization=organization
+        ).first()
+        if (
+            target_org_membership
+            and target_org_membership.level_or_legacy >= Level.ADMIN
+        ):
+            return self._gm.forbidden_response(
+                get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
+            )
+        try:
+            _refuse_peer_workspace_admin_rows(member_id, [workspace.id])
+        except MemberRoleUpdateError as exc:
+            return self._gm.forbidden_response(get_error_message(exc.code))
+        # Every org member keeps at least one workspace. Counted across all
+        # of them, not only the request's.
+        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
+            user_id=member_id,
+            workspace__organization=organization,
+            is_active=True,
+        ).count()
+        if active_ws_count <= 1:
+            return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+        return None

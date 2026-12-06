@@ -115,37 +115,34 @@ class OrganizationInvite(BaseModel):
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
-        if self.is_expired:
-            raise ValueError("This invite has expired.")
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
-            # Read the invite again under a lock, so a workspace seat recorded
-            # on it after this object was loaded is granted too, and a second
-            # accept waits and then finds it no longer pending. The
-            # membership rows and then the workspace rows are locked first,
-            # in the order the workspace invite, add and role paths take
-            # them, so those paths and this one cannot deadlock.
-            list(
-                OrganizationMembership.all_objects.select_for_update().filter(
-                    user=user, organization=self.organization
-                )
+            # Lock order, as on every member-changing path: the account row,
+            # then this invite, then the membership rows written below. A role
+            # update that rewrites this invite takes the same order, so the two
+            # wait on each other instead of deadlocking. Re-read the invite
+            # under its lock so a level, access, inviter or status changed
+            # since it was loaded (a workspace seat recorded on it, a role
+            # change that named another inviter) is the one applied, and a
+            # second accept waits and then finds it no longer pending.
+            user.lock_row()
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+            self.refresh_from_db(
+                fields=[
+                    "status",
+                    "level",
+                    "workspace_access",
+                    "invited_by",
+                    "created_at",
+                ]
             )
-            list(
-                WorkspaceMembership._base_manager.select_for_update(of=("self",))
-                .filter(user=user, workspace__organization=self.organization)
-                .order_by("pk")
-            )
-            current = type(self)._base_manager.select_for_update().get(pk=self.pk)
-            if current.status != InviteStatus.PENDING:
+            if self.status != InviteStatus.PENDING:
                 raise ValueError("This invite is no longer pending.")
-            self.level = current.level
-            self.workspace_access = current.workspace_access
-            # The inviter is stamped from the same read: a role change since
-            # this object was loaded may have named another one.
-            self.invited_by_id = current.invited_by_id
+            if self.is_expired:
+                raise ValueError("This invite has expired.")
 
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()

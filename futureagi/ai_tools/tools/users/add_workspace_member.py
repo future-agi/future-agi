@@ -39,6 +39,7 @@ class AddWorkspaceMemberTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
+        from accounts.views.workspace_management import lock_pending_invites
         from tfc.constants.levels import Level
 
         org = context.organization
@@ -87,6 +88,9 @@ class AddWorkspaceMemberTool(BaseTool):
                     "This account is deactivated; reactivate it before adding "
                     "it to a workspace."
                 )
+            # Then the target's pending invites, in pk order, before any org
+            # row or seat; the later reads of them re-lock rows already held.
+            lock_pending_invites(org, [target_user.email])
             grants_before = member_role_service.pending_invite_grants(org, target_user)
             waiting = member_role_service.pending_workspace_invitee_rows(
                 org, [target_user.email.lower()], user_ids=[target_user.pk]

@@ -37,6 +37,8 @@ from accounts.authentication import (
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
+    PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
 )
@@ -64,7 +66,10 @@ from accounts.serializers.contracts import (
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services import member_role_service
 from accounts.services.token_service import issue_tokens
-from accounts.services.two_factor_challenge import clear_account_limits
+from accounts.services.two_factor_challenge import (
+    clear_account_limits,
+    invalidate_challenges,
+)
 from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
@@ -825,9 +830,14 @@ def initiate_password_reset(request):
                     auth_type=AuthTokenType.ACCESS.value,
                     is_active=True,
                     last_used_at=timezone.now(),
+                    auth_origin=PASSWORD_RESET_ORIGIN,
                 )
                 token = generate_encrypted_message(
-                    {"user_id": str(user.id), "id": str(access_token.id)}
+                    {
+                        "user_id": str(user.id),
+                        "id": str(access_token.id),
+                        "purpose": PASSWORD_RESET_PURPOSE,
+                    }
                 )
 
                 # Generate uidb64
@@ -928,6 +938,12 @@ def reset_password_confirm(request, uidb64, token):
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
 
+        # Only a token minted for a reset link sets a password here. A sign-in
+        # access or refresh token, or a link minted before links carried a
+        # purpose, gets the same answer as a token that does not decrypt.
+        if decrypted_token_obj.get("purpose") != PASSWORD_RESET_PURPOSE:
+            return _gm.bad_request("Invalid token.")
+
         if not user_id or not token_id:
             return _gm.bad_request("Invalid token.")
 
@@ -979,6 +995,19 @@ def reset_password_confirm(request, uidb64, token):
                     "New password cannot be the same as the old password."
                 )
 
+            # The link sets a password once. Two uses of it are ordered by the
+            # account lock above; only the first still finds its row active.
+            consumed: int = AuthToken.objects.filter(
+                id=auth_token_obj.id, is_active=True
+            ).update(is_active=False)
+            if consumed != 1:
+                return _gm.forbidden_response("Token has expired.")
+
+            # Mark open second-step challenges as ended before the password
+            # changes: if the mark cannot be written the reset is rolled back.
+            # It is written again after commit, below.
+            invalidate_challenges(user)
+
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
             user.save()
@@ -1009,6 +1038,9 @@ def reset_password_confirm(request, uidb64, token):
         # Verification attempts counted before the reset no longer count
         # against the account's second-factor limits.
         clear_account_limits(user)
+        # A sign-in that passed the old password and still waits for its
+        # second factor cannot finish now (marked again, after the commit).
+        invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1182,9 +1214,13 @@ def accept_invitation_mail(request, uidb64, token):
                 try:
                     invite.accept(user)
                 except ValueError:
-                    invite.status = InviteStatus.EXPIRED
-                    invite.save(update_fields=["status"])
-                    _activate_memberships(user)
+                    # accept() re-reads the invite under its lock. Only one
+                    # still pending has expired; a cancel or another accept
+                    # committed meanwhile keeps its status and grants nothing.
+                    if invite.status == InviteStatus.PENDING:
+                        invite.status = InviteStatus.EXPIRED
+                        invite.save(update_fields=["status"])
+                        _activate_memberships(user)
             else:
                 _activate_memberships(user)
 
@@ -1475,20 +1511,29 @@ def update_user(request):
         if _org_role != OrganizationRoles.OWNER:
             return _gm.bad_request("Only owners can change roles in organization")
 
+        # Only organization roles are accepted, so a workspace role string
+        # never sets an organization level here (organization Admin least of
+        # all).
         new_role = data["organization_role"]
         if new_role not in Level.LEVEL_TO_ORG_STRING.values():
             return _gm.bad_request("Invalid organization role.")
 
-        # The membership role and level change together, with the
-        # last-owner rule applied to the membership the access checks read.
-        try:
-            with transaction.atomic():
-                # Lock order: the account first, so the grants read below are
-                # the ones the change starts from.
-                user.lock_row()
+    # One transaction: the role change, with its checks read under the locks
+    # before anything is written, then the name.
+    try:
+        with transaction.atomic():
+            if "organization_role" in data:
+                # Lock order: the account rows first (the target's with the
+                # legacy Owner accounts, as change_org_role takes them), so
+                # the grants read below are the ones the change starts from.
+                member_role_service.lock_owner_accounts(current_org, user.pk)
                 grants_before = member_role_service.pending_invite_grants(
                     current_org, user
                 )
+                # The membership role and level change together; the legacy
+                # field (``user`` is looked up in this organization above),
+                # the pending invite and the last-owner rule, read under the
+                # locks, are applied there.
                 member_role_service.change_org_role(
                     organization=current_org,
                     actor_level=Level.OWNER,
@@ -1508,15 +1553,15 @@ def update_user(request):
                     before=grants_before,
                     resend_from=request.user,
                 )
-        except member_role_service.MemberRoleUpdateError as exc:
-            # An owner passes the rank checks, so the refusals left are the
-            # last-owner rule and a deactivated membership.
-            if exc.code == "LAST_OWNER_DEMOTE":
-                return _gm.bad_request("Cannot demote the last owner.")
-            return _gm.bad_request(get_error_message(exc.code))
 
-    if update_fields:
-        user.save(update_fields=update_fields)
+            if update_fields:
+                user.save(update_fields=update_fields)
+    except member_role_service.MemberRoleUpdateError as exc:
+        # An owner passes the rank checks, so the refusals left are the
+        # last-owner rule and a deactivated membership.
+        if exc.code == "LAST_OWNER_DEMOTE":
+            return _gm.bad_request("Cannot demote the last owner.")
+        return _gm.bad_request(get_error_message(exc.code))
 
     return _gm.success_response("User updated successfully.")
 
