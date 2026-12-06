@@ -6223,7 +6223,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/GatewayMutationResponse",
+            $ref: "#/definitions/GatewayMCPServerUpdateResponse",
           },
           400: {
             $ref: "#/definitions/AgentccErrorResponse",
@@ -85306,6 +85306,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPServerUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPServerUpdateResult",
+        },
+      },
+    },
     GatewayMCPStatusResponse: {
       required: ["status", "result"],
       type: "object",
@@ -137366,6 +137379,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPServerUpdateResult: {
+      required: ["gateway_synced", "config_saved", "connection_state"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          description:
+            "Configuration sync only; this does not confirm an MCP connection.",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        guardrail: {
+          title: "Guardrail",
+          type: "string",
+        },
+        budget: {
+          title: "Budget",
+          type: "string",
+        },
+        server: {
+          title: "Server",
+          type: "string",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        config_saved: {
+          title: "Config saved",
+          type: "boolean",
+        },
+        connection_state: {
+          title: "Connection state",
+          type: "string",
+          enum: ["not_attempted"],
+        },
+      },
+    },
     GatewayMCPStatusResult: {
       required: [
         "enabled",
@@ -137379,6 +137449,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         enabled: {
           title: "Enabled",
+          description:
+            "The organization MCP configuration flag, not connection health.",
           type: "boolean",
         },
         sessions: {
@@ -137399,7 +137471,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         servers: {
           description:
-            "Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status.",
+            "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
           type: "array",
           items: {
             type: "object",
