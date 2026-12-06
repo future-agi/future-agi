@@ -541,6 +541,42 @@ describe("redact one-time tokens in analytics URLs", () => {
     expect(JSON.stringify(event)).not.toContain(mark);
   });
 
+  it.each([1, 2, 3])("redacts a chain built by the SDK after a value ending in %i backslashes", async (count) => {
+    const { getElementsChainString } = await import("posthog-js/lib/src/autocapture-utils");
+    const tail = "\\".repeat(count);
+    const chain = getElementsChainString([
+      {
+        tag_name: "a", nth_child: 1, nth_of_type: 1, $el_text: `copy ${tail}`,
+        "attr__aria-label": `x${tail}`, attr__href: `/shared/${mark}`,
+      },
+      {
+        tag_name: "div", nth_child: 2, nth_of_type: 1, $el_text: `see /shared/${mark}`,
+        attr__title: `y${tail}`, "attr__data-link": `app.example.test/shared/${mark}?view=grid`,
+      },
+    ]);
+    expect(chain).toContain(`attr__aria-label="x${tail}"attr__href="/shared/${mark}"`);
+    expect(redactEventUrls({ $elements_chain: chain })).toEqual({
+      $elements_chain: chain.replaceAll(mark, ":token"),
+    });
+  });
+
+  it("redacts whole and percent-encoded links in element text and copied content", () => {
+    const login = `https://app.example.test/auth/jwt/login?next=a b&token=${mark}`;
+    expect(redactEventUrls({
+      properties: {
+        $el_text: encodeURIComponent(`/shared/${mark}`),
+        $selected_content: login,
+        attr__title: `Copied "/shared/${mark}" and app.example.test/shared/${mark}`,
+      },
+    })).toEqual({
+      properties: {
+        $el_text: encodeURIComponent("/shared/:token"),
+        $selected_content: "https://app.example.test/auth/jwt/login?next=a b&token=[redacted]",
+        attr__title: 'Copied "/shared/:token" and app.example.test/shared/:token',
+      },
+    });
+  });
+
   it("leaves ordinary element text and attributes unchanged", () => {
     const text = "Use and/or 1/2 cup, see https://docs.example.test/guide?step=2, docs.example.test/start or /dashboard";
     const event = {

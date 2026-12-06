@@ -86,11 +86,13 @@ export function redactEventUrls(data, checkStringValues = false) {
   for (const [key, value] of Object.entries(data)) {
     let clean = value;
     if (key === "$elements_chain" && typeof value === "string") {
-      clean = value.replace(/([\w$-]+)="((?:\\.|[^"\\])*)"/g, (pair, name, text) => {
-        if (/(?:^|_)(?:href|src|action)$/.test(name)) return `${name}="${redactTokenUrl(text)}"`;
-        if (name === "text" || name.startsWith("attr__")) return `${name}="${redactEmbeddedUrls(text)}"`;
-        return pair;
-      });
+      clean = value.replace(
+        /((?:href|src|action)=")((?:\\.|[^"\\])*)"/g,
+        (_, prefix, url) => `${prefix}${redactTokenUrl(url)}"`,
+      );
+      // The SDK escapes quotes but not backslashes, so the chain cannot be split
+      // into pairs reliably. Scan all of it; matches never cross a quote.
+      clean = redactEmbeddedUrls(clean);
     } else if (key === "$heatmap_data" && value && typeof value === "object") {
       // Heatmap URLs are keys; combine point lists if redaction unifies two.
       const points = new Map();
@@ -102,14 +104,16 @@ export function redactEventUrls(data, checkStringValues = false) {
       }
       if (changed) clean = Object.fromEntries(points);
     } else if (typeof value === "string") {
-      if (!urlKeyPattern.test(key) && elementTextKeyPattern.test(key)) {
-        clean = redactEmbeddedUrls(value);
-      } else if (checkStringValues || urlKeyPattern.test(key)) {
+      const elementText = !urlKeyPattern.test(key) && elementTextKeyPattern.test(key);
+      if (checkStringValues || elementText || urlKeyPattern.test(key)) {
         // A cached campaign value may itself be a percent-encoded link.
-        const url = checkStringValues && value.includes("%") && !isUrl(value) ? decode(value) : value;
+        const decodable = (checkStringValues || elementText) && value.includes("%") && !isUrl(value);
+        const url = decodable ? decode(value) : value;
         const redacted = redactTokenUrl(url);
         if (redacted !== url) clean = url === value ? redacted : encodeURIComponent(redacted);
       }
+      // Element text can also show a link among other words.
+      if (elementText) clean = redactEmbeddedUrls(clean);
     } else if (key !== "$snapshot_data") {
       // Campaign values and their session-entry and initial copies can be URLs
       // even when their keys have no URL suffix. Leave ordinary text unchanged.
