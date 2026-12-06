@@ -307,6 +307,9 @@ the [Configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 SECRET_KEY=$(openssl rand -hex 32)
 AGENTCC_INTERNAL_API_KEY=$(openssl rand -hex 32)
 AGENTCC_ADMIN_TOKEN=$(openssl rand -hex 32)
+# Shared by the gateway and the backend: the gateway sends its request logs
+# with it, and the backend records only batches that carry it.
+AGENTCC_WEBHOOK_SECRET=$(openssl rand -hex 32)
 PG_PASSWORD=$(openssl rand -hex 16)
 MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
 # Fernet key for integration credentials stored in Postgres (optional until
@@ -316,7 +319,12 @@ INTEGRATION_ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe
 
 For a new installation, paste each into `deploy/.env.production`. For retained
 installations, reuse the original values: a new `INTEGRATION_ENCRYPTION_KEY`
-cannot decrypt credentials stored with the old one. Also supply
+cannot decrypt credentials stored with the old one. A retained file without
+`AGENTCC_WEBHOOK_SECRET` records no gateway request logs: add the line with a
+new value (it is safe to set at any time), then run the production `up -d`
+command again so `backend` and `agentcc-gateway` are recreated with it. Only those
+two containers read `AGENTCC_WEBHOOK_SECRET`. Setup clears ambient secret variables,
+so a value exported in the shell is not used: put it in the env file. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
 Setup never generates or rotates catalog passwords; changing an env value does not
@@ -752,7 +760,7 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 ## Pre-flight checklist
 
-- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN` are 32+ random bytes
+- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET` are 32+ random bytes
 - [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD` set to non-default values; `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
 - [ ] Both catalog passwords match the provisioned identities; retained credentials were not rotated
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
