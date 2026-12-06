@@ -63,6 +63,8 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
 
     def clean(self) -> dict[str, Any]:
         data = super().clean()
+        if data is None:
+            data = self.cleaned_data
         if data.get("organization") is None or any(
             field in self.errors for field in ("name", "priority", "checks")
         ):

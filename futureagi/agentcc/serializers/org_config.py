@@ -313,14 +313,13 @@ def prepare_key_policy_eval_ids(
             # ones, so their enabled checks are turned on there. Removing keys
             # stays allowed: the key set is not part of the identity.
             previous = {
-                name: check._replace(enabled=False)
-                for name, check in previous.items()
+                name: check._replace(enabled=False) for name, check in previous.items()
             }
     prepare_guardrail_eval_ids(previous, result)
 
 
 def _runs_org_wide(
-    policy: AgentccGuardrailPolicy | None, organization_id: object
+    policy: AgentccGuardrailPolicy | None, organization_id: uuid.UUID | str
 ) -> bool:
     return (
         policy is not None
@@ -332,7 +331,7 @@ def _runs_org_wide(
 
 
 def _global_policy_checks(
-    organization_id: object, written: AgentccGuardrailPolicy
+    organization_id: uuid.UUID | str, written: AgentccGuardrailPolicy
 ) -> dict[str, tuple[str, _EvalCheck]]:
     """Org-wide (owner, check) winners as sync_guardrail_policies merges them."""
     global_ = AgentccGuardrailPolicy.SCOPE_GLOBAL
@@ -370,7 +369,7 @@ def _definition(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def prepare_global_policy_eval_ids(
-    organization_id: object,
+    organization_id: uuid.UUID | str,
     written: AgentccGuardrailPolicy,
     running: object,
     before: AgentccGuardrailPolicy | None = None,
