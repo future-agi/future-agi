@@ -243,13 +243,13 @@ def test_a_reset_whose_challenge_mark_cannot_be_written_changes_nothing(
         "accounts.views.signup.invalidate_challenges",
         side_effect=ConnectionError("down"),
     ) as mark:
-        with pytest.raises(ConnectionError):
-            api_client.post(
-                f"/accounts/password-reset-confirm/{uidb64}/{reset_token}/",
-                {"new_password": chosen, "repeat_password": chosen},
-                format="json",
-            )
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{reset_token}/",
+            {"new_password": chosen, "repeat_password": chosen},
+            format="json",
+        )
 
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     mark.assert_called_once()
     user.refresh_from_db()
     reset_row.refresh_from_db()
