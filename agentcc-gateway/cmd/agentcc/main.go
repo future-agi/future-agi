@@ -570,6 +570,16 @@ func main() {
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		reg := metricsRegistry
+		budgetpkg.SetUnknownPeriodObserver(func(level string) {
+			// Only known scope levels become label values, so the series stay bounded.
+			switch level {
+			case "org", "team", "user", "key", "tag", "global_org", "global_team", "global_user", "global_key", "global_tag":
+			default:
+				level = "other"
+			}
+			reg.CounterInc("agentcc_budget_unknown_period_total", "Budget counter accesses whose period name was not recognised and was treated as monthly", map[string]string{"level": level})
+		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
 	}
