@@ -1942,7 +1942,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             created_span_ids = []
 
             # Redact the whole request before any span is stored, so a failure
-            # stores none of them.
+            # here stores none of them. The fields conversion fills from the ids
+            # and from other attributes are scrubbed span by span after it.
             scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
@@ -1981,6 +1982,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "otel_span_number_field_rejected",
                 error_type=type(e).__name__,
                 field=e.field,
+            )
+            return self._gm.bad_request(str(e))
+        except SpanFieldValueError as e:
+            # The message names the field, never its value.
+            logger.warning(
+                "otel_span_field_value_rejected", error_type=type(e).__name__
             )
             return self._gm.bad_request(str(e))
         except ValueError as e:

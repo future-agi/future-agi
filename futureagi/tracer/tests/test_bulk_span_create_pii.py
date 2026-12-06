@@ -1293,3 +1293,48 @@ def test_malformed_events_and_extra_event_keys_are_redacted(
 
     assert response.status_code == 200, response.content
     assert _stored("bulk-pii-malformed").span_events == stored
+
+
+# A content key nested in an attribute's value, with this many dicts on the way;
+# the last is past the walk's bound, where the whole value is scrubbed.
+NESTED_DEPTHS = [(1, False), (3, False), (12, True)]
+
+
+def _nested(depth, query, note):
+    """*query* under the content key ``query`` and *note* under a key that is not
+    one, side by side, *depth* dicts deep in an attribute's value."""
+    value = {"query": query, "note": note}
+    for _level in range(depth - 1):
+        value = {"level": value}
+    return value
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("encoded", [False, True])
+@pytest.mark.parametrize("depth,whole", NESTED_DEPTHS)
+def test_a_nested_content_key_is_redacted_only_when_redacting(
+    auth_client, project, trace, redaction, encoded, depth, whole
+):
+    """In span_attributes and in its legacy copy, eval_attributes. Within the
+    bound only the content key's value is scrubbed; past it, every value. JSON
+    text of an object is walked the same way and stored as text."""
+    _redaction(project, redaction)
+    value = f"Write to {EMAIL}"
+    nested = _nested(depth, value, value)
+    attribute = json.dumps(nested) if encoded else nested
+    sent = {
+        **_span(project, trace, "bulk-pii-nested"),
+        "span_attributes": {"app.payload": attribute},
+        "eval_attributes": {"app.payload": attribute},
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-nested")
+    token = f"Write to {EMAIL_TOKEN}"
+    redacted = _nested(depth, token, token if whole else value)
+    stored = redacted if redaction else nested
+    expected = {"app.payload": json.dumps(stored) if encoded else stored}
+    assert span.span_attributes == expected
+    assert span.eval_attributes == expected

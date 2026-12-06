@@ -731,9 +731,65 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     return _scrub_value(value, strict, None)
 
 
+# How many dicts and lists below an attribute's value the content-key rule is
+# applied through. A dict or list nested deeper is scrubbed whole.
+NESTED_KEY_MAX_DEPTH = 8
+
+
+def _scrub_nested_text(
+    path: str, text: str, strict: bool, cache: _ScrubCache | None, depth: int
+) -> str:
+    """*text*, sent under *path*, walked by ``_scrub_nested`` when it is the JSON
+    text of a dict or list; any other text is kept. Text whose walk changed
+    nothing, and that repeats no key, is returned as it came."""
+    if not text.lstrip().startswith(("{", "[")):
+        return text
+    try:
+        parsed, repeated_keys = _loads_json(text)
+    except (ValueError, RecursionError):
+        return text
+    if not isinstance(parsed, dict | list):
+        return text
+    scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
+    if scrubbed == parsed and not repeated_keys:
+        return text
+    return _dumps_json(scrubbed)
+
+
+def _scrub_nested(
+    path: str, value: Any, strict: bool, cache: _ScrubCache | None, depth: int
+) -> Any:
+    """*value*, sent under *path* (a key that is not a content key, or the dotted
+    path of nested keys), with the value of every nested key that is a content
+    key scrubbed. A nested key matches by its own name or by its dotted path from
+    the attribute, so ``{"data": {"content": ...}}`` matches as
+    ``data.content``. Dicts, lists and the JSON text of either are walked; keys,
+    order and every other leaf are kept. A dict or list nested past
+    ``NESTED_KEY_MAX_DEPTH`` levels is scrubbed whole."""
+    if isinstance(value, str):
+        return _scrub_nested_text(path, value, strict, cache, depth)
+    if not isinstance(value, dict | list):
+        return value
+    if depth >= NESTED_KEY_MAX_DEPTH:
+        return _scrub_value(value, strict, cache)
+    if isinstance(value, list):
+        return [_scrub_nested(path, item, strict, cache, depth + 1) for item in value]
+    scrubbed = {}
+    for key, item in value.items():
+        name = str(key)
+        nested = f"{path}.{name}"
+        if _is_content_key(name) or _is_content_key(nested):
+            scrubbed[key] = _scrub_value(item, strict, cache)
+        else:
+            scrubbed[key] = _scrub_nested(nested, item, strict, cache, depth + 1)
+    return scrubbed
+
+
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
+    """*attributes* with the values of content keys scrubbed, at the top level
+    and nested in the value of any other key (``_scrub_nested``)."""
     scrubbed = {}
     for key, value in attributes.items():
         if (
@@ -746,13 +802,25 @@ def _scrub_attributes(
         elif _is_content_key(key):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
-            scrubbed[key] = value
+            scrubbed[key] = _scrub_nested(str(key), value, strict, cache, 0)
     return scrubbed
 
 
 def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
-    """Walk *attributes* dict and scrub content-bearing keys."""
+    """Walk *attributes* dict and scrub content-bearing keys, including those
+    nested in the value of another key."""
     return _scrub_attributes(attributes, strict, None)
+
+
+def require_engines() -> None:
+    """Raise ``PIIScrubError`` unless the engines are ready. For a caller about to
+    scrub a redacting project's values one by one: without the engines, the
+    single-value scrubbers return a value unchanged."""
+    if not _ensure_engines():
+        raise PIIScrubError(
+            "PII redaction is enabled, but its engines are unavailable. "
+            "Rebuild the backend image with EXTRAS=pii."
+        )
 
 
 def _scrub_events(events: list, cache: _ScrubCache) -> list:

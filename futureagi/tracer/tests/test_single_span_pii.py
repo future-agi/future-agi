@@ -3,9 +3,11 @@
 import json
 import re
 import uuid
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.utils.crypto import salted_hmac
 from rest_framework import status
 from structlog.testing import capture_logs
 
@@ -17,12 +19,17 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
+    SpanFieldValueError,
     create_single_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_rows,
 )
 from tracer.utils.otel import NumberFieldError, _convert_single_span
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
+BULK_INGEST = "/tracer/observation-span/bulk_create/"
+# The key behind the keyed id tokens is derived with this purpose and the project.
+ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 EMAIL = "jane.doe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
 # The endpoint's fixed answer to a payload conversion refuses.
@@ -43,10 +50,24 @@ def _scrub(text, *, strict=False):
     return _EMAIL_PATTERN.sub(TOKEN, text)
 
 
+def _find(*, text, **_kwargs):
+    """Stands in for Presidio's analyzer, which ids are scanned with: each email
+    is one hit."""
+    return [
+        SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
+        )
+        for hit in _EMAIL_PATTERN.finditer(text)
+    ]
+
+
 @pytest.fixture
 def engines():
+    analyzer = mock.Mock()
+    analyzer.analyze = mock.Mock(side_effect=_find)
     with (
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+        mock.patch.object(pii_scrubber, "_analyzer", analyzer),
         mock.patch.object(
             pii_scrubber, "scrub_pii_in_string", side_effect=_scrub
         ) as scrub,
@@ -880,3 +901,265 @@ def test_the_metadata_attribute_is_a_token_only_when_redacting(
     value = TOKEN if redaction else EMAIL
     assert span.metadata == f"Write to {value}"
     assert span.span_attributes["metadata"] == f"Write to {value}"
+
+
+# --- Converted fields, links and nested content keys --------------------------
+
+
+def _id_token(project, value):
+    """The keyed token that replaces the email *value* in an id of *project*'s
+    spans, worked out independently: HMAC-SHA256 with a key derived from
+    SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
+    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
+    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
+    return f"<EMAIL_ADDRESS:{digest[:12]}>"
+
+
+def _bulk_stored(project, field, value):
+    """What bulk create stores in *field* of a span of *project* sent with
+    *value*: the result of its own row scrubber."""
+    row = {"project": project, field: value}
+    scrub_pii_in_span_rows([row])
+    return row[field]
+
+
+def _args(organization, user, workspace):
+    return str(organization.id), str(user.id), str(workspace.id)
+
+
+# Each stored field conversion fills from the payload: the payload's top-level
+# keys and attributes that carry a value for it, and that value as bulk create
+# receives it in the field.
+CONVERTED_FIELDS = [
+    ("id", {"span_id": f"span-{EMAIL}"}, {}, f"span-{EMAIL}"),
+    ("parent_span_id", {"parent_id": f"parent-{EMAIL}"}, {}, f"parent-{EMAIL}"),
+    ("name", {"name": f"call for {EMAIL}"}, {}, f"call for {EMAIL}"),
+    (
+        "status_message",
+        {"status_message": f"Failed for {EMAIL}"},
+        {},
+        f"Failed for {EMAIL}",
+    ),
+    ("metadata", {"metadata": {"contact": EMAIL}}, {}, {"contact": EMAIL}),
+    ("model", {}, {"llm.model_name": f"model for {EMAIL}"}, f"model for {EMAIL}"),
+    ("provider", {}, {"llm.system": f"vendor for {EMAIL}"}, f"vendor for {EMAIL}"),
+    (
+        "operation_name",
+        {},
+        {"gen_ai.operation.name": f"chat for {EMAIL}"},
+        f"chat for {EMAIL}",
+    ),
+    (
+        "model_parameters",
+        {},
+        {"gen_ai.request.parameters": {"user": EMAIL}},
+        {"user": EMAIL},
+    ),
+    ("tags", {}, {"tag.tags": ["chat", f"owner {EMAIL}"]}, ["chat", f"owner {EMAIL}"]),
+    ("input", {}, {"input.value": f"Contact {EMAIL}"}, f"Contact {EMAIL}"),
+    ("output", {}, {"output.value": f"Reply to {EMAIL}"}, f"Reply to {EMAIL}"),
+    ("status", {"status": "ERROR"}, {}, "ERROR"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("field,top,attrs,sent", CONVERTED_FIELDS)
+def test_each_converted_field_is_stored_as_bulk_create_stores_it(
+    organization, user, workspace, engines, redaction, field, top, attrs, sent
+):
+    """In a redacting project the single span stores what bulk create's row
+    scrubber stores for the same value: a keyed token in an id, a token in the
+    other text, a checked choice as sent. Otherwise the value is stored as sent."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    data.update(top)
+    data["attributes"].update(attrs)
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    expected = _bulk_stored(project, field, sent)
+    assert getattr(span, field) == expected
+    if redaction:
+        assert EMAIL not in json.dumps(expected)
+    else:
+        assert expected == sent
+
+
+@pytest.mark.django_db
+def test_a_status_outside_its_choices_is_refused_when_redacting(
+    organization, user, workspace, engines
+):
+    """As on bulk create; nothing of the span is stored."""
+    data = _span(_project(organization, workspace, redaction=True))
+    data["status"] = "DONE"
+
+    with pytest.raises(SpanFieldValueError, match="status"):
+        create_single_otel_span(data, *_args(organization, user, workspace))
+
+    engines.assert_not_called()
+    assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+
+
+@pytest.mark.django_db
+def test_a_status_outside_its_choices_is_stored_as_sent_without_redaction(
+    organization, user, workspace, engines
+):
+    data = _span(_project(organization, workspace, redaction=False))
+    data["status"] = "DONE"
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    assert span.status == "DONE"
+
+
+@pytest.mark.django_db
+def test_the_endpoint_refuses_such_a_status_naming_only_the_field(
+    auth_client, organization, workspace, engines
+):
+    payload = [_span(_project(organization, workspace, redaction=True))]
+    payload[0]["status"] = f"DONE {EMAIL}"
+
+    with capture_logs() as logs:
+        response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    body = json.dumps(response.json())
+    assert "status is not one of its accepted values" in body
+    assert EMAIL not in body
+    assert EMAIL not in json.dumps(logs, default=str)
+    assert not ObservationSpan.objects.filter(id=payload[0]["span_id"]).exists()
+
+
+@pytest.mark.django_db
+def test_a_child_sent_as_a_single_span_names_a_parent_stored_by_bulk_create(
+    auth_client, organization, user, workspace, engines
+):
+    """Both paths give an id the same keyed token, so the link holds across them."""
+    project = _project(organization, workspace, redaction=True)
+    trace = Trace.objects.create(project=project)
+    parent_id = f"span-{EMAIL}"
+    parent = {
+        "id": parent_id,
+        "project": str(project.id),
+        "trace": str(trace.id),
+        "name": "parent",
+        "observation_type": "chain",
+    }
+    response = auth_client.post(
+        BULK_INGEST, {"observation_spans": [parent]}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    child = _span(project)
+    child["trace_id"] = trace.id.hex
+    child["parent_id"] = parent_id
+
+    span = create_single_otel_span(child, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    stored_parent_id = f"span-{_id_token(project, EMAIL)}"
+    assert ObservationSpan.objects.filter(id=stored_parent_id, trace=trace).exists()
+    assert span.parent_span_id == stored_parent_id
+    assert span.trace_id == trace.id
+
+
+@pytest.mark.django_db
+def test_a_parent_and_its_child_sent_as_single_spans_stay_linked(
+    organization, user, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    parent = _span(project)
+    parent["span_id"] = f"span-{EMAIL}"
+    child = _span(project)
+    child["trace_id"] = parent["trace_id"]
+    child["parent_id"] = parent["span_id"]
+    args = _args(organization, user, workspace)
+
+    stored_parent = create_single_otel_span(parent, *args)
+    stored_child = create_single_otel_span(child, *args)
+
+    stored_parent_id = f"span-{_id_token(project, EMAIL)}"
+    assert stored_parent.id == stored_parent_id
+    assert stored_parent.parent_span_id is None
+    assert stored_child.parent_span_id == stored_parent_id
+    assert stored_child.trace_id == stored_parent.trace_id
+
+
+def _link(attributes):
+    """A link to another span, with *attributes*."""
+    return {
+        "trace_id": uuid.uuid4().hex,
+        "span_id": uuid.uuid4().hex[:16],
+        "attributes": attributes,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_link_attributes_get_the_span_attribute_rule_only_when_redacting(
+    organization, user, workspace, engines, redaction
+):
+    """Bulk create's rule for span attributes: the value of a content key, also
+    one nested in another key's value, is scrubbed, and other values are kept.
+    Conversion keeps only listed link attribute keys, none of them a content key,
+    and stores JSON text of an object as the object."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    nested = {"query": f"Contact {EMAIL}", "note": f"turn of {EMAIL}"}
+    plain = f"turn-{EMAIL}"
+    attributes = {
+        "fi.agent.turn.id": json.dumps(nested),
+        "fi.agent.caused_by.work_id": plain,
+    }
+    data["links"] = [_link(attributes)]
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    (link,) = span.span_attributes["fi.otel.links"]
+    value = TOKEN if redaction else EMAIL
+    assert link["attributes"] == {
+        "fi.agent.turn.id": {"query": f"Contact {value}", "note": f"turn of {EMAIL}"},
+        "fi.agent.caused_by.work_id": plain,
+    }
+
+
+# A content key nested in an attribute's value, with this many dicts on the way;
+# the last is past the walk's bound, where the whole value is scrubbed.
+NESTED_DEPTHS = [(1, False), (3, False), (12, True)]
+
+
+def _nested(depth, query, note):
+    """*query* under the content key ``query`` and *note* under a key that is not
+    one, side by side, *depth* dicts deep in an attribute's value."""
+    value = {"query": query, "note": note}
+    for _level in range(depth - 1):
+        value = {"level": value}
+    return value
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("encoded", [False, True])
+@pytest.mark.parametrize("depth,whole", NESTED_DEPTHS)
+def test_a_nested_content_key_is_a_token_only_when_redacting(
+    organization, user, workspace, engines, redaction, encoded, depth, whole
+):
+    """Within the bound only the content key's value is scrubbed; past it, every
+    value. Conversion stores JSON text of an object as the object."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    value = f"Contact {EMAIL}"
+    sent = _nested(depth, value, value)
+    data["attributes"]["app.payload"] = json.dumps(sent) if encoded else sent
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    token = f"Contact {TOKEN}"
+    expected = _nested(depth, token, token if whole else value)
+    stored = expected if redaction else sent
+    assert span.span_attributes["app.payload"] == stored
+    assert span.eval_attributes["app.payload"] == stored

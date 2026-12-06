@@ -32,7 +32,9 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
+    NESTED_KEY_MAX_DEPTH,
     PIIScrubError,
+    require_engines,
     scrub_pii_in_id,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
@@ -108,8 +110,9 @@ def _leads_to_adapter_key(path: str) -> bool:
 
 
 # How many nested dicts and lists the walk to an adapter key goes through. A
-# value on the way to one that is nested deeper is scrubbed whole.
-_ADAPTER_WALK_MAX_DEPTH = 8
+# value on the way to one that is nested deeper is scrubbed whole. The same
+# bound as the batch scrubber's walk to nested content keys.
+_ADAPTER_WALK_MAX_DEPTH = NESTED_KEY_MAX_DEPTH
 
 
 def _scrub_adapter_value(path: str, value: object, depth: int = 0) -> object:
@@ -188,6 +191,27 @@ def _scrub_span_fields(span: dict, view: dict) -> None:
         view["attributes"] = {**attributes, SpanAttributes.METADATA: scrubbed}
 
 
+def _scrub_link(link: object) -> object:
+    """*link* with its attributes scrubbed by the content-key rule bulk create
+    applies to span attributes. Its ids are kept: conversion keeps a link only
+    when both ids are hex. A link that is not a dict, or whose attributes are
+    not, is left as sent: conversion then keeps none of its attributes or refuses
+    the span."""
+    if not isinstance(link, dict) or not isinstance(link.get("attributes"), dict):
+        return link
+    attributes = scrub_span_attributes(link["attributes"], strict=True)
+    return {**link, "attributes": attributes}
+
+
+def _scrub_link_attributes(span: dict) -> None:
+    """Scrub the attributes of each of the span's links, which conversion stores
+    under ``fi.otel.links`` in the span's attributes; the list that was sent is
+    not edited."""
+    links: object = span.get("links")
+    if isinstance(links, list):
+        span["links"] = [_scrub_link(link) for link in links]
+
+
 def _write_back(span: dict, view: dict) -> None:
     """Keep the scrubbed copies: the scrubber replaces dicts and never edits them."""
     if view["attributes"] is not span.get("attributes"):
@@ -198,6 +222,40 @@ def _write_back(span: dict, view: dict) -> None:
         resource["attributes"] = scrubbed
     if view["events"] is not span.get("events"):
         span["events"] = view["events"]
+
+
+def _redaction_settings(
+    span_dicts: list[dict], organization_id: UUID | str, workspace_id: UUID | str | None
+) -> dict[str, bool]:
+    """Whether each project name of *span_dicts* redacts; empty when none of them
+    names a project."""
+    # A project is identified as conversion resolves it: by name, project type and
+    # the request's workspace.
+    projects: set[tuple[str, str | None]] = set()
+    for span in span_dicts:
+        name = _project_name(span)
+        if name:
+            # Conversion stores a span with a non-text type under "experiment",
+            # as the lookup does for None; a list or dict could not be hashed.
+            kind: object = span.get("project_type")
+            projects.add((name, kind if isinstance(kind, str) else None))
+    if not projects:
+        return {}
+    return get_pii_settings_for_projects(projects, str(organization_id), workspace_id)
+
+
+def _redacts(
+    span: object, organization_id: UUID | str, workspace_id: UUID | str | None
+) -> bool:
+    """Whether *span*'s project redacts, decided as ``scrub_pii_in_otel_spans``
+    decides it; the setting it read is usually still in the cache."""
+    if not isinstance(span, dict):
+        return False
+    name = _project_name(span)
+    if name is None:
+        return False
+    settings = _redaction_settings([span], organization_id, workspace_id)
+    return settings.get(name, False)
 
 
 def scrub_pii_in_otel_spans(
@@ -213,39 +271,35 @@ def scrub_pii_in_otel_spans(
     and every other value of each span event, as bulk create does: conversion
     stores the events as sent unless a producer profile applies. The span's name,
     status message and metadata, and the metadata attribute, are scrubbed whole,
-    as bulk create scrubs those columns.
-    Raises ``PIIScrubError`` when a span of such a project cannot be scrubbed, and
-    ``ValueError`` when its resource attributes are not an object; the caller must
-    then store none of them. Other malformed payloads are left for conversion to
-    reject.
+    as bulk create scrubs those columns, and each link's attributes get the
+    content-key rule. The fields conversion fills from the ids and from other
+    attributes are scrubbed after it (``_scrub_converted_span``).
+    Raises ``SpanFieldValueError``, before anything is scrubbed, when the status
+    of a span of such a project is not one of its choices, ``PIIScrubError`` when
+    such a span cannot be scrubbed, and ``ValueError`` when its resource
+    attributes are not an object; the caller must then store none of them. Other
+    malformed payloads are left for conversion to reject.
     """
     if not isinstance(spans, list):
         return
     span_dicts = [span for span in spans if isinstance(span, dict)]
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
-    projects: set[tuple[str, str | None]] = set()
-    for span in span_dicts:
-        name = _project_name(span)
-        if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
-            kind = span.get("project_type")
-            projects.add((name, kind if isinstance(kind, str) else None))
-    if not projects:
+    pii_settings = _redaction_settings(span_dicts, organization_id, workspace_id)
+    if not pii_settings:
         return
-    pii_settings = get_pii_settings_for_projects(
-        projects, str(organization_id), workspace_id
-    )
     views = [_flat_view(span) for span in span_dicts]
     if any(_unscannable(view, pii_settings) for view in views):
         raise ValueError("resource.attributes must be an object")
+    for span, view in zip(span_dicts, views, strict=True):
+        if pii_settings.get(view["project_name"], False):
+            # Conversion stores the status as sent; bulk create checks it.
+            _check_choice_fields({"status": span.get("status")})
     scrub_pii_in_span_batch(views, pii_settings)
     for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
             _scrub_adapter_content(view)
             _scrub_event_values(view)
             _scrub_span_fields(span, view)
+            _scrub_link_attributes(span)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
 
@@ -637,6 +691,46 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     _check_id_collisions(rows, sent)
 
 
+# Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``)
+# and ``scrub_pii_in_otel_spans`` does not reach: conversion takes the ids from
+# the span and the others from attributes that are not content keys, which bulk
+# create keeps in span_attributes too.
+_CONVERTED_SPAN_FIELDS = (
+    "id",
+    "parent_span_id",
+    "model",
+    "provider",
+    "operation_name",
+    "model_parameters",
+    "tags",
+)
+
+
+def _scrub_converted_span(row: dict) -> None:
+    """Scrub, in place, ``_CONVERTED_SPAN_FIELDS`` of a converted span of a
+    redacting project by bulk create's rule. The ids get the keyed tokens of the
+    span's project that bulk create gives them, so a child still names its
+    parent, whichever path stored either; the other fields are scrubbed whole.
+
+    Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
+    scrubbed; the caller must then not store the span. No error carries a value.
+    """
+    require_engines()
+    sign = _id_signer(row["project"].pk)
+    try:
+        for field in _CONVERTED_SPAN_FIELDS:
+            value: object = row.get(field)
+            if value is not None:
+                row[field] = _scrub_row_field(field, value, {}, sign)
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
+        # `from None`: the original exception's text can quote the value.
+        raise PIIScrubError(
+            f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+        ) from None
+
+
 def _trace_by_id(trace_id) -> Trace | None:
     """The Trace row with this id, read from the primary, or None.
 
@@ -670,9 +764,13 @@ def create_single_otel_span(
 ):
     if not pii_scrubbed:
         scrub_pii_in_otel_spans([data], organization_id, workspace_id)
+    redacting = _redacts(data, organization_id, workspace_id)
     parsed_data = convert_otel_span_to_observation_span(
         data, organization_id, user_id, workspace_id
     )
+    if redacting:
+        # Before the trace or the span is written.
+        _scrub_converted_span(parsed_data["observation_span"])
 
     _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
 
