@@ -669,6 +669,7 @@ def test_legacy_logging_does_not_swallow_typed_denial():
     )
     with (
         patch.object(usage_entries, "check_audio_in_mappings", return_value=(False, 0)),
+        patch.object(usage_entries, "_connect_usage_databases"),
         patch.object(
             usage_entries.APICallType.objects, "get", return_value=SimpleNamespace()
         ),

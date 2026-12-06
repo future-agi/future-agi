@@ -1,5 +1,6 @@
 import json
 import math
+import time
 import traceback
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,10 +13,17 @@ import requests
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
-from django.db import DatabaseError, transaction
+from django.db import (
+    DatabaseError,
+    OperationalError,
+    connections,
+    router,
+    transaction,
+)
 from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
+from psycopg.errors import ConnectionTimeout
 
 from accounts.models.organization import Organization
 from agentic_eval.core.utils.functions import detect_input_type
@@ -63,6 +71,11 @@ TRACES_LIMIT_REACHED_MESSAGE = "Traces limit reached. \
       Please delete existing traces or upgrade to a higher tier to \
       avail more traces."
 
+# One retry of a usage-logging database connect that timed out. Interactive
+# views call this path too, so each retry can cost one more connect timeout;
+# keep the budget to a single short retry.
+_CONNECT_TIMEOUT_RETRIES = 1
+_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS = 0.25
 
 EVALUATOR_CALLS = [
     APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
@@ -1370,6 +1383,44 @@ def log_api_call(
         return None
 
 
+def _connect_usage_databases(api_call_type):
+    """Open the usage-logging connections before any statement runs.
+
+    log_and_deduct_cost_for_api_request reads the call type and then writes one
+    APICallLog row unless a typed denial is raised; the read may be routed to a replica while the
+    write always goes to the primary. Connecting both aliases here, retrying a
+    connect timeout once, moves the connect step ahead of every statement, so a
+    retry never repeats a statement and cannot record or charge anything twice.
+    An already-open connection is left as is. A connect timeout inside a
+    caller's transaction, a second timeout, or any other error propagates to
+    the caller's handling unchanged.
+    """
+    aliases = dict.fromkeys(
+        (router.db_for_read(APICallType), router.db_for_write(APICallLog))
+    )
+    for alias in aliases:
+        connection = connections[alias]
+        # Read before connecting: Django's connect() resets in_atomic_block.
+        in_caller_transaction = connection.in_atomic_block
+        for attempt in range(_CONNECT_TIMEOUT_RETRIES + 1):
+            try:
+                connection.ensure_connection()
+                break
+            except OperationalError as error:
+                if not isinstance(error.__cause__, ConnectionTimeout):
+                    raise
+                if in_caller_transaction or attempt == _CONNECT_TIMEOUT_RETRIES:
+                    logger.warning(
+                        "usage_logging_db_connect_timeout",
+                        api_call_type=api_call_type,
+                        alias=alias,
+                        attempts=attempt + 1,
+                    )
+                    raise
+                connection.close()
+                time.sleep(_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS)
+
+
 # Function to log api call request in APICallLog table
 def log_and_deduct_cost_for_api_request(
     organization,
@@ -1392,6 +1443,7 @@ def log_and_deduct_cost_for_api_request(
 
     try:
         has_audio, audio_second = check_audio_in_mappings(config)
+        _connect_usage_databases(api_call_type)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
         if has_audio:
