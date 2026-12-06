@@ -2683,6 +2683,12 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and source.get("kind") == "bundle":
+                from simulate.services.harness_bundle_upload import prepare_bundle_job
+
+                prepare_bundle_job(
+                    organization.id, getattr(workspace, "id", None), payload
+                )
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import (
                     refuse_rejected_values,
@@ -2832,6 +2838,14 @@ class HostedHarnessProvider:
                         else HostedHarnessJob.State.QUEUED
                     ),
                 )
+                if created and source.get("kind") == "bundle":
+                    from simulate.services.harness_bundle_upload import (
+                        store_bundle_authoring,
+                    )
+
+                    store_bundle_authoring(job)
+                    job.bundle_digest = payload["metadata"]["bundle_digest"]
+                    job.save(update_fields=["payload", "bundle_digest", "updated_at"])
                 if selection and created:
                     from simulate.services.harness_designs import AWAITING_REVIEW
                     from simulate.services.harness_source_reviews import create_review

@@ -431,6 +431,29 @@ def prepare_pieces(
         ],
         "authoring_revisions": [authoring_revision],
     }
+    manifest = _json(split.sealed, SEALED_MANIFEST) or {}
+    uploaded = bool(
+        built
+        and (payload.get("metadata") or {}).get("provided_bundle")
+        and manifest.get("digest") == job.bundle_digest
+    )
+    from django.utils.dateparse import parse_datetime
+
+    manifest_metadata = manifest.get("metadata")
+    stamp = (
+        manifest_metadata.get("built_at")
+        if uploaded and isinstance(manifest_metadata, dict)
+        else None
+    )
+    try:
+        built_at = parse_datetime(stamp) if isinstance(stamp, str) else None
+    except ValueError:
+        built_at = None
+    environment_documents["bundle_provenance"] = {
+        "source_kind": "bundle" if uploaded else "platform",
+        "bundle_digest": manifest.get("digest") if built else None,
+        "built_at": stamp if built_at else None,
+    }
     source_documents = _source_documents(split.environment)
     if source_documents is not None:
         environment_documents["sources"] = source_documents

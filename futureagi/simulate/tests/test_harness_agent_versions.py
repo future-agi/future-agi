@@ -2809,9 +2809,20 @@ class TestErrorTrackerScrubbing:
             connected_agent_connection: ("secret_values",),
             staged_files_view: ("secret_content", "secret_document"),
         }
+
+        def local_names(code):
+            # Python 3.11 keeps comprehensions in nested code objects; 3.12 inlines them.
+            from types import CodeType
+
+            found = {*code.co_varnames, *code.co_cellvars}
+            for constant in code.co_consts:
+                if isinstance(constant, CodeType):
+                    found.update(local_names(constant))
+            return found
+
         for function, names in holders.items():
             code = function.__code__
-            assert set(names) <= {*code.co_varnames, *code.co_cellvars}, function
+            assert set(names) <= local_names(code), function
             assert all(_is_sensitive_key(name) for name in names), names
         for function in (HostedHarnessProvider.rerun_saved, stored_values_view):
             assert "value" not in function.__code__.co_varnames, function

@@ -175,6 +175,8 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
+    HarnessSecretCompareResponseSerializer,
+    HarnessSecretCompareSerializer,
     HarnessSourceAcceptPendingSerializer,
     HarnessSourceAcceptResponseSerializer,
     HarnessSourceAcceptSerializer,
@@ -577,6 +579,53 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         return Response(
             {"detail": "Environment not found"}, status=status.HTTP_404_NOT_FOUND
         )
+
+    @viewer_denied("compare secrets")
+    @action(detail=True, methods=["post"], url_path="secrets/compare")
+    @validated_request(
+        request_serializer=HarnessSecretCompareSerializer,
+        responses={200: HarnessSecretCompareResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def secret_compare(self, request, pk=None):
+        import hmac
+
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.services.harness_agent_versions import _outstanding_request
+        from simulate.services.harness_versioning.hashing import credential_fingerprint
+
+        environment = self._job(request, pk)
+        if environment is None:
+            return self._not_found()
+        secret_values = request.validated_data["values"]
+        version = AgentVersion.no_workspace_objects.filter(
+            id=environment.agent_version_id,
+            organization_id=environment.organization_id,
+        ).first()
+        if version is not None:
+            # Match change_credentials: compare with the request that will run next.
+            version = _outstanding_request(environment, version) or version
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version.id if version else None,
+                organization_id=environment.organization_id,
+            )
+            .only("credential_fingerprints")
+            .first()
+        )
+        fingerprints = runtime.credential_fingerprints if runtime else {}
+        result = {}
+        for name, secret_value in secret_values.items():
+            if name not in fingerprints:
+                result[name] = "new"
+            elif hmac.compare_digest(
+                fingerprints[name],
+                credential_fingerprint(environment.organization_id, secret_value),
+            ):
+                result[name] = "unchanged"
+            else:
+                result[name] = "different"
+        return Response(result)
 
     @validated_request(responses={200: HarnessVersionsSerializer})
     @action(detail=True, methods=["get"], url_path="versions")

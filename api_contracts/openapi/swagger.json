@@ -80226,6 +80226,56 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/secrets/compare/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_secrets_secret_compare",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSecretCompare"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSecretCompareResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/sources/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_sources",
@@ -81446,6 +81496,51 @@
             },
             "parameters": []
         },
+        "/simulate/api/harness-jobs/bundles/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_bundle_upload",
+                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
+                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "parameters": [
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "description": "Environment authoring archive.",
+                        "required": true,
+                        "type": "file"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBundleUploadResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
@@ -81530,7 +81625,8 @@
                         "in": "formData",
                         "description": "Environment variable that will point to the mounted file.",
                         "required": true,
-                        "type": "string"
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -81558,7 +81654,9 @@
                 ],
                 "tags": [
                     "simulate"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -207028,6 +207126,24 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "summary": {
                     "title": "Summary",
                     "type": "string"
@@ -212408,6 +212524,24 @@
                     "title": "Origin",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 },
                 "summary": {
@@ -218293,6 +218427,33 @@
                 }
             }
         },
+        "HarnessSecretCompare": {
+            "required": [
+                "values"
+            ],
+            "type": "object",
+            "properties": {
+                "values": {
+                    "title": "Values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "HarnessSecretCompareResponse": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {
+                "type": "string",
+                "enum": [
+                    "new",
+                    "unchanged",
+                    "different"
+                ]
+            }
+        },
         "HarnessSourceSummary": {
             "required": [
                 "draft",
@@ -219358,6 +219519,7 @@
                     "enum": [
                         "github",
                         "archive",
+                        "bundle",
                         "remote",
                         "provider"
                     ]
@@ -219404,6 +219566,12 @@
                 },
                 "archive_artifact_id": {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -219711,6 +219879,37 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                }
+            }
+        },
+        "HarnessBundleUploadResponse": {
+            "required": [
+                "bundle_artifact_id",
+                "digest",
+                "source_digest",
+                "generator_version"
+            ],
+            "type": "object",
+            "properties": {
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_digest": {
+                    "title": "Source digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generator_version": {
+                    "title": "Generator version",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

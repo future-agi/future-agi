@@ -129,10 +129,10 @@ class TestUpload:
             _post(auth_client, environment, {"archive_artifact_id": str(elsewhere)}),
             "archive_source_not_found",
         )
-        _refused(
+        _, unchanged = _made(
             _post(auth_client, environment, {"archive_artifact_id": str(UPLOADED)}),
-            "agent_unchanged",
         )
+        assert unchanged.id == _a1(environment).id
         body = _refused(
             _post(auth_client, github, {"archive_artifact_id": str(UPLOADED)}),
             "agent_change_unsupported",
@@ -754,3 +754,101 @@ class TestRead:
             "example",
         ):
             assert hidden not in text
+
+
+def test_upload_and_credentials_keep_outstanding_replacement(
+    auth_client,
+    user,
+    workspace,
+    storage,
+    scheduled,
+):
+    from simulate.services.harness_agent_versions import (
+        change_credentials,
+        credential_set,
+    )
+
+    environment = _environment(user, workspace, "src-inherit", storage, edit=_archive)
+    _store_secrets(user.organization, environment)
+    replacement = change_credentials(
+        environment, secret_values={"OPENAI_API_KEY": "replacement"}
+    )
+    _, uploaded = _made(
+        _post(
+            auth_client,
+            environment,
+            {
+                "archive_artifact_id": str(_uploaded(storage, user)),
+            },
+        )
+    )
+    assert _side(uploaded).parent.agent_version_id == replacement.id
+    assert credential_set(_side(uploaded)).env["OPENAI_API_KEY"] == "replacement"
+    response = auth_client.post(
+        f"{BASE}/{environment.id}/secrets/compare/",
+        {"values": {"OPENAI_API_KEY": "replacement"}},
+        format="json",
+    )
+    assert response.json() == {"OPENAI_API_KEY": "unchanged"}
+    changed = change_credentials(
+        environment, secret_values={"EXTRA": "added"}, activate=False
+    )
+    assert credential_set(_side(changed)).env["OPENAI_API_KEY"] == "replacement"
+
+
+@pytest.mark.parametrize("state", ["default", "pending", "credentials"])
+def test_identical_archive_reuses_latest_without_scheduling(
+    auth_client,
+    user,
+    workspace,
+    storage,
+    scheduled,
+    django_capture_on_commit_callbacks,
+    state,
+):
+    from simulate.services.harness_agent_versions import change_credentials
+
+    environment = _environment(user, workspace, "src-dedupe", storage, edit=_archive)
+    _store_secrets(user.organization, environment)
+    with django_capture_on_commit_callbacks(execute=True):
+        _, latest = _made(
+            _post(
+                auth_client,
+                environment,
+                {
+                    "archive_artifact_id": str(_uploaded(storage, user)),
+                },
+            )
+        )
+        if state == "credentials":
+            latest = change_credentials(
+                environment, secret_values={"OPENAI_API_KEY": "new"}
+            )
+    if state == "default":
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=latest
+        )
+    before = AgentVersion._base_manager.count()
+    scheduled.reset_mock()
+    with django_capture_on_commit_callbacks(execute=True):
+        response = _post(
+            auth_client,
+            environment,
+            {
+                "archive_artifact_id": str(_uploaded(storage, user)),
+            },
+        )
+        _, repeated = _made(response)
+    assert repeated.id == latest.id
+    assert set(response.json()) == {"agent_version"}
+    assert AgentVersion._base_manager.count() == before
+    scheduled.assert_not_called()
+
+    different = _uploaded(storage, user)
+    storage.objects[_source_object_key(user.organization.id, different)] = (
+        b"changed tar"
+    )
+    _, changed = _made(
+        _post(auth_client, environment, {"archive_artifact_id": str(different)})
+    )
+    assert changed.id != latest.id

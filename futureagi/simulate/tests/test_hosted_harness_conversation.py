@@ -3609,3 +3609,36 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     sent = sandbox.all_envs()
     assert len(sent) == len(handed_all)
     assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provided_bundle", [False, True])
+def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
+    organization, settings, provided_bundle
+):
+    """Recovery restarts an environment's harness while it builds; an uploaded bundle builds
+    nothing, so its idle conversation is settled and no builder turn ever starts."""
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    payload = _payload()
+    if provided_bundle:
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "provided_bundle": True,
+            "bundle_digest": "sha256:" + "a" * 64,
+        }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"recover-build-{provided_bundle}"
+    )
+    assert job.environment_id is None
+    conversation = ensure_conversation(job)
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    assert scheduled == ([] if provided_bundle else [str(conversation.id)])
+    assert counts["restarted"] == (0 if provided_bundle else 1)

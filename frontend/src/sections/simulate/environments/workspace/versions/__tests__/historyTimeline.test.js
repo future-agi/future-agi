@@ -123,3 +123,19 @@ describe("historyTimeline", () => {
     expect(entry.originLine).toBe("From a prebuilt release");
   });
 });
+
+
+describe("environment bundle provenance", () => {
+  it.each([
+    ["bundle", "2026-12-01T10:00:00Z", "Uploaded bundle (built locally at"],
+    ["bundle", null, "Uploaded bundle"],
+    ["platform", null, "Built on the platform"],
+  ])("shows %s provenance through the API adapter", (sourceKind, builtAt, label) => {
+    const [entry] = timelineEntries(toVersions({ environment: [v("e", "v1", null, {
+      source_kind: sourceKind, bundle_digest: "sha256:abc", built_at: builtAt,
+    })] }));
+    expect(entry.originLine).toContain(label);
+    expect(entry.version.bundleDigest).toBe("sha256:abc");
+    if (builtAt) expect(entry.originLine).not.toContain("Invalid");
+  });
+});

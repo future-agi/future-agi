@@ -430,6 +430,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     class SourceKind(models.TextChoices):
         GITHUB = "github", "GitHub"
         ARCHIVE = "archive", "Archive"
+        BUNDLE = "bundle", "Bundle"
         PROVIDER = "provider", "Provider"
         PHONE = "phone", "Phone"
         LIVEKIT = "livekit", "LiveKit"

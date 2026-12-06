@@ -2075,6 +2075,10 @@ class HarnessVersionSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     created_by = HarnessVersionPersonSerializer(allow_null=True)
     origin = serializers.CharField(allow_null=True)
+    source_kind = serializers.CharField(required=False, allow_null=True)
+    bundle_digest = serializers.CharField(required=False, allow_null=True)
+    built_at = serializers.DateTimeField(required=False, allow_null=True)
+
     summary = serializers.CharField(allow_blank=True)
     hash = serializers.CharField(allow_null=True)
     parent_id = serializers.UUIDField(allow_null=True)
@@ -4209,3 +4213,39 @@ class HarnessSourceChangesSerializer(serializers.Serializer):
     to_version = serializers.IntegerField(allow_null=True)
     changes = HarnessSourceChangeSerializer(many=True)
     truncated = serializers.BooleanField()
+
+
+class HarnessSecretCompareSerializer(serializers.Serializer):
+    values = serializers.DictField(
+        child=serializers.CharField(trim_whitespace=False, allow_blank=True),
+        write_only=True,
+    )
+
+    def validate_values(self, secret_values):
+        from simulate.serializers.harness_job import check_credential_values
+
+        problems = check_credential_values(secret_values)
+        if problems:
+            raise serializers.ValidationError(problems)
+        return secret_values
+
+
+class HarnessSecretCompareResponseSerializer(serializers.Serializer):
+    """Only comparison statuses, keyed by credential name; never secret values."""
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string",
+                "enum": ["new", "unchanged", "different"],
+            },
+        }
+
+    def to_internal_value(self, data):
+        return serializers.DictField(
+            child=serializers.ChoiceField(choices=["new", "unchanged", "different"]),
+        ).run_validation(data)
+
+    def to_representation(self, instance):
+        return self.to_internal_value(instance)

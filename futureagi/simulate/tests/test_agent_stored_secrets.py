@@ -413,3 +413,104 @@ def test_a_new_version_on_a_new_server_needs_the_key_and_secret_again(
     assert AgentVersion.objects.filter(agent_definition=livekit_agent).count() == 1
     creds = livekit_agent.active_version.credentials
     assert creds.server_url == STORED_LIVEKIT_URL
+
+
+@pytest.mark.parametrize("alias", ["AWS_SHARED_CREDENTIALS_FILE", "LIVEKIT_API_KEY"])
+def test_non_google_credential_file_accepted_and_encrypted(
+    organization, workspace, settings, alias
+):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from simulate.models import HostedHarnessSecret
+    from simulate.services.harness_agent_versions import staged_credential_files
+
+    settings.HARNESS_PROVIDER = "hosted"
+    secret_content = b"private credential file\x00\xff"
+    response = _member_client(organization, workspace).post(
+        "/simulate/api/harness-jobs/secret-files/",
+        {
+            "environment_name": alias,
+            "file": SimpleUploadedFile("credentials", secret_content),
+        },
+        format="multipart",
+    )
+    assert response.status_code == 201
+    assert secret_content not in response.content
+    result = response.json()
+    assert result["environment_name"] == alias
+    row = HostedHarnessSecret.no_workspace_objects.get(name=result["secret_ref"]["key"])
+    assert "private credential file" not in row.encrypted_value
+    files = staged_credential_files(
+        organization, [result["secret_ref"]], workspace=workspace
+    )
+    assert len(files) == 1
+    assert files[0].alias == alias
+    assert files[0].content == secret_content
+
+    from simulate.services.harness_agent_versions import _resolve_refs
+
+    secret_set, provider_secrets = _resolve_refs(
+        organization, {alias: result["secret_ref"]}, (), workspace=workspace
+    )
+    assert alias in secret_set.files
+    assert alias not in provider_secrets
+
+
+def test_generic_credential_file_mounts_with_private_permissions():
+    from simulate.services.harness_agent_versions import (
+        CredentialFile,
+        CredentialSet,
+        _flat_values,
+    )
+    from simulate.services.hosted_harness_gateway import mount_credential_files
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    secret_content = b"private credential file\x00\xff"
+    secret_values = _flat_values(
+        CredentialSet(
+            files={
+                "CUSTOM_CREDENTIALS": CredentialFile(
+                    alias="CUSTOM_CREDENTIALS", content=secret_content
+                )
+            }
+        ),
+        {},
+    )
+    sandbox = _Daytona().sandbox
+    paths = mount_credential_files(sandbox, secret_values)
+    assert (
+        secret_values["CUSTOM_CREDENTIALS"]
+        == "/run/futureagi/credential-CUSTOM_CREDENTIALS"
+    )
+    assert sandbox.fs.uploads[secret_values["CUSTOM_CREDENTIALS"]] == secret_content
+    assert paths == [secret_values["CUSTOM_CREDENTIALS"]]
+    assert any(
+        "chmod 0600 " + paths[0] in command for command in sandbox.process.exec_calls
+    )
+
+
+from simulate.tests.test_hosted_harness_gateway import provided_bundle_launch  # noqa: E402,F401
+
+
+def test_gateway_launch_mounts_generic_file_in_private_secret_map(request, monkeypatch):
+    import json
+
+    from simulate.services.harness_credentials import encode_credential_file
+
+    secret_content = b"private mounted credential"
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda self, job: {
+            "CUSTOM_CREDENTIALS": encode_credential_file(
+                "CUSTOM_CREDENTIALS", secret_content
+            )
+        },
+    )
+    command, uploads = request.getfixturevalue("provided_bundle_launch")
+    secret_values = json.loads(uploads["/run/futureagi/secrets.json"])
+    assert (
+        secret_values["CUSTOM_CREDENTIALS"]
+        == "/run/futureagi/credential-CUSTOM_CREDENTIALS"
+    )
+    assert uploads[secret_values["CUSTOM_CREDENTIALS"]] == secret_content
+    assert secret_content.decode() not in command.command

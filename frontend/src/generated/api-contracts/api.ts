@@ -705,6 +705,7 @@ import type {
   HarnessBenchmarkLockRequestApi,
   HarnessBenchmarkParityCheckRequestApi,
   HarnessBenchmarkParityFixRequestApi,
+  HarnessBundleUploadResponseApi,
   HarnessCapabilityCasePageApi,
   HarnessCapabilityRecheckApi,
   HarnessCapabilityRecheckResponseApi,
@@ -819,6 +820,8 @@ import type {
   HarnessScenarioValidateApi,
   HarnessScenarioValidateResponseApi,
   HarnessScenarioValidationStatusApi,
+  HarnessSecretCompareApi,
+  HarnessSecretCompareResponseApi,
   HarnessSecretFileUploadResponseApi,
   HarnessSecretValuesApi,
   HarnessSourceAcceptApi,
@@ -1529,6 +1532,7 @@ import type {
   SimulateApiHarnessEnvironmentsValidationStatusParams,
   SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams,
   SimulateApiHarnessEnvironmentsVersionsVersionDiffParams,
+  SimulateApiHarnessJobsBundleUploadBody,
   SimulateApiHarnessJobsConversationConversationHistoryParams,
   SimulateApiHarnessJobsLogsParams,
   SimulateApiHarnessJobsReadParams,
@@ -89981,6 +89985,71 @@ export const simulateApiHarnessEnvironmentsReworkStartingRecord = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponse200 = {
+  data: HarnessSecretCompareResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponseSuccess =
+  simulateApiHarnessEnvironmentsSecretsSecretCompareResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponseError = (
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponse403
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponse =
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponseSuccess
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSecretsSecretCompareUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/secrets/compare/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsSecretsSecretCompare = async (
+  id: string,
+  harnessSecretCompareApi: HarnessSecretCompareApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSecretsSecretCompareResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSecretsSecretCompareResponse>(
+    getSimulateApiHarnessEnvironmentsSecretsSecretCompareUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessSecretCompareApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsSourcesResponse200 = {
   data: HarnessSourceSummaryApi;
   status: 200;
@@ -91359,6 +91428,65 @@ export const simulateApiHarnessJobsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessJobCreateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessJobsBundleUploadResponse201 = {
+  data: HarnessBundleUploadResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 403>;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponseSuccess =
+  simulateApiHarnessJobsBundleUploadResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessJobsBundleUploadResponseError = (
+  | simulateApiHarnessJobsBundleUploadResponse403
+  | simulateApiHarnessJobsBundleUploadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponse =
+  | simulateApiHarnessJobsBundleUploadResponseSuccess
+  | simulateApiHarnessJobsBundleUploadResponseError;
+
+export const getSimulateApiHarnessJobsBundleUploadUrl = () => {
+  return `/simulate/api/harness-jobs/bundles/`;
+};
+
+/**
+ * Validates the v1.6 request contract and delegates execution to the public backend selected by
+``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
+selects its managed sandbox runtime.
+ * @summary Provider-neutral control plane for hosted ALK harness jobs.
+ */
+export const simulateApiHarnessJobsBundleUpload = async (
+  simulateApiHarnessJobsBundleUploadBody?: SimulateApiHarnessJobsBundleUploadBody,
+  options?: RequestInit,
+): Promise<simulateApiHarnessJobsBundleUploadResponse> => {
+  const formData = new FormData();
+  if (simulateApiHarnessJobsBundleUploadBody?.file !== undefined) {
+    formData.append(`file`, simulateApiHarnessJobsBundleUploadBody.file);
+  }
+
+  return apiMutator<simulateApiHarnessJobsBundleUploadResponse>(
+    getSimulateApiHarnessJobsBundleUploadUrl(),
+    {
+      ...options,
+      method: "POST",
+      body: formData,
     },
   );
 };

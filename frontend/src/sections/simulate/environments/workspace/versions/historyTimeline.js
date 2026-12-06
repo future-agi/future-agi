@@ -2,7 +2,7 @@ import {
   VERSION_PIECES,
   isDiscarded,
 } from "src/api/simulate-environments/versions";
-import { fDate } from "src/utils/format-time";
+import { fDate, fDateTime } from "src/utils/format-time";
 import { VERSIONS_COPY } from "../workspace.constants";
 
 // The DOM id of a version's row, so a link can scroll to it.
@@ -24,6 +24,12 @@ const badgesOf = (piece, version, latestId) => {
 };
 
 const originLineOf = (version) => {
+  if (version.sourceKind === "bundle") {
+    return version.builtAt
+      ? `Uploaded bundle (built locally at ${fDateTime(version.builtAt)})`
+      : "Uploaded bundle";
+  }
+  if (version.sourceKind === "platform") return "Built on the platform";
   if (!version.origin) return null;
   const commit =
     version.origin === "push" && version.source?.commit_sha?.slice(0, 7);

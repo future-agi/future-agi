@@ -279,6 +279,17 @@ describe("VersionsPanel", () => {
     );
   });
 
+  it("shows the uploaded bundle's local build time in History", () => {
+    state.versions = { ...VERSIONS, environment: [item({
+      id: "uploaded", label: "v1", source_kind: "bundle",
+      built_at: "2026-12-01T10:00:00Z", bundle_digest: "sha256:abc",
+    })] };
+    render(<VersionsPanel env={ENV} />);
+    expect(row("environment", "v1")).toHaveTextContent(
+      `Uploaded bundle (built locally at ${fDateTime("2026-12-01T10:00:00Z")})`,
+    );
+  });
+
   it("lists agent, environment and scenario versions with their badges and origin", () => {
     render(<VersionsPanel env={ENV} />);
 

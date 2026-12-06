@@ -644,7 +644,10 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
         .exclude(_SAVED_DRAFT)
         .select_related("created_by")
         .defer(*_PIECE_DEFERRED)
-        .annotate(uncertified_flag=KeyTextTransform("uncertified", "documents"))
+        .annotate(
+            uncertified_flag=KeyTextTransform("uncertified", "documents"),
+            bundle_provenance=F("documents__bundle_provenance"),
+        )
     )
     suites = _newest_first(
         # A suite version private to a fix is never listed.
@@ -710,6 +713,11 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
                     suite=False,
                     candidate_states=states,
                 ),
+                "source_kind": (version.bundle_provenance or {}).get(
+                    "source_kind", "platform"
+                ),
+                "bundle_digest": (version.bundle_provenance or {}).get("bundle_digest"),
+                "built_at": (version.bundle_provenance or {}).get("built_at"),
                 "release_checks": release.get(version.id),
             }
             for version in environments

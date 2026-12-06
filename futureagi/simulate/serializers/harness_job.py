@@ -160,7 +160,9 @@ class SecretReferenceSerializer(serializers.Serializer):
 
 
 class HarnessSourceSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=("github", "archive", "remote", "provider"))
+    kind = serializers.ChoiceField(
+        choices=("github", "archive", "bundle", "remote", "provider")
+    )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
     )
@@ -182,6 +184,7 @@ class HarnessSourceSerializer(serializers.Serializer):
         allow_blank=True,
     )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
+    bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
@@ -215,6 +218,14 @@ class HarnessSourceSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"installation_id": "required for private github sources"}
                 )
+        elif kind == "bundle":
+            missing = {
+                field: "required for bundle sources"
+                for field in ("bundle_artifact_id", "archive_artifact_id")
+                if not attrs.get(field)
+            }
+            if missing:
+                raise serializers.ValidationError(missing)
         elif kind == "archive" and not attrs.get("archive_artifact_id"):
             raise serializers.ValidationError(
                 {"archive_artifact_id": "required for archive sources"}
@@ -754,6 +765,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
+            "simulation_only",
+            "provided_bundle",
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",
@@ -1789,4 +1802,25 @@ class RunStopSerializer(serializers.Serializer):
     )
     cleanup_grace_minutes = serializers.IntegerField(
         help_text="How long a stop stays unverified before it reads cleanup_failed."
+    )
+
+
+class HarnessBundleUploadResponseSerializer(serializers.Serializer):
+    bundle_artifact_id = serializers.UUIDField()
+    digest = serializers.CharField()
+    source_digest = serializers.CharField()
+    generator_version = serializers.CharField()
+
+
+class HarnessBundleUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Environment authoring archive.")
+
+
+class HarnessSecretFileUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(
+        allow_empty_file=True,
+        help_text="Credential file; transferred without entering job JSON.",
+    )
+    environment_name = serializers.CharField(
+        help_text="Environment variable that will point to the mounted file.",
     )
