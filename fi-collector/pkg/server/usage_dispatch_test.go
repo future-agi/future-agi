@@ -60,7 +60,7 @@ func newBillingEnv(t *testing.T) *billingEnv {
 // shared Redis, an open gate, and usage as its emitter.
 func (e *billingEnv) pod(t *testing.T, usage UsageEmitter, cfg trajectory.Config, mut ...func(*Config)) *Server {
 	t.Helper()
-	return e.podWithSeen(t, usage, cfg, trajectory.NewSeenStore(e.rdb, 10_000, time.Hour, time.Hour), mut...)
+	return e.podWithSeen(t, usage, cfg, newMiniRedisSeenStore(e.rdb, 10_000), mut...)
 }
 
 func (e *billingEnv) podWithSeen(t *testing.T, usage UsageEmitter, cfg trajectory.Config, seen *trajectory.SeenStore, mut ...func(*Config)) *Server {
@@ -559,7 +559,7 @@ func TestEventsModeStreamIdenticalAcrossTrajectoryFlags(t *testing.T) {
 			return New(base, e.writer, nil, usage, NoopMetering{}, WithLogger(e.log), WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil))
 		},
 		"on, no gate": func() *Server {
-			return New(base, e.writer, nil, usage, NoopMetering{}, WithLogger(e.log), WithTrajectory(storageCfg(), trajectory.NewSeenStore(e.rdb, 100, time.Hour, time.Hour)))
+			return New(base, e.writer, nil, usage, NoopMetering{}, WithLogger(e.log), WithTrajectory(storageCfg(), newMiniRedisSeenStore(e.rdb, 100)))
 		},
 		"on, gate open": func() *Server { return e.pod(t, usage, storageCfg()) },
 		"on, bill kill switch": func() *Server {
@@ -603,7 +603,7 @@ func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 			cfg.SeenRedis = trajectory.SeenRedisOff
 			seen = trajectory.NewSeenStoreFor(cfg, e.rdb)
 		} else {
-			seen = trajectory.NewSeenStore(e.rdb, 10_000, time.Hour, time.Hour)
+			seen = newMiniRedisSeenStore(e.rdb, 10_000)
 		}
 		pod := e.podWithSeen(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg(), seen)
 		h := billingHistory()
