@@ -1,4 +1,6 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status as http_status
 
 from accounts.models.workspace import Workspace
@@ -242,6 +244,106 @@ def test_prompt_history_fallback_default_is_chosen_once_per_template(
 
     flags = _history_default_flags(auth_client, template, 1, search="v1")
     assert flags == {ids["v1"]: False}
+
+
+@pytest.mark.django_db
+def test_prompt_history_resolves_workspace_defaults_in_the_page_query(
+    auth_client, organization, workspace, user
+):
+    saved_template, older = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Template with hidden default",
+        is_default=False,
+    )
+    _create_versions(saved_template, [2], default="v2")
+    _, fallback = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Template without saved default",
+        is_default=False,
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.get(
+            "/model-hub/prompt-history-executions/", {"search": "v1"}
+        )
+    assert response.status_code == http_status.HTTP_200_OK
+    flags = {row["id"]: row["is_default"] for row in _results(response)}
+    assert flags[str(older.id)] is False
+    assert flags[str(fallback.id)] is True
+
+    # Pagination counts rows separately; reading the versions and their badges
+    # must take one statement so a promotion cannot land between those reads.
+    table = connection.ops.quote_name(PromptVersion._meta.db_table)
+    version_reads = [
+        query["sql"]
+        for query in queries
+        if f"FROM {table}" in query["sql"]
+        and not query["sql"].startswith("SELECT COUNT(")
+    ]
+    assert len(version_reads) == 1
+
+
+@pytest.mark.django_db
+def test_prompt_history_explicit_creation_order_keeps_fallback_in_place(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Chronological history",
+        is_default=False,
+    )
+    ids = _create_versions(template, [2, 3])
+
+    flags = _history_default_flags(auth_client, template, 3, ordering="created_at")
+    assert list(flags.items()) == [
+        (str(v1.id), False),
+        (ids["v2"], False),
+        (ids["v3"], True),
+    ]
+
+
+@pytest.mark.django_db
+def test_prompt_history_unsupported_ordering_still_pins_the_fallback_first(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Unsupported ordering",
+        is_default=False,
+    )
+    ids = _create_versions(template, [2, 3], draft=("v3",))
+
+    plain = _history_default_flags(auth_client, template, 3)
+    ignored = _history_default_flags(auth_client, template, 3, ordering="name")
+    assert list(ignored.items()) == list(plain.items())
+    assert next(iter(ignored)) == ids["v2"]
+
+
+@pytest.mark.django_db
+def test_prompt_history_hidden_modality_default_prefers_committed_version(
+    auth_client, organization, workspace, user
+):
+    template, saved = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Mixed modality history",
+    )
+    saved.prompt_config_snapshot["configuration"]["model_detail"]["type"] = "audio"
+    saved.save(update_fields=["prompt_config_snapshot"])
+    ids = _create_versions(template, [2, 3], draft=("v3",))
+
+    for limit in (1, 2):
+        flags = _history_default_flags(auth_client, template, limit, modality="chat")
+        assert list(flags.items()) == [(ids["v2"], False), (ids["v3"], False)]
 
 
 @pytest.mark.django_db

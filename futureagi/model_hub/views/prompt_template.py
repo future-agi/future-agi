@@ -4443,33 +4443,12 @@ class PromptHistoryExecutionViewSet(
             )
 
     @staticmethod
-    def _fallback_default_ids(rows):
-        """Return the versions shown as default for templates with no saved default.
-
-        The fallback is the latest non-draft version in the template's full
-        history, so it does not depend on search, filters or page size.
-        """
-        template_ids = {row.original_template_id for row in rows}
-        if not template_ids:
-            return set()
-        versions = PromptVersion.no_workspace_objects.filter(deleted=False)
-        with_default = set(
-            versions.filter(
-                original_template_id__in=template_ids, is_default=True
-            ).values_list("original_template_id", flat=True)
-        )
-        latest_non_draft = (
-            versions.filter(original_template_id=OuterRef("pk"), is_draft=False)
-            .order_by("-created_at")
+    def _preferred_version_id(versions):
+        """Choose a saved default, otherwise the latest non-draft, from versions."""
+        return Subquery(
+            versions.filter(Q(is_default=True) | Q(is_draft=False))
+            .order_by("-is_default", "-created_at", "-pk")
             .values("pk")[:1]
-        )
-        return set(
-            PromptTemplate.no_workspace_objects.filter(
-                id__in=template_ids - with_default
-            )
-            .annotate(fallback_id=Subquery(latest_non_draft))
-            .exclude(fallback_id__isnull=True)
-            .values_list("fallback_id", flat=True)
         )
 
     def list(self, request, *args, **kwargs):
@@ -4488,29 +4467,37 @@ class PromptHistoryExecutionViewSet(
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))
 
-            # Paginate if applicable
+            requested = request.query_params.get("ordering", "").split(",")
+            explicit_order = any(
+                term.strip().lstrip("-") in self.ordering_fields for term in requested
+            )
+            if template_id and not explicit_order:
+                # Pin the preferred visible row without reordering the rest by draft.
+                first_id = self._preferred_version_id(queryset)
+                queryset = queryset.order_by(
+                    Case(When(pk=first_id, then=0), default=1), "-created_at", "-pk"
+                )
+
+            # The badge uses the full template history, not the filtered versions.
+            history = PromptVersion.no_workspace_objects.filter(
+                original_template_id=OuterRef("original_template_id"), deleted=False
+            )
+            queryset = queryset.annotate(
+                effective_default_id=self._preferred_version_id(history)
+            )
             page = self.paginate_queryset(queryset)
             result_set = page if page is not None else queryset
             serializer = self.get_serializer(result_set, many=True)
             data = list(serializer.data)
 
-            for i, item in enumerate(data):
+            for row, item in zip(result_set, data, strict=True):
+                item["is_default"] = row.pk == row.effective_default_id
+                template = row.original_template
                 item["created_by"] = (
-                    result_set[i].original_template.created_by.name
-                    if result_set[i].original_template.created_by
-                    else result_set[i].original_template.organization.name
+                    template.created_by.name
+                    if template.created_by
+                    else template.organization.name
                 )
-
-            fallback_ids = self._fallback_default_ids(result_set)
-            fallback_index = None
-            for i, (row, item) in enumerate(zip(result_set, data, strict=True)):
-                if row.pk in fallback_ids:
-                    item["is_default"] = True
-                    if fallback_index is None:
-                        fallback_index = i
-            if template_id and fallback_index:
-                # Keep the fallback default at the top of its page, as before.
-                data.insert(0, data.pop(fallback_index))
 
             if page is not None:
                 return self.get_paginated_response(data)
