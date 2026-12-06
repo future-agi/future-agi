@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1460,
+  endpointCount: 1461,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -11198,6 +11198,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/QueueRemoveLabelResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/annotation-queues/{id}/remove-member/": {
+      post: {
+        operationId: "model-hub_annotation-queues_remove_member",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/QueueRemoveMemberRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/QueueRemoveMemberResponse",
           },
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
@@ -105507,6 +105541,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QueueRemoveMemberRequest: {
+      required: ["member_id"],
+      type: "object",
+      properties: {
+        member_id: {
+          title: "Member id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    QueueRemoveMemberResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/QueueRemoveMemberResult",
+        },
+      },
+    },
     QueueReviewItemResponse: {
       required: ["result"],
       type: "object",
@@ -153889,6 +153948,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         removed: {
           title: "Removed",
           type: "boolean",
+        },
+      },
+    },
+    QueueRemoveMemberResult: {
+      required: ["removed", "member_id"],
+      type: "object",
+      properties: {
+        removed: {
+          title: "Removed",
+          type: "boolean",
+        },
+        member_id: {
+          title: "Member id",
+          type: "string",
+          format: "uuid",
         },
       },
     },
