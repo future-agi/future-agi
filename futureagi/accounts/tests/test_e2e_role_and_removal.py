@@ -5011,6 +5011,67 @@ class TestMemberRoleRankUnderLocks:
         assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_ADMIN
         assert _org_rows(viewer, organization).get().level == Level.VIEWER
 
+    @pytest.mark.parametrize("path", ["ws_level", "workspace_access"])
+    def test_target_row_moved_to_another_user_after_the_check_is_refused(
+        self, organization, workspace, sub_admin, viewer, path
+    ):
+        # The membership row checked before the transaction now belongs to
+        # another account: it is matched under the lock by its user and
+        # organization as well as its pk.
+        other = User.objects.create_user(
+            email="rank-moved@futureagi.com",
+            password="pass123",
+            name="Moved",
+            organization=organization,
+            organization_role="Viewer",
+        )
+        moved = _rows_change_after_the_check(
+            (_org_rows(viewer, organization), {"user": other}),
+        )
+
+        with moved, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._update(organization, sub_admin, viewer, path, workspace)
+
+        assert refused.value.code == "MEMBER_NOT_IN_ORG"
+        _assert_no_write_after_the_account_lock(queries)
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
+        assert _org_rows(other, organization).get().level == Level.VIEWER
+
+    def test_sub_admin_drops_an_invite_entry_it_administers_with_no_row(
+        self, user, organization, workspace, second_workspace, sub_admin, viewer
+    ):
+        # The actor administers both workspaces; the target has a row only
+        # in ``workspace``, and the pending invite lists both. The workspace
+        # the invite alone lists is one the request can touch, so the
+        # actor's row there is read and the entry is dropped as before.
+        _add_ws_membership(
+            sub_admin, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=viewer.email,
+            level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER},
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_VIEWER,
+                },
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+
+        self._update(organization, sub_admin, viewer, "workspace_access", workspace)
+
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ]
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_MEMBER
+        assert not _ws_rows(viewer, second_workspace).exists()
+
     def test_sub_admin_update_takes_the_locks_in_order(
         self, user, organization, workspace, sub_admin, viewer
     ):
@@ -5065,6 +5126,9 @@ class TestMemberRoleRankUnderLocks:
             assert str(sub_admin.pk) in sql[position], sql[position]
         assert str(viewer.pk) in sql[account_locks[0]], sql[account_locks[0]]
         assert str(viewer.pk) in sql[ws_locks[0]], sql[ws_locks[0]]
+        # The actor's rows are taken only in the workspaces the request can
+        # touch, the named one among them.
+        assert str(workspace.id) in sql[ws_locks[0]], sql[ws_locks[0]]
         ws_table = f'"{WorkspaceMembership._meta.db_table}"'
         pk_order = f'ORDER BY {ws_table}."{WorkspaceMembership._meta.pk.column}" ASC'
         assert pk_order in sql[ws_locks[0]], sql[ws_locks[0]]
@@ -5088,6 +5152,163 @@ class TestMemberRoleRankUnderLocks:
         assert not _locks_before_the_first_write(
             queries, WorkspaceMembership, "FOR UPDATE"
         ), sql
+
+
+def _seat_write_pauses_after_the_first(account, written, locked, release):
+    """Pause just after the first ``WorkspaceMembership.save`` of a row of
+    ``account``: the writer then holds that row's lock and has not written
+    the next one. ``written`` records the workspace of the row it paused on.
+    Every other save runs through, the role update's among them."""
+    real = WorkspaceMembership.save
+
+    def save_and_hold(self, *args, **kwargs):
+        real(self, *args, **kwargs)
+        if str(self.user_id) == str(account.pk) and not locked.is_set():
+            written.append(self.workspace_id)
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+
+    return patch.object(WorkspaceMembership, "save", save_and_hold)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestActorReinviteRaceWithRoleUpdate:
+    """The assistant's invite tool, re-inviting an existing account, saves its
+    workspace rows one by one in one transaction. When that account is the
+    actor of a role update below org Admin, the update locks the actor's rows
+    only in the workspaces the request can touch, so it waits for the invite
+    to commit instead of deadlocking with it."""
+
+    @pytest.mark.django_db(transaction=True)
+    def test_role_update_waits_for_the_actor_reinvite(self, user, organization):
+        from ai_tools.base import ToolContext
+        from ai_tools.tools.users.invite_users import InviteUsersTool
+
+        suffix = uuid.uuid4().hex[:8]
+        # The workspace ids sort in the order the rows are created, so the
+        # invite reads ``named`` first whether its query scans the table or
+        # the primary key.
+        named_id, other_id = sorted([uuid.uuid4(), uuid.uuid4()])
+        named = Workspace.objects.create(
+            id=named_id,
+            name=f"WS Reinvite Named {suffix}",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        other = Workspace.objects.create(
+            id=other_id,
+            name=f"WS Reinvite Other {suffix}",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        inviter = _make_user(
+            organization, f"rr-inviter-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        actor = _make_user(
+            organization, f"rr-actor-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        actor_org_row = _org_rows(actor, organization).get()
+        # The actor is Workspace Admin of both. Its row in ``named``, which
+        # the invite writes first, has the higher pk: a statement that locked
+        # both of the actor's rows in pk order would take the row in
+        # ``other``, then wait on the invite for the row in ``named``, while
+        # the invite waits on it for the row in ``other``.
+        low_pk, high_pk = sorted([uuid.uuid4(), uuid.uuid4()])
+        for ws, pk in ((named, high_pk), (other, low_pk)):
+            WorkspaceMembership.no_workspace_objects.create(
+                id=pk,
+                workspace=ws,
+                user=actor,
+                role=Level.to_ws_role(Level.WORKSPACE_ADMIN),
+                level=Level.WORKSPACE_ADMIN,
+                organization_membership=actor_org_row,
+                is_active=True,
+            )
+        # The target has a row in ``named`` only, so ``other`` is outside
+        # the workspaces the update can touch.
+        target = _make_user(
+            organization, f"rr-target-{suffix}@futureagi.com", "Viewer", Level.VIEWER
+        )
+        _add_ws_membership(target, named, organization, Level.WORKSPACE_VIEWER)
+        written = []
+        locked = threading.Event()
+        release = threading.Event()
+
+        def reinvite_actor():
+            context = ToolContext(
+                user=User.objects.get(pk=inviter.pk),
+                organization=organization,
+                workspace=named,
+            )
+            return InviteUsersTool().run(
+                {
+                    "emails": [actor.email],
+                    "role": OrganizationRoles.WORKSPACE_ADMIN.value,
+                    "workspace_ids": [str(named.id), str(other.id)],
+                },
+                context,
+            )
+
+        def role_update():
+            # The view sets the request's organization before the service runs.
+            set_workspace_context(organization=organization)
+            return member_role_service.update_member_role(
+                organization=organization,
+                actor=User.objects.get(pk=actor.pk),
+                target_user_id=target.id,
+                ws_level=Level.WORKSPACE_MEMBER,
+                workspace_id=named.id,
+            )
+
+        updating = None
+        with _seat_write_pauses_after_the_first(actor, written, locked, release):
+            inviting, invite_outcome = _run_in_thread(reinvite_actor)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
+                updating, update_outcome = _run_in_thread(role_update)
+                blocked = _wait_for_a_lock_waiter()
+                updating.join(0.5)
+                waited = updating.is_alive()
+            finally:
+                release.set()
+                inviting.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        # The invite held the actor's row in ``named`` when the update ran.
+        assert written == [named.id], written
+        assert blocked, "the role update never waited on the invite's row lock"
+        assert waited, update_outcome
+        assert not inviting.is_alive(), "the invite did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else. The tool
+        # reports a failure per address in ``errors`` instead of raising.
+        assert "error" not in invite_outcome, invite_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        result = invite_outcome["value"]
+        assert not result.is_error, result.content
+        assert result.data["errors"] == [], result.data
+        assert [row["status"] for row in result.data["results"]] == ["existing"]
+        changes = update_outcome["value"]
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        # The invite committed first and left the actor Workspace Admin of
+        # both; the update, which waited, then set the target's level.
+        for ws in (named, other):
+            actor_row = _ws_rows(actor, ws).get()
+            assert (actor_row.is_active, actor_row.deleted) == (True, False)
+            assert actor_row.level == Level.WORKSPACE_ADMIN
+            assert actor_row.role == OrganizationRoles.WORKSPACE_ADMIN.value
+        target_row = _ws_rows(target, named).get()
+        assert (target_row.is_active, target_row.deleted) == (True, False)
+        assert target_row.level == Level.WORKSPACE_MEMBER
+        assert not _ws_rows(target, other).exists()
+        assert _org_rows(target, organization).get().level == Level.VIEWER
 
 
 @pytest.mark.integration

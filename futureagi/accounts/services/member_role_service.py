@@ -104,6 +104,11 @@ def update_member_role(
             target_user_id=target_user_id,
             target_membership=target_membership,
             lock_invites=org_level is not None,
+            named_ws_ids=_named_workspace_ids(
+                workspace_access=workspace_access,
+                ws_level=ws_level,
+                workspace_id=workspace_id,
+            ),
         )
         if locked.scope is not None:
             _recheck_workspace_scope(
@@ -388,6 +393,35 @@ def _merge_invite_workspace_access(
     return desired + preserved
 
 
+def _workspace_ids_in(entries: Any) -> set[UUID]:
+    """The workspace ids that ``workspace_access`` entries name. An entry
+    with no id, or one that is not a UUID, is skipped."""
+    ids: set[UUID] = set()
+    for entry in entries or []:
+        raw = entry.get("workspace_id") if isinstance(entry, dict) else None
+        if not raw:
+            continue
+        try:
+            ids.add(UUID(str(raw)))
+        except ValueError:
+            continue
+    return ids
+
+
+def _named_workspace_ids(
+    *,
+    workspace_access: list[dict] | None,
+    ws_level: int | None,
+    workspace_id: UUID | None,
+) -> set[UUID]:
+    """The workspaces the request names: every ``workspace_access`` entry's
+    workspace and, on the ``ws_level`` path, ``workspace_id``."""
+    named = _workspace_ids_in(workspace_access)
+    if ws_level is not None and workspace_id is not None:
+        named.add(UUID(str(workspace_id)))
+    return named
+
+
 class _LockedTarget(NamedTuple):
     """What ``_lock_and_reread_target`` read under the row locks."""
 
@@ -396,7 +430,8 @@ class _LockedTarget(NamedTuple):
     # The actor's org level, from the actor's locked membership row.
     actor_level: int
     # ``None`` at org Admin and above. Below it, the workspaces the actor
-    # administers, read from the actor's locked workspace rows.
+    # administers among those the request can touch, read from the actor's
+    # locked workspace rows there.
     scope: set[UUID] | None
     # Below org Admin, the target's workspace rows in the organization,
     # locked with the actor's. Empty at org Admin and above.
@@ -410,6 +445,7 @@ def _lock_and_reread_target(
     target_user_id: UUID,
     target_membership: OrganizationMembership,
     lock_invites: bool,
+    named_ws_ids: set[UUID],
 ) -> _LockedTarget:
     """Lock the target's and the actor's rows after the account rows and
     read them again.
@@ -418,20 +454,31 @@ def _lock_and_reread_target(
     then the target's pending invites in pk order (for an organization level
     change, which rewrites them), then the membership rows: the target's and
     the actor's with the organization's active Owner rows, in one pk-ordered
-    statement. Refuses a membership removed, or deactivated with no pending
-    invite, after the checks made before the transaction, then a target the
-    actor no longer outranks. Below org Admin it then locks the actor's and
-    the target's workspace rows in the organization, in one pk-ordered
-    statement, and reads the actor's scope from them.
+    statement. Refuses a membership removed, moved to another user or
+    organization, or deactivated with no pending invite, after the checks
+    made before the transaction, then a target the actor no longer outranks.
+
+    Below org Admin it then locks, in one pk-ordered statement, every
+    workspace row of the target in the organization and the actor's rows in
+    the workspaces the request can touch: ``named_ws_ids`` (the workspaces
+    the request names), those the locked invites list, and those where the
+    target has a row. It reads the actor's scope from the actor's rows there.
+    The actor's other workspace rows are not locked, so a writer that holds
+    one of them while it waits on this update does not deadlock with it.
     """
     checked_invite_levels: dict[UUID, int] = {}
+    invite_ws_ids: set[UUID] = set()
     if lock_invites:
-        checked_invite_levels = dict(
+        for invite_id, level, access in (
             _pending_invites(organization, target_user_id)
             .select_for_update()
             .order_by("pk")
-            .values_list("id", "level")
-        )
+            .values_list("id", "level", "workspace_access")
+        ):
+            checked_invite_levels[invite_id] = level
+            # The invite rewrite drops an entry by the actor's scope, so the
+            # workspaces the locked invites list are ones it can touch.
+            invite_ws_ids |= _workspace_ids_in(access)
     # The target's membership row is locked together with the organization's
     # active Owner rows in one pk-ordered statement, as the removal and
     # last-owner paths take them, so a role change and a removal of two
@@ -439,20 +486,30 @@ def _lock_and_reread_target(
     # actor's rows here are in the same statement, so the level the actor
     # acts at cannot change until the update commits.
     owner_rows = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    target_match = Q(
+        pk=target_membership.pk, user_id=target_user_id, organization=organization
+    )
     locked_rows = list(
         OrganizationMembership.all_objects.select_for_update()
         .filter(
-            Q(pk=target_membership.pk)
+            target_match
             | (owner_rows & Q(organization=organization, is_active=True, deleted=False))
             | Q(user_id=actor.pk, organization=organization)
         )
         .order_by("pk")
-        .only("id", "user", "deleted", "is_active", "level", "role")
+        .only("id", "user", "organization", "deleted", "is_active", "level", "role")
     )
     target_row = next(
         (row for row in locked_rows if row.pk == target_membership.pk), None
     )
-    if target_row is None or target_row.deleted:
+    # The row can also come back as the actor's or an Owner's, so its user
+    # and organization are checked here too.
+    if (
+        target_row is None
+        or target_row.deleted
+        or str(target_row.user_id) != str(target_user_id)
+        or str(target_row.organization_id) != str(organization.pk)
+    ):
         raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
     target_membership.refresh_from_db(fields=["level", "role", "is_active"])
     if not target_membership.is_active and not _has_pending_invite(
@@ -478,29 +535,44 @@ def _lock_and_reread_target(
         return _LockedTarget(checked_invite_levels, actor_level, None, [])
 
     # Below org Admin, the actor's scope and the target's workspace rows
-    # decide what may be written. Both users' rows in the organization are
-    # locked, last, in one pk-ordered statement; ``of`` leaves the joined
-    # workspace rows unlocked.
+    # decide what may be written. They are locked, last, in one pk-ordered
+    # statement: every row of the target in the organization, and the
+    # actor's rows in the workspaces the request names, those the locked
+    # invites list and those where the target has a row. The subquery reads
+    # the target's rows in the statement's own snapshot, the one the target
+    # rows are locked in. ``of`` leaves the joined workspace rows unlocked.
+    requested_ws_ids = named_ws_ids | invite_ws_ids
+    target_seat_ws_ids = WorkspaceMembership._base_manager.filter(
+        user_id=target_user_id, workspace__organization=organization
+    ).values("workspace_id")
+    actor_rows = Q(
+        Q(workspace_id__in=requested_ws_ids) | Q(workspace_id__in=target_seat_ws_ids),
+        user_id=actor.pk,
+    )
     ws_rows = list(
         WorkspaceMembership._base_manager.select_for_update(of=("self",))
         .filter(
-            user_id__in=[actor.pk, target_user_id],
+            Q(user_id=target_user_id) | actor_rows,
             workspace__organization=organization,
         )
         .order_by("pk")
         .only("id", "user", "workspace", "deleted", "is_active", "level", "role")
     )
-    # As ``_revocable_workspace_ids`` reads it: active, not removed, at
-    # Workspace Admin.
+    target_ws_rows = [row for row in ws_rows if str(row.user_id) == str(target_user_id)]
+    # The workspaces this request can touch: every target row it revokes or
+    # writes is in one of them, as is every invite entry it may drop.
+    reach = requested_ws_ids | {row.workspace_id for row in target_ws_rows}
+    # As ``_revocable_workspace_ids`` reads it (active, not removed, at
+    # Workspace Admin), within ``reach``.
     scope = {
         row.workspace_id
         for row in ws_rows
         if str(row.user_id) == str(actor.pk)
+        and row.workspace_id in reach
         and row.is_active
         and not row.deleted
         and row.level_or_legacy >= Level.WORKSPACE_ADMIN
     }
-    target_ws_rows = [row for row in ws_rows if str(row.user_id) == str(target_user_id)]
     return _LockedTarget(checked_invite_levels, actor_level, scope, target_ws_rows)
 
 
@@ -784,7 +856,8 @@ def _apply_workspace_access(
     # The revoke is org-wide for org admins/owners, but an org member who is
     # only a workspace admin may revoke access *only within the workspaces they
     # administer* — never strip a user out of workspaces they don't manage.
-    # ``revoke_scope`` is that scope, read under the row locks.
+    # ``revoke_scope`` is that scope, read under the row locks within the
+    # workspaces the request can touch, which hold every target row locked.
     if revoke_scope is not None:
         revoke_qs = revoke_qs.filter(workspace_id__in=revoke_scope)
         revoking = set(revoke_qs.values_list("workspace_id", flat=True))
