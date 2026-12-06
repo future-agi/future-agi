@@ -428,7 +428,9 @@ def jobs_of_issues(
     many merges back as live_issue follows forward; only jobs on ``environments`` when
     given. A job on a deleted environment is gone with it: it holds its issue no
     more."""
-    projects = {issue.id: issue.project_id for issue in issues}
+    projects = {
+        issue.id: issue.project_id for issue in issues if issue.project_id is not None
+    }
     if not projects:
         return {}
     reaches = _merged_into(projects)
@@ -449,7 +451,10 @@ def jobs_of_issues(
     )
     found: dict[UUID, list[AgentFixIssueJob]] = {}
     for job in jobs:
-        issue = reaches[job.evidence_import.source_issue_id]
+        source_issue_id = job.evidence_import.source_issue_id
+        if source_issue_id is None:
+            continue
+        issue = reaches[source_issue_id]
         found.setdefault(issue, []).append(job)
     return found
 
