@@ -12772,6 +12772,14 @@
                 "description": "",
                 "parameters": [
                     {
+                        "name": "status_code",
+                        "in": "query",
+                        "description": "Comma-separated HTTP status codes from 100 to 599.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -12823,14 +12831,6 @@
                         "name": "provider",
                         "in": "query",
                         "description": "Comma-separated provider names.",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "status_code",
-                        "in": "query",
-                        "description": "Comma-separated HTTP status codes.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
