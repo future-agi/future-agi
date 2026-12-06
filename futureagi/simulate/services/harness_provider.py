@@ -1974,7 +1974,10 @@ class HostedHarnessProvider:
         key_limit = HostedHarnessJob._meta.get_field("idempotency_key").max_length
         if key_limit is not None and len(idempotency_key) > key_limit:
             detail = f"Idempotency-Key header must be at most {key_limit} characters"
-            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                build_error_envelope(detail, status_code=400),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return self._submit(
             request, organization, request.validated_data, idempotency_key
         )
