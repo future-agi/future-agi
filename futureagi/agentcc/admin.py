@@ -179,7 +179,8 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
         stored: tuple[frozenset[uuid.UUID], str | None] | None
         stored = getattr(request, _DELETE_VERDICT, None)
         if stored is not None and stored[0] == batch:
-            return stored[1]
+            verdict: str | None = stored[1]
+            return verdict
         message = _delete_refusal(policies)
         setattr(request, _DELETE_VERDICT, (batch, message))
         return message
@@ -190,7 +191,7 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
 
     def log_deletions(
         self, request: HttpRequest, queryset: QuerySet[AgentccGuardrailPolicy]
-    ) -> list[LogEntry]:
+    ) -> list[LogEntry] | LogEntry:
         # A refused delete deletes nothing, so it is not logged. The delete
         # view passes a list here, not a queryset.
         if self._refusal(request, queryset) is not None:
