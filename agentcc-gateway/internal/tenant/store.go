@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -41,8 +42,13 @@ func NewStore() *Store {
 }
 
 // SetOnChange registers a callback that is invoked (outside the lock) for
-// each org whose config was added, updated, or removed by Set, MergeBulk,
-// or Delete. This is used to evict downstream caches (e.g., OrgProviderCache).
+// each org whose config was added, updated, or removed by MergeBulk. This is
+// used to evict downstream caches (e.g., OrgProviderCache).
+//
+// Set, Delete and LoadBulk do not invoke it. Their only production callers,
+// the admin handlers (server/admin_orgs.go), invoke the same change callback
+// themselves after the write, and LoadBulk returns the orgs it removed so
+// that its caller can.
 func (s *Store) SetOnChange(fn func(orgID string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -70,6 +76,7 @@ func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
 
 // Set upserts the org config for the given org ID.
 // Updates the config hash so MergeBulk detects no false change on next sync.
+// It fires no onChange; the caller notifies (see SetOnChange).
 func (s *Store) Set(orgID string, cfg *OrgConfig) {
 	s.mu.Lock()
 	s.configs[orgID] = cfg
@@ -79,6 +86,7 @@ func (s *Store) Set(orgID string, cfg *OrgConfig) {
 }
 
 // Delete removes the org config for the given org ID.
+// It fires no onChange; the caller notifies (see SetOnChange).
 func (s *Store) Delete(orgID string) {
 	s.mu.Lock()
 	delete(s.configs, orgID)
@@ -113,7 +121,12 @@ func (s *Store) Count() int {
 // later MergeBulk then compares against what the store really holds, so a
 // sync that brings back the config from before this load is a change and
 // fires onChange.
-func (s *Store) LoadBulk(configs map[string]*OrgConfig) {
+//
+// It returns the ids of the orgs it removed (held before, absent from
+// configs), sorted. They are read under the same lock as the swap, so an org
+// written just before the load is in the list and one written just after it
+// is not: that write's own caller notifies for it.
+func (s *Store) LoadBulk(configs map[string]*OrgConfig) (removed []string) {
 	// Hashing serializes every config, so it runs before the write lock, as in MergeBulk.
 	hashes := make(map[string][32]byte, len(configs))
 	for orgID, cfg := range configs {
@@ -122,6 +135,12 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for orgID := range s.configs {
+		if _, kept := configs[orgID]; !kept {
+			removed = append(removed, orgID)
+		}
+	}
+	sort.Strings(removed)
 	s.configs = make(map[string]*OrgConfig, len(configs))
 	for k, v := range configs {
 		s.configs[k] = v
@@ -130,6 +149,7 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) {
 	// LoadBulk replaces every config and deliberately fires no onChange, so
 	// nothing downstream would otherwise learn these redactors are stale.
 	clear(s.redactors)
+	return removed
 }
 
 // MergeBulk merges successfully parsed org configs into the store.

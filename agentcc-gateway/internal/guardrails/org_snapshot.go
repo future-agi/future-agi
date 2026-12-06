@@ -2,6 +2,8 @@ package guardrails
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -27,18 +29,49 @@ import (
 // the store's is older than the config; the comment above rebuildFirstDelay
 // says how long it can keep serving.
 //
-// Key-policy checks are not part of the snapshot. They stay in the dynamic
-// cache, whose keys include a hash of each check's config.
+// Key policies are read from the same snapshot's config (selectedConfig,
+// checkKeyPolicyStreamAdmission, bindRealtimeKeyPolicies), so a request sees
+// one revision for its org checks and its key policies at every stage. Their
+// checker instances stay in the dynamic cache, whose keys include a hash of
+// each check's config, so an instance is always built from the config of the
+// revision that asks for it.
 type orgSnapshot struct {
-	owner      *GuardrailPlugin // the plugin that built it
-	orgID      string
-	revision   uint64
-	config     *tenant.OrgConfig    // nil when the org has no config
-	configHash [32]byte             // the store's hash of config
-	hasConfig  bool                 // whether the store held a config for the org
-	builtAt    time.Time            // when the build started
-	checks     map[string]Guardrail // enabled org checks by name; nil value = no implementation
+	owner       *GuardrailPlugin // the plugin that built it
+	orgID       string
+	revision    uint64
+	config      *tenant.OrgConfig    // nil when the org has no config
+	configHash  [32]byte             // the store's hash of config
+	hasConfig   bool                 // whether the store held a config for the org
+	rulesDigest [32]byte             // digest of config's guardrail section (digestGuardrails)
+	builtAt     time.Time            // when the build started
+	checks      map[string]Guardrail // enabled org checks by name; nil value = no implementation
 }
+
+// requestSnapshots is what a request holds in GuardrailSnapshot: the snapshot
+// it took for each org it read, on first use. Most requests read one org; a
+// stored read can also read its principal's.
+type requestSnapshots struct {
+	owner *GuardrailPlugin
+	snaps []*orgSnapshot
+}
+
+// digestGuardrails identifies the content of a config's guardrail section:
+// org checks, settings and key policies. A section that cannot be encoded is
+// identified by its address, so only the same object compares equal.
+func digestGuardrails(cfg *tenant.OrgConfig) [32]byte {
+	var section *tenant.GuardrailConfig
+	if cfg != nil {
+		section = cfg.Guardrails
+	}
+	body, err := json.Marshal(section)
+	if err != nil {
+		body = []byte(fmt.Sprintf("unencodable-%p", section))
+	}
+	return sha256.Sum256(body)
+}
+
+// noRulesDigest is digestGuardrails of a config with no guardrail section.
+var noRulesDigest = digestGuardrails(nil)
 
 // How long a snapshot older than its org's config can keep serving.
 //
@@ -173,9 +206,30 @@ func (p *GuardrailPlugin) reloadOrg(orgID string, create bool) (*orgSnapshot, er
 			return built, nil
 		}
 		if slot.current.CompareAndSwap(cur, built) {
+			if !built.hasConfig {
+				p.dropSlot(orgID, slot, built)
+			}
 			return built, nil
 		}
 	}
+}
+
+// dropSlot removes the slot of an org that no longer has a config, so a
+// deleted or dropped org does not keep a slot for the plugin's lifetime. It
+// removes only this slot, only while it still serves the empty snapshot just
+// published and the store still has no config for the org. A build already
+// under way for this slot then publishes into a slot no request finds, and an
+// org that gets a config again gets a new slot on its first request.
+func (p *GuardrailPlugin) dropSlot(orgID string, slot *orgSlot, published *orgSnapshot) {
+	p.snapshotMu.Lock()
+	defer p.snapshotMu.Unlock()
+	if p.orgSlots[orgID] != slot || slot.current.Load() != published {
+		return
+	}
+	if _, _, ok := p.tenantStore.GetWithHash(orgID); ok {
+		return
+	}
+	delete(p.orgSlots, orgID)
 }
 
 // slotFor returns the org's slot, or nil if the org has none yet.
@@ -194,33 +248,42 @@ func (p *GuardrailPlugin) publishedOrgSnapshot(orgID string) *orgSnapshot {
 }
 
 // orgSnapshotFor returns the snapshot rc uses for the org: the one it already
-// holds, else the published one. An org with a config but no snapshot yet has
-// its first one built here. A request never waits for a rebuild: a config
-// change is published by InvalidateDynamicCache, and until that finishes
-// requests keep the previous revision. A published snapshot older than the
-// store's config (a failed build, or a change that reached the store without
-// the callback) still serves the request, which is counted and starts the
-// org's background rebuild (rebuildBehind).
+// holds, else the published one, which rc then keeps for the rest of its
+// life. An org with a config but no snapshot yet has its first one built
+// here; an org with no config gets an empty snapshot that is not published,
+// so a config that arrives mid-request does not apply to its later stages.
+// A request never waits for a rebuild: a config change is published by
+// InvalidateDynamicCache, and until that finishes requests keep the previous
+// revision. A published snapshot older than the store's config (a failed
+// build, or a change that reached the store without the callback) still
+// serves the request, which is counted and starts the org's background
+// rebuild (rebuildBehind).
 func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string) *orgSnapshot {
 	if p.tenantStore == nil || orgID == "" {
 		return nil
 	}
-	if held, ok := rc.GuardrailSnapshot.(*orgSnapshot); ok && held != nil && held.owner == p && held.orgID == orgID {
-		return held
+	held, _ := rc.GuardrailSnapshot.(*requestSnapshots)
+	if held != nil && held.owner == p {
+		for _, s := range held.snaps {
+			if s.orgID == orgID {
+				return s
+			}
+		}
+	} else {
+		held = &requestSnapshots{owner: p}
 	}
 	slot := p.slotFor(orgID)
 	var snap *orgSnapshot
 	if slot != nil {
 		snap = slot.current.Load()
 	}
-	switch {
-	case snap != nil:
+	if snap != nil {
 		if p.behindStore(snap) {
 			p.servedBehind(orgID, slot)
 		}
-	case p.tenantStore.Get(orgID) == nil:
-		return nil
-	default:
+	} else if cfg, hash, ok := p.tenantStore.GetWithHash(orgID); cfg == nil {
+		snap = &orgSnapshot{owner: p, orgID: orgID, configHash: hash, hasConfig: ok, rulesDigest: noRulesDigest}
+	} else {
 		built, _ := p.reloadOrg(orgID, true)
 		if snap = p.publishedOrgSnapshot(orgID); snap == nil {
 			// The first build failed, so there is no revision to fall back
@@ -229,7 +292,8 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 			snap = built
 		}
 	}
-	rc.GuardrailSnapshot = snap
+	held.snaps = append(held.snaps, snap)
+	rc.GuardrailSnapshot = held
 	return snap
 }
 
@@ -357,7 +421,7 @@ func (p *GuardrailPlugin) countSnapshotEvent(name, help string) {
 func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *tenant.OrgConfig, hash [32]byte, hasConfig bool) (*orgSnapshot, error) {
 	snap := &orgSnapshot{
 		owner: p, orgID: orgID, revision: revision, config: cfg,
-		configHash: hash, hasConfig: hasConfig, builtAt: time.Now(),
+		configHash: hash, hasConfig: hasConfig, rulesDigest: digestGuardrails(cfg), builtAt: time.Now(),
 	}
 	if cfg == nil || cfg.Guardrails == nil {
 		return snap, nil
@@ -437,3 +501,9 @@ func (c unbuiltOrgCheck) Stage() Stage { return StagePre }
 func (c unbuiltOrgCheck) Check(context.Context, *CheckInput) *CheckResult {
 	return ExecutionFailure("guardrail check could not be built")
 }
+
+// RealtimeReady reports the stand-in as unavailable, so a realtime session
+// that would bind it as a blocking check is refused before the vendor is
+// dialled (validateRealtimeRules), not on its first text unit. BindRealtime
+// does not bind it when the org's fail_open admits it or it does not block.
+func (c unbuiltOrgCheck) RealtimeReady() error { return ErrRealtimeUnavailable }

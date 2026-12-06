@@ -138,10 +138,11 @@ type RequestContext struct {
 	// Guardrail results — populated by the guardrails plugin with triggered checks.
 	GuardrailResults []GuardrailResult
 
-	// GuardrailSnapshot is the org guardrail snapshot (config and the checks
-	// built from it, under one revision) this request uses. The guardrails
-	// plugin sets it on first use so every stage of the request sees the same
-	// revision, even if a config reload publishes a newer one meanwhile.
+	// GuardrailSnapshot holds the org guardrail snapshots (config, org checks
+	// and key policies, under one revision per org) this request uses. The
+	// guardrails plugin sets it on first use so every stage of the request
+	// sees the same revision, even if a config reload publishes a newer one
+	// meanwhile.
 	GuardrailSnapshot any `json:"-"`
 
 	// Multimodal request/response pairs — only one pair is set per request.

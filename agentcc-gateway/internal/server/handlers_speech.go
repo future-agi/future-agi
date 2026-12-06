@@ -217,6 +217,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if session.Kind == speech.Transcription && speechPolicy.Has(guardrails.StagePost) {
 		relayConfig.FilterProvider = inspector.Provider
 	}
+	// The session is bound to one revision of the org's guardrail config. Once
+	// that config changes, both directions refuse their next frame, including
+	// on a session that bound no checks, and the client reconnects to bind
+	// the new revision.
+	relayConfig.FilterClient = refuseAfterPolicyChange(speechPolicy, relayConfig.FilterClient)
+	relayConfig.FilterProvider = refuseAfterPolicyChange(speechPolicy, relayConfig.FilterProvider)
 	realtime.NewRelay(relaySession, relayConfig, slog.Default()).Start()
 	expire.Stop()
 	relaySession.Close("relay_done")
@@ -269,6 +275,21 @@ func speechClientKey(r *http.Request) string {
 		return key
 	}
 	return r.URL.Query().Get("api_key")
+}
+
+// refuseAfterPolicyChange wraps a relay filter so that every frame first checks
+// that the session's bound guardrail revision is still current; next, if nil,
+// passes the frame through unchanged.
+func refuseAfterPolicyChange(policy *guardrails.RealtimePolicy, next func(int, []byte) ([]realtime.Frame, error)) func(int, []byte) ([]realtime.Frame, error) {
+	return func(messageType int, data []byte) ([]realtime.Frame, error) {
+		if err := policy.Current(); err != nil {
+			return nil, err
+		}
+		if next == nil {
+			return []realtime.Frame{{MessageType: messageType, Data: data}}, nil
+		}
+		return next(messageType, data)
+	}
 }
 
 // speechDialError reports a refused upstream handshake with the vendor's own message. A request

@@ -40,6 +40,7 @@ func (b *cacheGateBackend) Set(key string, response *models.ChatCompletionRespon
 
 type cacheGateFixture struct {
 	send     func(key, user, metadata string) *httptest.ResponseRecorder
+	setOrg   func(cfg *tenant.OrgConfig) // writes the org config and fires the change callback, as the admin handler does
 	tenants  *tenant.Store
 	backend  *cacheGateBackend
 	upstream *dialectUpstream
@@ -78,7 +79,8 @@ func newCacheGateFixture(t *testing.T, settings *tenant.GuardrailConfig) cacheGa
 	backend := &cacheGateBackend{Backend: cache.NewMemoryBackend(cache.NewStore(100))}
 	cached := cacheplugin.New(backend, time.Minute)
 	cached.SetTenantStore(tenants)
-	plugins := pipeline.NewEngine(authplugin.New(keys, true), cached, guardrails.NewPlugin(engine, registry, factory, nil, tenants))
+	guardrailPlugin := guardrails.NewPlugin(engine, registry, factory, nil, tenants)
+	plugins := pipeline.NewEngine(authplugin.New(keys, true), cached, guardrailPlugin)
 	srv := New(cfg, "", providersRegistry, plugins, keys, engine, nil, nil, testModelDBPtr(), tenants, nil)
 	srv.ready.Store(true)
 	send := func(key, user, metadata string) *httptest.ResponseRecorder {
@@ -93,7 +95,11 @@ func newCacheGateFixture(t *testing.T, settings *tenant.GuardrailConfig) cacheGa
 		srv.httpServer.Handler.ServeHTTP(w, req)
 		return w
 	}
-	return cacheGateFixture{send: send, tenants: tenants, backend: backend, upstream: up}
+	setOrg := func(cfg *tenant.OrgConfig) {
+		tenants.Set("cache-gate-org", cfg)
+		guardrailPlugin.InvalidateDynamicCache("cache-gate-org")
+	}
+	return cacheGateFixture{send: send, setOrg: setOrg, tenants: tenants, backend: backend, upstream: up}
 }
 
 func cacheGateSettings(check map[string]interface{}) *tenant.GuardrailConfig {
@@ -171,11 +177,11 @@ func TestCacheGateUnselectedAndPolicyRevocation(t *testing.T) {
 	}
 	// Immutable config replacement revokes the policy. Unscoped cache behavior
 	// is intentionally restored (and can reuse the unscoped key's entry).
-	f.tenants.Set("cache-gate-org", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
 	if w := f.send("selected", "restricted", ""); w.Code != http.StatusOK || w.Header().Get("X-Agentcc-Cache") != "hit_exact" {
 		t.Fatalf("revoked policy status=%d cache=%q", w.Code, w.Header().Get("X-Agentcc-Cache"))
 	}
-	f.tenants.Set("cache-gate-org", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: settings})
+	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: settings})
 	if w := f.send("selected", "restricted", ""); w.Code != http.StatusForbidden {
 		t.Fatalf("reassigned policy status=%d", w.Code)
 	}
@@ -212,7 +218,7 @@ func TestCacheGateInFlightFailOpenNeverStores(t *testing.T) {
 	}
 	strict := *settings
 	strict.FailOpen = false
-	f.tenants.Set("cache-gate-org", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &strict})
+	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &strict})
 	close(release)
 	first := <-done
 	second := f.send("selected", "same", "")
@@ -240,7 +246,7 @@ func TestCacheGateEffectiveTimeoutChange(t *testing.T) {
 	first := f.send("selected", "same", "")
 	fast := *settings
 	fast.TimeoutMs = 1
-	f.tenants.Set("cache-gate-org", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &fast})
+	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &fast})
 	second := f.send("selected", "same", "")
 	t.Logf("slow=%d fast=%d upstream=%d hook_calls=%d gets=%d sets=%d", first.Code, second.Code, f.upstream.served(), calls.Load(), f.backend.gets.Load(), f.backend.sets.Load())
 	if first.Code != http.StatusOK || second.Code != http.StatusServiceUnavailable || f.upstream.served() != 1 || f.backend.gets.Load() != 0 || f.backend.sets.Load() != 0 {
@@ -264,7 +270,7 @@ func TestCacheGateEffectiveFailOpenChange(t *testing.T) {
 	}
 	strict := *settings
 	strict.FailOpen = false
-	f.tenants.Set("cache-gate-org", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &strict})
+	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &strict})
 	second := f.send("selected", "same", "")
 	t.Logf("fail_open=%d fail_closed=%d cache=%q upstream=%d webhook=%d cache_get=%d cache_set=%d", first.Code, second.Code, second.Header().Get("X-Agentcc-Cache"), f.upstream.served(), webhookCalls.Load(), f.backend.gets.Load(), f.backend.sets.Load())
 	if second.Code != http.StatusServiceUnavailable || !strings.Contains(second.Body.String(), "guardrail_unavailable") || f.upstream.served() != 1 || webhookCalls.Load() != 2 || f.backend.gets.Load() != 0 || f.backend.sets.Load() != 0 {

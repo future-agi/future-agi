@@ -76,7 +76,11 @@ func TestKeyPolicyInstanceFollowsCheckConfig(t *testing.T) {
 	}
 	// The config changes; the instance built for v1 is still cached (the
 	// request that built it finished after the change cleared the cache).
+	// ReloadOrg publishes the new revision without clearing the cache.
 	store.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{policy("beta")}}})
+	if err := p.ReloadOrg("org"); err != nil {
+		t.Fatal(err)
+	}
 	if r := send("say beta"); r.Action != pipeline.ShortCircuit {
 		t.Fatalf("v2: %+v; want the new word blocked", r)
 	}

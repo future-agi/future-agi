@@ -258,8 +258,9 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	previous := h.store.GetAll()
-	h.store.LoadBulk(configs)
+	// The store reports the orgs the load removed, read under the same lock
+	// as the swap, so an org written concurrently is never missed.
+	removed := h.store.LoadBulk(configs)
 
 	// Evict all cached provider instances since all configs changed.
 	if h.orgProviderCache != nil {
@@ -271,10 +272,8 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		for orgID := range configs {
 			h.onConfigChange(orgID)
 		}
-		for orgID := range previous {
-			if _, kept := configs[orgID]; !kept {
-				h.onConfigChange(orgID)
-			}
+		for _, orgID := range removed {
+			h.onConfigChange(orgID)
 		}
 	}
 

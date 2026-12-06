@@ -59,6 +59,22 @@ func TestOrgReloadLoadBulkThenMergeBulkIsAChange(t *testing.T) {
 	})
 }
 
+// LoadBulk reports exactly the orgs it removed, including one written just
+// before the load, and none it kept.
+func TestOrgReloadLoadBulkReturnsRemovedOrgs(t *testing.T) {
+	s := NewStore()
+	s.Set("org-a", orgReloadConfig(false))
+	s.Set("org-b", orgReloadConfig(false))
+	s.Set("org-late", orgReloadConfig(true)) // written after the caller last listed the store
+	removed := s.LoadBulk(map[string]*OrgConfig{"org-b": orgReloadConfig(true), "org-new": orgReloadConfig(false)})
+	if len(removed) != 2 || removed[0] != "org-a" || removed[1] != "org-late" {
+		t.Fatalf("removed = %v, want [org-a org-late]", removed)
+	}
+	if again := s.LoadBulk(map[string]*OrgConfig{"org-b": orgReloadConfig(true), "org-new": orgReloadConfig(false)}); len(again) != 0 {
+		t.Fatalf("a load that keeps every org reported %v removed", again)
+	}
+}
+
 // GetWithHash returns a hash that follows the config's content: an equal copy
 // keeps it, new content changes it, and a deleted org has none.
 func TestOrgReloadGetWithHashFollowsContent(t *testing.T) {

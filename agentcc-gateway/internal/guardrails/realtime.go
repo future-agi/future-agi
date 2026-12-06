@@ -9,10 +9,12 @@ import (
 	"maps"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // ErrRealtimeUnavailable marks a supported checker whose required dependency
@@ -22,11 +24,73 @@ var ErrRealtimeUnavailable = errors.New("realtime guardrail unavailable")
 
 // RealtimePolicy is an immutable session snapshot. Blocking checks run synchronously,
 // fail closed, and never share a request with another check or with the relay.
-// Reconnect after changing org/key policy to start a session with the new policy.
+//
+// A session is bound to one revision of its org's guardrail config: org checks
+// and key policies from the same snapshot. It is not rebound mid-session: the
+// pre-dial refusals (an unreadable blocking direction, an unavailable checker)
+// were decided for this binding, and changing rules under an open vendor
+// connection would skip them. Instead, once the org's guardrail config differs
+// from the bound one, Current fails and the session refuses every later frame
+// and text unit with guardrail_unavailable; the client reconnects to bind the
+// new revision.
 type RealtimePolicy struct {
 	rules    [2][]resolvedRule
 	metadata map[string]string
 	model    string
+
+	// The bound revision, watched by Current; store is nil when the session
+	// has no org config to follow.
+	store      *tenant.Store
+	orgID      string
+	boundHash  [32]byte
+	boundHas   bool
+	boundRules [32]byte
+
+	// Current's memo of the last store version it found unchanged in its
+	// guardrail section, and whether it found a change (which is final).
+	watchMu sync.Mutex
+	seenOK  bool
+	seenHas bool
+	seen    [32]byte
+	changed bool
+}
+
+// errRealtimeRevisionChanged ends a session whose bound guardrail revision is
+// no longer the org's. It uses the existing unavailable classification: the
+// bound checks can no longer decide for the configured policy.
+var errRealtimeRevisionChanged = errors.New("guardrail_unavailable")
+
+// Current reports whether the session's bound guardrail revision is still the
+// org's. It is cheap while the org's config is unchanged (one store read);
+// after any change it compares the guardrail section once per store version,
+// so a change to other settings (providers, budgets) does not end the session.
+// A change is final for the session.
+func (p *RealtimePolicy) Current() error {
+	if p == nil || p.store == nil {
+		return nil
+	}
+	_, hash, ok := p.store.GetWithHash(p.orgID)
+	if ok == p.boundHas && hash == p.boundHash {
+		return nil
+	}
+	p.watchMu.Lock()
+	defer p.watchMu.Unlock()
+	if p.changed {
+		return errRealtimeRevisionChanged
+	}
+	if p.seenOK && ok == p.seenHas && hash == p.seen {
+		return nil
+	}
+	cfg, hash, ok := p.store.GetWithHash(p.orgID)
+	if digestGuardrails(cfg) != p.boundRules {
+		p.changed = true
+		slog.Warn("realtime session refused: org guardrail config changed since it was bound",
+			"org_id", p.orgID,
+		)
+		return errRealtimeRevisionChanged
+	}
+	p.seenOK, p.seenHas, p.seen = true, ok, hash
+	return nil
 }
 
 // RealtimeText names the directions in which a realtime session carries text
@@ -47,9 +111,16 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 		return nil, err
 	}
 	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), model: rc.Model}
+	// Org checks, org settings and key policies all come from this one
+	// snapshot (the one resolvePolicy just took), and the session watches it.
+	snap := p.orgSnapshotFor(rc, rc.Metadata["org_id"])
+	if snap != nil {
+		bound.store, bound.orgID = p.tenantStore, snap.orgID
+		bound.boundHash, bound.boundHas, bound.boundRules = snap.configHash, snap.hasConfig, snap.rulesDigest
+	}
 	if requested == policy.RequestPolicyDisabled {
 		// A request override never turns off the key's own policies, as on chat.
-		if err := p.bindRealtimeKeyPolicies(bound, rc, readable); err != nil {
+		if err := p.bindRealtimeKeyPolicies(bound, rc, readable, snap); err != nil {
 			return nil, err
 		}
 		return bound, validateRealtimeRules(bound)
@@ -108,7 +179,6 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 	}
 	if p.tenantStore != nil {
 		// Settings and checks come from one snapshot.
-		snap := p.orgSnapshotFor(rc, rc.Metadata["org_id"])
 		org := snap.orgConfig()
 		if org != nil && org.Guardrails != nil {
 			for name, check := range org.Guardrails.Checks {
@@ -129,6 +199,13 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 					action = ActionBlock
 				}
 				g := snap.checks[name]
+				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (action != ActionBlock || org.Guardrails.FailOpen) {
+					// A check whose first build failed: as on chat, the org's
+					// fail_open admits it and a non-blocking check only logs, so
+					// it is not bound. A blocking one is bound and refused
+					// before the dial by its RealtimeReady.
+					continue
+				}
 				if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
 					if action == ActionBlock {
 						return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
@@ -143,7 +220,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 			}
 		}
 	}
-	if err := p.bindRealtimeKeyPolicies(bound, rc, readable); err != nil {
+	if err := p.bindRealtimeKeyPolicies(bound, rc, readable, snap); err != nil {
 		return nil, err
 	}
 	if err := validateRealtimeRules(bound); err != nil {
@@ -169,12 +246,15 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 //
 // Neither the key's static overrides nor an X-Guardrail-Policy header change
 // the bound checks: on chat, too, key policies cannot be weakened.
-func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *models.RequestContext, readable RealtimeText) *models.APIError {
+//
+// The policies come from snap, the session's snapshot of its org, the same
+// revision its org checks were bound from.
+func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *models.RequestContext, readable RealtimeText, snap *orgSnapshot) *models.APIError {
 	if p.tenantStore == nil {
 		return nil
 	}
 	orgID := rc.Metadata["org_id"]
-	org := p.tenantStore.Get(orgID)
+	org := snap.orgConfig()
 	if org == nil || org.Guardrails == nil {
 		return nil
 	}
@@ -266,6 +346,9 @@ func (p *RealtimePolicy) Check(ctx context.Context, stage Stage, text string) er
 func (p *RealtimePolicy) CheckModel(ctx context.Context, stage Stage, model, text string) error {
 	if p == nil {
 		return nil
+	}
+	if err := p.Current(); err != nil {
+		return err
 	}
 	if model == "" {
 		model = p.model

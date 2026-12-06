@@ -167,8 +167,8 @@ func TestOrgReloadBulkLoadThenSyncRebuildsSnapshot(t *testing.T) {
 	}
 }
 
-// A bulk load that drops the org replaces its snapshot with an empty one, and
-// a sync that restores the earlier config rebuilds it.
+// A bulk load that drops the org replaces its snapshot with an empty one and
+// then drops its slot, and a sync that restores the earlier config rebuilds it.
 func TestOrgReloadBulkLoadDroppingOrgReplacesSnapshot(t *testing.T) {
 	f := newRebuildFactory("", "", 0)
 	store := tenant.NewStore()
@@ -179,11 +179,16 @@ func TestOrgReloadBulkLoadDroppingOrgReplacesSnapshot(t *testing.T) {
 		t.Fatalf("first revision not serving: %q", got)
 	}
 
-	// The admin handler fires the callback for every org the load dropped.
-	store.LoadBulk(map[string]*tenant.OrgConfig{"other": rebuildGen("x")})
-	p.InvalidateDynamicCache("org")
-	if snap := p.publishedOrgSnapshot("org"); snap == nil || snap.config != nil || snap.hasConfig {
-		t.Fatal("dropped org kept its snapshot")
+	// The admin handler fires the callback for every org the load removed.
+	removed := store.LoadBulk(map[string]*tenant.OrgConfig{"other": rebuildGen("x")})
+	if len(removed) != 1 || removed[0] != "org" {
+		t.Fatalf("bulk load reported removed orgs %v, want [org]", removed)
+	}
+	for _, orgID := range removed {
+		p.InvalidateDynamicCache(orgID)
+	}
+	if p.publishedOrgSnapshot("org") != nil || p.slotFor("org") != nil {
+		t.Fatal("dropped org kept its snapshot or slot")
 	}
 	if got := servedGen(t, p); got != "" {
 		t.Fatalf("dropped org still ran its checks: %q", got)
@@ -196,8 +201,9 @@ func TestOrgReloadBulkLoadDroppingOrgReplacesSnapshot(t *testing.T) {
 	}
 }
 
-// Deleting the org replaces its snapshot: through the change callback at once,
-// and without it by the background rebuild a request starts.
+// Deleting the org replaces its snapshot and drops its slot: through the
+// change callback at once, and without it by the background rebuild a request
+// starts.
 func TestOrgReloadOrgDeleteReplacesSnapshot(t *testing.T) {
 	for _, callback := range []bool{true, false} {
 		t.Run(fmt.Sprintf("callback=%t", callback), func(t *testing.T) {
@@ -221,11 +227,21 @@ func TestOrgReloadOrgDeleteReplacesSnapshot(t *testing.T) {
 				}
 				waitRebuild(t, done)
 			}
-			if snap := p.publishedOrgSnapshot("org"); snap == nil || snap.config != nil || snap.hasConfig {
-				t.Fatal("deleted org kept its snapshot")
+			if p.publishedOrgSnapshot("org") != nil || p.slotFor("org") != nil {
+				t.Fatal("deleted org kept its snapshot or slot")
 			}
 			if got := servedGen(t, p); got != "" {
 				t.Fatalf("deleted org still ran its checks: %q", got)
+			}
+			if p.slotFor("org") != nil {
+				t.Fatal("a request for the deleted org created a slot")
+			}
+
+			// The org gets a config again: its first request builds a new slot.
+			store.Set("org", rebuildGen("2"))
+			p.InvalidateDynamicCache("org")
+			if got := servedGen(t, p); got != "gen-2" {
+				t.Fatalf("recreated org not served its new config: %q", got)
 			}
 		})
 	}
@@ -492,9 +508,10 @@ func realtimeGen(t *testing.T, bound *RealtimePolicy) string {
 	return c.gen
 }
 
-// A realtime session bound before a reload keeps the checks and actions of
-// its revision; a session bound after it gets the new revision.
-func TestOrgReloadRealtimeSessionKeepsItsSnapshot(t *testing.T) {
+// A realtime session is bound to one revision. Its binding never changes, and
+// once the org's guardrail config changes it refuses every later text unit
+// (it is not rebound); a session bound after the reload gets the new revision.
+func TestOrgReloadRealtimeSessionRefusedAfterRevisionChange(t *testing.T) {
 	f := newRebuildFactory("", "", 0)
 	store := tenant.NewStore()
 	store.Set("org", reloadActionConfig("1", "warn"))
@@ -506,6 +523,9 @@ func TestOrgReloadRealtimeSessionKeepsItsSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
+	if err := bound.Check(context.Background(), StagePre, "synthetic text"); err != nil {
+		t.Fatalf("current session refused: %v", err)
+	}
 
 	store.Set("org", reloadActionConfig("2", "block"))
 	p.InvalidateDynamicCache("org")
@@ -513,8 +533,13 @@ func TestOrgReloadRealtimeSessionKeepsItsSnapshot(t *testing.T) {
 	if gen := realtimeGen(t, bound); gen != "1" || bound.Blocking(StagePre) {
 		t.Fatalf("session bound before the reload changed: gen %q, blocking %v", gen, bound.Blocking(StagePre))
 	}
-	if err := bound.Check(context.Background(), StagePre, "synthetic text"); err != nil {
-		t.Fatalf("session bound before the reload ran the new action: %v", err)
+	for range 2 {
+		if err := bound.Check(context.Background(), StagePre, "synthetic text"); err == nil || err.Error() != "guardrail_unavailable" {
+			t.Fatalf("session bound before the reload was not refused: %v", err)
+		}
+	}
+	if err := bound.Current(); err == nil {
+		t.Fatal("Current reports an outdated binding as current")
 	}
 	rebound, err := p.BindRealtime(first, RealtimeTextBoth)
 	if err != nil {
@@ -533,7 +558,197 @@ func TestOrgReloadRealtimeSessionKeepsItsSnapshot(t *testing.T) {
 	if gen := realtimeGen(t, fresh); gen != "2" || !fresh.Blocking(StagePre) {
 		t.Fatalf("session bound after the reload: gen %q, blocking %v", gen, fresh.Blocking(StagePre))
 	}
-	if err := fresh.Check(context.Background(), StagePre, "synthetic text"); err == nil {
-		t.Fatal("session bound after the reload did not apply the new block action")
+	if err := fresh.Check(context.Background(), StagePre, "synthetic text"); err == nil || err.Error() != "realtime_guardrail_blocked" {
+		t.Fatalf("session bound after the reload did not apply the new block action: %v", err)
 	}
+}
+
+// A change to settings outside the guardrail section does not end a session;
+// a session that bound no checks is refused once checks are added.
+func TestOrgReloadRealtimeSessionFollowsOnlyGuardrailChanges(t *testing.T) {
+	t.Run("unrelated change", func(t *testing.T) {
+		f := newRebuildFactory("", "", 0)
+		store := tenant.NewStore()
+		store.Set("org", reloadActionConfig("1", "warn"))
+		p := NewPlugin(nil, nil, f.build, nil, store)
+		rc := reloadRequest()
+		defer rc.Release()
+		bound, err := p.BindRealtime(rc, RealtimeTextBoth)
+		if err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+		same := reloadActionConfig("1", "warn")
+		same.Providers = map[string]*tenant.ProviderConfig{"synthetic": {Enabled: true}}
+		store.Set("org", same)
+		p.InvalidateDynamicCache("org")
+		for range 2 {
+			if err := bound.Check(context.Background(), StagePre, "synthetic text"); err != nil {
+				t.Fatalf("a provider change ended the session: %v", err)
+			}
+		}
+	})
+	t.Run("checks added to a session that bound none", func(t *testing.T) {
+		f := newRebuildFactory("", "", 0)
+		store := tenant.NewStore()
+		store.Set("org", &tenant.OrgConfig{})
+		p := NewPlugin(nil, nil, f.build, nil, store)
+		rc := reloadRequest()
+		defer rc.Release()
+		bound, err := p.BindRealtime(rc, RealtimeTextBoth)
+		if err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+		if bound.Has(StagePre) || bound.Has(StagePost) || bound.Current() != nil {
+			t.Fatal("empty binding not current")
+		}
+		store.Set("org", reloadActionConfig("2", "block"))
+		p.InvalidateDynamicCache("org")
+		if err := bound.Current(); err == nil || err.Error() != "guardrail_unavailable" {
+			t.Fatalf("session without checks kept running after checks were added: %v", err)
+		}
+	})
+}
+
+// A check whose first build failed is bound to a realtime session as on chat:
+// a blocking one with fail_open off refuses the session before the dial
+// (503 guardrail_unavailable); fail_open on, or a non-blocking action, admits
+// the session without it.
+func TestOrgReloadRealtimeFirstBuildFailure(t *testing.T) {
+	for _, tc := range []struct {
+		action   string
+		failOpen bool
+		refused  bool
+	}{
+		{"block", false, true},
+		{"block", true, false},
+		{"warn", false, false},
+	} {
+		t.Run(fmt.Sprintf("%s/fail_open=%t", tc.action, tc.failOpen), func(t *testing.T) {
+			f := newRebuildFactory("", "1", -1)
+			store := tenant.NewStore()
+			cfg := reloadActionConfig("1", tc.action)
+			cfg.Guardrails.FailOpen = tc.failOpen
+			store.Set("org", cfg)
+			p := NewPlugin(nil, nil, f.build, nil, store)
+			fastRebuilds(p, 3, time.Hour)
+			rc := reloadRequest()
+			defer rc.Release()
+			bound, err := p.BindRealtime(rc, RealtimeTextBoth)
+			if tc.refused {
+				if err == nil || err.Status != 503 || err.Code != "guardrail_unavailable" {
+					t.Fatalf("session with an unbuilt blocking check was not refused before the dial: %+v", err)
+				}
+				if strings.Contains(err.Message, "synthetic-credential-value") {
+					t.Fatalf("refusal repeats config: %s", err.Message)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("admitted session refused: %+v", err)
+			}
+			if bound.Has(StagePre) || bound.Has(StagePost) {
+				t.Fatal("an admitted unbuilt check was bound")
+			}
+		})
+	}
+}
+
+// movedCheckConfigs returns two revisions of one org. In the first the
+// blocking post-stage check guard is in key-a's policy; in the second it has
+// moved to the org's own checks, beside any extra org checks.
+func movedCheckConfigs(extra map[string]map[string]interface{}) (keyScoped, orgScoped *tenant.OrgConfig) {
+	keyScoped = &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{
+		ID: "pol", Name: "pol", Mode: "enforce", KeyIDs: []string{"key-a"},
+		Checks: map[string]*tenant.GuardrailCheck{
+			"guard": {Enabled: true, Action: "block", Config: map[string]interface{}{"gen": "1", "stage": "post"}},
+		},
+	}}}}
+	checks := map[string]*tenant.GuardrailCheck{
+		"guard": {Enabled: true, Action: "block", Config: map[string]interface{}{"gen": "2", "stage": "post"}},
+	}
+	for name, cfg := range extra {
+		checks[name] = &tenant.GuardrailCheck{Enabled: true, Action: "warn", Config: cfg}
+	}
+	return keyScoped, &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{Checks: checks}}
+}
+
+func startMovedCheckRequest(t *testing.T, p *GuardrailPlugin) *models.RequestContext {
+	t.Helper()
+	rc := keyTestContext("key-a")
+	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
+		rc.Release()
+		t.Fatalf("pre stage refused: %+v", res)
+	}
+	return rc
+}
+
+// finishMovedCheckRequest runs the post stage and fails unless guard blocked
+// it, from whichever scope the request's revision has it in.
+func finishMovedCheckRequest(t *testing.T, p *GuardrailPlugin, rc *models.RequestContext, when string) {
+	t.Helper()
+	defer rc.Release()
+	reloadRespond(rc)
+	rc.Inspection.Complete(models.InspectionOutput, rc.Response)
+	res := p.ProcessResponse(context.Background(), rc)
+	if res.Action == pipeline.Continue || res.Error == nil || res.Error.Code != "content_blocked" {
+		t.Fatalf("request %s: guard was absent: %+v", when, res)
+	}
+}
+
+// A blocking check moved from a key policy to the org during a reload is
+// never absent: org checks and key policies come from one revision for each
+// request, so every request runs it in one scope or the other.
+func TestOrgReloadCheckMovedFromKeyToOrgIsNeverAbsent(t *testing.T) {
+	t.Run("swap", func(t *testing.T) {
+		f := newReloadFactory("2")
+		keyScoped, orgScoped := movedCheckConfigs(nil)
+		store := tenant.NewStore()
+		store.Set("org", keyScoped)
+		p := NewPlugin(nil, nil, f.build, nil, store)
+		done := fastRebuilds(p, 3, time.Hour)
+
+		before := startMovedCheckRequest(t, p)
+
+		store.Set("org", orgScoped)
+		reloaded := make(chan struct{})
+		go func() {
+			defer close(reloaded)
+			p.InvalidateDynamicCache("org")
+		}()
+		f.waitEntered(t)
+
+		// While the new revision is being built, a new request is served the
+		// published one, with guard in the key policy.
+		during := startMovedCheckRequest(t, p)
+		finishMovedCheckRequest(t, p, during, "during the build")
+
+		close(f.release)
+		select {
+		case <-reloaded:
+		case <-time.After(5 * time.Second):
+			t.Fatal("reload did not finish")
+		}
+		waitRebuild(t, done)
+
+		// Started before the swap, finished after it: its own revision.
+		finishMovedCheckRequest(t, p, before, "spanning the swap")
+		after := startMovedCheckRequest(t, p)
+		finishMovedCheckRequest(t, p, after, "after the swap")
+	})
+
+	t.Run("failed build", func(t *testing.T) {
+		f := newReloadFactory("")
+		keyScoped, orgScoped := movedCheckConfigs(map[string]map[string]interface{}{"broken": {"fail": true}})
+		store := tenant.NewStore()
+		store.Set("org", keyScoped)
+		p := NewPlugin(nil, nil, f.build, nil, store)
+		done := fastRebuilds(p, 2, time.Hour)
+		startMovedCheckRequest(t, p).Release()
+
+		store.Set("org", orgScoped)
+		p.InvalidateDynamicCache("org") // fails: the key-scoped revision keeps serving
+		rc := startMovedCheckRequest(t, p)
+		finishMovedCheckRequest(t, p, rc, "after a failed build")
+		waitRebuild(t, done)
+	})
 }

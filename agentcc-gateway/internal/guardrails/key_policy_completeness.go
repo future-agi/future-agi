@@ -19,16 +19,16 @@ func selectedPrincipal(rc *models.RequestContext) (orgID, keyID string) {
 	return rc.Metadata["org_id"], rc.Metadata["auth_key_id"]
 }
 
+// selectedConfig reads the principal org's guardrail config from the request's
+// snapshot of that org (orgSnapshotFor), the same revision its org checks
+// use, so every admission and stage of one request resolves key policies
+// from one revision. A new request takes the newest published revision.
 func (p *GuardrailPlugin) selectedConfig(rc *models.RequestContext) (string, string, *tenant.GuardrailConfig) {
 	orgID, keyID := selectedPrincipal(rc)
 	if p.tenantStore == nil || orgID == "" || keyID == "" {
 		return orgID, keyID, nil
 	}
-	org := p.tenantStore.Get(orgID)
-	if org == nil {
-		return orgID, keyID, nil
-	}
-	return orgID, keyID, org.Guardrails
+	return orgID, keyID, p.orgSnapshotFor(rc, orgID).guardrailConfig()
 }
 
 // selectedCheckStage keeps unavailable checks applicable to the content an

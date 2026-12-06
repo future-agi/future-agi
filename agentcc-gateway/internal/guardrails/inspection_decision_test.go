@@ -122,6 +122,7 @@ func TestSelectedOutputUsesReaderNotCreatorAndRechecksCurrentPolicy(t *testing.T
 	// read verdict. The unavailable checker follows ordinary fail-closed rules.
 	pol.Checks = map[string]*tenant.GuardrailCheck{"missing-check": {Enabled: true, Action: "block"}}
 	p.tenantStore.Set("org", &tenant.OrgConfig{Guardrails: cfg})
+	p.InvalidateDynamicCache("org") // the change callback every store writer fires
 	rc := keyTestContext("reader")
 	defer rc.Release()
 	if err := p.AdmitSelectedRequest(context.Background(), rc); err == nil || err.Code != "guardrail_unavailable" {
@@ -206,6 +207,7 @@ func TestSelectedOutputRevisionPreservesCompletedInputInvocation(t *testing.T) {
 				strict := *cfg
 				strict.FailOpen = false
 				p.tenantStore.Set("org", &tenant.OrgConfig{Guardrails: &strict})
+				p.InvalidateDynamicCache("org") // the change callback every store writer fires
 				rc.Response = &models.ChatCompletionResponse{}
 				rc.Inspection.Complete(models.InspectionOutput, rc.Response)
 				return nil
@@ -220,17 +222,20 @@ func TestSelectedOutputRevisionPreservesCompletedInputInvocation(t *testing.T) {
 			if output.calls != wantOutputCalls {
 				t.Fatalf("output admission calls=%d want=%d", output.calls, wantOutputCalls)
 			}
-			// A new request and an independent repeated PRE admission must
-			// both resolve the new strict policy, not freeze policy forever.
+			// One request sees one revision: a repeated PRE admission within
+			// the same request keeps the fail-open revision it started with,
+			// and its completed decision. A new request resolves the new
+			// strict policy, so policy is not frozen beyond the request.
+			if err := p.AdmitSelectedRequest(context.Background(), rc); err != nil || rc.Inspection.ReleaseError() != nil {
+				t.Fatalf("repeated admission within the request changed revision: err=%v release=%v", err, rc.Inspection.ReleaseError())
+			}
 			next := keyTestContext("key-a")
 			defer next.Release()
-			for _, current := range []*models.RequestContext{next, rc} {
-				if err := p.AdmitSelectedRequest(context.Background(), current); err == nil || err.Code != "guardrail_unavailable" {
-					t.Fatalf("independent admission reused fail-open decision: %v", err)
-				}
-				if current.Inspection.ReleaseError() == nil {
-					t.Fatal("failed independent admission retained a release decision")
-				}
+			if err := p.AdmitSelectedRequest(context.Background(), next); err == nil || err.Code != "guardrail_unavailable" {
+				t.Fatalf("new request reused the fail-open revision: %v", err)
+			}
+			if next.Inspection.ReleaseError() == nil {
+				t.Fatal("failed new admission retained a release decision")
 			}
 		})
 	}
@@ -249,10 +254,19 @@ func TestSelectedStoredOutputRevisionRechecksSameReceipt(t *testing.T) {
 	changed := keyTestPolicy("reader-current", "enforce", "block", false)
 	changed.Checks["secret"].ConfigurationError = "invalid_config"
 	p.tenantStore.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{changed}}})
-	if err := p.AdmitSelectedOutput(context.Background(), rc); err == nil || err.Code != "guardrail_unavailable" || g.calls != 1 {
-		t.Fatalf("repeated stored admission reused old decision: err=%v calls=%d", err, g.calls)
+	p.InvalidateDynamicCache("org") // the change callback every store writer fires
+	// One request sees one revision: a repeated admission within the same read
+	// keeps the revision and decision it already has.
+	if err := p.AdmitSelectedOutput(context.Background(), rc); err != nil || g.calls != 1 || rc.Inspection.ReleaseError() != nil {
+		t.Fatalf("repeated admission within the read changed revision: err=%v calls=%d release=%v", err, g.calls, rc.Inspection.ReleaseError())
 	}
-	if rc.Inspection.ReleaseError() == nil {
+	// The next read of the same stored receipt rechecks under the new revision.
+	next := storedInspectionContext(false, true)
+	defer next.Release()
+	if err := p.AdmitSelectedOutput(context.Background(), next); err == nil || err.Code != "guardrail_unavailable" || g.calls != 1 {
+		t.Fatalf("next stored admission reused old decision: err=%v calls=%d", err, g.calls)
+	}
+	if next.Inspection.ReleaseError() == nil {
 		t.Fatal("unavailable current output retained a release decision")
 	}
 }
