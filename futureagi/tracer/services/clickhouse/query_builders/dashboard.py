@@ -3552,12 +3552,24 @@ class DashboardQueryBuilder:
                         f"toString(round({alias}.eval_score * 100)))"
                     )
 
+                # Scope the eval rows to the workspace (or organization when no
+                # workspace is set) and skip deleted rows, like the other eval
+                # joins.
+                params["organization_id"] = self.organization_id
+                params["workspace_id"] = self.workspace_id
+                eval_scope = (
+                    f"{alias}.workspace_id = toUUID(%(workspace_id)s)"
+                    if self.workspace_id
+                    else f"{alias}.organization_id = toUUID(%(organization_id)s)"
+                )
                 join_clause = (
                     f"LEFT JOIN usage_apicalllog AS {alias} FINAL "
                     f"ON {alias}.eval_trace_id = s.trace_id "
                     f"AND {alias}.source_id = %({param_key})s "
+                    f"AND {eval_scope} "
                     f"AND {alias}.status = 'success' "
-                    f"AND {alias}._peerdb_is_deleted = 0"
+                    f"AND {alias}._peerdb_is_deleted = 0 "
+                    f"AND {alias}.deleted = 0"
                 )
                 result.append(
                     {"type": "annotation", "expr": val_expr, "join": join_clause}

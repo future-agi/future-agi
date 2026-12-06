@@ -6233,6 +6233,53 @@ class TestDashboardQueryBuilder:
             "('passed', 'pass', 'true', '1'))" in filter_clauses[0]
         ), "the PASS_FAIL eval filter must select what the widget labels Pass"
 
+    def test_eval_metric_breakdown_join_scopes_to_workspace_or_organization(self):
+        """The eval breakdown join is scoped like the other eval joins: by
+        workspace when one is set, otherwise by organization, and it skips
+        deleted rows.
+        """
+        eval_id = str(uuid.uuid4())
+        org_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        breakdown = {
+            "name": "score_eval",
+            "type": "eval_metric",
+            "config_id": eval_id,
+            "output_type": "SCORE",
+        }
+
+        def _breakdown_join(config_scope):
+            builder = DashboardQueryBuilder(
+                {
+                    "project_ids": ["proj1"],
+                    "granularity": "day",
+                    "time_range": {"preset": "7D"},
+                    "metrics": [],
+                    "breakdowns": [breakdown],
+                    **config_scope,
+                }
+            )
+            params = {}
+            infos = builder._resolve_all_breakdowns(params)
+            assert len(infos) == 1
+            assert infos[0]["type"] == "annotation"
+            return infos[0]["join"], params
+
+        join, params = _breakdown_join(
+            {"organization_id": org_id, "workspace_id": workspace_id}
+        )
+        assert "AND ev0.workspace_id = toUUID(%(workspace_id)s) " in join
+        assert "ev0.organization_id" not in join
+        assert join.endswith("AND ev0.deleted = 0")
+        assert params["workspace_id"] == workspace_id
+        assert params["organization_id"] == org_id
+
+        join, params = _breakdown_join({"organization_id": org_id})
+        assert "AND ev0.organization_id = toUUID(%(organization_id)s) " in join
+        assert "ev0.workspace_id" not in join
+        assert join.endswith("AND ev0.deleted = 0")
+        assert params["organization_id"] == org_id
+
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
             "project_ids": ["proj1"],
