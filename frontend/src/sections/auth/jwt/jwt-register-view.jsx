@@ -719,9 +719,6 @@ export default function JwtRegisterView() {
             {registerSuccess ? (
               <PasswordSentView
                 email={email}
-                isSubmitting={loading}
-                errorMsg={errorMsg}
-                password={password}
                 setRegisterSuccess={setRegisterSuccess}
               />
             ) : (

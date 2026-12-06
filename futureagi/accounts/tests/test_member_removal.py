@@ -9,6 +9,8 @@ Tests the complete user-removal lifecycle:
 - Removed user can be re-invited to the original org
 """
 
+from unittest.mock import patch
+
 import pytest
 from rest_framework import status
 
@@ -388,6 +390,43 @@ class TestOrganizationCreate:
             format="json",
         )
         self._assert_unknown_field(response, "organizationName")
+
+    def test_create_org_starts_post_registration_with_current_arguments(
+        self, api_client, member_user, auth_client
+    ):
+        """The view hands the user id and the new organization id to
+        process_post_registration. It catches every error there and only logs
+        it, so the activity start is the proof the call matched the signature;
+        the arguments must also bind to the activity itself."""
+        from tfc.temporal.background_tasks.activities import (
+            run_post_registration_activity,
+        )
+
+        client = self._get_orgless_client(api_client, member_user, auth_client)
+
+        with patch("tfc.temporal.drop_in.start_activity") as start:
+            response = client.post(
+                "/accounts/organizations/create/",
+                {"organization_name": "Onboarding Org"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        org_id = response.json().get("result", response.json())["organization_id"]
+        started = [
+            c
+            for c in start.call_args_list
+            if c.args[:1] == ("run_post_registration_activity",)
+        ]
+        assert len(started) == 1
+        args = started[0].kwargs["args"]
+        kwargs = started[0].kwargs["kwargs"]
+        assert args == (str(member_user.id), None)
+        assert kwargs == {"organization_id": org_id}
+
+        with patch("accounts.utils._run_post_registration") as run:
+            run_post_registration_activity._original_func(*args, **kwargs)
+        run.assert_called_once_with(str(member_user.id), organization_id=org_id)
 
 
 # ---------------------------------------------------------------------------

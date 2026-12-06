@@ -2781,12 +2781,10 @@ def test_every_signup_dispatches_demo_seeding_after_commit(
             user = first_signup(payload)
             dispatch.assert_not_called()
         dispatch.assert_called_once()
-        user_id, generated_password = dispatch.call_args.args
-        assert user_id == user.id
-        if supplied_password:
-            assert generated_password is None
-        else:
-            assert generated_password
+        assert dispatch.call_args.args == (user.id,)
+        assert dispatch.call_args.kwargs == {}
+        user.refresh_from_db()
+        assert user.has_usable_password() is supplied_password
 
 
 @pytest.mark.django_db

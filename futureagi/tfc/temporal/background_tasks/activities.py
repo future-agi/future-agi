@@ -10,24 +10,42 @@ from tfc.temporal.drop_in import temporal_activity
 
 @temporal_activity(time_limit=600, queue="default")
 def run_post_registration_activity(
-    user_id: str, generated_password: str | None, organization_id: str | None = None
+    user_id: str, _legacy_arg: object = None, organization_id: str | None = None
 ):
     """
     Process post-registration steps.
 
-    - Sends signup email
+    - Sends the welcome email (with a set-password link) to an account that
+      has no password yet
     - Sends HubSpot notification
     - Sends Slack notification
     - Dispatches demo seeding to seed_demo_data_activity (its own retry
       boundary, so seeding retries never resend the notifications above)
+
+    ``_legacy_arg`` is kept for one release, for rolling deploys:
+
+    - The previous release passed a second positional argument, set only
+      when it had generated a password for the account. A truthy value here
+      (from an old web pod, or a job queued before the deploy) means "send
+      the set-password link", even though that account has a usable
+      password. Only its truthiness is used; the value is never read or
+      logged.
+    - New senders pass ``None`` in that position, so a worker still on the
+      previous release accepts the job. ``None`` keeps the current rule.
+
+    Remove it, with the placeholder in process_post_registration, in the
+    release after this one.
     """
     from accounts.utils import _run_post_registration
 
-    if organization_id is None:
-        return _run_post_registration(user_id, generated_password)
-    return _run_post_registration(
-        user_id, generated_password, organization_id=organization_id
-    )
+    send_link = bool(_legacy_arg)
+    del _legacy_arg  # only its truthiness is used
+    kwargs = {}
+    if organization_id is not None:
+        kwargs["organization_id"] = organization_id
+    if send_link:
+        kwargs["send_set_password_link"] = True
+    return _run_post_registration(user_id, **kwargs)
 
 
 @temporal_activity(time_limit=120, queue="default")

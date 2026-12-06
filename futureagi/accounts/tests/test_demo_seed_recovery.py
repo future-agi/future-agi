@@ -241,7 +241,7 @@ def test_marketplace_dispatch_persists_intent_and_pins_organization(signup):
 
     user = signup(seed_demo_data=False)
     with pytest.raises(TimeoutError):
-        process_post_registration(user.id, None)
+        process_post_registration(user.id)
     assert (
         DemoSeedRequest.objects.get(organization_id=user.organization_id).user_id
         == user.id
@@ -260,7 +260,7 @@ def test_one_owner_can_seed_two_organizations(signup):
         user=user, organization=second, role="Owner", level=70, is_active=True
     )
     with pytest.raises(TimeoutError):
-        process_post_registration(user.id, None, organization_id=second.id)
+        process_post_registration(user.id, organization_id=second.id)
     with patch("accounts.user_onboard.upload_demo_dataset"):
         seed_pending_demo_data(user.organization_id)
         seed_pending_demo_data(second.id)
@@ -560,6 +560,8 @@ def test_aws_signup_keeps_notifications_and_creates_seed_intent(monkeypatch):
     ).exists()
     assert DemoSeedRequest.objects.get(organization=org).user_id == user.id
     assert start.call_args.kwargs["kwargs"] == {"organization_id": str(org.id)}
-    assert start.call_args.kwargs["args"][
-        1
-    ]  # Generated credentials still reach the email activity.
+    # Only the user id (plus, for one release, a None placeholder) reaches the
+    # activity; the welcome email mints its own set-password link, because the
+    # account has no usable password.
+    assert start.call_args.kwargs["args"] == (user.id, None)
+    assert not user.has_usable_password()

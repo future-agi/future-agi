@@ -40,7 +40,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
-from tfc.utils.email import email_helper
+from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
 
 logger = structlog.get_logger(__name__)
@@ -439,12 +439,11 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
     # Defensive stripping of deprecated account-update parameters
     data.pop("old_email", None)
     data.pop("update_true", None)
-    user_provided_password = data.get("password") or ""
-    if user_provided_password:
-        generated_password = None
-    else:
-        generated_password = generate_password()
-        data["password"] = generated_password
+    # No password supplied: the account is created with an unusable password
+    # (UserSignupSerializer.create) and the welcome email carries a link to
+    # set one. A password is never generated here to be sent anywhere.
+    if not data.get("password"):
+        data.pop("password", None)
     data.pop("allow_email", False)  # Remove but don't store
     # Extract domain from email
     email_parts = data["email"].split("@")
@@ -536,9 +535,7 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
 
             DemoSeedRequest.objects.create(user=user, organization=organization)
             transaction.on_commit(
-                lambda user_id=user.id, password=generated_password: (
-                    process_post_registration(user_id, password)
-                ),
+                lambda user_id=user.id: process_post_registration(user_id),
                 robust=True,
             )
 
@@ -719,17 +716,73 @@ def send_invite_email(email, organization, inviter):
         logger.exception("invite_email_failed", email=email)
 
 
-def send_signup_email(generated_password, user_email, user_name):
+def issue_password_reset_token(user):
+    """Mint the one-use token behind a password reset link for ``user``.
+
+    Returns ``(token_row, uidb64, token)``; pass the last two to
+    build_password_reset_link. The reset request and the welcome email both
+    mint through here, so a welcome link is a reset link: the same purpose,
+    the same lifetime and the same confirm endpoint.
+    """
+    from django.utils import timezone
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import (
+        PASSWORD_RESET_ORIGIN,
+        PASSWORD_RESET_PURPOSE,
+        AuthToken,
+        AuthTokenType,
+    )
+
+    token_row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+        auth_origin=PASSWORD_RESET_ORIGIN,
+    )
+    token = generate_encrypted_message(
+        {
+            "user_id": str(user.id),
+            "id": str(token_row.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
+    )
+    uidb64 = urlsafe_base64_encode(force_bytes(user.id))
+    return token_row, str(uidb64), token
+
+
+def send_signup_email(user):
+    """Welcome a new account that has no password yet, with a link to set one.
+
+    The link is a password reset link (issue_password_reset_token), so it
+    expires like one; the email says a fresh link comes from "Forgot
+    password". Where mail is not delivered (console or dummy backend) no link
+    is minted, so none is printed to a log.
+    """
+    from accounts.models.auth_token import AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES
+
+    if not email_delivery_configured():
+        logger.info("signup_email_skipped_no_delivery", user_id=str(user.id))
+        return
+
+    token_row, uidb64, token = issue_password_reset_token(user)
+    # The link is never logged; the row id ties this email to the confirmation.
+    logger.info(
+        "signup_set_password_link_issued",
+        user_id=str(user.id),
+        reset_token_id=str(token_row.id),
+    )
     email_helper(
         "Welcome to Future AGI - Your Account is Ready!",
         "user_onboard.html",
         {
-            "first_name": user_name.split(" ")[0],
-            "generated_password": generated_password,
-            # "token": token,
+            "first_name": (user.name or "").split(" ")[0],
+            "set_password_link": build_password_reset_link(uidb64, token),
+            "link_valid_days": AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES // (24 * 60),
             "app_url": settings.APP_URL,
         },
-        [user_email],
+        [user.email],
     )
 
 
@@ -997,12 +1050,21 @@ def _dispatch_demo_seeding(organization_id):
         )
 
 
-def _run_post_registration(user_id, generated_password, organization_id=None):
+def _run_post_registration(
+    user_id,
+    organization_id=None,
+    send_set_password_link=False,
+):
     """Process post-registration steps in a separate thread"""
     user = User.objects.get(id=user_id)
     if user:
-        if generated_password:
-            send_signup_email(generated_password, user.email, user.name)
+        # Only an account created without a password is sent the welcome
+        # email; it carries the link that sets the first password. A job from
+        # the previous release asks for the link explicitly, because that
+        # release had already given the account a password (see
+        # run_post_registration_activity). Remove that flag next release.
+        if send_set_password_link or not user.has_usable_password():
+            send_signup_email(user)
 
         # Each of these returns without a network call unless its key is set
         # (HUBSPOT_API_TOKEN, SLACK_WEBHOOK_CHANNEL), so a self-hosted install
@@ -1060,8 +1122,13 @@ def existing_member_access_will_change(
 
 
 # TODO: use async views to replace this code. its wrong
-def process_post_registration(user_id, generated_password, organization_id=None):
-    """Best-effort fast path; the persisted seed request is recovered on a schedule."""
+def process_post_registration(user_id, organization_id=None):
+    """Best-effort fast path; the persisted seed request is recovered on a schedule.
+
+    Only ids go into the activity's arguments: they are stored in workflow
+    history, so nothing that signs anyone in may travel there. For one release
+    the second positional argument is a ``None`` placeholder (see below).
+    """
     from temporalio.common import WorkflowIDConflictPolicy
 
     # Import the activity to register it
@@ -1077,9 +1144,13 @@ def process_post_registration(user_id, generated_password, organization_id=None)
         DemoSeedRequest.objects.get_or_create(
             organization_id=organization_id, defaults={"user_id": user_id}
         )
+    # For one release the second argument is a None placeholder. A worker
+    # still on the previous release takes (user_id, generated_password) and
+    # would fail on one argument; with None it runs and skips its email. New
+    # workers ignore None. Drop it, with _legacy_arg, next release.
     start_activity(
         "run_post_registration_activity",
-        args=(user_id, generated_password),
+        args=(user_id, None),
         kwargs={"organization_id": str(organization_id)} if organization_id else {},
         queue="default",
         task_id=f"post-registration-{organization_id or user_id}",

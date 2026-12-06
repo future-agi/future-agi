@@ -37,7 +37,6 @@ from accounts.authentication import (
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
-    PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
@@ -73,6 +72,7 @@ from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
+    issue_password_reset_token,
     refresh_pending_invite_expiration,
 )
 from accounts.views.workspace_management import (
@@ -829,27 +829,11 @@ def initiate_password_reset(request):
                         {"message": oss_reset_unavailable_message()}
                     )
 
-                # Send reset password email
-                # Generate a token
-                access_token = AuthToken.objects.create(
-                    user=user,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    is_active=True,
-                    last_used_at=timezone.now(),
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                )
-                token = generate_encrypted_message(
-                    {
-                        "user_id": str(user.id),
-                        "id": str(access_token.id),
-                        "purpose": PASSWORD_RESET_PURPOSE,
-                    }
-                )
+                # Send reset password email. The welcome email's set-password
+                # link is minted by the same helper.
+                access_token, uidb64, token = issue_password_reset_token(user)
 
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.id))
-
-                reset_link = build_password_reset_link(str(uidb64), token)
+                reset_link = build_password_reset_link(uidb64, token)
 
                 # The link sets the account's password, so it is never logged;
                 # the row id correlates this event with the confirmation.

@@ -121,12 +121,12 @@ class OrganizationCreateAPIView(APIView):
                 currentOrganizationId=str(organization.id),
             )
 
-        # 8. Trigger post-registration onboarding.
-        # Password is None since the user already has an account — the signup
-        # email portion will be a no-op or gracefully skipped.
+        # 8. Trigger post-registration onboarding. The welcome email goes only
+        # to an account with no usable password, so a user who already signs
+        # in with a password gets none here.
         try:
             process_post_registration(
-                str(user.id), None, organization_id=str(organization.id)
+                str(user.id), organization_id=str(organization.id)
             )
         except Exception:
             logger.exception(

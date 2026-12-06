@@ -25,6 +25,10 @@ class UserSignupSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["email", "full_name", "password", "company_name"]
+        # Omitted when the person signs up without one (Cloud form, SSO): the
+        # account then gets an unusable password and the welcome email a
+        # link to set one.
+        extra_kwargs = {"password": {"required": False}}
 
     def validate_password(self, value):
         django_validate_password(value)
@@ -33,12 +37,16 @@ class UserSignupSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data.pop("company_name")
         name = validated_data.pop("full_name")
+        password = validated_data.get("password")
         user = User.objects.create_user(
             email=validated_data["email"],
             name=name,
-            password=validated_data["password"],
+            password=password,
             organization_role=OrganizationRoles.OWNER,
         )
+        if not password:
+            user.set_unusable_password()
+            user.save(update_fields=["password"])
         return user
 
     def update(self, instance, validated_data):

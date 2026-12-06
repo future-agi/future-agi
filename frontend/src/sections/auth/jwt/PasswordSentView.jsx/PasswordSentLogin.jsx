@@ -1,10 +1,7 @@
-import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
   CircularProgress,
-  IconButton,
-  InputAdornment,
   Stack,
   Typography,
 } from "@mui/material";
@@ -12,17 +9,10 @@ import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React from "react";
-import { RHFTextField } from "src/components/hook-form";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 
-const PasswordSentLogin = ({
-  email,
-  setRegisterSuccess,
-  password,
-  errorMsg,
-  isSubmitting,
-}) => {
+const PasswordSentLogin = ({ email, setRegisterSuccess }) => {
   const { mutate: handleResendPassword, isPending: isResending } = useMutation({
     mutationFn: (email) =>
       axios.post(endpoints.auth.passwordResetInitiate, {
@@ -34,15 +24,14 @@ const PasswordSentLogin = ({
     onSuccess: () => {
       enqueueSnackbar({
         variant: "success",
-        message:
-          "Your password has been sent to your registered email address.",
+        message: "We sent a new link to your email address.",
         autoHideDuration: 3000,
       });
     },
-    onError: (err) => {
+    onError: () => {
       enqueueSnackbar({
         variant: "error",
-        message: `"Error resending password:"${err}`,
+        message: "Could not resend the link. Please try again.",
         autoHideDuration: 3000,
       });
     },
@@ -60,7 +49,7 @@ const PasswordSentLogin = ({
             lineHeight: "36px",
           }}
         >
-          We sent you a password
+          Set your password
         </Typography>
         <Typography
           fontWeight={"fontWeightSemiBold"}
@@ -97,36 +86,11 @@ const PasswordSentLogin = ({
           </Typography>
         </Box>
         <Box width={"440px"} display={"flex"} flexDirection={"column"} gap={2}>
-          <RHFTextField
-            name="password"
-            label="Password"
-            placeholder="Enter password"
-            type={password.value ? "text" : "password"}
-            autoComplete="current-password"
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-            {...(errorMsg && {
-              error: true,
-              helperText: "Please recheck the password",
-            })}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton onClick={password.onToggle} edge="end">
-                    <Iconify
-                      icon={
-                        password.value
-                          ? "solar:eye-bold"
-                          : "solar:eye-closed-bold"
-                      }
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
-            size="small"
-          />
+          <Typography variant="m3" color="text.secondary">
+            Open the link we sent to this address to set your password.
+          </Typography>
           <Typography variant="m3" fontWeight={"fontWeightMedium"}>
-            Didn&apos;t receive your password?{" "}
+            Didn&apos;t receive the link?{" "}
             <Typography
               component={"span"}
               onClick={() => !isResending && handleResendPassword(email)}
@@ -144,18 +108,6 @@ const PasswordSentLogin = ({
               Resend
             </Typography>
           </Typography>
-          <Box sx={{ width: "100%" }}>
-            <LoadingButton
-              fullWidth
-              color="primary"
-              size="large"
-              variant="contained"
-              type="submit"
-              loading={isSubmitting}
-            >
-              Continue
-            </LoadingButton>
-          </Box>
         </Box>
       </Stack>
 
@@ -182,8 +134,5 @@ export default PasswordSentLogin;
 
 PasswordSentLogin.propTypes = {
   email: PropTypes.string.isRequired,
-  password: PropTypes.object,
   setRegisterSuccess: PropTypes.func,
-  errorMsg: PropTypes.string,
-  isSubmitting: PropTypes.bool,
 };

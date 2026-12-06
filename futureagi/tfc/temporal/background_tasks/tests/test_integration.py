@@ -57,14 +57,14 @@ class TestPostRegistrationFlow:
 
         from accounts.utils import process_post_registration
 
-        process_post_registration("user-123", "password123", organization_id="org-123")
+        process_post_registration("user-123", organization_id="org-123")
         mock_intent.assert_called_once_with(
             organization_id="org-123", defaults={"user_id": "user-123"}
         )
 
         mock_start_activity.assert_called_once_with(
             "run_post_registration_activity",
-            args=("user-123", "password123"),
+            args=("user-123", None),
             kwargs={"organization_id": "org-123"},
             queue="default",
             task_id="post-registration-org-123",
@@ -245,7 +245,7 @@ class TestActivityErrorHandling:
         mock_run.side_effect = Exception("Email service error")
 
         with pytest.raises(Exception, match="Email service error"):
-            run_post_registration_activity("user-123", "pass123")
+            run_post_registration_activity("user-123")
 
     @patch("model_hub.views.utils.hugginface.process_huggingface_dataset")
     def test_huggingface_activity_handles_errors(self, mock_process):

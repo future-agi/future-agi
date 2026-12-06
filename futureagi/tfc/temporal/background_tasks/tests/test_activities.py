@@ -5,7 +5,7 @@ Run with: pytest tfc/temporal/background_tasks/tests/test_activities.py -v
 """
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -23,10 +23,40 @@ class TestRunPostRegistrationActivity:
 
         mock_run.return_value = {"status": "success"}
 
-        result = run_post_registration_activity("user-123", "password123")
+        result = run_post_registration_activity("user-123")
 
-        mock_run.assert_called_once_with("user-123", "password123")
+        mock_run.assert_called_once_with("user-123")
         assert result == {"status": "success"}
+
+    @patch("accounts.utils._run_post_registration")
+    def test_truthy_previous_release_argument_sends_the_link(self, mock_run):
+        """An activity from the previous release still runs. A truthy second
+        positional argument asks for the set-password link; the value itself
+        never reaches the implementation."""
+        from tfc.temporal.background_tasks.activities import (
+            run_post_registration_activity,
+        )
+
+        run_post_registration_activity("user-123", "queued-value")
+
+        mock_run.assert_called_once_with("user-123", send_set_password_link=True)
+        assert "queued-value" not in repr(mock_run.call_args)
+
+    @patch("accounts.utils._run_post_registration")
+    def test_no_or_empty_second_argument_keeps_the_current_rule(self, mock_run):
+        """With no second argument, or the None placeholder new senders pass,
+        the implementation decides from the account's password as before."""
+        from tfc.temporal.background_tasks.activities import (
+            run_post_registration_activity,
+        )
+
+        run_post_registration_activity("user-123")
+        run_post_registration_activity("user-123", None, organization_id="org-123")
+
+        assert mock_run.call_args_list == [
+            call("user-123"),
+            call("user-123", organization_id="org-123"),
+        ]
 
     @patch("accounts.utils._run_post_registration")
     def test_handles_exception(self, mock_run):
@@ -38,7 +68,7 @@ class TestRunPostRegistrationActivity:
         mock_run.side_effect = Exception("Email service unavailable")
 
         with pytest.raises(Exception, match="Email service unavailable"):
-            run_post_registration_activity("user-123", "password123")
+            run_post_registration_activity("user-123")
 
 
 @pytest.mark.django_db
