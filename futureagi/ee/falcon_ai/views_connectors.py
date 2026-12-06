@@ -32,14 +32,60 @@ from ee.falcon_ai.serializers_contracts import (
     MCPConnectorUpdateRequestSerializer,
     MCPOAuthCallbackQuerySerializer,
 )
+from tfc.constants.levels import Level
+from tfc.permissions.utils import get_effective_workspace_level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
 
+CONNECTOR_MANAGE_DENIED = (
+    "Only the person who added this connector or a workspace admin can manage it."
+)
+
+
+def _is_org_admin(user, organization):
+    """Whether ``user`` is an admin or owner of ``organization``."""
+    if user is None or not user.is_authenticated or organization is None:
+        return False
+    level = user.get_membership_level(organization)
+    return level is not None and level >= Level.ADMIN
+
+
+def _can_manage_connector(request, connector):
+    """Whether the requester may change, delete, test or sign in ``connector``.
+
+    True for its creator while they can still open its workspace, for a
+    workspace admin of that workspace, and for an organization admin or owner.
+    The connector's own workspace is checked, never the request's, so a
+    request without a workspace gets the same answer. A connector with no
+    workspace has no workspace admins: only its creator and the
+    organization's admins and owners may manage it.
+    """
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return False
+    is_creator = connector.created_by_id == user.id
+    if connector.workspace_id is None:
+        if is_creator and user.can_access_organization(connector.organization):
+            return True
+        return _is_org_admin(user, connector.organization)
+    if is_creator and user.can_access_workspace(connector.workspace):
+        return True
+    level = get_effective_workspace_level(
+        user, connector.workspace_id, organization=connector.organization
+    )
+    return level is not None and level >= Level.WORKSPACE_ADMIN
+
 
 def _get_connector_for_request(request, connector_id):
+    """The connector ``connector_id`` as seen by this request, or an error.
+
+    A request without a workspace reaches a connector that belongs to a
+    workspace only when the caller is an organization admin or owner; anyone
+    else gets the same 404 as for a connector that does not exist.
+    """
     organization = getattr(request, "organization", None)
     workspace = getattr(request, "workspace", None)
     if not organization:
@@ -53,9 +99,16 @@ def _get_connector_for_request(request, connector_id):
         filters["workspace"] = workspace
 
     try:
-        return MCPConnector.objects.get(**filters), None
+        connector = MCPConnector.objects.get(**filters)
     except MCPConnector.DoesNotExist:
         return None, _gm.not_found("Connector not found")
+    if (
+        not workspace
+        and connector.workspace_id is not None
+        and not _is_org_admin(getattr(request, "user", None), organization)
+    ):
+        return None, _gm.not_found("Connector not found")
+    return connector, None
 
 
 class MCPConnectorListView(APIView):
@@ -167,7 +220,10 @@ class MCPConnectorDetailView(APIView):
         connector, error = self._get_connector(request, connector_id)
         if error:
             return error
+        if not _can_manage_connector(request, connector):
+            return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
+        previous_target = (connector.server_url, connector.transport)
         updatable_fields = [
             "name",
             "server_url",
@@ -185,6 +241,13 @@ class MCPConnectorDetailView(APIView):
                     value = encrypt_token(value)
                 setattr(connector, field, value)
                 update_fields.append(field)
+
+        new_target = (connector.server_url, connector.transport)
+        if MCPConnector.credentials_follow_url(previous_target, new_target):
+            cleared = connector.clear_credentials(
+                keep_header_value="auth_header_value" in request.validated_data
+            )
+            update_fields += [f for f in cleared if f not in update_fields]
 
         if update_fields:
             update_fields.append("updated_at")
@@ -204,6 +267,8 @@ class MCPConnectorDetailView(APIView):
         connector, error = self._get_connector(request, connector_id)
         if error:
             return error
+        if not _can_manage_connector(request, connector):
+            return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         # Soft delete via BaseModel.delete()
         connector.delete()
@@ -228,6 +293,8 @@ class MCPConnectorDiscoverView(APIView):
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        if not _can_manage_connector(request, connector):
+            return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         proxy = MCPConnectorProxy()
         result = proxy.discover_tools_sync(connector)
@@ -267,6 +334,8 @@ class MCPConnectorTestView(APIView):
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        if not _can_manage_connector(request, connector):
+            return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         proxy = MCPConnectorProxy()
         result = proxy.test_connection_sync(connector)
@@ -302,6 +371,8 @@ class MCPConnectorAuthenticateView(APIView):
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        if not _can_manage_connector(request, connector):
+            return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         # If auth_type is not set or "none", try to auto-detect by connecting
         if connector.auth_type in ("none", ""):
@@ -407,6 +478,8 @@ class MCPConnectorToolsView(APIView):
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        if not _can_manage_connector(request, connector):
+            return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         serializer = MCPConnectorToolsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

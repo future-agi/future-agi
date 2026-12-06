@@ -326,6 +326,50 @@ class MCPConnector(BaseModel):
     def __str__(self):
         return f"{self.name} ({self.server_url})"
 
+    @staticmethod
+    def credentials_follow_url(old, new) -> bool:
+        """Whether moving from ``old`` to ``new`` drops the stored credentials.
+
+        ``old`` and ``new`` are ``(server_url, transport)`` pairs. Any change to
+        either counts, a change of path alone included: credentials were set up
+        for one server and are never sent on to another.
+        """
+        return tuple(old) != tuple(new)
+
+    def clear_credentials(self, *, keep_header_value: bool = False) -> list[str]:
+        """Forget the credentials that belong to the current server.
+
+        Clears the OAuth tokens and their expiry, any OAuth sign-in still in
+        progress (verifier and state), and the client registration and server
+        metadata from that server's authorization server, so the next sign-in
+        starts again from discovery. Clears ``auth_header_value`` too, unless
+        ``keep_header_value`` is set (the caller is storing a new one).
+
+        Nothing is saved; returns the cleared field names for ``update_fields``.
+        """
+        self.oauth_access_token = ""
+        self.oauth_refresh_token = ""
+        self.oauth_token_expires_at = None
+        self.oauth_code_verifier = ""
+        self.oauth_state = ""
+        self.oauth_client_id = ""
+        self.oauth_client_secret = ""
+        self.oauth_server_metadata = {}
+        cleared = [
+            "oauth_access_token",
+            "oauth_refresh_token",
+            "oauth_token_expires_at",
+            "oauth_code_verifier",
+            "oauth_state",
+            "oauth_client_id",
+            "oauth_client_secret",
+            "oauth_server_metadata",
+        ]
+        if not keep_header_value:
+            self.auth_header_value = ""
+            cleared.append("auth_header_value")
+        return cleared
+
 
 class FalconFile(models.Model):
     """A file uploaded by a user in a Falcon AI conversation."""
