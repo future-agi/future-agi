@@ -49,8 +49,11 @@ class InviteUsersTool(BaseTool):
             WorkspaceMembership,
         )
         from accounts.services.member_role_service import (
+            actor_outranks_pending_invites,
+            assign_pending_workspace_seat,
             invalidate_invite_links_after_raise,
             pending_invite_grants,
+            pending_workspace_invitee_rows,
             record_invite_editor,
             set_member_workspace_role,
         )
@@ -146,6 +149,16 @@ class InviteUsersTool(BaseTool):
                             email=email, organization=org
                         )
                         status = "existing"
+                        # A deactivated account comes back only through
+                        # Reactivate; nothing has been written for it here.
+                        if target_user.is_deactivated:
+                            errors.append(
+                                {
+                                    "email": email,
+                                    "error": "Account is deactivated",
+                                }
+                            )
+                            continue
                     except User.DoesNotExist:
                         # Check if user exists in another org
                         existing_user = (
@@ -179,10 +192,44 @@ class InviteUsersTool(BaseTool):
                         status = "created"
 
                     grants_before = pending_invite_grants(org, target_user)
+                    waiting = pending_workspace_invitee_rows(
+                        org, [target_user.email.lower()], user_ids=[target_user.pk]
+                    )
+                    locked_seats = (
+                        WorkspaceMembership._base_manager.select_for_update()
+                        .filter(workspace__in=workspaces, user=target_user)
+                        .order_by("pk")
+                    )
+                    seats = {seat.workspace_id: seat for seat in locked_seats}
+                    # A pending invite is changed only by an actor ranked
+                    # above it. Raised, so this address's savepoint, a new
+                    # account included, is rolled back.
+                    if not actor_outranks_pending_invites(
+                        organization=org,
+                        actor_level=membership_level(inviter, org),
+                        target_user=target_user,
+                    ):
+                        raise PermissionError(
+                            "Pending invite is ranked at or above your role"
+                        )
 
                     # Add to workspaces
                     ws_added = []
                     for workspace in workspaces:
+                        if waiting:
+                            # A pending invitee's seat is recorded inactive,
+                            # with the invite's entry for this workspace;
+                            # accepting the invite activates it.
+                            assign_pending_workspace_seat(
+                                org_membership=waiting[0],
+                                workspace=workspace,
+                                seat=seats.get(workspace.pk),
+                                level=workspace_level,
+                                actor=inviter,
+                            )
+                            ws_added.append(workspace.name)
+                            continue
+
                         # Check for soft-deleted membership
                         existing_deleted = WorkspaceMembership.all_objects.filter(
                             workspace=workspace,

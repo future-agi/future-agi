@@ -813,6 +813,7 @@ def test_a_pending_invite_raised_by_a_tool_resets_its_accept_links(
 ):
     from accounts.models.organization_invite import InviteStatus
     from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
@@ -860,6 +861,10 @@ def test_a_pending_invite_raised_by_a_tool_resets_its_accept_links(
     assert levels == [Level.from_string(role)]
     after = User.objects.get(pk=invitee.pk)
     assert not after.is_active
+    # The invitee's seat stays inactive until the invite is accepted.
+    assert not WorkspaceMembership._base_manager.get(
+        workspace=workspace, user=invitee
+    ).is_active
 
     if not raises:
         # Nothing more is granted: the link sent before still accepts, and no
@@ -879,6 +884,229 @@ def test_a_pending_invite_raised_by_a_tool_resets_its_accept_links(
     new_url = _accept_url(link)
     assert new_url != old_url
     assert api_client.get(new_url).status_code == status.HTTP_200_OK
+
+
+@pytest.mark.parametrize("tool_name", ["add_workspace_member", "invite_users"])
+def test_a_tool_adding_a_pending_invitee_to_a_new_workspace_resets_its_accept_links(
+    tool_context,
+    auth_client,
+    api_client,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    tool_name,
+):
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    sent = _capture_invite_emails_with_inviter(monkeypatch)
+    invitee, invite, old_url = _pending_invitee_with_a_link(
+        tool_context, auth_client, api_client, sent
+    )
+    second_workspace = Workspace.objects.create(
+        name=f"second-{uuid.uuid4().hex[:6]}",
+        organization=tool_context.organization,
+        is_default=False,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    assert not WorkspaceMembership._base_manager.filter(
+        workspace=second_workspace, user=invitee
+    ).exists()
+    if tool_name == "add_workspace_member":
+        params = {
+            "workspace_id": str(second_workspace.id),
+            "user_id": str(invitee.id),
+            "role": "workspace_member",
+        }
+    else:
+        params = {
+            "emails": [invitee.email],
+            "role": "workspace_member",
+            "workspace_ids": [str(second_workspace.id)],
+        }
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = run_tool(tool_name, params, actor)
+        # Nothing is sent before the change commits.
+        assert sent == []
+
+    assert not result.is_error, result.content
+    if tool_name == "invite_users":
+        assert result.data["errors"] == []
+        assert [row["status"] for row in result.data["results"]] == ["existing"]
+    else:
+        assert result.data["action"] == "added", result.data
+    # The seat waits, inactive, for the invite to be accepted.
+    seat = WorkspaceMembership._base_manager.get(
+        workspace=second_workspace, user=invitee
+    )
+    assert not seat.deleted
+    assert not seat.is_active
+    assert seat.level == Level.WORKSPACE_MEMBER
+    assert User.objects.get(pk=invitee.pk).is_active is False
+    # The invite now lists the new workspace; the first one is unchanged.
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    levels: dict[str, list[int]] = {}
+    for entry in invite.workspace_access:
+        levels.setdefault(str(entry["workspace_id"]), []).append(entry["level"])
+    assert levels == {
+        str(tool_context.workspace.id): [Level.WORKSPACE_VIEWER],
+        str(second_workspace.id): [Level.WORKSPACE_MEMBER],
+    }
+    assert invite.invited_by_id == actor.user.id
+
+    # The link sent before no longer accepts, and one new link is emailed,
+    # from the actor, once the change commits.
+    assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+    assert len(sent) == 1
+    recipients, link, inviter_name = sent[0]
+    assert [address.lower() for address in recipients] == [invitee.email.lower()]
+    assert inviter_name == actor.user.name
+    new_url = _accept_url(link)
+    assert new_url != old_url
+    assert api_client.get(new_url).status_code == status.HTTP_200_OK
+
+
+def _second_workspace(tool_context):
+    from accounts.models.workspace import Workspace
+
+    return Workspace.objects.create(
+        name=f"second-{uuid.uuid4().hex[:6]}",
+        organization=tool_context.organization,
+        is_default=False,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+
+
+def _params_adding(tool_name, invitee, workspace):
+    """Parameters for ``tool_name`` adding ``invitee`` to ``workspace`` as a
+    workspace Member."""
+    if tool_name == "add_workspace_member":
+        return {
+            "workspace_id": str(workspace.id),
+            "user_id": str(invitee.id),
+            "role": "workspace_member",
+        }
+    return {
+        "emails": [invitee.email],
+        "role": "workspace_member",
+        "workspace_ids": [str(workspace.id)],
+    }
+
+
+def _assert_refused(tool_name, result, error_code):
+    if tool_name == "add_workspace_member":
+        assert result.error_code == error_code, result.content
+    else:
+        assert not result.is_error, result.content
+        assert result.data["results"] == []
+        assert len(result.data["errors"]) == 1, result.data
+
+
+@pytest.mark.parametrize("tool_name", ["add_workspace_member", "invite_users"])
+@pytest.mark.parametrize("invite_level", ["Admin", "Owner"])
+def test_a_tool_leaves_a_pending_invite_ranked_at_or_above_the_actor(
+    tool_context,
+    auth_client,
+    api_client,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    tool_name,
+    invite_level,
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    sent = _capture_invite_emails_with_inviter(monkeypatch)
+    invitee, invite, old_url = _pending_invitee_with_a_link(
+        tool_context, auth_client, api_client, sent
+    )
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        level=Level.STRING_TO_LEVEL[invite_level]
+    )
+    invite.refresh_from_db()
+    access_before = invite.workspace_access
+    inviter_before = invite.invited_by_id
+    second_workspace = _second_workspace(tool_context)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = run_tool(
+            tool_name, _params_adding(tool_name, invitee, second_workspace), actor
+        )
+
+    _assert_refused(tool_name, result, "PERMISSION_DENIED")
+    assert not WorkspaceMembership._base_manager.filter(
+        workspace=second_workspace, user=invitee
+    ).exists()
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert invite.workspace_access == access_before
+    assert invite.invited_by_id == inviter_before
+    assert api_client.get(old_url).status_code == status.HTTP_200_OK
+    assert sent == []
+
+
+@pytest.mark.parametrize("tool_name", ["add_workspace_member", "invite_users"])
+def test_a_tool_refuses_a_deactivated_account_with_a_pending_invite(
+    tool_context,
+    auth_client,
+    api_client,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    tool_name,
+):
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    sent = _capture_invite_emails_with_inviter(monkeypatch)
+    invitee, invite, _ = _pending_invitee_with_a_link(
+        tool_context, auth_client, api_client, sent
+    )
+    # Once active, now off: the invite was left pending.
+    User.objects.filter(pk=invitee.pk).update(activated_at=timezone.now())
+    assert User.objects.get(pk=invitee.pk).is_deactivated
+    access_before = invite.workspace_access
+    seats = WorkspaceMembership._base_manager.filter(user=invitee)
+    seats_before = sorted(seats.values_list("pk", "is_active", "deleted", "level"))
+    second_workspace = _second_workspace(tool_context)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = run_tool(
+            tool_name, _params_adding(tool_name, invitee, second_workspace), actor
+        )
+
+    _assert_refused(tool_name, result, "VALIDATION_ERROR")
+    assert not WorkspaceMembership._base_manager.filter(
+        workspace=second_workspace, user=invitee
+    ).exists()
+    after = sorted(seats.values_list("pk", "is_active", "deleted", "level"))
+    assert after == seats_before
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert invite.workspace_access == access_before
+    assert User.objects.get(pk=invitee.pk).is_active is False
+    assert sent == []
 
 
 def test_add_workspace_member_refuses_a_role_that_is_not_a_workspace_role(

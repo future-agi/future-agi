@@ -35,7 +35,10 @@ class AddWorkspaceMemberTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services import member_role_service
-        from accounts.services.organization_access import is_organization_admin
+        from accounts.services.organization_access import (
+            is_organization_admin,
+            membership_level,
+        )
         from tfc.constants.levels import Level
 
         org = context.organization
@@ -73,10 +76,36 @@ class AddWorkspaceMemberTool(BaseTool):
         # The seat change and the link reset below commit together or not at
         # all. The account is locked first, as the accept view locks it.
         with transaction.atomic():
-            User.objects.select_for_update(no_key=True).filter(
-                pk=target_user.pk
-            ).first()
+            locked = (
+                User.objects.select_for_update(no_key=True)
+                .filter(pk=target_user.pk)
+                .first()
+            )
+            # A deactivated account comes back only through Reactivate.
+            if locked is not None and locked.is_deactivated:
+                return ToolResult.validation_error(
+                    "This account is deactivated; reactivate it before adding "
+                    "it to a workspace."
+                )
             grants_before = member_role_service.pending_invite_grants(org, target_user)
+            waiting = member_role_service.pending_workspace_invitee_rows(
+                org, [target_user.email.lower()], user_ids=[target_user.pk]
+            )
+            seat = (
+                WorkspaceMembership._base_manager.select_for_update()
+                .filter(workspace=workspace, user=target_user)
+                .first()
+            )
+            # A pending invite is changed only by an actor ranked above it.
+            if not member_role_service.actor_outranks_pending_invites(
+                organization=org,
+                actor_level=membership_level(actor, org),
+                target_user=target_user,
+            ):
+                return ToolResult.permission_denied(
+                    "You can't change the pending invite of someone ranked at "
+                    "or above you."
+                )
 
             # Check for soft-deleted membership
             existing_deleted = WorkspaceMembership.all_objects.filter(
@@ -85,9 +114,25 @@ class AddWorkspaceMemberTool(BaseTool):
                 deleted=True,
             ).first()
 
+            # A pending invitee's seat is recorded inactive, with the invite's
+            # entry for this workspace; accepting the invite activates it.
+            if waiting:
+                if seat is None:
+                    action = "added"
+                elif seat.deleted:
+                    action = "re-added"
+                else:
+                    action = f"updated (role changed from {seat.role})"
+                member_role_service.assign_pending_workspace_seat(
+                    org_membership=waiting[0],
+                    workspace=workspace,
+                    seat=seat,
+                    level=ws_level,
+                    actor=actor,
+                )
             # Changes to an existing membership also update a pending invite's
             # entry for this workspace, which the invite accept applies.
-            if existing_deleted:
+            elif existing_deleted:
                 existing_deleted.deleted = False
                 existing_deleted.is_active = True
                 existing_deleted.invited_by = actor
