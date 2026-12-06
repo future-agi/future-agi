@@ -37,6 +37,13 @@ def set_integration_encryption_key(settings):
 
 
 @pytest.fixture(autouse=True)
+def stored_values_not_probed(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._probe_values", lambda values: []
+    )
+
+
+@pytest.fixture(autouse=True)
 def enable_harness_actors(settings):
     """Actors on, as the tests of the actors feature expect; a test of the off switch turns it off itself."""
     settings.HARNESS_ACTORS_ENABLED = True

@@ -1,0 +1,130 @@
+"""Workspace per-run simulation credit policy API (`GET/PUT /simulate/api/run-policy/`)."""
+
+from __future__ import annotations
+
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.models.workspace import Workspace
+from simulate.models import SimulationRunPolicy
+from simulate.serializers.harness_job import RunLimitRefusalSerializer
+from simulate.serializers.run_policy import (
+    SimulationRunPolicySerializer,
+    SimulationRunPolicyWriteSerializer,
+)
+from simulate.services.harness_usage import is_cloud_billing_active
+from simulate.services.hosted_harness import HostedHarnessError
+from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.general_methods import GeneralMethods
+
+
+def _resolve_org_and_workspace(request):
+    organization = getattr(request, "organization", None) or getattr(
+        request.user, "organization", None
+    )
+    workspace = getattr(request, "workspace", None)
+    if workspace is None and organization is not None:
+        workspace = Workspace.objects.filter(
+            organization=organization, is_default=True, is_active=True
+        ).first()
+    return organization, workspace
+
+
+class SimulationRunPolicyView(APIView):
+    """Read or update the workspace's per-run simulation credit ceiling.
+
+    Any authenticated workspace member may read; only organization or workspace
+    admins may update.
+    """
+
+    def get_permissions(self):
+        if self.request.method == "PUT":
+            return [IsAuthenticated(), IsOrganizationAdminOrWorkspaceAdmin()]
+        return [IsAuthenticated()]
+
+    def handle_exception(self, exc):
+        if isinstance(exc, HostedHarnessError):
+            return Response(
+                exc.as_dict(), status=exc.status_code, headers=exc.headers()
+            )
+        return super().handle_exception(exc)
+
+    @validated_request(
+        responses={
+            200: SimulationRunPolicySerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+    )
+    def get(self, request):
+        """Return the current workspace's per-run simulation credit ceiling."""
+        organization, workspace = _resolve_org_and_workspace(request)
+        if organization is None or workspace is None:
+            return GeneralMethods(request=request).not_found("Workspace not found.")
+        can_edit = IsOrganizationAdminOrWorkspaceAdmin().has_permission(request, self)
+        billing_active = is_cloud_billing_active()
+        if not billing_active:
+            return Response(
+                {
+                    "max_run_credits": None,
+                    "updated_at": None,
+                    "can_edit": can_edit,
+                    "billing_active": False,
+                },
+                status=status.HTTP_200_OK,
+            )
+        policy = SimulationRunPolicy.no_workspace_objects.filter(
+            workspace=workspace
+        ).first()
+        return Response(
+            {
+                "max_run_credits": policy.max_run_credits if policy else None,
+                "updated_at": policy.updated_at if policy else None,
+                "can_edit": can_edit,
+                "billing_active": True,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @validated_request(
+        request_serializer=SimulationRunPolicyWriteSerializer,
+        responses={
+            200: SimulationRunPolicySerializer,
+            403: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def put(self, request):
+        """Set or clear the current workspace's per-run simulation credit ceiling."""
+        organization, workspace = _resolve_org_and_workspace(request)
+        if organization is None or workspace is None:
+            return GeneralMethods(request=request).not_found("Workspace not found.")
+        if not is_cloud_billing_active():
+            raise HostedHarnessError(
+                "run_limit_unavailable",
+                "Run credit limits are only available with cloud billing.",
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        max_run_credits = request.validated_data["max_run_credits"]
+        policy, _ = SimulationRunPolicy.no_workspace_objects.update_or_create(
+            workspace=workspace,
+            defaults={
+                "organization": organization,
+                "max_run_credits": max_run_credits,
+                "updated_by": request.user,
+            },
+        )
+        return Response(
+            {
+                "max_run_credits": policy.max_run_credits,
+                "updated_at": policy.updated_at,
+                "can_edit": True,
+                "billing_active": True,
+            },
+            status=status.HTTP_200_OK,
+        )
