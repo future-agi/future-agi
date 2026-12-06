@@ -32,6 +32,7 @@ from tracer.utils.pii_scrubber import (
     PIIScrubError,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
+    scrub_span_attributes,
 )
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
@@ -158,9 +159,87 @@ def scrub_pii_in_otel_spans(
         _write_back(span, view)
 
 
-# Span fields stored whole as content: the Langfuse upsert scrubs the same three,
-# and this path's metadata is scrubbed too (``_ADAPTER_CONTENT_KEY_PREFIXES``).
-_SPAN_ROW_CONTENT_FIELDS = ("input", "output", "metadata")
+# How ``scrub_pii_in_span_rows`` treats each ``ObservationSpan`` field of a row
+# whose project redacts. Only the structural fields are kept as sent; every other
+# key, including one this table does not name, is scrubbed.
+#
+#   field                          | handling
+#   -------------------------------+----------------------------------------------
+#   id, pk                         | kept: span id
+#   project, project_id            | kept: project reference
+#   project_version(_id)           | kept: version reference
+#   trace, trace_id                | kept: trace reference
+#   parent_span_id                 | kept: parent reference
+#   observation_type               | kept: enum
+#   operation_name                 | kept: operation label of the span kind
+#   start_time, end_time           | kept: timestamps
+#   model, provider                | kept: model name, provider
+#   latency_ms, response_time      | kept: timings
+#   prompt_tokens,                 | kept: token counts
+#   completion_tokens, total_tokens|
+#   cost                           | kept: cost
+#   status, eval_status            | kept: enums
+#   org_id, org_user_id, eval_id   | kept: ids
+#   custom_eval_config(_id)        | kept: eval config reference
+#   end_user(_id)                  | kept: end user reference (derived id)
+#   prompt_version(_id)            | kept: prompt version reference
+#   prompt_label(_id)              | kept: prompt label reference
+#   semconv_source                 | kept: convention label
+#   created_at, updated_at,        | kept: row bookkeeping
+#   deleted, deleted_at            |
+#   span_attributes,               | scrubbed: values of content keys (batch rule)
+#   resource_attributes            |
+#   eval_attributes                | scrubbed: values of content keys (same rule)
+#   span_events                    | scrubbed: every attribute value of an event;
+#                                  | an entry that is not an event is scrubbed whole
+#   input, output, metadata,       | scrubbed whole
+#   model_parameters, eval_input,  |
+#   input_images, status_message,  |
+#   name, tags                     |
+#   any other key                  | scrubbed whole
+_SPAN_ROW_STRUCTURAL_FIELDS = frozenset(
+    {
+        "id",
+        "pk",
+        "project",
+        "project_id",
+        "project_version",
+        "project_version_id",
+        "trace",
+        "trace_id",
+        "parent_span_id",
+        "observation_type",
+        "operation_name",
+        "start_time",
+        "end_time",
+        "model",
+        "provider",
+        "latency_ms",
+        "response_time",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost",
+        "status",
+        "eval_status",
+        "org_id",
+        "org_user_id",
+        "eval_id",
+        "custom_eval_config",
+        "custom_eval_config_id",
+        "end_user",
+        "end_user_id",
+        "prompt_version",
+        "prompt_version_id",
+        "prompt_label",
+        "prompt_label_id",
+        "semconv_source",
+        "created_at",
+        "updated_at",
+        "deleted",
+        "deleted_at",
+    }
+)
 # Span fields read by the batch scrubber, under the key it reads each one from,
 # with the type it scrubs. A value of another type is scrubbed whole instead.
 _SPAN_ROW_BATCH_FIELDS = (
@@ -168,6 +247,51 @@ _SPAN_ROW_BATCH_FIELDS = (
     ("resource_attributes", "resource_attributes", dict),
     ("span_events", "events", list),
 )
+# Attribute dicts the batch scrubber has no slot for, scrubbed by its content-key
+# rule. A value that is not a dict is scrubbed whole instead.
+_SPAN_ROW_ATTRIBUTE_FIELDS = frozenset({"eval_attributes"})
+# Content fields scrubbed whole. Any key not named above is scrubbed the same
+# way; this list documents the known ones.
+_SPAN_ROW_CONTENT_FIELDS = (
+    "input",
+    "output",
+    "metadata",
+    "model_parameters",
+    "eval_input",
+    "input_images",
+    "status_message",
+    "name",
+    "tags",
+)
+
+
+def _is_event(entry: object) -> bool:
+    """Whether the batch scrubber scrubbed *entry* as an event."""
+    return isinstance(entry, dict) and isinstance(entry.get("attributes"), dict)
+
+
+def _scrub_row_field(field: str, value: object, view: dict) -> object:
+    """The value of *field* to store, given the batch scrubber's *view* of the row.
+
+    Called only after the batch scrubber has confirmed the engines are ready.
+    """
+    if field in _SPAN_ROW_STRUCTURAL_FIELDS:
+        return value
+    for name, key, kind in _SPAN_ROW_BATCH_FIELDS:
+        if field != name:
+            continue
+        if not isinstance(value, kind):
+            return scrub_pii_in_value(value, strict=True)
+        if field != "span_events":
+            return view[key]
+        # The batch scrubber passes an entry that is not an event through as sent.
+        return [
+            entry if _is_event(entry) else scrub_pii_in_value(entry, strict=True)
+            for entry in view[key]
+        ]
+    if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
+        return scrub_span_attributes(value, strict=True)
+    return scrub_pii_in_value(value, strict=True)
 
 
 def project_pii_redaction_enabled(project) -> bool:
@@ -185,6 +309,7 @@ def project_pii_redaction_enabled(project) -> bool:
     if metadata and metadata.get("pii_redaction_enabled"):
         return True
     name = str(project.name)
+    # A project without a workspace reads the default workspace (see pii_settings).
     try:
         settings = get_pii_settings_for_projects(
             {(name, trace_type) for trace_type, _label in PROJECT_TYPES},
@@ -201,12 +326,19 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     """Redact PII in place in ``ObservationSpan`` field dicts before they are stored.
 
     Each row's ``project`` is the resolved ``Project``; rows of a project that
-    redacts (``project_pii_redaction_enabled``) are scrubbed, strictly:
+    redacts (``project_pii_redaction_enabled``) are scrubbed, strictly. Only the
+    structural fields (``_SPAN_ROW_STRUCTURAL_FIELDS``) are kept as sent:
 
     * ``span_attributes``, ``resource_attributes`` and ``span_events`` through the
       batch ingestion scrubber (content keys of the attributes, every attribute
-      value of each event), as the OTLP paths scrub them;
-    * ``input``, ``output`` and ``metadata`` whole, as the Langfuse upsert does.
+      value of each event), as the OTLP paths scrub them; an entry of
+      ``span_events`` that is not an event is scrubbed whole;
+    * ``eval_attributes`` by the same content-key rule;
+    * every other field whole, as the Langfuse upsert scrubs input, output and
+      metadata, including a field this module does not name.
+
+    A string that is wholly one base64 data URI of media (an inline image) keeps
+    its payload; only its type and parameters are scanned.
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then store none of the rows. The error never carries
@@ -230,19 +362,13 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
             view = {key: row.get(name) for name, key, _ in _SPAN_ROW_BATCH_FIELDS}
             view["project_name"] = str(row["project"].pk)
             views.append(view)
+        # Raises when the engines are unavailable, before any value below is
+        # scrubbed: the single-value scrubbers would return it unchanged.
         scrub_pii_in_span_batch(views, {view["project_name"]: True for view in views})
         for row, view in zip(targets, views, strict=True):
-            for field, key, kind in _SPAN_ROW_BATCH_FIELDS:
-                value = row.get(field)
-                if value is None:
-                    continue
-                if isinstance(value, kind):
-                    row[field] = view[key]
-                else:
-                    row[field] = scrub_pii_in_value(value, strict=True)
-            for field in _SPAN_ROW_CONTENT_FIELDS:
-                if row.get(field) is not None:
-                    row[field] = scrub_pii_in_value(row[field], strict=True)
+            for field, value in list(row.items()):
+                if value is not None:
+                    row[field] = _scrub_row_field(field, value, view)
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
