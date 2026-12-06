@@ -448,10 +448,11 @@ def test_a_cookie_value_with_a_trailing_newline_is_not_reused(
     client = APIClient()
     start_oauth_login(client, "google")
     issued = client.cookies[name].value
-    client.cookies[name] = issued + "\n"
-    response = client.get(LOGIN_PATH, {"provider": "google"})
-    assert response.status_code == 200
-    replaced = response.cookies[name].value
+    # The test client's cookie jar refuses control characters, so the value
+    # with a trailing newline is given to the request directly.
+    request = RequestFactory().get(LOGIN_PATH, {"provider": "google"})
+    request.COOKIES = {name: issued + "\n"}
+    replaced = oauth_state.begin_oauth_login(request, "google").browser_value
     assert replaced not in (issued, issued + "\n")
     assert len(replaced) == 43
 
@@ -610,6 +611,7 @@ def test_onboarding_token_round_trips_with_the_state(providers, monkeypatch, pro
     )
     monkeypatch.setattr(marketplace, "process_post_registration", lambda *_: None)
     providers.email = MARKETPLACE_EMAIL
+    organizations_before = Organization.objects.count()
     client = APIClient()
     query = _start(client, provider, providers, onboarding_token=token)
     # The onboarding token stays on the server; only the random state travels.
@@ -618,7 +620,8 @@ def test_onboarding_token_round_trips_with_the_state(providers, monkeypatch, pro
     assert signed_in["is_new_user"] == ["true"]
     user = User.objects.get(email=MARKETPLACE_EMAIL)
     assert user.organization_id == org.id
-    assert Organization.objects.filter(name="Synthetic Marketplace").count() == 1
+    # The new user joins the marketplace organization; no other one is made.
+    assert Organization.objects.count() == organizations_before
     account.refresh_from_db()
     assert account.approved_at is not None
 
