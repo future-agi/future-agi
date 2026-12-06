@@ -8,7 +8,6 @@ import pytest
 from tracer.utils.adapters.otel_genai import OtelGenAIAdapter
 from tracer.utils.otel import SpanAttributes
 
-
 PROFILE = "anthropic-csharp-native-12.56-13.3"
 
 

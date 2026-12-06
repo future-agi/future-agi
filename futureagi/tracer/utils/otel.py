@@ -14,6 +14,7 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from tracer.utils.content_attributes import content_attribute
 from tracer.utils.normalization import (
     CONTRACT,
     normalize_span,
@@ -39,7 +40,6 @@ from tracer.services.simulation_project import (
     ReservedProjectNameError,
     agent_id_in_simulation_project_name,
 )
-from tracer.utils.content_attributes import content_attribute
 from tracer.utils.helper import (
     get_default_project_version_config,
     get_default_trace_config,

@@ -12,7 +12,7 @@ from typing import Any
 
 from tracer.utils.normalization import uses_content_presence
 
-_EMPTY_PLACEHOLDERS = (None, "", "[]", [])
+_EMPTY_PLACEHOLDERS: tuple[Any, ...] = (None, "", "[]", [])
 
 
 def io_aliases(direction: str) -> tuple[str, str, str]:
