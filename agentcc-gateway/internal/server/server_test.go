@@ -1453,11 +1453,19 @@ func TestChatCompletionStreaming_WritesFinalMetadataChunkBeforeDone(t *testing.T
 	if finalChunk.Usage == nil || finalChunk.Usage.TotalTokens != 30 {
 		t.Fatalf("final chunk usage = %+v, want total_tokens=30", finalChunk.Usage)
 	}
-	if finalChunk.AgentccMetadata == nil {
+	// models.StreamChunk decodes a chunk as an upstream's, which drops any
+	// agentcc_metadata in it: the gateway's own is read on its own here.
+	var finalMeta struct {
+		Metadata *models.AgentccStreamMetadata `json:"agentcc_metadata"`
+	}
+	if err := json.Unmarshal([]byte(dataLines[len(dataLines)-2]), &finalMeta); err != nil {
+		t.Fatalf("parsing final metadata chunk: %v", err)
+	}
+	if finalMeta.Metadata == nil {
 		t.Fatal("expected agentcc metadata in final chunk")
 	}
-	if finalChunk.AgentccMetadata.Cost != 0.0045 {
-		t.Fatalf("final chunk cost = %v, want 0.0045", finalChunk.AgentccMetadata.Cost)
+	if finalMeta.Metadata.Cost != 0.0045 {
+		t.Fatalf("final chunk cost = %v, want 0.0045", finalMeta.Metadata.Cost)
 	}
 	if !strings.Contains(dataLines[len(dataLines)-2], `"latency_ms":`) {
 		t.Fatalf("final chunk body missing latency_ms: %s", dataLines[len(dataLines)-2])

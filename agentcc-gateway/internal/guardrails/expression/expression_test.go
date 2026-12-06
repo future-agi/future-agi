@@ -3,8 +3,11 @@ package expression
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -317,19 +320,29 @@ func TestExpr_NilInput(t *testing.T) {
 	}
 }
 
-func TestExpr_EmptyExpression(t *testing.T) {
-	g := New("test", map[string]interface{}{"expression": ""})
-	r := g.Check(context.Background(), makeInput("gpt-4o", nil, nil))
-	if !r.Pass {
-		t.Fatal("empty expression should pass")
+// An expression that is empty or does not parse can never run: never a pass,
+// and a rule using it follows misconfigured_action alone, even under
+// fail_open: block refuses the request as unavailable; warn leaves the rule
+// out and flags the request. The failure names no part of the expression.
+func TestExpr_RuleThatCannotRunFollowsMisconfiguredAction(t *testing.T) {
+	if r := New("test", map[string]interface{}{"expression": `"synthetic" )`}).Check(context.Background(), makeInput("gpt-4o", nil, nil)); r.Pass || !errors.Is(r.Err, guardrails.ErrGuardrailMisconfigured) || strings.Contains(r.Message, "synthetic") {
+		t.Fatalf("pass=%v err=%v message=%q, want a configuration failure", r.Pass, r.Err, r.Message)
 	}
-}
-
-func TestExpr_NilConfig(t *testing.T) {
-	g := New("test", nil)
-	r := g.Check(context.Background(), makeInput("gpt-4o", nil, nil))
-	if !r.Pass {
-		t.Fatal("nil config should pass")
+	for _, action := range []string{guardrails.MisconfiguredWarn, guardrails.MisconfiguredBlock} {
+		for _, expr := range []string{"", "true true"} {
+			registry := map[string]guardrails.Guardrail{"rule": New("rule", map[string]interface{}{"expression": expr})}
+			engine := guardrails.NewEngine(config.GuardrailsConfig{Enabled: true, FailOpen: true, MisconfiguredAction: action,
+				Rules: []config.GuardrailRuleConfig{{Name: "rule", Stage: "pre", Mode: "sync", Action: "block"}}}, registry)
+			rc := models.AcquireRequestContext()
+			rc.Request = &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{msg("user", "hi")}}
+			result := guardrails.NewPlugin(engine, registry, nil, nil, nil).ProcessRequest(context.Background(), rc)
+			flag := rc.Metadata[guardrails.MisconfiguredMetadataKey]
+			rc.Release()
+			refused := result.Error != nil && result.Error.Code == "guardrail_unavailable"
+			if want := action == guardrails.MisconfiguredBlock; refused != want || (!want && (result.Error != nil || flag != "1")) {
+				t.Fatalf("%s/%q: result=%+v flag=%q", action, expr, result, flag)
+			}
+		}
 	}
 }
 

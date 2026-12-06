@@ -191,22 +191,67 @@ func TestSpeechGuardrailsWebhookAvailability(t *testing.T) {
 	}
 }
 
-func TestSpeechGuardrailsUnavailableConfigurationBeforeDial(t *testing.T) {
+// knownUnusableSpeechChecks are checks known, before any call, never to run:
+// evaluation keys or ids missing, a webhook with no url.
+func knownUnusableSpeechChecks(t *testing.T) map[string]guardrails.Guardrail {
+	t.Helper()
 	t.Setenv("FI_API_KEY", "")
 	t.Setenv("FI_SECRET_KEY", "")
-	for _, tc := range []struct {
-		name   string
-		check  guardrails.Guardrail
-		status int
-		code   string
-	}{
-		{"credentials", futureagi.New("speech-test", map[string]interface{}{"base_url": "http://127.0.0.1:9", "eval_id": "synthetic"}), 503, "guardrail_unavailable"},
-		{"eval_ids", futureagi.New("speech-test", map[string]interface{}{"base_url": "http://127.0.0.1:9", "api_key": "synthetic", "secret_key": "synthetic"}), 503, "guardrail_unavailable"},
-		{"webhook_url", webhook.New("speech-test", nil), 503, "guardrail_unavailable"},
-		{"external_unvalidated", external.New("speech-test", nil), 403, "realtime_guardrail_unsupported"},
-	} {
+	return map[string]guardrails.Guardrail{
+		"credentials": futureagi.New("speech-test", map[string]interface{}{"base_url": "http://127.0.0.1:9", "eval_id": "synthetic"}),
+		"eval_ids":    futureagi.New("speech-test", map[string]interface{}{"base_url": "http://127.0.0.1:9", "api_key": "synthetic", "secret_key": "synthetic"}),
+		"webhook_url": webhook.New("speech-test", nil),
+	}
+}
+
+// Under misconfigured_action warn, a static check known never to run is left
+// out of the session as on chat: the session opens and its upgrade response
+// counts the check.
+func TestSpeechKnownUnusableCheckIsLeftOutUnderWarn(t *testing.T) {
+	for name, check := range knownUnusableSpeechChecks(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newSpeechFixture(t, "cartesia", "pre", "static", "block", nil, speechRule(check, 1))
+			client, resp, err := f.dial(t, "/cartesia/tts/websocket", nil)
+			if client != nil {
+				defer func() { _ = client.Close() }()
+			}
+			if resp == nil {
+				t.Fatalf("no response: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("status %d err=%v, want the session opened", resp.StatusCode, err)
+			}
+			if got := resp.Header.Get(misconfiguredHeader); got != "1" {
+				t.Fatalf("%s = %q, want 1", misconfiguredHeader, got)
+			}
+		})
+	}
+}
+
+// Before any dial, block refuses a static check known never to run, and an
+// external check whose verdicts a relay cannot validate is refused in either
+// mode.
+func TestSpeechGuardrailsUnavailableConfigurationBeforeDial(t *testing.T) {
+	type refusalCase struct {
+		name      string
+		check     guardrails.Guardrail
+		configure func(*config.GuardrailsConfig, map[string]guardrails.Guardrail)
+		status    int
+		code      string
+	}
+	noChange := func(*config.GuardrailsConfig, map[string]guardrails.Guardrail) {}
+	cases := []refusalCase{
+		// A known provider: one the gateway does not know is left out under
+		// misconfigured_action warn instead (see the guardrails package).
+		{"external_unvalidated", external.New("speech-test", map[string]interface{}{"provider": "lakera", "api_key": "synthetic"}), noChange, 403, "realtime_guardrail_unsupported"},
+	}
+	for name, check := range knownUnusableSpeechChecks(t) {
+		cases = append(cases, refusalCase{name, check, misconfiguredBlock, 403, "realtime_guardrail_unsupported"})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newSpeechFixture(t, "cartesia", "pre", "static", "block", nil, speechRule(tc.check, 1))
+			f := newSpeechFixture(t, "cartesia", "pre", "static", "block", nil, speechRule(tc.check, 1), tc.configure)
 			client, resp, err := f.dial(t, "/cartesia/tts/websocket", nil)
 			if client != nil {
 				_ = client.Close()

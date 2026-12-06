@@ -378,6 +378,171 @@ func TestEventReader_AcceptsEveryLineBreak(t *testing.T) {
 	}
 }
 
+// A client drops one UTF-8 byte order mark at the start of a stream and reads
+// the first field after it, so the reader drops it too: kept, it hid the
+// first event's data from the relay. One later in the stream, or a stream
+// that only starts like one, is left as it is.
+func TestEventReader_DropsALeadingByteOrderMark(t *testing.T) {
+	const bom = "\xEF\xBB\xBF"
+	rest := "event: a\ndata: 1\n\n" + bom + "data: 2\n\n"
+	readers := map[string]func() io.Reader{
+		"whole":              func() io.Reader { return strings.NewReader(bom + rest) },
+		"one byte at a time": func() io.Reader { return iotest.OneByteReader(strings.NewReader(bom + rest)) },
+	}
+	for how, reader := range readers {
+		t.Run(how, func(t *testing.T) {
+			events, err := readEvents(t, reader())
+			if err != io.EOF {
+				t.Fatalf("err = %v, want io.EOF", err)
+			}
+			if len(events) != 2 || events[0].Name != "a" || string(events[0].Data()) != "1" {
+				t.Fatalf("events = %q, want the first one read as event a with data 1", events)
+			}
+			var relayed bytes.Buffer
+			for _, ev := range events {
+				relayed.Write(ev.Raw)
+			}
+			if relayed.String() != rest {
+				t.Errorf("relayed bytes:\n got %q\nwant %q", relayed.String(), rest)
+			}
+		})
+	}
+	t.Run("partial mark", func(t *testing.T) {
+		events, _ := readEvents(t, strings.NewReader("\xEF\xBBdata: 1\n\n"))
+		if len(events) != 1 || string(events[0].Raw) != "\xEF\xBBdata: 1\n\n" {
+			t.Fatalf("events = %q, want the bytes unchanged", events)
+		}
+	})
+	// Two or more marks: a relay that dropped one would send the next on
+	// to a client that drops it and reads a field the relay never saw. All
+	// are dropped, so the first field is read and nothing ahead of it is
+	// relayed.
+	for how, reader := range map[string]func() io.Reader{
+		"whole":              func() io.Reader { return strings.NewReader(bom + bom + bom + rest) },
+		"one byte at a time": func() io.Reader { return iotest.OneByteReader(strings.NewReader(bom + bom + rest)) },
+	} {
+		t.Run("several marks/"+how, func(t *testing.T) {
+			events, err := readEvents(t, reader())
+			if err != io.EOF {
+				t.Fatalf("err = %v, want io.EOF", err)
+			}
+			if len(events) != 2 || events[0].Name != "a" || string(events[0].Data()) != "1" {
+				t.Fatalf("events = %q, want the first one read as event a with data 1", events)
+			}
+			if !strings.HasPrefix(string(events[0].Raw), "event: a\n") {
+				t.Fatalf("first event %q still starts with a mark", events[0].Raw)
+			}
+		})
+	}
+}
+
+// marksOnly is an upstream that sends byte order marks and nothing else, up
+// to limit bytes (more than MaxEventBytes), then ends. read counts the bytes
+// it handed out.
+type marksOnly struct {
+	read, limit int64
+}
+
+func (m *marksOnly) Read(p []byte) (int, error) {
+	if m.read >= m.limit {
+		return 0, io.EOF
+	}
+	// Whole marks only, so the next read starts a mark.
+	n := len(p) - len(p)%len(byteOrderMark)
+	if n == 0 {
+		n = len(p)
+	}
+	if rest := m.limit - m.read; int64(n) > rest {
+		n = int(rest)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = byteOrderMark[i%len(byteOrderMark)]
+	}
+	m.read += int64(n)
+	return n, nil
+}
+
+// The byte order marks dropped at the start of a stream count toward the
+// first event's bound: an upstream that sends nothing but marks ends the
+// read with ErrEventTooLarge once they pass MaxEventBytes, rather than keep
+// the relay reading until its deadline; and marks ahead of a first event
+// leave it that much less room.
+func TestEventReader_ByteOrderMarksCountTowardTheFirstEvent(t *testing.T) {
+	marks := &marksOnly{limit: MaxEventBytes + 1<<20} // a multiple of 3 past the bound
+	_, err := NewEventReader(marks).Next()
+	if !errors.Is(err, ErrEventTooLarge) {
+		t.Fatalf("err = %v, want ErrEventTooLarge", err)
+	}
+	// Read in whole buffers, so at most one buffer past the bound.
+	if marks.read > MaxEventBytes+(64<<10) {
+		t.Fatalf("read %d bytes of marks, want the read to stop near %d", marks.read, MaxEventBytes)
+	}
+
+	const bom = "\xEF\xBB\xBF"
+	event := "data: " + strings.Repeat("x", MaxEventBytes-len("data: \n\n")) + "\n\n" // exactly MaxEventBytes
+	if ev, err := NewEventReader(strings.NewReader(event)).Next(); err != nil || len(ev.Raw) != MaxEventBytes {
+		t.Fatalf("an event of exactly MaxEventBytes: err = %v, len = %d; want it read whole", err, len(ev.Raw))
+	}
+	if _, err := NewEventReader(strings.NewReader(bom + bom + event)).Next(); !errors.Is(err, ErrEventTooLarge) {
+		t.Fatalf("the same event behind two marks: err = %v, want ErrEventTooLarge", err)
+	}
+	// The bound is reset for the events after the first.
+	small := "data: 1\n\n"
+	events, err := readEvents(t, strings.NewReader(bom+small+event))
+	if err != io.EOF || len(events) != 2 || len(events[1].Raw) != MaxEventBytes {
+		t.Fatalf("err = %v, %d events; want the second event read whole after a first behind a mark", err, len(events))
+	}
+}
+
+// A "data" line with no colon is a data field with an empty value: a client
+// dispatches an event for it, so Data reads it as one.
+func TestEventDataReadsABareDataLine(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"data\n\n", ""},
+		{"data\ndata: x\n\n", "\nx"},
+		{"data: x\ndata\n\n", "x\n"},
+		{"database: x\n\n", ""},
+		{"event: e\ndata:x\n\n", "x"},
+		{"datax\ndata: y\n\n", "y"},
+	} {
+		ev := Event{Raw: []byte(tc.raw)}
+		if got := string(ev.Data()); got != tc.want {
+			t.Errorf("Data(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	for line, want := range map[string]bool{"data": true, "data:": true, "data: x": true, "database": false, "dat": false, "": false} {
+		if got := IsDataField([]byte(line)); got != want {
+			t.Errorf("IsDataField(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+// An "event" line with no colon is an event field with an empty value: as a
+// client reads it, it sets the event's name to empty, so a name before it is
+// no longer the event's name. Only the exact field name counts.
+func TestEventReader_BareEventFieldEmptiesTheName(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"event: response.completed\nevent\n\n", ""},
+		{"event: message_stop\r\nevent\r\n\r\n", ""},
+		{"event: message_stop\nevent:\n\n", ""},
+		{"event\nevent: message_stop\n\n", "message_stop"},
+		{"event: message_stop\nevents\n\n", "message_stop"},
+		{"event: message_stop\nevent \n\n", "message_stop"},
+		{"event: message_stop\n\n", "message_stop"},
+	} {
+		events, err := readEvents(t, strings.NewReader(tc.raw))
+		if err != io.EOF || len(events) != 1 {
+			t.Fatalf("%q: got %d events, err %v; want one and io.EOF", tc.raw, len(events), err)
+		}
+		if events[0].Name != tc.want {
+			t.Errorf("%q: name = %q, want %q", tc.raw, events[0].Name, tc.want)
+		}
+		if string(events[0].Raw) != tc.raw {
+			t.Errorf("%q: raw = %q, want the event's bytes kept", tc.raw, events[0].Raw)
+		}
+	}
+}
+
 // A CR ends its line at once. Waiting for the next byte, to see whether it is
 // a LF, would hold an event that has ended until the next one starts.
 func TestEventReader_DoesNotWaitAfterACR(t *testing.T) {

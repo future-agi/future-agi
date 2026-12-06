@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -206,7 +207,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		FileData:       fileData,
 		FileName:       header.Filename,
 		Prompt:         r.FormValue("prompt"),
-		ResponseFormat: r.FormValue("response_format"),
+		ResponseFormat: transcriptFormat(r.FormValue("response_format")),
 		Temperature:    temperature,
 	}
 
@@ -270,6 +271,9 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err := withoutTranscriptMetadata(rc.TranslationReq.ResponseFormat, resp); err != nil {
+			return err
+		}
 		rc.TranslationResp = resp
 		rc.ResolvedModel = rc.Model
 		if secs, ok := wavDurationSeconds(rc.TranslationReq.FileData); ok {
@@ -279,7 +283,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
@@ -346,7 +350,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		FileName:               header.Filename,
 		Language:               r.FormValue("language"),
 		Prompt:                 r.FormValue("prompt"),
-		ResponseFormat:         r.FormValue("response_format"),
+		ResponseFormat:         transcriptFormat(r.FormValue("response_format")),
 		Temperature:            temperature,
 		TimestampGranularities: r.MultipartForm.Value["timestamp_granularities[]"],
 	}
@@ -411,6 +415,9 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err := withoutTranscriptMetadata(rc.TranscriptionReq.ResponseFormat, resp); err != nil {
+			return err
+		}
 		rc.TranscriptionResp = resp
 		rc.ResolvedModel = rc.Model
 		if secs, ok := wavDurationSeconds(rc.TranscriptionReq.FileData); ok {
@@ -420,7 +427,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
@@ -446,7 +453,10 @@ func formTemperature(r *http.Request) (*float64, error) {
 }
 
 // writeTranscript returns the upstream transcription body as received, so
-// verbose_json keeps its segments and text, srt and vtt keep their format.
+// verbose_json keeps its segments and text, srt and vtt keep their format;
+// a JSON transcript has lost the upstream's agentcc_metadata already (see
+// withoutTranscriptMetadata). A body sent with no content type goes out as
+// JSON.
 func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestContext, resp *models.TranscriptionResponse) {
 	contentType := resp.ContentType
 	if contentType == "" {
@@ -456,6 +466,50 @@ func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestCont
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	w.Write(resp.Body)
+}
+
+// withoutTranscriptMetadata removes the upstream's agentcc_metadata from a
+// transcription or translation body, at any depth, before the post-plugins
+// run (see stripUpstreamMetadata): the gateway alone writes that key. Which
+// bodies are cleaned is decided by the format the caller asked for, never by
+// the Content-Type the upstream labelled the body with: a label can be
+// missing, wrong (text/plain, octet-stream), unparsable ("application/json;
+// charset", a parameter with no value) or a JSON type spelled otherwise
+// (text/json, a vendor +json type), and a client that asked for JSON reads
+// the body as JSON whatever the label says. Only text, srt and vtt are not
+// JSON, and a body asked for in one of them is relayed as it is, even when
+// its words spell the key. Every other body (json, verbose_json, no format,
+// which is json, or a format the gateway does not know) is cleaned when it
+// names the key, and one that names it but cannot be read as JSON is not
+// relayed: the 502 that returns is what the client gets, and what the
+// request is logged as.
+func withoutTranscriptMetadata(responseFormat string, resp *models.TranscriptionResponse) error {
+	if resp == nil || textTranscriptFormat(responseFormat) {
+		// No reply is the handler's "no response from provider".
+		return nil
+	}
+	return stripUpstreamMetadata(&resp.Body)
+}
+
+// transcriptFormat is a caller's response_format for a transcription or a
+// translation as the gateway sends it upstream: without surrounding spaces,
+// in lower case (the formats are lower-case words). It is normalised once,
+// when the request is read, so the provider is sent the very value
+// textTranscriptFormat judges: a provider that reads " TEXT" as a format it
+// does not know answers JSON, which the gateway must clean, not relay as text.
+func transcriptFormat(responseFormat string) string {
+	return strings.ToLower(strings.TrimSpace(responseFormat))
+}
+
+// textTranscriptFormat reports whether a transcription's response_format, as
+// sent upstream (see transcriptFormat), is one whose body is text, not JSON:
+// exactly text, srt or vtt.
+func textTranscriptFormat(responseFormat string) bool {
+	switch responseFormat {
+	case "text", "srt", "vtt":
+		return true
+	}
+	return false
 }
 
 func formatAudioSeconds(seconds float64) string {

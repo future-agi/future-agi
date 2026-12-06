@@ -446,6 +446,7 @@ const PlaygroundTab = ({ gatewayId }) => {
           statusCode: r.status_code,
           blocked: r.blocked,
           warned: r.warned,
+          skipped: r.skipped || 0,
           time: new Date(),
         },
         ...prev.slice(0, 19),
@@ -469,6 +470,14 @@ const PlaygroundTab = ({ gatewayId }) => {
   const guardrailHeaders =
     result?.guardrailHeaders ?? result?.guardrail_headers ?? {};
   const hasGuardrailHeaders = Object.keys(guardrailHeaders).length > 0;
+  // Checks the gateway left out because they cannot run as configured: the
+  // request did not pass them, so it is not shown as passing every guardrail.
+  const skipped = result?.skipped || 0;
+  const skippedOnly = !result?.blocked && !result?.warned && skipped > 0;
+  const skippedMessage =
+    skipped === 1
+      ? "1 guardrail check was skipped because it cannot run as configured (for example, an unknown provider). Fix the configuration so requests are checked again."
+      : `${skipped} guardrail checks were skipped because they cannot run as configured (for example, an unknown provider). Fix the configuration so requests are checked again.`;
 
   return (
     <Stack spacing={2}>
@@ -541,10 +550,16 @@ const PlaygroundTab = ({ gatewayId }) => {
                   ? `BLOCKED (${statusCode})`
                   : result.warned
                     ? `WARNING (${statusCode})`
-                    : `OK (${statusCode})`
+                    : skippedOnly
+                      ? `SKIPPED (${statusCode})`
+                      : `OK (${statusCode})`
               }
               color={
-                result.blocked ? "error" : result.warned ? "warning" : "success"
+                result.blocked
+                  ? "error"
+                  : result.warned || skippedOnly
+                    ? "warning"
+                    : "success"
               }
               size="small"
             />
@@ -565,8 +580,14 @@ const PlaygroundTab = ({ gatewayId }) => {
               the content but allowed it through.
             </Alert>
           )}
+          {skipped > 0 && (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              {skippedMessage}
+            </Alert>
+          )}
           {!result.blocked &&
             !result.warned &&
+            !skippedOnly &&
             statusCode >= 200 &&
             statusCode < 300 && (
               <Alert severity="success" sx={{ mb: 2 }}>
@@ -680,18 +701,26 @@ const PlaygroundTab = ({ gatewayId }) => {
                           ? "Blocked"
                           : h.warned
                             ? "Warning"
-                            : `${h.statusCode || "OK"}`
+                            : h.skipped > 0
+                              ? "Skipped"
+                              : `${h.statusCode || "OK"}`
                       }
                       label={String(
                         h.blocked
                           ? "Blocked"
                           : h.warned
                             ? "Warning"
-                            : `${h.statusCode || "OK"}`,
+                            : h.skipped > 0
+                              ? "Skipped"
+                              : `${h.statusCode || "OK"}`,
                       )}
                       role={
                         CHIP_ROLE[
-                          h.blocked ? "error" : h.warned ? "warning" : "success"
+                          h.blocked
+                            ? "error"
+                            : h.warned || h.skipped > 0
+                              ? "warning"
+                              : "success"
                         ]
                       }
                     />
@@ -715,8 +744,10 @@ const LogsTab = ({ gatewayId }) => {
   const { data: logs, isLoading } = useQuery({
     queryKey: ["agentcc-guardrail-logs", gatewayId],
     queryFn: async () => {
+      // Triggered guardrails and requests with a check skipped because it
+      // cannot run as configured.
       const qs = createQueryString({
-        guardrail_triggered: true,
+        guardrail_activity: true,
         limit: 50,
       });
       const { data } = await axiosInstance.get(
@@ -785,9 +816,13 @@ const LogsTab = ({ gatewayId }) => {
                             // the gateway answers a block with, and the legacy 446.
                             log.status_code >= 400 && log.status_code < 600
                             ? "error"
-                            : log.status_code >= 200 && log.status_code < 300
-                              ? "success"
-                              : "default"
+                            : // A check skipped because it cannot run as
+                              // configured: the request did not pass it.
+                              log.metadata?.guardrail_misconfigured
+                              ? "warning"
+                              : log.status_code >= 200 && log.status_code < 300
+                                ? "success"
+                                : "default"
                       ]
                     }
                   />
@@ -801,7 +836,10 @@ const LogsTab = ({ gatewayId }) => {
                   >
                     {log.guardrail_results
                       ? JSON.stringify(log.guardrail_results).substring(0, 100)
-                      : log.error_message || "Guardrail triggered"}
+                      : log.error_message ||
+                        (log.metadata?.guardrail_misconfigured
+                          ? `Skipped: ${log.metadata.guardrail_misconfigured} check(s) cannot run as configured`
+                          : "Guardrail triggered")}
                   </Typography>
                 </TableCell>
                 <TableCell>
@@ -818,7 +856,7 @@ const LogsTab = ({ gatewayId }) => {
               <TableRow>
                 <TableCell colSpan={5} align="center">
                   <Typography variant="body2" color="text.secondary" py={4}>
-                    No guardrail-triggered requests found
+                    No guardrail-triggered or skipped-check requests found
                   </Typography>
                 </TableCell>
               </TableRow>

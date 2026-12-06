@@ -39,6 +39,13 @@ func (h *Handlers) proxyRunCall(w http.ResponseWriter, ctx context.Context, rc *
 		if callErr != nil {
 			return callErr
 		}
+		// The gateway alone writes agentcc_metadata (see
+		// stripUpstreamMetadata): decided before the run is observed or
+		// charged and before the post-plugins run, so a body not relayed is
+		// logged as the 502 the client gets.
+		if err := stripUpstreamMetadata(&respBody); err != nil {
+			return err
+		}
 		if status >= http.StatusBadRequest {
 			// Relayed as sent, and logged as the failure it is.
 			callRC.AddError(models.ErrUpstreamProvider(status, fmt.Sprintf("assistants error (HTTP %d)", status)))
@@ -107,6 +114,18 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 			// event, it would hide that event from the client's parser.
 			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", readErr)
 			fail(readErr)
+			return
+		}
+		// A run's stream ends at EOF or [DONE], not on an event the relay
+		// rewrites: a dropped event loses its data like any other, but for
+		// an error event, which would then not be dispatched: the client
+		// gets the gateway's own error event instead.
+		ev, dropped := withoutUpstreamMetadata(ev)
+		if dropped && ev.Name == "error" {
+			endDroppedError(ctx, rc, stream, func(apiErr *models.APIError) {
+				rc.AddError(apiErr)
+				writeAndFlush(w, flusher, assistantsStreamErrorEvent(apiErr))
+			}, finalize)
 			return
 		}
 		switch {
@@ -219,6 +238,18 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 // writeAssistantsResponse writes a relayed Assistants response.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
+	// The gateway alone writes agentcc_metadata: the upstream's is not
+	// relayed, at any depth (a list's data items included). A body that names
+	// it but cannot be read is not relayed at all. A call made through the
+	// pipeline has decided that already, in its provider call, before the
+	// post-plugins ran (see stripUpstreamMetadata); a body it cleaned has
+	// nothing left to remove here. A read made outside the pipeline runs no
+	// post-plugins, so it is decided here.
+	respBody, apiErr := withoutUpstreamMetadataBody(respBody)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 	forwardAssistantsHeaders(w, rc, respHeaders)
 	w.Header().Set("Content-Type", "application/json")
 	if statusCode == 0 {

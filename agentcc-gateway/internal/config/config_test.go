@@ -283,6 +283,26 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name:    "guardrails misconfigured_action warn",
+			modify:  func(c *Config) { c.Guardrails.MisconfiguredAction = "warn" },
+			wantErr: false,
+		},
+		{
+			name:    "guardrails misconfigured_action block",
+			modify:  func(c *Config) { c.Guardrails.MisconfiguredAction = "block" },
+			wantErr: false,
+		},
+		{
+			name:    "guardrails misconfigured_action omitted",
+			modify:  func(c *Config) { c.Guardrails.MisconfiguredAction = "" },
+			wantErr: false,
+		},
+		{
+			name:    "guardrails misconfigured_action unknown rejected",
+			modify:  func(c *Config) { c.Guardrails.MisconfiguredAction = "ignore" },
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {

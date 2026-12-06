@@ -274,6 +274,7 @@ func TestIsBlockedMetadataKeyCostFamily(t *testing.T) {
 		"cost", "cost_source", "cost_SOURCE",
 		"credits_used", "credits_remaining", "credit_balance",
 		"budget_remaining", "ratelimit_limit", "org_id", "authorization",
+		"input_characters", "INPUT_CHARACTERS",
 	}
 	for _, k := range blocked {
 		if !isBlockedMetadataKey(k) {

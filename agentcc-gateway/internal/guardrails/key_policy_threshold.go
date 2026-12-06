@@ -2,7 +2,6 @@ package guardrails
 
 import (
 	"context"
-	"errors"
 	"math"
 
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -26,8 +25,11 @@ func selectedThresholdReady(g Guardrail, check *tenant.GuardrailCheck) Guardrail
 	return g
 }
 
+// invalidSelectedThreshold is a check whose policy threshold is not a number in
+// [0, 1]: it can never run as configured, so it is a configuration failure,
+// which misconfigured_action governs under fail_open.
 type invalidSelectedThreshold struct{ Guardrail }
 
 func (invalidSelectedThreshold) Check(context.Context, *CheckInput) *CheckResult {
-	return &CheckResult{Err: errors.New("configured guardrail threshold is unavailable")}
+	return ConfigurationFailure("configured guardrail threshold is unavailable")
 }

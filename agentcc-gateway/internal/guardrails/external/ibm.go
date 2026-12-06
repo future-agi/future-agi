@@ -63,7 +63,14 @@ func newIbmAdapter(cfg map[string]interface{}) *ibmAdapter {
 	}
 }
 
+// buildRequest appends the version query to the endpoint when it has none,
+// so an endpoint with a fragment is refused (see refuseFragment): the query
+// would land in the fragment, and a "version=" written only there is never
+// sent.
 func (a *ibmAdapter) buildRequest(ctx context.Context, text string) (*http.Request, error) {
+	if err := refuseFragment(a.endpoint); err != nil {
+		return nil, err
+	}
 	guardianPrompt := buildGuardianPrompt(text, a.criteriaID)
 
 	payload := ibmChatRequest{

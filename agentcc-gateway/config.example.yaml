@@ -529,6 +529,46 @@ logging:
 # guardrails:
 #   enabled: true
 #   fail_open: true                     # If a guardrail times out or errors, allow the request (default: true)
+#   misconfigured_action: warn          # A guardrail that can never run as configured under fail_open:
+#                                       # "warn" allows the request and logs and counts it (default), "block"
+#                                       # refuses it. Without fail_open it is always refused. Covered: a Future
+#                                       # AGI check missing its keys, eval_id or a usable base_url; an external
+#                                       # check whose endpoint is unusable; for a
+#                                       # provider that needs a credential (api_key, or pangea token, crowdstrike
+#                                       # client id/secret), a missing one when the check calls the provider's
+#                                       # default endpoint (no endpoint or base_url other than that default;
+#                                       # zscaler cloud and pangea domain only pick a region), or any other
+#                                       # configured endpoint answering 401/403 (an unavailable one stays an
+#                                       # outage, and such an endpoint is called without a credential); a
+#                                       # webhook with an empty or unusable url; and a key-policy check whose
+#                                       # config does not decode, whose implementation has no usable stage, or
+#                                       # whose config or threshold the check rejects. A
+#                                       # monitor policy still allows it, and a check whose action is warn or
+#                                       # log lets the request through: both are reported in either mode
+#                                       # (count reason="admitted").
+#                                       # An org check, a key policy's enforce check or one of these rules
+#                                       # whose provider the gateway does not know follows this setting alone,
+#                                       # with or without fail_open, on chat and speech sessions alike:
+#                                       # "warn" leaves the check out and allows the request, with a warning
+#                                       # log line and a count (reason="unknown_provider") once per change of
+#                                       # the org's config (re-enabling the check or reverting the config
+#                                       # counts as a change) and the x-agentcc-guardrail-misconfigured response
+#                                       # header (number of checks left out) on every such request, error
+#                                       # responses, streams (post-stage checks counted up front; the terminal
+#                                       # metadata carries the count too) and speech upgrades included; "block"
+#                                       # refuses it with guardrail_unavailable (a check whose action is warn
+#                                       # or log still lets it through, reported; an async rule is decided the
+#                                       # same way). Outages follow fail_open.
+#                                       # One of these rules is reported once per gateway start and does not
+#                                       # stand in for an org check of the same name. A check
+#                                       # config with no provider, url or expression is not built. An org check
+#                                       # or key policy enforce check that is not built this way or whose name
+#                                       # has no implementation, and one of these rules whose name has no
+#                                       # implementation or whose stage is unknown, follow the unknown-provider
+#                                       # rule ("warn" skips it, reported with reason="skipped" once per change
+#                                       # of the org's config, or per gateway start for a rule, and flagged in
+#                                       # the same header; "block" refuses it).
+#                                       # Counts carry the reason only; the check name is in the log line.
 #   default_timeout: 5s                 # Default per-guardrail timeout
 #   rules:
 #     - name: "pii-detection"           # Must match a registered guardrail name

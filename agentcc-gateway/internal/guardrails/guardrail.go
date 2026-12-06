@@ -168,6 +168,10 @@ type PipelineResult struct {
 	Blocked     bool
 	Warnings    []string
 	Triggered   []TriggeredGuardrail
+	// Misconfigured counts the checks left out because their provider is
+	// unknown (misconfigured_action warn). The plugin adds it to the
+	// request's MisconfiguredMetadataKey.
+	Misconfigured int
 }
 
 // shouldTrigger applies the configured threshold to score-based guardrails.

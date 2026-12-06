@@ -40,6 +40,10 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# The gateway's request metadata key counting the guardrail checks it left out
+# of a request because they cannot run as configured.
+MISCONFIGURED_METADATA_KEY = "guardrail_misconfigured"
+
 
 def _parse_bool(value):
     """Parse a string boolean query param."""
@@ -191,6 +195,19 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             queryset = queryset.filter(
                 guardrail_triggered=_parse_bool(guardrail_triggered)
             )
+
+        # Guardrail activity: a guardrail triggered, or the gateway left a
+        # check out because it cannot run as configured (its count is in the
+        # row's metadata).
+        guardrail_activity = params.get("guardrail_activity")
+        if guardrail_activity not in (None, ""):
+            activity = Q(guardrail_triggered=True) | Q(
+                metadata__has_key=MISCONFIGURED_METADATA_KEY
+            )
+            if _parse_bool(guardrail_activity):
+                queryset = queryset.filter(activity)
+            else:
+                queryset = queryset.exclude(activity)
 
         is_stream = params.get("is_stream")
         if is_stream not in (None, ""):

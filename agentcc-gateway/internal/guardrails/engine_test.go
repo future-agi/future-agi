@@ -734,8 +734,15 @@ func TestEngine_UnknownGuardrailSkipped(t *testing.T) {
 	}
 	engine := NewEngine(cfg, registry)
 
-	if engine.PreCount() != 0 {
-		t.Errorf("unknown guardrail should be skipped, pre count = %d", engine.PreCount())
+	// The rule cannot run: it stays in its stage only as a stand-in, which
+	// never counts as a rule an org check of the same name defers to, and
+	// which the default misconfigured_action warn leaves out of a request.
+	if engine.HasRule("nonexistent") {
+		t.Error("a rule with no implementation counts as a rule")
+	}
+	result := engine.RunPre(context.Background(), &CheckInput{Metadata: map[string]string{}}, nil, policy.RequestPolicyNone)
+	if result.Blocked || result.Misconfigured != 1 {
+		t.Errorf("blocked=%v misconfigured=%d, want admitted and flagged once", result.Blocked, result.Misconfigured)
 	}
 }
 

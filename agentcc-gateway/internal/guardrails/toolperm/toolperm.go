@@ -86,12 +86,15 @@ func (g *ToolPermGuardrail) Name() string            { return g.name }
 func (g *ToolPermGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // IsToolPermConfig returns true if the config specifies a tool permission guardrail.
+// The control plane names the provider "tool_permissions" on a dashboard
+// check saved without one, and the dashboard form says "tool_permission":
+// both spellings are this check.
 func IsToolPermConfig(cfg map[string]interface{}) bool {
 	if cfg == nil {
 		return false
 	}
 	provider, _ := cfg["provider"].(string)
-	return provider == "tool_permission"
+	return provider == "tool_permission" || provider == "tool_permissions"
 }
 
 // Check evaluates tool names against the permission policy.

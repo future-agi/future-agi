@@ -318,6 +318,11 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		h.setAgentccHeaders(w, rc)
+		respBody, apiErr := withoutUpstreamMetadataBody(respBody)
+		if apiErr != nil {
+			writeAnthropicErrorFromError(w, apiErr)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(respBody)
@@ -360,6 +365,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			return callErr
 		}
 		recordServedBy(rc, ap)
+		// The gateway alone writes agentcc_metadata: the upstream's is not
+		// relayed, on an error body either. A body that names it but cannot
+		// be read is not relayed at all, and that is decided here, before
+		// the post-plugins log and price a reply: the 502 is what they see.
+		if err := stripUpstreamMetadata(&respBody); err != nil {
+			return err
+		}
 		if statusCode < 400 {
 			applyAnthropicUsage(rc, respBody)
 			rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
@@ -493,6 +505,13 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
+		errBody, apiErr := withoutUpstreamMetadataBody(errBody)
+		if apiErr != nil {
+			rc.AddError(apiErr)
+			writeAnthropicErrorFromError(w, apiErr)
+			finalize(false)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(errBody)
@@ -538,6 +557,35 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			// event, it would hide that event from the client's parser.
 			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", readErr)
 			fail(readErr)
+			return
+		}
+		ev, dropped := withoutUpstreamMetadata(ev)
+		if dropped && ev.Name == "message_stop" {
+			// message_stop named agentcc_metadata in data the gateway could
+			// not read, so it is not relayed: the stream ends with an error
+			// event rather than stop without its last event.
+			endDroppedTerminal(ctx, rc, stream, func(apiErr *models.APIError) {
+				writeAnthropicStreamError(w, flusher, rc, apiErr)
+			}, finalize)
+			return
+		}
+		if dropped && ev.Name == "error" {
+			// An upstream error event whose data was not relayed would not
+			// be dispatched: the client gets the gateway's own error event
+			// instead, quoting nothing of the upstream's.
+			endDroppedError(ctx, rc, stream, func(apiErr *models.APIError) {
+				writeAnthropicStreamError(w, flusher, rc, apiErr)
+			}, finalize)
+			return
+		}
+		// A message_stop name with no data ends the stream too, as the
+		// upstream's own end of it: what follows is drained (bounded), never
+		// relayed. No client dispatches it as the completion, so the client
+		// gets the route's error event and the request is recorded as failed.
+		if ev.Name == "message_stop" && !hasDataField(ev.Raw) {
+			endDatalessTerminal(ctx, rc, stream, func(apiErr *models.APIError) {
+				writeAnthropicStreamError(w, flusher, rc, apiErr)
+			}, finalize)
 			return
 		}
 		if ev.Name == "message_stop" && (readErr == nil || json.Valid(ev.Data())) {

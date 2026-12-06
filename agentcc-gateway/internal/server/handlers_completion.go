@@ -280,7 +280,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	}
 
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
@@ -314,7 +314,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	}
 
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
@@ -373,7 +373,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 	if err := h.processTextInspection(ctx, rc, "completions.create", providerCall); err != nil {
 		// A pre-plugin's refusal — auth, rate limit, budget — keeps its status.
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 

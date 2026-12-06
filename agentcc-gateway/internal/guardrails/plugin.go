@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type GuardrailPlugin struct {
 	policyStore    *policy.Store
 	tenantStore    *tenant.Store // nil-safe; per-org guardrail overrides
 	defaultTimeout time.Duration
+	misconfigured  *misconfiguredPolicy // the engine's misconfigured_action; warn without an engine
 
 	// Cache for dynamically created guardrails (e.g., FI Eval with per-org API keys).
 	dynamicMu    sync.RWMutex
@@ -37,8 +39,10 @@ type GuardrailPlugin struct {
 // NewPlugin creates a new guardrail pipeline plugin.
 func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory DynamicFactory, policyStore *policy.Store, tenantStore *tenant.Store) *GuardrailPlugin {
 	timeout := 30 * time.Second
+	misconfigured := newMisconfiguredPolicy(MisconfiguredWarn)
 	if engine != nil {
 		timeout = engine.DefaultTimeout()
+		misconfigured = engine.misconfigured
 	}
 	return &GuardrailPlugin{
 		engine:         engine,
@@ -47,6 +51,7 @@ func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory Dyn
 		policyStore:    policyStore,
 		tenantStore:    tenantStore,
 		defaultTimeout: timeout,
+		misconfigured:  misconfigured,
 		dynamicCache:   make(map[string]map[string]Guardrail),
 	}
 }
@@ -115,6 +120,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		input := checkInput(rc, true)
 
 		result := p.engine.RunPost(ctx, input, keyPolicy, reqPolicy)
+		markMisconfigured(rc, result.Misconfigured)
 
 		if result.Blocked {
 			// The content goes; the usage stays. The upstream billed the
@@ -183,13 +189,18 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		return pipeline.ResultContinue()
 	}
 
-	orgCfg := p.tenantStore.Get(orgID)
+	// revision numbers the stored config: misconfigured checks are reported
+	// once per revision, and nothing here serializes the config to tell.
+	orgCfg, revision := p.tenantStore.GetWithRevision(orgID)
 	if orgCfg == nil || orgCfg.Guardrails == nil {
 		return pipeline.ResultContinue()
 	}
 	gcfg := orgCfg.Guardrails
 
-	checks := p.collectOrgChecks(orgID, gcfg, stage)
+	checks, leftOut := p.collectOrgChecks(orgID, revision, gcfg, stage)
+	// Flagged before any return: an org whose only check was left out still
+	// gets the flag on its response.
+	markMisconfigured(rc, leftOut)
 	if len(checks) == 0 {
 		return pipeline.ResultContinue()
 	}
@@ -255,14 +266,25 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 }
 
 // collectOrgChecks returns the org's enabled checks for this stage, sorted by
-// name so execution order (sequential) and result order are deterministic.
-func (p *GuardrailPlugin) collectOrgChecks(orgID string, gcfg *tenant.GuardrailConfig, stage Stage) []orgCheck {
+// name so execution order (sequential) and result order are deterministic, and
+// the number of checks left out at this stage because they can never run (a
+// provider the gateway does not know, or a check that cannot be built) under
+// misconfigured_action warn. revision is the stored config's revision number
+// (tenant.Store.GetWithRevision): such checks are reported once per revision.
+func (p *GuardrailPlugin) collectOrgChecks(orgID string, revision uint64, gcfg *tenant.GuardrailConfig, stage Stage) ([]orgCheck, int) {
+	return p.orgChecks(orgID, revision, gcfg, stage, true)
+}
+
+// orgChecks is collectOrgChecks; with report false it reports nothing, only
+// counting the checks left out (see PendingMisconfigured).
+func (p *GuardrailPlugin) orgChecks(orgID string, revision uint64, gcfg *tenant.GuardrailConfig, stage Stage, report bool) ([]orgCheck, int) {
 	names := make([]string, 0, len(gcfg.Checks))
 	for name := range gcfg.Checks {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 
+	leftOut := 0
 	checks := make([]orgCheck, 0, len(names))
 	for _, name := range names {
 		check := gcfg.Checks[name]
@@ -270,17 +292,56 @@ func (p *GuardrailPlugin) collectOrgChecks(orgID string, gcfg *tenant.GuardrailC
 			continue
 		}
 
-		// Skip if already handled by static engine rules.
+		// Skip if already handled by static engine rules. A static rule whose
+		// provider is unknown, or that has no implementation or stage, does
+		// not count (see Engine.HasRule): it never checks anything, so the
+		// org's check of the same name runs.
 		if p.engine != nil && p.engine.HasRule(name) {
 			continue
 		}
 
 		g := p.getGuardrail(orgID, name, check)
-		if g == nil {
-			slog.Debug("guardrail implementation not found",
-				"name", name,
-				"org_id", orgID,
-			)
+		// An enabled check that cannot be built (g is nil: an unknown name
+		// whose config no check claims: no provider, url or expression), that
+		// has no usable stage, whose provider is unknown or whose own config
+		// keeps it from running (see unusableCheck) can never run. The
+		// gateway's misconfigured_action alone decides it, not the org's
+		// fail_open. Warn leaves it out: it is reported once per revision of
+		// the org's config (not again on the other stage or on later requests
+		// until that config changes) and flagged on every request, at its own
+		// stage (the pre stage for one with no implementation or stage). Block
+		// decides it at the pre stage whatever its own stage, with a stand-in
+		// that fails as misconfigured, so if its action is block the request
+		// is refused as unavailable before the provider is called and before
+		// a stream sends any content.
+		noStage := g == nil || (g.Stage() != StagePre && g.Stage() != StagePost)
+		if noStage || unusableCheck(g) {
+			if p.misconfigured.blocks() {
+				if stage == StagePre {
+					checks = append(checks, orgCheck{name: name, check: check, g: unbuildableOrgCheck{name: name}})
+				}
+				continue
+			}
+			if noStage {
+				if report {
+					p.misconfigured.reportSkipped(orgID, name, revision)
+				}
+				if stage == StagePre {
+					leftOut++
+				}
+				continue
+			}
+			if g.Stage() != stage {
+				continue
+			}
+			if report {
+				if hasUnknownProvider(g) {
+					p.misconfigured.skipUnknownProvider(orgID, name, revision)
+				} else {
+					p.misconfigured.reportSkipped(orgID, name, revision)
+				}
+			}
+			leftOut++
 			continue
 		}
 
@@ -290,7 +351,19 @@ func (p *GuardrailPlugin) collectOrgChecks(orgID string, gcfg *tenant.GuardrailC
 
 		checks = append(checks, orgCheck{name: name, check: check, g: g})
 	}
-	return checks
+	return checks, leftOut
+}
+
+// unbuildableOrgCheck stands in, under misconfigured_action=block, for an
+// enabled org check that cannot be built. It runs at the pre stage and fails
+// as misconfigured, so block mode refuses it. Its error names no configured
+// value.
+type unbuildableOrgCheck struct{ name string }
+
+func (c unbuildableOrgCheck) Name() string { return c.name }
+func (unbuildableOrgCheck) Stage() Stage   { return StagePre }
+func (unbuildableOrgCheck) Check(context.Context, *CheckInput) *CheckResult {
+	return ConfigurationFailure("configured guardrail implementation is unavailable")
 }
 
 // orgCheckBlocks reports whether a check outcome blocks the request.
@@ -347,7 +420,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 		pending++
 		owned, err := cloneCheckInput(input)
 		if err != nil {
-			ch <- outcome{idx: i, cr: &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}}
+			ch <- outcome{idx: i, cr: &CheckResult{Err: err, FailureAdmitted: p.misconfigured.admit(failOpen, inputOrgID(input), c.name, err), Message: "guardrail_unavailable: could not snapshot guardrail input"}}
 			continue
 		}
 		go func(i int, c orgCheck, owned *CheckInput) {
@@ -380,6 +453,9 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	if cr.FailureAdmitted {
 		action = ActionLog
 	}
+	// A misconfigured check refused by the failure policy but whose action
+	// does not block still lets the request through: report it.
+	p.misconfigured.reportUnrefused(orgID, c.name, cr, action)
 	message, outcome := guardrailOutcome(rc, cr, action)
 	result.Triggered = append(result.Triggered, TriggeredGuardrail{
 		Name: c.name, Score: cr.Score, Threshold: threshold, Action: action,
@@ -513,6 +589,21 @@ func (p *GuardrailPlugin) createDynamicGuardrailScoped(orgID, name, cacheKey str
 
 // runGuardrailSafe runs a guardrail check with timeout and panic recovery.
 func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
+	if unusableCheck(g) {
+		// Known never to run (a stand-in, an unknown provider, a missing
+		// credential, or a check whose own config keeps it from running):
+		// decided here, before any goroutine or deadline starts, as a check
+		// that fails as misconfigured, so block mode refuses it whatever
+		// fail_open says. No deadline can turn it into an outage.
+		admitted := p.misconfigured.admit(failOpen, inputOrgID(input), g.Name(), errCannotRun)
+		return &CheckResult{
+			FailureAdmitted: admitted,
+			Pass:            false,
+			Score:           1.0,
+			Message:         fmt.Sprintf("guardrail_unavailable: %q", g.Name()),
+			Err:             errCannotRun,
+		}
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -537,37 +628,51 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	}()
 
 	var res result
+	received := false
 	select {
 	case res = <-ch:
+		received = true
 	case <-checkCtx.Done():
+		// A result sent as the deadline fired is still the check's own.
+		select {
+		case res = <-ch:
+			received = true
+		default:
+		}
+	}
+	if received && res.err == nil {
+		res.err = checkResultError(res.cr)
 	}
 	// A context-aware check can return a cancellation result at the same
-	// instant the deadline fires. Apply the same org policy in either case.
-	if checkCtx.Err() != nil {
+	// instant the deadline fires. Apply the same org policy in either case,
+	// except that a configuration failure the check returned stands (see
+	// timedOut).
+	if timedOut(checkCtx.Err(), received, res.err) {
+		admitted := p.misconfigured.admit(failOpen, inputOrgID(input), g.Name(), checkCtx.Err())
 		slog.Warn("dynamic guardrail timed out",
 			"guardrail", g.Name(),
 			"timeout", timeout,
-			"fail_open", failOpen,
+			"fail_open", admitted,
 		)
 		return &CheckResult{
-			FailureAdmitted: failOpen,
+			FailureAdmitted: admitted,
 			Pass:            false,
 			Score:           1.0,
 			Message:         fmt.Sprintf("guardrail_unavailable: %q", g.Name()),
 			Err:             checkCtx.Err(),
 		}
 	}
-	if res.err == nil {
-		res.err = checkResultError(res.cr)
-	}
 	if res.err != nil {
+		// fail_open admits an outage; misconfigured_action decides for a check
+		// that can never run as configured (warn admits and reports it).
+		admitted := p.misconfigured.admit(failOpen, inputOrgID(input), g.Name(), res.err)
 		slog.Error("dynamic guardrail error",
 			"guardrail", g.Name(),
 			"error", loggedGuardrailError(res.err),
-			"fail_open", failOpen,
+			"fail_open", admitted,
 		)
 		return &CheckResult{
-			FailureAdmitted: failOpen,
+			FailureAdmitted: admitted,
 			Pass:            false,
 			Score:           1.0,
 			Message:         fmt.Sprintf("guardrail_unavailable: %q", g.Name()),
@@ -651,6 +756,7 @@ func mergePolicy(org, key *policy.Policy) *policy.Policy {
 }
 
 func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *PipelineResult) pipeline.PluginResult {
+	markMisconfigured(rc, result.Misconfigured)
 	if result.Blocked {
 		rc.Flags.GuardrailTriggered = true
 		if len(result.Triggered) > 0 {
@@ -692,6 +798,52 @@ func (p *GuardrailPlugin) applyMetadata(rc *models.RequestContext, result *Pipel
 		// Store structured guardrail results for downstream logging.
 		storeGuardrailResults(rc, result)
 	}
+}
+
+// markMisconfigured adds n checks left out because they can never run to the
+// request's MisconfiguredMetadataKey, which the server returns in the
+// x-agentcc-guardrail-misconfigured response header. It does not mark the
+// request as triggered.
+func markMisconfigured(rc *models.RequestContext, n int) {
+	if n <= 0 || rc == nil {
+		return
+	}
+	if rc.Metadata == nil {
+		rc.Metadata = make(map[string]string)
+	}
+	prev, _ := strconv.Atoi(rc.Metadata[MisconfiguredMetadataKey])
+	rc.Metadata[MisconfiguredMetadataKey] = strconv.Itoa(prev + n)
+}
+
+// PendingMisconfigured returns how many checks the response stage will leave
+// out of this request because they can never run (misconfigured_action warn):
+// static post rules and the organization's post-stage checks, decided as that
+// stage will decide them. It reports nothing and marks nothing. A streamed
+// response sends its headers before that stage runs, so the server adds this
+// count to the x-agentcc-guardrail-misconfigured header it sends then.
+func (p *GuardrailPlugin) PendingMisconfigured(rc *models.RequestContext) int {
+	if p == nil || rc == nil || p.misconfigured.blocks() {
+		return 0
+	}
+	if rc.EndpointType == "speech_relay" || rc.EndpointType == "transcription_relay" {
+		return 0
+	}
+	n := 0
+	if p.engine != nil && p.engine.PostCount() > 0 {
+		if keyPolicy, reqPolicy, err := p.resolvePolicy(rc); err == nil {
+			n += p.engine.pendingPostMisconfigured(keyPolicy, reqPolicy)
+		}
+	}
+	orgID := rc.Metadata["org_id"]
+	if p.tenantStore == nil || orgID == "" {
+		return n
+	}
+	orgCfg, revision := p.tenantStore.GetWithRevision(orgID)
+	if orgCfg == nil || orgCfg.Guardrails == nil {
+		return n
+	}
+	_, leftOut := p.orgChecks(orgID, revision, orgCfg.Guardrails, StagePost, false)
+	return n + leftOut
 }
 
 // storeGuardrailResults copies triggered guardrail details to the RequestContext

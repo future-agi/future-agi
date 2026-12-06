@@ -42,7 +42,7 @@ func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *C
 	owned, err := cloneCheckInput(input)
 	if err != nil {
 		// No check ran. Apply the same explicit failure policy and record it.
-		return &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}
+		return &CheckResult{Err: err, FailureAdmitted: p.misconfigured.admit(failOpen, inputOrgID(input), g.Name(), err), Message: "guardrail_unavailable: could not snapshot guardrail input"}
 	}
 	var beforeRequest, beforeResponse []byte
 	if mutatesInput(g) {

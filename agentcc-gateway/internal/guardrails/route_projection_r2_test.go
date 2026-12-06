@@ -50,15 +50,18 @@ func TestR2SelectedBuiltinValidationHook(t *testing.T) {
 						for i := 0; i < 2; i++ { // second invocation exercises the dynamic cache
 							rc := keyTestContext("key-a")
 							res := p.ProcessRequest(context.Background(), rc)
-							blocked := invalid && mode == "enforce" && !failOpen
-							if blocked {
-								if res.Error == nil || res.Error.Status != 503 || res.Error.Code != "guardrail_unavailable" {
-									t.Fatalf("result=%+v", res)
-								}
-							} else if res.Action != pipeline.Continue {
-								t.Fatalf("nonblocking result=%+v", res)
+							// Invalid config can never run: on Enforce the default
+							// misconfigured_action warn leaves the check out and
+							// flags the request, whatever fail_open says.
+							leftOut := invalid && mode == "enforce"
+							if res.Action != pipeline.Continue {
+								t.Fatalf("result=%+v", res)
 							}
-							if invalid {
+							if leftOut {
+								if len(rc.GuardrailResults) != 0 || rc.Metadata[MisconfiguredMetadataKey] != "1" {
+									t.Fatalf("results=%+v flag=%q, want none and 1", rc.GuardrailResults, rc.Metadata[MisconfiguredMetadataKey])
+								}
+							} else if invalid {
 								if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].PolicyID != "one" {
 									t.Fatalf("missing attribution: %+v", rc.GuardrailResults)
 								}

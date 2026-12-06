@@ -311,6 +311,11 @@ class GatewayPlaygroundTestResultSerializer(serializers.Serializer):
     model = serializers.CharField()
     blocked = serializers.BooleanField()
     warned = serializers.BooleanField()
+    skipped = serializers.IntegerField(
+        required=False,
+        min_value=0,
+        help_text="Guardrail checks left out because they cannot run as configured.",
+    )
 
 
 class GatewayPlaygroundTestResponseSerializer(serializers.Serializer):

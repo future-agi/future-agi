@@ -167,10 +167,12 @@ func TestKeywordConfigR2PushedInvalidNeverReportsSuccess(t *testing.T) {
 							for _, prompt := range []string{"restricted", "clean text"} {
 								before := f.count()
 								status, body := f.send(t, "sk-agentcc-keyword-selected", prompt)
+								// Invalid config can never run: on Enforce the default
+								// misconfigured_action warn leaves the check out of the
+								// request, whatever fail_open says, and records no
+								// outcome for it. Monitor records it.
 								want, calls := 200, 1
-								if mode == "enforce" && action == "block" && !failOpen {
-									want, calls = 503, 0
-								}
+								leftOut := mode == "enforce"
 								if status != want || f.count()-before != calls {
 									t.Fatalf("pipeline=%s prompt=%q status=%d want=%d upstream=%d want=%d response=%s", pipelineMode, prompt, status, want, f.count()-before, calls, body)
 								}
@@ -192,6 +194,12 @@ func TestKeywordConfigR2PushedInvalidNeverReportsSuccess(t *testing.T) {
 									t.Logf("upstream_bytes=%d text_unchanged=true", len(wire))
 								}
 								results := f.observer.snapshot()
+								if leftOut {
+									if len(results) != 0 {
+										t.Fatalf("a left-out check recorded an outcome: %+v", results)
+									}
+									continue
+								}
 								if len(results) != 1 || results[0].PolicyID != "keyword-policy" || !strings.Contains(results[0].Message, "guardrail_unavailable") {
 									t.Fatalf("missing unavailable attribution: %+v", results)
 								}

@@ -218,6 +218,10 @@ func TestIsToolPermConfig(t *testing.T) {
 	if !IsToolPermConfig(map[string]interface{}{"provider": "tool_permission"}) {
 		t.Error("should detect tool_permission provider")
 	}
+	// The control plane's default spelling for a dashboard check.
+	if !IsToolPermConfig(map[string]interface{}{"provider": "tool_permissions"}) {
+		t.Error("should detect tool_permissions provider")
+	}
 	if IsToolPermConfig(map[string]interface{}{"provider": "lakera"}) {
 		t.Error("should not detect lakera as tool_permission")
 	}

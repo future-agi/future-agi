@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -22,12 +23,12 @@ import (
 // org check. Monitor policies inspect snapshots only: they never block, redact,
 // or change any response, including when a check fails closed. Streaming requests
 // with selected-key Enforce Block post checks are refused during admission.
-func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.RequestContext, orgID string, cfg *tenant.GuardrailConfig, stage Stage) pipeline.PluginResult {
+func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.RequestContext, orgID string, cfg *tenant.GuardrailConfig, revision uint64, stage Stage) pipeline.PluginResult {
 	_, keyID := selectedPrincipal(rc)
 	if keyID == "" {
 		return pipeline.ResultContinue()
 	}
-	resolved := p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg)
+	resolved := p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg, revision)
 	cfg = resolved.config
 	rc.Inspection.SetPolicyRevision(inspectionStage(stage), selectedTextPolicyRevision(resolved, rc, stage))
 	if rc.Inspection.IsDecided(inspectionStage(stage), inspectionPayload(rc, stage)) {
@@ -35,6 +36,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 	}
 	wasComplete := rc.Inspection.IsComplete(inspectionStage(stage), inspectionPayload(rc, stage))
 	ranChecks := false
+	leftOut := 0
 	timeout := p.defaultTimeout
 	if cfg.TimeoutMs > 0 {
 		timeout = time.Duration(cfg.TimeoutMs) * time.Millisecond
@@ -45,6 +47,22 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		checks := make([]orgCheck, 0, len(entry.checks))
 		for _, c := range entry.checks {
 			if selectedCheckStage(rc, c.g) != stage {
+				continue
+			}
+			// An Enforce check that can never run (see unusableCheck) is
+			// decided as on the org path, by misconfigured_action alone: warn
+			// leaves it out, reports it once per revision of the org's config
+			// (the revision it was resolved from) and flags the request once;
+			// block runs it below, where it fails as misconfigured whatever
+			// fail_open says.
+			if !monitor && p.leftOutKeyPolicyCheck(c.g) {
+				// A stage the operation has no content for runs nothing, so
+				// nothing is left out of it.
+				if notApplicable, _, _ := inspectionCapability(rc, stage, true); !notApplicable {
+					// Flagged at once, so a later refusal carries it too.
+					p.leaveOutKeyPolicyCheck(rc, orgID, resolved.revision, pol.ID, c)
+					leftOut++
+				}
 				continue
 			}
 			if !monitor && parseAction(c.check.Action) == ActionBlock {
@@ -115,7 +133,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		}
 		refreshInspection(rc, stage, wasComplete)
 	}
-	if ranChecks && wasComplete {
+	// Leaving a check out is a decision too: a repeated seam for the same
+	// payload must not report or flag it again.
+	if (ranChecks || leftOut > 0) && wasComplete {
 		rc.Inspection.SetPolicyRevision(inspectionStage(stage), selectedTextPolicyRevision(resolved, rc, stage))
 		rc.Inspection.Decide(inspectionStage(stage), inspectionPayload(rc, stage))
 	}
@@ -246,15 +266,16 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 		}
 		return outcomes
 	}
+	orgID := inputOrgID(input)
 	if sequential {
 		for i, c := range checks {
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.simulatedOutcome(p.runOrgCheck(ctx, c.g, owned, timeout, true), orgID, c.g.Name())
 		}
 		return outcomes
 	}
 	for i, c := range checks {
 		if mutatesInput(c.g) {
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.simulatedOutcome(p.runOrgCheck(ctx, c.g, owned, timeout, true), orgID, c.g.Name())
 		}
 	}
 	// Read-only checks run concurrently, each on its own copy of the
@@ -267,11 +288,25 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 		wg.Add(1)
 		go func(i int, c orgCheck) {
 			defer wg.Done()
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.simulatedOutcome(p.runOrgCheck(ctx, c.g, owned, timeout, true), orgID, c.g.Name())
 		}(i, c)
 	}
 	wg.Wait()
 	return outcomes
+}
+
+// simulatedOutcome keeps every failed check of a monitor run admitted, a
+// misconfigured one included: monitor mode only records, so a failure is
+// logged and never blocks. A misconfigured check that block mode refused is
+// reported here, with the same log and counter warn mode gives it.
+func (p *GuardrailPlugin) simulatedOutcome(cr *CheckResult, orgID, guardrail string) *CheckResult {
+	if cr != nil && cr.Err != nil {
+		if !cr.FailureAdmitted && errors.Is(cr.Err, ErrGuardrailMisconfigured) {
+			p.misconfigured.reportMonitor(orgID, guardrail)
+		}
+		cr.FailureAdmitted = true
+	}
+	return cr
 }
 
 const passThroughNote = " (client's body was forwarded unchanged on this pass-through route)"
@@ -331,6 +366,13 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 	action := parseAction(c.check.Action)
 	if cr.FailureAdmitted {
 		action = ActionLog
+	}
+	if !monitor {
+		// A misconfigured enforce check refused by the failure policy but
+		// whose action does not block still lets the request through: report
+		// it. (A monitor run reports in simulatedOutcome.)
+		orgID, _ := selectedPrincipal(rc)
+		p.misconfigured.reportUnrefused(orgID, c.name, cr, action)
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	wouldAction := ""

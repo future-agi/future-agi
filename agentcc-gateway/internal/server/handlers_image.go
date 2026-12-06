@@ -114,7 +114,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 

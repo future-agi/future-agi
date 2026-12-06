@@ -179,11 +179,17 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		return nil
 	})
 	if err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
-	client, err := speechUpgrader.Upgrade(w, r, http.Header{"X-Agentcc-Request-Id": {rc.RequestID}})
+	// The upgrade response carries the number of checks left out of the
+	// session because they can never run (misconfigured_action warn).
+	upgradeHeader := http.Header{"X-Agentcc-Request-Id": {rc.RequestID}}
+	if n := rc.Metadata[guardrails.MisconfiguredMetadataKey]; n != "" {
+		upgradeHeader.Set("X-Agentcc-Guardrail-Misconfigured", n)
+	}
+	client, err := speechUpgrader.Upgrade(w, r, upgradeHeader)
 	if err != nil {
 		upstream.Close()
 		rc.AddError(models.ErrBadRequest("websocket_upgrade_failed", err.Error()))
@@ -214,9 +220,15 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if session.Kind == speech.Synthesis && speechPolicy.Has(guardrails.StagePre) {
 		relayConfig.FilterClient = inspector.Client
 	}
+	var inspectProvider func(int, []byte) ([]realtime.Frame, error)
 	if session.Kind == speech.Transcription && speechPolicy.Has(guardrails.StagePost) {
-		relayConfig.FilterProvider = inspector.Provider
+		inspectProvider = inspector.Provider
 	}
+	// Every session, inspected or not: the vendor's frames reach the client
+	// without an agentcc_metadata of the vendor's, which the gateway alone
+	// writes. The inspector decides on the frames as sent; only what it
+	// releases is cleaned.
+	relayConfig.FilterProvider = realtime.WithoutProviderMetadata(inspectProvider)
 	realtime.NewRelay(relaySession, relayConfig, slog.Default()).Start()
 	expire.Stop()
 	relaySession.Close("relay_done")

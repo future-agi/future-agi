@@ -15,6 +15,9 @@ type lassoAdapter struct {
 	endpoint       string
 	userID         string
 	conversationID string
+	// fragment says the configured endpoint had a fragment, which endpoint
+	// no longer holds: such a check is refused (see refuseFragment).
+	fragment bool
 }
 
 // lassoRequest matches the Lasso Security /gateway/v3/classify endpoint.
@@ -44,6 +47,13 @@ type lassoFinding struct {
 
 func newLassoAdapter(cfg map[string]interface{}) *lassoAdapter {
 	endpoint := getStringConfig(cfg, "endpoint", "https://server.lasso.security/gateway/v3")
+	// The fragment is cut before /classify is appended. Appended after it,
+	// /classify would be part of the fragment, so the endpoint compared with
+	// the provider's own (pointsAtCustomEndpoint) would differ from it, and a
+	// check missing its key would skip the credential rule. Cut, the
+	// endpoint is compared as the one it names; the check is still refused,
+	// with nothing sent (buildRequest).
+	endpoint, _, fragment := strings.Cut(endpoint, "#")
 	endpoint = strings.TrimRight(endpoint, "/")
 	if !strings.HasSuffix(endpoint, "/classify") {
 		endpoint += "/classify"
@@ -54,11 +64,16 @@ func newLassoAdapter(cfg map[string]interface{}) *lassoAdapter {
 		endpoint:       endpoint,
 		userID:         getStringConfig(cfg, "user_id", ""),
 		conversationID: getStringConfig(cfg, "conversation_id", ""),
+		fragment:       fragment,
 	}
 }
 
-// Lasso uses "lasso-api-key" header (not Authorization: Bearer).
+// Lasso uses "lasso-api-key" header (not Authorization: Bearer). A configured
+// endpoint with a fragment is refused (see refuseFragment).
 func (a *lassoAdapter) buildRequest(ctx context.Context, text string) (*http.Request, error) {
+	if a.fragment {
+		return nil, errInvalidEndpoint
+	}
 	payload := lassoRequest{
 		Messages: []lassoMessage{
 			{Role: "user", Content: text},

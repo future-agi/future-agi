@@ -29,6 +29,11 @@ type FutureAGIGuardrail struct {
 	maxTokens int
 	retry     int
 	client    *http.Client
+	// guarded is set while the check's requests go through an
+	// organization's network guard (not to the platform's own API);
+	// allowPrivate is that guard's setting.
+	guarded      bool
+	allowPrivate bool
 }
 
 // evalRequest is the payload sent to the evaluation API.
@@ -79,9 +84,9 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 
 // NewForOrg creates a FutureAGIGuardrail from an organization's own rule
 // config. Values are used as written: nothing is read from the gateway's
-// environment, so a config without both keys makes the check unavailable
-// (the organization's fail_open setting decides) and never sends the
-// gateway's own keys. Requests go through netguard: a base_url that is or
+// environment, so a config without both keys can never run (the gateway's
+// misconfigured_action decides it, see ConfigurationProblem) and never sends
+// the gateway's own keys. Requests go through netguard: a base_url that is or
 // resolves to a loopback, link-local or metadata address (or a private one,
 // unless allowPrivate) is refused before anything is sent. No request follows
 // a redirect, so the keys reach only base_url's host.
@@ -95,8 +100,10 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 // it does for them. The keys are still only the organization's own.
 func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool, platformOrigins ...string) *FutureAGIGuardrail {
 	g := newGuardrail(name, cfg, false, netguard.SharedTransport(allowPrivate))
+	g.guarded, g.allowPrivate = true, allowPrivate
 	if isPlatformOrigin(g.baseURL, append([]string{defaultBaseURL}, platformOrigins...)) {
 		g.client.Transport = nil
+		g.guarded = false
 		if g.baseURL == defaultBaseURL {
 			if envURL := os.Getenv("FI_BASE_URL"); envURL != "" {
 				g.baseURL = envURL
@@ -211,13 +218,8 @@ func newGuardrail(name string, cfg map[string]interface{}, operator bool, transp
 	if v, ok := cfg["call_type"].(string); ok && v != "" {
 		g.callType = v
 	}
-	if v, ok := cfg["retry"]; ok {
-		switch n := v.(type) {
-		case int:
-			g.retry = n
-		case float64:
-			g.retry = int(n)
-		}
+	if n, ok := guardrails.RetryCount(cfg["retry"]); ok {
+		g.retry = n
 	}
 	if v, ok := cfg["max_tokens"]; ok {
 		switch n := v.(type) {
@@ -257,19 +259,139 @@ func (g *FutureAGIGuardrail) Name() string            { return g.name }
 func (g *FutureAGIGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // RealtimeReady refuses unavailable checks before a speech provider is dialed.
+// It refuses exactly the checks ConfigurationProblem reports: one predicate
+// decides both, so a check misconfigured_action=warn leaves out of a request
+// is never one that refuses a speech session instead.
 func (g *FutureAGIGuardrail) RealtimeReady() error {
-	u, err := url.Parse(g.baseURL)
-	if strings.TrimSpace(g.apiKey) == "" || strings.TrimSpace(g.secretKey) == "" || len(g.evalIDs) == 0 || err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || g.retry < 0 {
+	if g.configProblem() != "" {
 		return fmt.Errorf("%w: evaluation credentials, URL or ids are unavailable", guardrails.ErrRealtimeUnavailable)
 	}
-	seen := make(map[string]bool)
+	return nil
+}
+
+// ConfigurationProblem reports whether the check is known, without any call,
+// never to run as configured (guardrails.ConfigurationProblemCheck): an
+// api_key or secret_key that is empty or only whitespace, or one net/http
+// cannot send in a header (a CR, LF or other control character in it); no
+// eval_id, one of only whitespace, or the same eval_id twice; a base_url that
+// is not an absolute http or https URL with a host, that names a port outside
+// 1-65535 or has a fragment (see evalURL), or whose host an
+// organization's network guard refuses before any lookup; or a negative retry
+// count, which leaves no attempt. Each is a configuration failure Check
+// returns for any request with text. The gateway's misconfigured_action alone
+// decides such a check: warn leaves it out of the request and reports it,
+// block refuses it before any content is sent. It is read from the check's
+// current fields, so a base_url NewForOrg replaced after the build is the one
+// judged.
+func (g *FutureAGIGuardrail) ConfigurationProblem() bool {
+	return g.configProblem() != ""
+}
+
+// configProblem is the configuration failure the check can never get past,
+// or "": keyProblem, then callProblem.
+func (g *FutureAGIGuardrail) configProblem() string {
+	if problem := g.keyProblem(); problem != "" {
+		return problem
+	}
+	return g.callProblem()
+}
+
+// keyProblem is what Check refuses before it reads the request's text: keys
+// that are missing or only whitespace, or no eval_id. It names no configured
+// value.
+func (g *FutureAGIGuardrail) keyProblem() string {
+	if strings.TrimSpace(g.apiKey) == "" || strings.TrimSpace(g.secretKey) == "" {
+		return "futureagi guardrail: missing api_key or secret_key"
+	}
+	if len(g.evalIDs) == 0 {
+		return "futureagi guardrail: missing eval_id"
+	}
+	return ""
+}
+
+// callProblem is what Check refuses once there is text to send: a request
+// that could never be sent, or no attempt to send it. It names no configured
+// value.
+func (g *FutureAGIGuardrail) callProblem() string {
+	if !baseURLUsable(g.baseURL) {
+		return "futureagi guardrail: invalid base_url"
+	}
+	if g.retry < 0 {
+		// No attempt would be made, so nothing would be sent.
+		return "futureagi guardrail: invalid retry count"
+	}
+	if !guardrails.ValidHeaderValue(g.apiKey) || !guardrails.ValidHeaderValue(g.secretKey) {
+		return "futureagi guardrail: api_key or secret_key cannot be sent in a request header"
+	}
+	if g.destinationRefused() {
+		return "futureagi guardrail: base_url is not allowed"
+	}
+	seen := make(map[string]bool, len(g.evalIDs))
 	for _, id := range g.evalIDs {
-		if strings.TrimSpace(id) == "" || seen[id] {
-			return fmt.Errorf("%w: evaluation ids are invalid", guardrails.ErrRealtimeUnavailable)
+		if strings.TrimSpace(id) == "" {
+			return "futureagi guardrail: blank eval_id"
+		}
+		if seen[id] {
+			return "duplicate requested evaluation identity"
 		}
 		seen[id] = true
 	}
-	return nil
+	return ""
+}
+
+// destinationRefused reports whether the check sends through an
+// organization's network guard and its base_url names a host that guard
+// refuses before any lookup (netguard.RefusedLiteral). The platform's own
+// API, reached without that guard, is never refused here.
+func (g *FutureAGIGuardrail) destinationRefused() bool {
+	if !g.guarded {
+		return false
+	}
+	u, err := url.Parse(g.baseURL)
+	return err == nil && netguard.RefusedLiteral(u.Hostname(), g.allowPrivate)
+}
+
+// evalPath is the evaluation API's path, joined onto base_url's own path.
+const evalPath = "sdk/api/v1/eval/"
+
+// evalURL is the URL an evaluation request is sent to: base_url with evalPath
+// joined onto its path by url.JoinPath, so a base_url path ("/proxy") is kept
+// in front of it and a base_url query stays the query, after the path, as
+// written. (Joined as text, a query put the path inside the query instead, so
+// the URL judged here was not the one sent.) ok is false, and the check can
+// never run, for a base_url that is not an absolute http or https URL with a
+// host, whose built URL names a port outside 1-65535 (it parses, but can never
+// be dialled), or that has a fragment: a fragment is never sent, and a path
+// written after one would be part of it, so such a base_url is refused as a
+// configuration problem rather than called somewhere other than it reads.
+//
+// The port judged is the one net/http dials: the built URL is made into a
+// request as doRequest makes it, and that request's URL is checked. Building
+// a request drops a port marker with no digits after it, so "host:65536:"
+// parses with no port but dials 65536. A base_url whose host ends in such a
+// marker (an empty port, "host:" or "host:65536:") is refused outright: its
+// port reads one way to the parser and another way to the dialler.
+func evalURL(raw string) (string, bool) {
+	if strings.Contains(raw, "#") {
+		// Any "#" starts a fragment, even with nothing after it.
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	built := u.JoinPath(evalPath).String()
+	req, err := http.NewRequest(http.MethodPost, built, nil)
+	if err != nil || req.URL.Host == "" || !guardrails.ValidPort(req.URL) {
+		return "", false
+	}
+	return built, true
+}
+
+// baseURLUsable reports whether raw builds an evaluation URL (see evalURL).
+func baseURLUsable(raw string) bool {
+	_, ok := evalURL(raw)
+	return ok
 }
 
 // Check evaluates text against the Future AGI evaluation API.
@@ -277,11 +399,12 @@ func (g *FutureAGIGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
-	if g.apiKey == "" || g.secretKey == "" {
-		return guardrails.ExecutionFailure("futureagi guardrail: missing api_key or secret_key")
-	}
-	if len(g.evalIDs) == 0 {
-		return guardrails.ExecutionFailure("futureagi guardrail: missing eval_id")
+	// A check that can never run as configured is a configuration failure, not
+	// an outage (see guardrails.ErrGuardrailMisconfigured). The message never
+	// names a configured value. The gateway decides such a check before it
+	// runs (see ConfigurationProblem); these remain for a direct call.
+	if problem := g.keyProblem(); problem != "" {
+		return guardrails.ConfigurationFailure(problem)
 	}
 
 	// Determine text to evaluate.
@@ -294,13 +417,10 @@ func (g *FutureAGIGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
-
-	seen := make(map[string]bool, len(g.evalIDs))
-	for _, id := range g.evalIDs {
-		if seen[id] {
-			return guardrails.ExecutionFailure("duplicate requested evaluation identity")
-		}
-		seen[id] = true
+	// Checked only once there is text to send: a request with none passes
+	// before any call, as it did before the base_url was checked here.
+	if problem := g.callProblem(); problem != "" {
+		return guardrails.ConfigurationFailure(problem)
 	}
 
 	// The evaluation API runs one template per request, so each selected
@@ -462,7 +582,11 @@ func (g *FutureAGIGuardrail) callAPI(ctx context.Context, text, evalID string) (
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
-	url := strings.TrimRight(g.baseURL, "/") + "/sdk/api/v1/eval/"
+	url, ok := evalURL(g.baseURL)
+	if !ok {
+		// Check refuses such a base_url before any call (callProblem).
+		return nil, errors.New("invalid base_url")
+	}
 
 	var lastErr error
 	attempts := 1 + g.retry
@@ -485,9 +609,12 @@ func (g *FutureAGIGuardrail) callAPI(ctx context.Context, text, evalID string) (
 }
 
 func (g *FutureAGIGuardrail) doRequest(ctx context.Context, url string, body []byte) (*evalResponse, error) {
+	// A request or transport error names the URL, whose user info, query or
+	// fragment can carry a credential: those are cut from it before the error
+	// reaches a log line or the check's message.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, netguard.RedactURLError(err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -496,7 +623,7 @@ func (g *FutureAGIGuardrail) doRequest(ctx context.Context, url string, body []b
 
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, netguard.RedactURLError(err)
 	}
 	defer resp.Body.Close()
 

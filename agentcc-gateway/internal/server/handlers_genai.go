@@ -160,17 +160,18 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		call := func(ctx context.Context) ([]byte, int, error) {
 			return gp.GenAICountTokens(ctx, model, body, googleHeaders)
 		}
+		var billed func(*models.RequestContext)
 		if action == "embedContent" {
 			call = func(ctx context.Context) ([]byte, int, error) {
-				respBody, status, err := gp.EmbedContent(ctx, model, body, googleHeaders)
-				if err == nil && status < http.StatusBadRequest {
-					// Only an embedding that was made is billed.
-					rc.Metadata["input_characters"] = strconv.Itoa(genaifmt.EmbedInputCharacters(body))
-				}
-				return respBody, status, err
+				return gp.EmbedContent(ctx, model, body, googleHeaders)
+			}
+			// Only an embedding the client gets is billed: one that was made
+			// (status below 400) and whose body is relayed.
+			billed = func(rc *models.RequestContext) {
+				rc.Metadata["input_characters"] = strconv.Itoa(genaifmt.EmbedInputCharacters(body))
 			}
 		}
-		h.handleGenAINativeOnly(ctx, w, rc, call)
+		h.handleGenAINativeOnly(ctx, w, rc, call, billed)
 		return
 	}
 
@@ -240,6 +241,13 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			return callErr
 		}
 		recordServedBy(rc, gp)
+		// The gateway alone writes agentcc_metadata: the upstream's is not
+		// relayed, on an error body either. A body that names it but cannot
+		// be read is not relayed at all, and that is decided here, before
+		// the post-plugins log and price a reply: the 502 is what they see.
+		if err := stripUpstreamMetadata(&respBody); err != nil {
+			return err
+		}
 		if statusCode < 400 {
 			applyGenAIUsage(rc, respBody)
 			rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
@@ -316,6 +324,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	if statusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
+		errBody, apiErr := withoutUpstreamMetadataBody(errBody)
+		if apiErr != nil {
+			rc.AddError(apiErr)
+			writeGenAIErrorFromError(w, apiErr)
+			finalize(false)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(errBody)
@@ -372,6 +387,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if apiErr := genaiStreamError(ev.Raw); apiErr != nil {
 			rc.AddError(apiErr)
 		}
+		// A GenAI stream has no terminal event of its own: a dropped chunk
+		// loses its data like any other, and the stream ends at EOF.
+		ev, _ = withoutUpstreamMetadata(ev)
 		out := ev.Raw
 		if holder != nil {
 			out = holder.push(ev)
@@ -498,17 +516,33 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // handleGenAINativeOnly serves countTokens and embedContent. They have no
 // canonical form, but still go through the pipeline: without it the key is
 // never authenticated, and the call is neither rate-limited nor logged.
-func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
+// billed, when not nil, sets what the call is priced from; it runs only for a
+// reply below 400 whose body is relayed, so a reply the gateway answers with
+// its 502 instead (see stripUpstreamMetadata) is never charged.
+func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error), billed func(*models.RequestContext)) {
 	var respBody []byte
 	var statusCode int
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
 		respBody, statusCode, callErr = call(ctx)
-		if callErr == nil && statusCode >= http.StatusBadRequest {
+		if callErr != nil {
+			return callErr
+		}
+		// The gateway alone writes agentcc_metadata (see
+		// stripUpstreamMetadata): decided before the post-plugins run, so a
+		// body not relayed is logged as the 502 the client gets.
+		if err := stripUpstreamMetadata(&respBody); err != nil {
+			return err
+		}
+		if statusCode >= http.StatusBadRequest {
 			// Relayed as sent, and logged as the failure it is.
 			rc.AddError(models.ErrUpstreamProvider(statusCode, fmt.Sprintf("genai error (HTTP %d)", statusCode)))
+			return nil
 		}
-		return callErr
+		if billed != nil {
+			billed(rc)
+		}
+		return nil
 	}); err != nil {
 		writeGenAIErrorFromError(w, err)
 		return

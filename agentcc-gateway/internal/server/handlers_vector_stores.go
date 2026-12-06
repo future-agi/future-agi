@@ -59,11 +59,20 @@ func (h *Handlers) proxyVectorStores(w http.ResponseWriter, r *http.Request, met
 	call := func(callCtx context.Context, callRC *models.RequestContext) error {
 		var callErr error
 		respBody, statusCode, respHeaders, callErr = vsp.ProxyVectorStoresRequest(callCtx, method, upstreamPath, body, queryParams)
-		if callErr == nil && statusCode >= http.StatusBadRequest {
+		if callErr != nil {
+			return callErr
+		}
+		// The gateway alone writes agentcc_metadata (see
+		// stripUpstreamMetadata): decided before the post-plugins run, so a
+		// body not relayed is logged as the 502 the client gets.
+		if err := stripUpstreamMetadata(&respBody); err != nil {
+			return err
+		}
+		if statusCode >= http.StatusBadRequest {
 			// Relayed as sent, and logged as the failure it is.
 			callRC.AddError(models.ErrUpstreamProvider(statusCode, fmt.Sprintf("vector stores error (HTTP %d)", statusCode)))
 		}
-		return callErr
+		return nil
 	}
 
 	// Writes and searches go through the pipeline — rate limits, budgets,
