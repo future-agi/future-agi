@@ -29,6 +29,7 @@ from simulate.models import (
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    CallExecutionSnapshot,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
     RunTest,
@@ -3814,6 +3815,38 @@ class TestCheckRunsStayOutOfTheUsersRuns:
             str(runs.latest.test_execution_id),
         } <= listed
         assert str(runs.check.test_execution_id) not in listed
+
+    def test_call_pages_only_include_user_calls_and_snapshots(
+        self, auth_client, environment
+    ):
+        def snapshot(call):
+            return CallExecutionSnapshot.objects.create(
+                call_execution=call,
+                rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+                status=call.status,
+            )
+
+        run = _run(environment, [KEYS[0]])
+        call = _executions(run).get().call_execution
+        older = snapshot(call)
+        newer = snapshot(call)
+        check = _run(environment, [KEYS[0]], key="check", fix_run=_fix_run(run))
+        snapshot(_executions(check).get().call_execution)
+
+        visible = [str(newer.id), str(older.id), str(call.id)]
+        for limit, page, expected in (
+            (10, 1, visible),
+            (2, 1, visible[:2]),
+            (2, 2, visible[2:]),
+        ):
+            response = auth_client.get(
+                f"/simulate/run-tests/{environment.run_test_id}/call-executions/",
+                {"limit": limit, "page": page},
+            )
+            assert response.status_code == 200, response.content
+            body = response.json()
+            assert body["count"] == len(visible)
+            assert [row["id"] for row in body["results"]] == expected
 
     def test_the_harness_job_list(self, auth_client, runs):
         response = auth_client.get("/simulate/api/harness-jobs/")
