@@ -375,7 +375,13 @@ def _reserve_signup_slots(request, email):
                 taken, reserved = reserved, []
                 _refund_signup_slots(taken)
                 logger.warning(
-                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
+                    "signup_rate_limited",
+                    reason=reason,
+                    domain=domain,
+                    http_path=None,
+                    client_ip=None,
+                    ip=None,
+                    user_email=None,
                 )
                 message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
@@ -449,14 +455,9 @@ def user_signup(request):
     try:
         data = request.validated_data
         recaptcha_token = data.get("recaptcha_response", "")
+        # Explicit nulls override identifying fields merged from request context.
         logger.info(
-            "signup_request",
-            host=request.get_host(),
-            payload={
-                k: v
-                for k, v in request.data.items()
-                if k not in ("password", "recaptcha_response")
-            },
+            "signup_request", http_path=None, client_ip=None, ip=None, user_email=None
         )
 
         email = data.get("email", "")
@@ -466,15 +467,12 @@ def user_signup(request):
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=(
-                    get_client_ip(request)[0]
-                    if trusted_proxies_configured()
-                    else request.META.get(
-                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
-                    )
-                ),
-                email=email,
+                domain=_signup_email_domain(email),
                 old_email=bool(request.data.get("old_email")),
+                http_path=None,
+                client_ip=None,
+                ip=None,
+                user_email=None,
             )
 
         is_local = os.getenv("ENV_TYPE") == "local"
@@ -528,7 +526,14 @@ def user_signup(request):
             raise
 
         if is_oss():
-            logger.info("signup_auto_login", email=email, user_id=str(user.id))
+            logger.info(
+                "signup_auto_login",
+                user_id=str(user.id),
+                http_path=None,
+                client_ip=None,
+                ip=None,
+                user_email=None,
+            )
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -552,7 +557,10 @@ def user_signup(request):
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
-            email=request.data.get("email", "").lower(),
+            http_path=None,
+            client_ip=None,
+            ip=None,
+            user_email=None,
         )
         return _gm.bad_request(
             {
@@ -565,8 +573,10 @@ def user_signup(request):
     except DRFValidationError as exc:
         logger.info(
             "signup_validation_failed",
-            email=request.data.get("email", "").lower(),
-            errors=exc.detail,
+            http_path=None,
+            client_ip=None,
+            ip=None,
+            user_email=None,
         )
         return _gm.bad_request(
             {
@@ -576,8 +586,9 @@ def user_signup(request):
             }
         )
 
-    except Exception:
-        logger.exception("Error during signup")
+    except Exception as exc:  # noqa: BLE001 - request boundary; any failure is a 400
+        # Type only: database errors can carry the submitted email in their text.
+        logger.error("Error during signup", error_type=type(exc).__name__)
         return _gm.bad_request("An error occurred during signup.")
 
 
@@ -1296,7 +1307,7 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info(f"Resending invitation email to {user.email}")
+                logger.info("invitation_email_resend_started", user_id=str(user.id))
 
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
@@ -1323,7 +1334,7 @@ def resend_invitation_emails(request):
                 )
 
                 if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
+                    logger.info("invitation_email_resent", user_id=str(user.id))
 
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
