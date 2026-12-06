@@ -39,6 +39,12 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# Per-address failure text returned to the caller. The exception text is never
+# returned: the invitation email carries the new password and the activation
+# link, and a mail error can quote either.
+INVITE_FAILED_MESSAGE = "Could not send the invitation."
+ADD_FAILED_MESSAGE = "Could not add this user."
+
 
 class WorkspaceManagementView(APIView):
     permission_classes = [IsAuthenticated]
@@ -418,11 +424,18 @@ class WorkspaceManagementView(APIView):
                             added_users.append(email)
 
                         except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
+                            # Log error but continue with other users. Mail
+                            # errors can repeat the address, password or link,
+                            # so log the failure class only and answer with
+                            # fixed text.
+                            logger.error(
+                                "workspace_new_member_create_failed",
+                                workspace_id=str(workspace.id),
+                                error_type=type(e).__name__,
                             )
-                            failed_users.append({"email": email, "error": str(e)})
+                            failed_users.append(
+                                {"email": email, "error": INVITE_FAILED_MESSAGE}
+                            )
                             continue
 
             response_data = {
@@ -792,10 +805,15 @@ class WorkspaceMembershipView(APIView):
                                     [user_email],
                                 )
                             except Exception as e:
+                                logger.error(
+                                    "workspace_existing_member_invite_failed",
+                                    workspace_id=str(workspace.id),
+                                    error_type=type(e).__name__,
+                                )
                                 errors.append(
                                     {
                                         "email": user_email,
-                                        "error": f"Failed to invite existing user: {str(e)}",
+                                        "error": INVITE_FAILED_MESSAGE,
                                     }
                                 )
                                 continue
@@ -863,10 +881,17 @@ class WorkspaceMembershipView(APIView):
                                 )
 
                             except Exception as e:
+                                # Mail errors can repeat the address, password
+                                # or link: log the class, answer with fixed text.
+                                logger.error(
+                                    "workspace_member_create_failed",
+                                    workspace_id=str(workspace.id),
+                                    error_type=type(e).__name__,
+                                )
                                 errors.append(
                                     {
                                         "email": user_email,
-                                        "error": f"Failed to create new user: {str(e)}",
+                                        "error": INVITE_FAILED_MESSAGE,
                                     }
                                 )
                                 continue
@@ -916,9 +941,12 @@ class WorkspaceMembershipView(APIView):
                     )
 
             except Exception as e:
-                errors.append(
-                    {"email": user_email, "error": f"Failed to add user: {str(e)}"}
+                logger.error(
+                    "workspace_members_add_failed",
+                    workspace_id=str(workspace.id),
+                    error_type=type(e).__name__,
                 )
+                errors.append({"email": user_email, "error": ADD_FAILED_MESSAGE})
 
         response_data = {
             "workspace": {"id": str(workspace.id), "name": workspace.name},

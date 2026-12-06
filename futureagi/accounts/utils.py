@@ -562,7 +562,11 @@ def build_password_reset_link(uidb64, token):
 
 
 def send_invite_email(email, organization, inviter):
-    """Send invite email to the target user."""
+    """Send invite email to the target user.
+
+    Log lines name the account and organization by id, never the address.
+    """
+    existing = None
     try:
         org_name = organization.display_name or organization.name
 
@@ -583,7 +587,11 @@ def send_invite_email(email, organization, inviter):
             extra_context = {"invite_link": build_invite_accept_link(existing)}
         else:
             # No user record yet; email will be sent once the user signs up.
-            logger.info("invite_email_skipped_no_user", email=email)
+            logger.info(
+                "invite_email_skipped_no_user",
+                user_id="unknown account",
+                organization_id=str(organization.id),
+            )
             return
 
         email_helper(
@@ -598,8 +606,15 @@ def send_invite_email(email, organization, inviter):
             },
             [email],
         )
-    except Exception:
-        logger.exception("invite_email_failed", email=email)
+    except Exception as e:
+        # Mail errors often repeat the recipient address, so log the failure
+        # class only, without the exception text or traceback.
+        logger.error(
+            "invite_email_failed",
+            user_id=str(existing.id) if existing else "unknown account",
+            organization_id=str(getattr(organization, "id", "")),
+            error_type=type(e).__name__,
+        )
 
 
 def send_signup_email(generated_password, user_email, user_name):

@@ -241,6 +241,9 @@ class InviteCreateAPIView(APIView):
         already_members = []
 
         for email in emails:
+            # Ids for the failure log lines below, which never name the address.
+            existing_user = None
+            invite_id = None
             try:
                 # For already-active org members, add them to the requested
                 # workspaces without creating a new invite.
@@ -346,9 +349,20 @@ class InviteCreateAPIView(APIView):
                     created_invites.append(email)
 
             except IntegrityError:
-                logger.error("invite_integrity_error", email=email)
-            except Exception:
-                logger.exception("invite_unexpected_error", email=email)
+                logger.error(
+                    "invite_integrity_error",
+                    invite_id=str(invite_id) if invite_id else None,
+                    user_id=str(existing_user.id) if existing_user else None,
+                )
+            except Exception as e:
+                # Database errors can repeat the address, so log the failure
+                # class only, without the exception text or traceback.
+                logger.error(
+                    "invite_unexpected_error",
+                    invite_id=str(invite_id) if invite_id else None,
+                    user_id=str(existing_user.id) if existing_user else None,
+                    error_type=type(e).__name__,
+                )
 
         result = {"invited": created_invites}
         if already_members:
