@@ -17,6 +17,7 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services.config_push import (
     BULK_RESULT_MAX_BYTES,
+    OrgPayloadUnbuildable,
     _build_payload,
     error_log_fields,
     log_org_config_unbuilt,
@@ -37,6 +38,12 @@ class _Unbuilt(NamedTuple):
     row_id: UUID
     version: int
     reason: str
+    error_fields: dict[str, object]
+
+    @classmethod
+    def from_error(cls, org_id, row_id, version, exc):
+        # Keep only the log fields, not the traceback and its config payload.
+        return cls(org_id, row_id, version, unbuilt_reason(exc), error_log_fields(exc))
 
     @property
     def warning_key(self) -> str:
@@ -89,7 +96,9 @@ def _record_and_warn_unbuilt(unbuilt: list[_Unbuilt]) -> list[str]:
 
     for row, claimed in zip(unbuilt, claims, strict=True):
         if claimed:
-            log_org_config_unbuilt(row.org_id, row.reason, version=row.version)
+            log_org_config_unbuilt(
+                row.org_id, row.reason, version=row.version, **row.error_fields
+            )
     return skipped
 
 
@@ -139,8 +148,7 @@ class OrgConfigBulkView(APIView):
                     # the response for every org.
                     size = len(rendered_org_payload(payload)) + len(org_id) + 4
                 except Exception as e:  # noqa: BLE001 - one org never fails the sync
-                    reason = unbuilt_reason(e)
-                    unbuilt.append(_Unbuilt(org_id, cfg.pk, cfg.version, reason))
+                    unbuilt.append(_Unbuilt.from_error(org_id, cfg.pk, cfg.version, e))
                     continue
                 built.append((size, org_id, cfg.pk, cfg.version, payload))
 
@@ -155,7 +163,11 @@ class OrgConfigBulkView(APIView):
                 built, key=lambda item: item[:2]
             ):
                 if result_bytes + size > BULK_RESULT_MAX_BYTES:
-                    unbuilt.append(_Unbuilt(org_id, row_id, version, "too_large"))
+                    unbuilt.append(
+                        _Unbuilt.from_error(
+                            org_id, row_id, version, OrgPayloadUnbuildable("too_large")
+                        )
+                    )
                     continue
                 result[org_id] = payload
                 result_bytes += size

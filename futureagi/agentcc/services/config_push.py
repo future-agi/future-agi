@@ -25,6 +25,7 @@ from agentcc.contracts.gateway_admin import (
     AlertChannelConfig as GatewayAlertChannelConfig,
 )
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
+from agentcc.contracts.gateway_admin import GatewayAdminContractModel
 from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
@@ -137,33 +138,77 @@ _RULE_PROVIDER_DEFAULTS = {
 _PROVIDER_CREDENTIAL_ALIASES = LEGACY_CREDENTIAL_NAMES
 
 
-def _contract_input_names(contract_model):
-    names = set(contract_model.model_fields)
+@functools.cache
+def _contract_input_fields(contract_model):
+    fields = dict(contract_model.model_fields)
     for field in contract_model.model_fields.values():
         if field.alias:
-            names.add(field.alias)
+            fields[field.alias] = field
         validation_alias = field.validation_alias
         if validation_alias is None:
             continue
         choices = getattr(validation_alias, "choices", (validation_alias,))
-        names.update(choice for choice in choices if isinstance(choice, str))
-    return frozenset(names)
+        for choice in choices:
+            if isinstance(choice, str):
+                fields[choice] = field
+    return fields
 
 
-_PROVIDER_INPUT_FIELDS = _contract_input_names(GatewayProviderConfig)
+_PROVIDER_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayProviderConfig))
 # The provider settings the contract reads (base_url, weight, api_path_prefix,
 # ...), under every spelling: its input names less the credential ones.
 _PROVIDER_SETTING_FIELDS = _PROVIDER_INPUT_FIELDS - frozenset(
     CREDENTIAL_FIELD_SPELLINGS
 )
-_ALERT_RULE_INPUT_FIELDS = _contract_input_names(GatewayAlertRuleConfig)
-_ALERT_CHANNEL_INPUT_FIELDS = _contract_input_names(GatewayAlertChannelConfig)
+_ALERT_RULE_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayAlertRuleConfig))
+_ALERT_CHANNEL_INPUT_FIELDS = frozenset(
+    _contract_input_fields(GatewayAlertChannelConfig)
+)
 
 # Keys the Monitoring UI stores on alert rules/channels to drive its own
 # rendering (severity chip, Active/Disabled status). The gateway has no
 # equivalent, so they are projected out here — and not logged, because they are
 # expected rather than a misconfiguration.
 _UI_ONLY_ALERTING_KEYS = frozenset({"enabled", "severity", "severity_filter"})
+
+
+_CONTRACT_MODELS_BY_TITLE = {
+    model.__name__: model
+    for model in GatewayAdminContractModel.__subclasses__()
+    if model.__module__ == GatewayAdminContractModel.__module__
+}
+
+
+def _safe_error_location(annotation, location):
+    """Keep declared fields and list indices; map keys are always input data.
+
+    An unresolved annotation (such as a forward reference) is treated as
+    unknown, so its components are replaced too: this errs towards hiding.
+    """
+    path: list[str | int] = []
+    for part in location:
+        if get_origin(annotation) in (Union, types.UnionType):
+            choices = [arg for arg in get_args(annotation) if arg is not type(None)]
+            annotation = choices[0] if len(choices) == 1 else None
+
+        origin = get_origin(annotation)
+        if origin is dict:
+            path.append("<key>")
+            annotation = get_args(annotation)[1]
+        elif origin is list and isinstance(part, int):
+            path.append(part)
+            annotation = get_args(annotation)[0]
+        elif (
+            isinstance(annotation, type)
+            and issubclass(annotation, GatewayAdminContractModel)
+            and (field := _contract_input_fields(annotation).get(part)) is not None
+        ):
+            path.append(part)
+            annotation = field.annotation
+        else:
+            path.append("<key>")
+            annotation = None
+    return path
 
 
 def error_log_fields(exc):
@@ -178,8 +223,10 @@ def error_log_fields(exc):
     if isinstance(status_code, int):
         fields["status_code"] = status_code
     if isinstance(exc, ValidationError):
+        model = _CONTRACT_MODELS_BY_TITLE.get(exc.title)
         fields["error_locations"] = [
-            [str(part) for part in error["loc"]] for error in exc.errors()
+            _safe_error_location(model, error["loc"])
+            for error in exc.errors(include_input=False, include_context=False)
         ]
     return fields
 
@@ -1538,10 +1585,13 @@ def unbuilt_reason(exc):
     return "build_error"
 
 
-def log_org_config_unbuilt(org_id, reason, *, version=None):
-    """Report a stale config without logging payload values or error text."""
-    fields = {"version": version} if version is not None else {}
-    logger.warning("org_config_unbuilt", org_id=str(org_id), reason=reason, **fields)
+def log_org_config_unbuilt(org_id, reason, *, version=None, **error_fields):
+    """Report a stale config with optional diagnostics from ``error_log_fields``."""
+    if version is not None:
+        error_fields["version"] = version
+    logger.warning(
+        "org_config_unbuilt", org_id=str(org_id), reason=reason, **error_fields
+    )
 
 
 class OrgConfigRejected(ValueError):

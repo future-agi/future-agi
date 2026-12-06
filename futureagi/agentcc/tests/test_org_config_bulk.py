@@ -14,11 +14,13 @@ from django.conf import settings
 from django.core.cache import caches
 from django.db import connections
 from django.test import override_settings
-from redis.exceptions import RedisError
+from pydantic import ValidationError
+from redis import exceptions as redis_errors
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
+from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import (
@@ -185,15 +187,15 @@ class TestOrgConfigBulk:
         self, admin_client, organization, db
     ):
         # A contract error's text repeats the value it refused, a key
-        # included; log the reason class rather than the error details.
+        # included; only its type and field locations belong in the warning.
         _make_active_config(organization)
         key = "sk-synthetic-refused-0016"
+        with pytest.raises(ValidationError) as refused:
+            ProviderConfig.model_validate({"api_key": {"value": key}})
+        assert key in str(refused.value)
 
         with (
-            patch(
-                "agentcc.views.org_config_bulk._build_payload",
-                side_effect=ValueError(f"input_value={key}"),
-            ),
+            patch.object(bulk, "_build_payload", side_effect=refused.value),
             patch.object(bulk, "logger") as logger,
             patch(PUSH_LOGGER) as push_logger,
         ):
@@ -203,12 +205,38 @@ class TestOrgConfigBulk:
         assert response.json()["unbuilt_org_ids"] == [str(organization.id)]
         assert key not in response.content.decode()
         assert key not in str(logger.mock_calls)
+        assert key not in str(push_logger.mock_calls)
         logger.warning.assert_not_called()
         push_logger.warning.assert_called_once_with(
             "org_config_unbuilt",
             org_id=str(organization.id),
             version=1,
-            reason="build_error",
+            reason="contract_error",
+            error_type="ValidationError",
+            error_locations=[["api_key"]],
+        )
+
+    def test_warning_redacts_map_keys_and_unknown_fields(
+        self, admin_client, organization
+    ):
+        agent_id = f"private-agent-{uuid4()}"
+        # enabled is a contract field elsewhere, but not on a skill.
+        agent = {"skills": [{"id": "example", "enabled": True}]}
+        _make_active_config(organization, a2a={"agents": {agent_id: agent}})
+
+        with patch(PUSH_LOGGER) as push_logger:
+            response = admin_client.get(BULK_URL)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["unbuilt_org_ids"] == [str(organization.id)]
+        assert agent_id not in str(push_logger.mock_calls)
+        push_logger.warning.assert_called_once_with(
+            "org_config_unbuilt",
+            org_id=str(organization.id),
+            version=1,
+            reason="contract_error",
+            error_type="ValidationError",
+            error_locations=[["a2a", "agents", "<key>", "skills", 0, "<key>"]],
         )
 
     def test_a_legacy_provider_with_a_weight_that_is_not_finite_still_syncs(
@@ -249,7 +277,7 @@ class TestOrgConfigBulk:
         ("payload", "reason"),
         [(NAN_ROUTING, "non_finite"), (BIG_MODEL_MAP, "too_large")],
     )
-    def test_an_unbuilt_org_is_logged_by_id_version_and_reason_only(
+    def test_an_unbuilt_org_is_logged_without_payload_values(
         self, admin_client, organization, db, payload, reason
     ):
         # The gateway keeps an unbuilt org's last config, so each one is
@@ -272,7 +300,11 @@ class TestOrgConfigBulk:
         assert body["result"] == {str(org_b.id): {"routing": {}}}
         assert body["unbuilt_org_ids"] == [str(organization.id)]
         push_logger.warning.assert_called_once_with(
-            "org_config_unbuilt", org_id=str(organization.id), version=1, reason=reason
+            "org_config_unbuilt",
+            org_id=str(organization.id),
+            version=1,
+            reason=reason,
+            error_type="OrgPayloadUnbuildable",
         )
         logged = str(push_logger.mock_calls)
         assert "m000001" not in logged
@@ -306,7 +338,11 @@ class TestOrgConfigBulk:
         assert body["result"] == {first: {"routing": {}}}
         assert body["unbuilt_org_ids"] == [second]
         push_logger.warning.assert_any_call(
-            "org_config_unbuilt", org_id=second, version=1, reason="too_large"
+            "org_config_unbuilt",
+            org_id=second,
+            version=1,
+            reason="too_large",
+            error_type="OrgPayloadUnbuildable",
         )
 
     def test_the_budget_leaves_out_the_largest_org_not_the_last_by_id(
@@ -338,7 +374,11 @@ class TestOrgConfigBulk:
         assert body["result"] == {second: small}
         assert body["unbuilt_org_ids"] == [first]
         push_logger.warning.assert_any_call(
-            "org_config_unbuilt", org_id=first, version=1, reason="too_large"
+            "org_config_unbuilt",
+            org_id=first,
+            version=1,
+            reason="too_large",
+            error_type="OrgPayloadUnbuildable",
         )
 
     def test_a_number_the_gateway_cannot_decode_leaves_the_org_out(
@@ -365,6 +405,7 @@ class TestOrgConfigBulk:
             org_id=str(organization.id),
             version=1,
             reason="out_of_range",
+            error_type="OrgPayloadUnbuildable",
         )
 
     def test_the_orgs_left_out_are_recorded_for_later_writes(
@@ -446,18 +487,63 @@ def test_one_pipeline_for_build_and_budget_warnings(db, count):
     pipe.set.assert_has_calls(expected, any_order=True)
 
 
+def test_mixed_claims_warn_only_for_new_markers(db):
+    org_ids = []
+    new_org_ids = []
+    replies_by_key = {}
+    for i in range(4):
+        org = Organization.objects.create(name=f"Bulk {i}")
+        cfg = _make_active_config(org)
+        org_id = str(org.id)
+        org_ids.append(org_id)
+        key = (
+            f"bulk-test:1:agentcc:org_config_bulk:warn:{org_id}:"
+            f"{cfg.pk}:{cfg.version}:build_error"
+        )
+        replies_by_key[key] = True if i % 2 else None
+        if replies_by_key[key]:
+            new_org_ids.append(org_id)
+
+    with (
+        _warning_pipeline() as (_, pipe),
+        patch.object(bulk, "_build_payload", side_effect=ValueError),
+        patch(PUSH_LOGGER) as push_logger,
+    ):
+
+        def execute():
+            return [replies_by_key[cmd.args[0]] for cmd in pipe.set.call_args_list]
+
+        pipe.execute.side_effect = execute
+        response = bulk.OrgConfigBulkView().get(None)
+
+    pipe.execute.assert_called_once_with()
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["unbuilt_org_ids"] == sorted(org_ids)
+    assert push_logger.warning.call_count == len(new_org_ids)
+    for org_id in new_org_ids:
+        push_logger.warning.assert_any_call(
+            "org_config_unbuilt",
+            org_id=org_id,
+            version=1,
+            reason="build_error",
+            error_type="ValueError",
+        )
+
+
 @pytest.mark.parametrize(
     ("reply", "record_reply"),
     [
-        (ConnectionError(), True),
+        (redis_errors.ConnectionError(), True),
+        (Exception(), True),
         ([None], True),
         ([None, "unknown"], True),
-        ([None, None], ConnectionError()),
+        ([None, None], redis_errors.TimeoutError()),
         ([None, None], False),
-        (ConnectionError(), ConnectionError()),
+        (redis_errors.TimeoutError(), redis_errors.ConnectionError()),
     ],
     ids=[
         "claim-error",
+        "unexpected-claim-error",
         "short-reply",
         "uncertain-reply",
         "record-error-with-existing-markers",
@@ -488,7 +574,13 @@ def test_cache_failure_warns_for_every_unbuilt_org(db, reply, record_reply):
     assert response.status_code == status.HTTP_200_OK
     assert response.data["unbuilt_org_ids"] == org_ids
     assert push_logger.warning.call_args_list == [
-        call("org_config_unbuilt", org_id=org_id, version=1, reason="build_error")
+        call(
+            "org_config_unbuilt",
+            org_id=org_id,
+            version=1,
+            reason="build_error",
+            error_type="ValueError",
+        )
         for org_id in org_ids
     ]
     logger.warning.assert_called_once_with(
@@ -557,8 +649,17 @@ def test_changed_reason_warns_without_waiting_for_expiry(admin_client, organizat
             assert response.json()["unbuilt_org_ids"] == [str(organization.id)]
 
     assert push_logger.warning.call_args_list == [
-        call("org_config_unbuilt", org_id=str(organization.id), version=1, reason=r)
-        for r in ("build_error", "non_finite")
+        call(
+            "org_config_unbuilt",
+            org_id=str(organization.id),
+            version=1,
+            reason=reason,
+            error_type=error_type,
+        )
+        for reason, error_type in (
+            ("build_error", "ValueError"),
+            ("non_finite", "OrgPayloadUnbuildable"),
+        )
     ]
 
 
@@ -592,7 +693,7 @@ def test_concurrent_syncs_claim_one_warning(organization):
     ):
         try:
             caches["default"].client.get_client(write=True).ping()
-        except RedisError:
+        except redis_errors.RedisError:
             if "CI" in os.environ:
                 raise
             pytest.skip("Test Redis is unavailable")
@@ -604,5 +705,9 @@ def test_concurrent_syncs_claim_one_warning(organization):
             assert response.data["unbuilt_org_ids"] == [org_id]
 
         push_logger.warning.assert_called_once_with(
-            "org_config_unbuilt", org_id=org_id, version=7, reason="non_finite"
+            "org_config_unbuilt",
+            org_id=org_id,
+            version=7,
+            reason="non_finite",
+            error_type="OrgPayloadUnbuildable",
         )
