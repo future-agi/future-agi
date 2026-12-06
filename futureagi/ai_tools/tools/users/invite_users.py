@@ -1,3 +1,4 @@
+import logging
 import re
 from typing import List, Optional
 from uuid import UUID
@@ -9,6 +10,8 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
 from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+
+logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
@@ -46,6 +49,10 @@ _CONFLICT_MESSAGE = (
 # The SQLSTATE Postgres fails a transaction with when it breaks a deadlock.
 _DEADLOCK_SQLSTATE = "40P01"
 
+# The SQLSTATE of a write that breaks a unique key (unique_violation).
+_UNIQUE_VIOLATION_SQLSTATE = "23505"
+_FAILED_MESSAGE = "This address could not be invited because of a database error."
+
 
 def _is_deadlock(error):
     """Whether a database error is Postgres failing the transaction on a
@@ -57,6 +64,28 @@ def _is_deadlock(error):
         if code == _DEADLOCK_SQLSTATE:
             return True
     return False
+
+
+def _is_unique_violation(error):
+    """Whether a database error is a write breaking a unique key, its
+    SQLSTATE read as ``_is_deadlock`` reads it. An error with no SQLSTATE,
+    or another one (a foreign key or a NOT NULL column, say), is not."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code == _UNIQUE_VIOLATION_SQLSTATE:
+            return True
+    return False
+
+
+def _sqlstate(error):
+    """The SQLSTATE of a database error, read as ``_is_deadlock`` reads it,
+    or None when it carries none. Logged in place of the error's text,
+    which can hold the address."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code:
+            return code
+    return None
 
 
 def _entries_in_live_workspaces(entries, organization):
@@ -544,21 +573,45 @@ class InviteUsersTool(BaseTool):
             except _AddressRefused as refusal:
                 errors.append({"email": email, "error": str(refusal)})
             except (IntegrityError, OperationalError) as failure:
-                # A unique key taken by another write for this address since
-                # it was read, such as a Members page member create making
-                # the account, or the database failing this attempt on a
-                # deadlock with such a write. The atomic block above has
-                # already rolled this attempt back, so it holds no row of
-                # the address now. The address is tried once more from the
-                # top, account lookup first, and not with a lock added here
-                # after the invite's. A second failure is reported without
-                # the database's text. Any other OperationalError is
-                # reported as before, with its own text.
-                if isinstance(failure, OperationalError) and not _is_deadlock(failure):
+                # Retried only for a unique key (SQLSTATE 23505) taken by
+                # another write for this address since it was read, such as
+                # a Members page member create making the account, or the
+                # database failing this attempt on a deadlock (40P01) with
+                # such a write. The atomic block above has already rolled
+                # this attempt back, so it holds no row of the address now.
+                # The address is tried once more from the top, account
+                # lookup first, and not with a lock added here after the
+                # invite's. A second failure is reported without the
+                # database's text, and logged with the error's class and
+                # SQLSTATE only, as that text can hold the address. Any
+                # other IntegrityError (a foreign key or a NOT NULL column
+                # broken, say) is not retried; its text can hold the row
+                # being written, so it is reported with a neutral message
+                # and logged the same way. Any other OperationalError is
+                # not retried and is reported with its own text.
+                if isinstance(failure, IntegrityError):
+                    retryable = _is_unique_violation(failure)
+                else:
+                    retryable = _is_deadlock(failure)
+                if not retryable and isinstance(failure, IntegrityError):
+                    logger.warning(
+                        "invite_users: an address failed on a database "
+                        "constraint (%s, SQLSTATE %s)",
+                        type(failure).__name__,
+                        _sqlstate(failure),
+                    )
+                    errors.append({"email": email, "error": _FAILED_MESSAGE})
+                elif not retryable:
                     errors.append({"email": email, "error": str(failure)})
                 elif may_retry:
                     queue.insert(0, (email, False))
                 else:
+                    logger.warning(
+                        "invite_users: an address failed again on its retry "
+                        "(%s, SQLSTATE %s)",
+                        type(failure).__name__,
+                        _sqlstate(failure),
+                    )
                     errors.append({"email": email, "error": _CONFLICT_MESSAGE})
             except Exception as e:
                 errors.append({"email": email, "error": str(e)})

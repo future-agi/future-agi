@@ -1622,6 +1622,99 @@ def test_an_invite_does_not_retry_another_operational_error(
     ).exists()
 
 
+def _integrity_error(cause, message):
+    """An IntegrityError as Django raises it, wrapping the driver's error
+    as ``__cause__``."""
+    from django.db import IntegrityError
+
+    error = IntegrityError(message)
+    error.__cause__ = cause
+    return error
+
+
+_FOREIGN_KEY_VIOLATION = "insert or update violates foreign key constraint"
+_NOT_NULL_VIOLATION = "null value in column violates not-null constraint"
+
+
+_FAILED_MESSAGE = "This address could not be invited because of a database error."
+
+
+@pytest.mark.parametrize(
+    ("pgcode", "message"),
+    [("23503", _FOREIGN_KEY_VIOLATION), ("23502", _NOT_NULL_VIOLATION)],
+    ids=["foreign-key", "not-null"],
+)
+def test_an_invite_does_not_retry_another_integrity_error(
+    tool_context, mocker, pgcode, message
+):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    # The first attempt's account insert fails on a foreign key (SQLSTATE
+    # 23503) or a NOT NULL column (23502), not on a unique key: a fault,
+    # not another write's conflict, which another attempt meets again.
+    member = _member_in_the_organization(tool_context)
+    lookups = _miss_account_lookups(mocker, member.email, times=1)
+    error = _integrity_error(_driver_error(message, pgcode), message)
+    inserts = _fail_account_inserts(mocker, error)
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    # One attempt only, reported with a neutral message (the database's text
+    # can hold the row being written), not as a conflict.
+    assert len(lookups) == 1, lookups
+    assert inserts.call_count == 1
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": member.email, "error": _FAILED_MESSAGE}
+    ], result.content
+    assert message not in result.content
+    assert _CONFLICT_MESSAGE not in result.content
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    ("deadlock", "expected"),
+    [(False, ("IntegrityError", "23505")), (True, ("OperationalError", "40P01"))],
+    ids=["unique-key", "deadlock"],
+)
+def test_an_invite_logs_a_second_failure_by_class_and_sqlstate_only(
+    tool_context, mocker, caplog, deadlock, expected
+):
+    import logging
+
+    # Both attempts miss the account, so both account inserts fail: on the
+    # real unique email, whose driver text names the address, or on a
+    # deadlock.
+    member = _member_in_the_organization(tool_context)
+    _miss_account_lookups(mocker, member.email, times=2)
+    if deadlock:
+        _fail_account_inserts(mocker, _operational_error(_psycopg_deadlock()))
+    logger_name = "ai_tools.tools.users.invite_users"
+    caplog.set_level(logging.WARNING, logger=logger_name)
+
+    result = run_tool(
+        "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+    )
+
+    assert result.data["errors"] == [
+        {"email": member.email, "error": _CONFLICT_MESSAGE}
+    ], result.content
+    # One record, for the final failure only: the error's class and
+    # SQLSTATE, and neither the address nor the error itself.
+    [record] = [r for r in caplog.records if r.name == logger_name]
+    assert record.levelno == logging.WARNING
+    assert record.args == expected
+    message = record.getMessage()
+    assert expected[0] in message and expected[1] in message, message
+    assert member.email not in message
+    assert record.exc_info is None
+
+
 def test_an_invite_retried_as_its_block_ends_reports_one_row(tool_context, mocker):
     import contextlib
 
@@ -1630,9 +1723,10 @@ def test_an_invite_retried_as_its_block_ends_reports_one_row(tool_context, mocke
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     # The first attempt runs to its end, its result row built, and then
-    # fails with a unique-key error as its atomic block ends, as a failure
-    # raised when the block's savepoint or transaction is ended would. That
-    # attempt is rolled back and retried; only the retry's row is reported.
+    # fails with a unique-key error (SQLSTATE 23505, on the driver's error)
+    # as its atomic block ends, as a failure raised when the block's
+    # savepoint or transaction is ended would. That attempt is rolled back
+    # and retried; only the retry's row is reported.
     member = _member_in_the_organization(tool_context)
     real_atomic = transaction.atomic
     depth = []
@@ -1649,7 +1743,8 @@ def test_an_invite_retried_as_its_block_ends_reports_one_row(tool_context, mocke
                 if len(depth) == 1:
                     ends.append(None)
                     if len(ends) == 1:
-                        raise IntegrityError("duplicate key value")
+                        cause = _driver_error("duplicate key value", "23505")
+                        raise IntegrityError("duplicate key value") from cause
         finally:
             depth.pop()
 
