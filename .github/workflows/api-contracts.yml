@@ -553,15 +553,18 @@ jobs:
         # failure on every event. In the merge queue only, a timeout (exit 124)
         # gets one more bounded try: uv sync is idempotent and repairs a
         # partial environment. Any other exit code still fails at once.
+        # -k 30 kills a process that ignores the stop signal (exit 137, never
+        # retried). The step limit is a backstop above two tries plus grace.
+        timeout-minutes: 18
         env:
           EVENT: ${{ github.event_name }}
         run: |
           status=0
-          timeout 480 uv sync --frozen --all-extras || status=$?
+          timeout -k 30 480 uv sync --frozen --all-extras || status=$?
           if [[ $status == 124 && $EVENT == merge_group ]]; then
             echo "::warning::uv sync did not finish within 8 min (exit 124); one more bounded try (merge queue only)"
             status=0
-            timeout 480 uv sync --frozen --all-extras || status=$?
+            timeout -k 30 480 uv sync --frozen --all-extras || status=$?
           fi
           exit "$status"
 
