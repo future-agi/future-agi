@@ -2422,6 +2422,68 @@ def test_a_role_change_records_the_actor_on_a_pending_invite_it_rewrites(
     )
 
 
+def test_a_role_change_records_the_actor_only_on_the_invites_it_weighed(
+    tool_context, mocker
+):
+    from django.db.models.query import QuerySet
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from ai_tools.tools.users import update_user_role as role_tool
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    owner = tool_context.user
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+        invited_by=owner,
+    )
+    armed = []
+    late = []
+    apply = role_tool._apply
+    exists = QuerySet.exists
+
+    def apply_then_arm(*args, **kwargs):
+        refused = apply(*args, **kwargs)
+        armed.append(True)
+        return refused
+
+    def exists_then_insert(queryset):
+        found = exists(queryset)
+        # The first invite check after the role change: another pending
+        # invite for the address, in another case, commits right after it.
+        if armed and not late and queryset.model is OrganizationInvite:
+            late.append(None)  # Set first: the insert never fires this again.
+            late[0] = OrganizationInvite.objects.create(
+                organization=tool_context.organization,
+                target_email=account.email.upper(),
+                level=Level.VIEWER,
+                workspace_access=[],
+                invited_by=owner,
+            )
+        return found
+
+    mocker.patch.object(role_tool, "_apply", side_effect=apply_then_arm)
+    mocker.patch.object(QuerySet, "exists", exists_then_insert)
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(account.id), "new_role": "Viewer", "level": "org"},
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    assert late, "the late invite was never written"
+    pending.refresh_from_db()
+    assert pending.invited_by_id == actor.user.id
+    # Written after the check, never weighed: its inviter is left as it was.
+    late[0].refresh_from_db()
+    assert (late[0].status, late[0].invited_by_id) == (InviteStatus.PENDING, owner.id)
+
+
 # ===================================================================
 # WRITE TOOLS: turning an account off and back on
 # ===================================================================

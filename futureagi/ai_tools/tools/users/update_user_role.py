@@ -111,15 +111,19 @@ def _apply_org_level(org, actor, target_user, org_level) -> ToolResult | None:
             refused = _apply(org, actor, target_user, org_level=org_level)
             if refused is not None:
                 raise _Refused(refused)
-            rewritten = pending_invites()
+            weighed_pks = [invite.pk for invite in weighed]
             # One written since the lock was not weighed; nothing is kept.
-            if rewritten.exclude(pk__in=[i.pk for i in weighed]).exists():
+            if pending_invites().exclude(pk__in=weighed_pks).exists():
                 raise _Refused(
                     ToolResult.error(
                         _PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED"
                     )
                 )
-            rewritten.update(invited_by=actor)
+            # Only the invites weighed above: one written after that check
+            # was never weighed, so it keeps its inviter.
+            OrganizationInvite.objects.filter(pk__in=weighed_pks).update(
+                invited_by=actor
+            )
     except _Refused as refusal:
         return refusal.result
     return None
