@@ -28,6 +28,10 @@ export const HUMAN_CHECK = 'Human check';
 // UXF-09: protected labels, explained where they appear.
 export const PROTECTED_LABEL = 'Protected label (only admins can move it)';
 
+// Why a viewer's Restore and Set label are disabled (the server refuses both).
+export const VIEWER_RESTORE_REASON = "Viewers can't restore versions. Ask a workspace admin for edit access.";
+export const VIEWER_LABEL_REASON = "Viewers can't set labels. Ask a workspace admin for edit access.";
+
 /**
  * What ticking one label in the skill Publish dialog does, said before it is ticked
  * (UXF-09, UXF-11): "Ticking moves it from v2 to v3 · Protected label (only admins can move it)".
