@@ -6,10 +6,12 @@ import structlog
 from django.db import DatabaseError
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import decrypt_message
 from accounts.permissions import RequiresIndependentAuth
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.exceptions import RateLimitBackendUnavailableError
@@ -19,7 +21,6 @@ from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.oauth_utils import (
     SCOPED_REFRESH_TOKEN_TYPE,
-    decrypt_oauth_token,
     generate_authorization_code,
     generate_oauth_token,
     generate_refresh_token,
@@ -536,9 +537,26 @@ class MCPOAuthTokenView(APIView):
         if error_response is not None:
             return error_response
 
-        # Decrypt and validate refresh token
-        payload = decrypt_oauth_token(refresh_token)
-        if not payload or payload.get("type") != SCOPED_REFRESH_TOKEN_TYPE:
+        try:
+            payload = decrypt_message(refresh_token)
+        except AuthenticationFailed:
+            payload = {}
+
+        if payload.get("type") == "mcp_refresh":
+            # A retry with a server-issued, retired token is not a failed guess.
+            log_token_warning(
+                request,
+                "mcp_oauth_token_reauthorization_required",
+                reason="retired_refresh_token_type",
+            )
+            return Response(
+                {
+                    "error": "invalid_grant",
+                    "error_description": "Authorize again to renew this grant",
+                },
+                status=400,
+            )
+        if payload.get("type") != SCOPED_REFRESH_TOKEN_TYPE:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
