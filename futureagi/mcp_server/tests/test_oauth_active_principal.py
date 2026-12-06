@@ -1,9 +1,12 @@
 """MCP OAuth tokens cannot be used or refreshed once their user or membership
-is no longer active, /revoke still deletes them, and client registration is
+is no longer active, are tied to the MCP connection they were issued for and
+cannot be refreshed once it is turned off or deleted, are not issued for a
+turned-off connection, /revoke still deletes them, and client registration is
 limited and attributed."""
 
 import asyncio
 import time
+from datetime import timedelta
 from threading import Barrier, Lock
 
 import httpx
@@ -102,16 +105,24 @@ def _cached_token(user, token="cached-access"):
     return token
 
 
-def _cached_refresh(user, token="refresh-1"):
+def _cached_refresh(user, token="refresh-1", workspace_id=None, connection_id=None):
     refresh = FutureAGIRefreshToken(
         token=token,
         client_id="client-1",
         scopes=["evaluations"],
         user_id=str(user.id),
         organization_id=str(user.organization_id),
+        workspace_id=workspace_id,
+        connection_id=connection_id,
     )
     cache.set(f"{REFRESH_PREFIX}{token}", refresh.model_dump(mode="json"), 600)
     return token
+
+
+def _bound_refresh(user, workspace, token="refresh-1"):
+    """A cached refresh token tied to an enabled connection."""
+    connection = _set_connection(user, workspace, active=True)
+    return _cached_refresh(user, token=token, connection_id=str(connection.id))
 
 
 CLIENT = OAuthClientInformationFull(
@@ -140,8 +151,8 @@ class TestTokensFollowTheAccount:
 
         assert _authenticate_via_oauth(token) is None
 
-    def test_active_user_and_membership_can_refresh(self, provider, user):
-        token = _cached_refresh(user)
+    def test_active_user_and_membership_can_refresh(self, provider, user, workspace):
+        token = _bound_refresh(user, workspace)
         refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
 
         issued = async_to_sync(provider.exchange_refresh_token)(
@@ -151,8 +162,10 @@ class TestTokensFollowTheAccount:
         assert issued.refresh_token != token
 
     @pytest.mark.parametrize("change", [_deactivate_user, _revoke_membership])
-    def test_inactive_user_or_membership_cannot_refresh(self, provider, user, change):
-        token = _cached_refresh(user)
+    def test_inactive_user_or_membership_cannot_refresh(
+        self, provider, user, workspace, change
+    ):
+        token = _bound_refresh(user, workspace)
         change(user)
         refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
 
@@ -164,6 +177,234 @@ class TestTokensFollowTheAccount:
         assert refused.value.error == "invalid_grant"
         # Nothing was minted, and the refused token was not rotated.
         assert cache.get(f"{REFRESH_PREFIX}{token}") is not None
+
+
+def _set_connection(user, workspace, active):
+    from mcp_server.models.connection import MCPConnection
+
+    return MCPConnection.no_workspace_objects.create(
+        user=user,
+        organization=user.organization,
+        workspace=workspace,
+        is_active=active,
+    )
+
+
+def _connection(user, workspace):
+    from mcp_server.models.connection import MCPConnection
+
+    return MCPConnection.no_workspace_objects.get(
+        user=user, workspace=workspace, deleted=False
+    )
+
+
+def _turn_off(connection):
+    # As PUT /mcp/config/ and the admin change form do: a save of the row.
+    connection.is_active = False
+    connection.save()
+
+
+def _turn_off_connection(user, workspace):
+    connection = _connection(user, workspace)
+    _turn_off(connection)
+    return connection
+
+
+def _soft_delete_after_turning_off(connection):
+    # The settings turn-off, then the admin's single-row delete, which marks
+    # the row deleted.
+    _turn_off(connection)
+    connection.delete()
+
+
+def _bulk_delete(connection):
+    # The admin's bulk delete action, and the cascade from deleting a user,
+    # organization or workspace: the row is removed without its save.
+    type(connection).no_workspace_objects.filter(pk=connection.pk).delete()
+
+
+def _bulk_turn_off(connection):
+    # A queryset update, which also skips the row's save.
+    type(connection).no_workspace_objects.filter(pk=connection.pk).update(
+        is_active=False
+    )
+
+
+def _sdk_code(user, workspace, code_value, names_workspace=True):
+    code = FutureAGIAuthorizationCode(
+        code=code_value,
+        scopes=["evaluations"],
+        expires_at=time.time() + 600,
+        client_id=CLIENT.client_id,
+        code_challenge="challenge-value",
+        redirect_uri="https://client.example.com/callback",
+        redirect_uri_provided_explicitly=True,
+        user_id=str(user.id),
+        organization_id=str(user.organization_id),
+        workspace_id=str(workspace.id) if names_workspace else None,
+    )
+    cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
+    return code
+
+
+def _sdk_issue(provider, user, workspace, code_value, names_workspace=True):
+    """Exchange an approved code, the same provider call /token makes."""
+    code = _sdk_code(user, workspace, code_value, names_workspace)
+    return async_to_sync(provider.exchange_authorization_code)(CLIENT, code)
+
+
+def _sdk_refresh(provider, refresh_token):
+    refresh = async_to_sync(provider.load_refresh_token)(CLIENT, refresh_token)
+    assert refresh is not None
+    return async_to_sync(provider.exchange_refresh_token)(
+        CLIENT, refresh, ["evaluations"]
+    )
+
+
+def _assert_refresh_refused(provider, refresh_token):
+    refresh = async_to_sync(provider.load_refresh_token)(CLIENT, refresh_token)
+    assert refresh is not None
+
+    with pytest.raises(TokenError) as refused:
+        async_to_sync(provider.exchange_refresh_token)(
+            CLIENT, refresh, ["evaluations"]
+        )
+
+    # The same answer whatever the reason.
+    assert (refused.value.error, refused.value.error_description) == (
+        "invalid_grant",
+        "refresh token is no longer valid",
+    )
+    # Nothing was minted, and the refused token was not rotated.
+    assert cache.get(f"{REFRESH_PREFIX}{refresh_token}") is not None
+
+
+@pytest.mark.django_db
+class TestProviderGrantFollowsTheConnection:
+    """An SDK grant is tied to the user's MCP connection when its code is
+    exchanged. The refresh is refused once that connection is turned off or
+    deleted, whichever way, and a turned-off connection gets no new grant."""
+
+    @pytest.mark.parametrize("names_workspace", [False, True])
+    def test_consent_then_refresh_before_first_use_works(
+        self, provider, user, workspace, names_workspace
+    ):
+        from mcp_server.models.connection import MCPConnection
+
+        assert not MCPConnection.no_workspace_objects.filter(user=user).exists()
+
+        issued = _sdk_issue(provider, user, workspace, "sdk-code", names_workspace)
+
+        # The exchange created the connection, enabled, before any /mcp use.
+        connection = _connection(user, workspace)
+        assert connection.is_active is True
+        stored = cache.get(f"{REFRESH_PREFIX}{issued.refresh_token}")
+        assert stored["connection_id"] == str(connection.id)
+        # Each rotated token stays tied to the same connection.
+        first = _sdk_refresh(provider, issued.refresh_token)
+        second = _sdk_refresh(provider, first.refresh_token)
+        assert second.access_token
+        stored = cache.get(f"{REFRESH_PREFIX}{second.refresh_token}")
+        assert stored["connection_id"] == str(connection.id)
+
+    def test_turned_off_connection_cannot_refresh(self, provider, user, workspace):
+        issued = _sdk_issue(provider, user, workspace, "sdk-code")
+        _turn_off_connection(user, workspace)
+
+        _assert_refresh_refused(provider, issued.refresh_token)
+
+    @pytest.mark.parametrize(
+        "remove",
+        [_soft_delete_after_turning_off, _bulk_delete, _bulk_turn_off],
+        ids=["soft-delete", "bulk-delete", "bulk-turn-off"],
+    )
+    def test_removed_connection_refuses_the_refresh(
+        self, provider, user, workspace, remove
+    ):
+        issued = _sdk_issue(provider, user, workspace, "sdk-code")
+        remove(_connection(user, workspace))
+
+        _assert_refresh_refused(provider, issued.refresh_token)
+
+    @pytest.mark.parametrize(
+        "remove",
+        [_soft_delete_after_turning_off, _bulk_delete],
+        ids=["soft-delete", "bulk-delete"],
+    )
+    def test_old_token_stays_refused_after_a_new_consent(
+        self, provider, user, workspace, remove
+    ):
+        old = _sdk_issue(provider, user, workspace, "sdk-code-old")
+        old_connection = _connection(user, workspace)
+        remove(old_connection)
+
+        new = _sdk_issue(provider, user, workspace, "sdk-code-new")
+
+        # The new consent made a new connection. The old grant names the one
+        # that was removed and stays refused; the new grant refreshes.
+        assert _connection(user, workspace).pk != old_connection.pk
+        _assert_refresh_refused(provider, old.refresh_token)
+        assert _sdk_refresh(provider, new.refresh_token).access_token
+
+    def test_consent_on_a_turned_off_connection_issues_nothing(
+        self, monkeypatch, provider, user, workspace
+    ):
+        from mcp_server.models.connection import MCPConnection
+
+        _set_connection(user, workspace, active=False)
+        code = _sdk_code(user, workspace, "sdk-code-off")
+        calls = _CacheCalls(owner_key=f"{CLIENT_OWNER_PREFIX}{CLIENT.client_id}")
+        monkeypatch.setattr(oauth_provider, "cache", calls.provider_cache())
+
+        with pytest.raises(TokenError) as refused:
+            async_to_sync(provider.exchange_authorization_code)(CLIENT, code)
+
+        assert refused.value.error == "invalid_grant"
+        assert calls.token_writes == []
+        # The code is spent, no second connection was made, and the
+        # connection stays off.
+        assert cache.get(f"{CODE_PREFIX}{code.code}") is None
+        assert MCPConnection.no_workspace_objects.filter(user=user).count() == 1
+        assert _connection(user, workspace).is_active is False
+
+    def test_consent_after_turning_on_in_settings_works(
+        self, provider, user, workspace
+    ):
+        connection = _set_connection(user, workspace, active=False)
+        connection.is_active = True
+        connection.save()
+
+        issued = _sdk_issue(provider, user, workspace, "sdk-code-on")
+
+        assert _sdk_refresh(provider, issued.refresh_token).access_token
+
+    def test_token_issued_before_grants_were_tied_is_refused(
+        self, provider, user, workspace
+    ):
+        # A token stored before grants named their connection has no
+        # connection id, even when the user's connection is enabled.
+        _set_connection(user, workspace, active=True)
+        token = _cached_refresh(user, workspace_id=str(workspace.id))
+
+        _assert_refresh_refused(provider, token)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda user, workspace: _deactivate_user(user),
+            lambda user, workspace: _revoke_membership(user),
+            _turn_off_connection,
+            lambda user, workspace: _bulk_delete(_connection(user, workspace)),
+        ],
+        ids=["user", "membership", "connection", "deleted-connection"],
+    )
+    def test_refusals_are_identical_across_reasons(
+        self, provider, user, workspace, change
+    ):
+        issued = _sdk_issue(provider, user, workspace, "sdk-code")
+        change(user, workspace)
+
+        _assert_refresh_refused(provider, issued.refresh_token)
 
 
 @pytest.mark.django_db
@@ -231,13 +472,18 @@ class TestAccountCheckConnections:
             calls.append("check")
             return True
 
+        def connection_check(user_id, connection_id):
+            calls.append("connection")
+            return True
+
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+        monkeypatch.setattr(oauth_provider, "_connection_is_active", connection_check)
 
         async_to_sync(provider.exchange_refresh_token)(
             CLIENT, _synthetic_refresh(), ["evaluations"]
         )
 
-        assert calls == ["close", "check", "close"]
+        assert calls == ["close", "check", "connection", "close"]
 
     def test_a_database_error_is_a_server_error_and_keeps_the_token(
         self, provider, monkeypatch
@@ -272,6 +518,14 @@ class TestAccountCheckConnections:
 
 
 class TestClientOwner:
+    @pytest.fixture(autouse=True)
+    def _connection_enabled(self, monkeypatch):
+        # These codes carry synthetic ids and no database is used. Tying a
+        # grant to a real connection is covered above.
+        monkeypatch.setattr(
+            oauth_provider, "_grant_connection", lambda *args: "connection-1"
+        )
+
     def test_first_account_is_recorded_and_others_are_logged(self):
         _record_client_owner("client-9", "user-a", "org-a")
         with capture_logs() as logs:
@@ -681,6 +935,255 @@ class TestRegistrationLimit:
             response = await http.get("/.well-known/oauth-authorization-server")
 
         assert response.status_code == 200
+
+
+def _revoke_connection(user):
+    from mcp_server.models.connection import MCPConnection
+
+    MCPConnection.no_workspace_objects.filter(user=user).update(is_active=False)
+
+
+class _LegacyTokenEndpoint:
+    """Helpers for the /mcp/oauth/token/ grants."""
+
+    def _issue(self, user, workspace):
+        from tfc.middleware.workspace_context import set_workspace_context
+
+        set_workspace_context(
+            workspace=workspace, organization=user.organization, user=user
+        )
+        self._add_client("legacy-refresh-client")
+        self._code(user, workspace, "legacy-refresh-code")
+        issued = self._exchange("legacy-refresh-code")
+        assert issued.status_code == 200
+        return issued.data["refresh_token"]
+
+    def _add_client(self, client_id):
+        from mcp_server.models.oauth_client import MCPOAuthClient
+        from mcp_server.oauth_utils import hash_client_secret
+
+        return MCPOAuthClient.objects.create(
+            client_id=client_id,
+            client_secret_hash=hash_client_secret("test-secret"),
+            name="Test Client",
+            redirect_uris=["https://example.com/callback"],
+        )
+
+    def _code(self, user, workspace, code, client_id="legacy-refresh-client"):
+        from mcp_server.models.oauth_client import MCPOAuthClient
+        from mcp_server.models.oauth_code import MCPOAuthCode
+
+        return MCPOAuthCode.objects.create(
+            code=code,
+            client=MCPOAuthClient.objects.get(client_id=client_id),
+            user=user,
+            organization=user.organization,
+            workspace=workspace,
+            redirect_uri="https://example.com/callback",
+            scope=["evaluations"],
+        )
+
+    def _exchange(self, code, client_id="legacy-refresh-client"):
+        from rest_framework.test import APIClient
+
+        return APIClient().post(
+            "/mcp/oauth/token/",
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "client_id": client_id,
+                "client_secret": "test-secret",
+                "redirect_uri": "https://example.com/callback",
+            },
+            format="json",
+        )
+
+    def _refresh(self, refresh_token):
+        from rest_framework.test import APIClient
+
+        return APIClient().post(
+            "/mcp/oauth/token/",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": "legacy-refresh-client",
+                "client_secret": "test-secret",
+            },
+            format="json",
+        )
+
+
+@pytest.mark.django_db
+class TestLegacyRefreshFollowsTheAccount(_LegacyTokenEndpoint):
+    """The /mcp/oauth/token/ refresh grant checks the account like the
+    provider's refresh does."""
+
+    def test_active_member_can_refresh(self, user, workspace):
+        refresh_token = self._issue(user, workspace)
+
+        response = self._refresh(refresh_token)
+
+        assert response.status_code == 200
+        assert response.data["access_token"]
+
+    @pytest.mark.parametrize(
+        "change", [_deactivate_user, _revoke_membership, _revoke_connection]
+    )
+    def test_inactive_account_or_revoked_connection_cannot_refresh(
+        self, user, workspace, change
+    ):
+        refresh_token = self._issue(user, workspace)
+        change(user)
+
+        response = self._refresh(refresh_token)
+
+        assert response.status_code == 400
+        # The same body as any other refused refresh token, whatever the reason.
+        assert response.data == {"error": "invalid_grant"}
+
+    def test_unknown_refresh_token_body_matches_the_other_refusals(
+        self, user, workspace
+    ):
+        self._issue(user, workspace)
+
+        response = self._refresh("not-a-refresh-token")
+
+        assert response.status_code == 400
+        assert response.data == {"error": "invalid_grant"}
+
+    def test_turned_off_connection_cannot_refresh(self, user, workspace):
+        refresh_token = self._issue(user, workspace)
+        _turn_off_connection(user, workspace)
+
+        response = self._refresh(refresh_token)
+
+        assert response.status_code == 400
+        assert response.data == {"error": "invalid_grant"}
+
+    @pytest.mark.parametrize(
+        "remove",
+        [_soft_delete_after_turning_off, _bulk_delete],
+        ids=["soft-delete", "bulk-delete"],
+    )
+    def test_old_refresh_token_stays_refused_after_a_new_consent(
+        self, user, workspace, remove
+    ):
+        old = self._issue(user, workspace)
+        old_connection = _connection(user, workspace)
+        remove(old_connection)
+        self._code(user, workspace, "consent-after-delete")
+
+        new = self._exchange("consent-after-delete")
+
+        # The new consent made a new connection. The old refresh token
+        # belonged to the one that was removed and stays refused.
+        assert new.status_code == 200
+        assert _connection(user, workspace).pk != old_connection.pk
+        refused = self._refresh(old)
+        assert refused.status_code == 400
+        assert refused.data == {"error": "invalid_grant"}
+        assert self._refresh(new.data["refresh_token"]).status_code == 200
+
+
+def _pin_updated_at(connection, at):
+    from mcp_server.models.connection import MCPConnection
+
+    MCPConnection.no_workspace_objects.filter(pk=connection.pk).update(updated_at=at)
+
+
+def _set_code_issued_at(code, at):
+    from mcp_server.models.oauth_code import MCPOAuthCode
+
+    MCPOAuthCode.objects.filter(pk=code.pk).update(created_at=at)
+
+
+@pytest.mark.django_db
+class TestLegacyCodeExchangeOnATurnedOffConnection(_LegacyTokenEndpoint):
+    """Consent never turns a connection back on. A code exchange on a
+    turned-off connection is refused, whenever its code was issued, and
+    issues nothing; the user turns the connection on again in settings."""
+
+    @pytest.mark.parametrize(
+        "code_offset", [-2, 2], ids=["issued-before-off", "issued-after-off"]
+    )
+    def test_code_is_refused_whatever_its_issue_time(
+        self, user, workspace, code_offset
+    ):
+        from django.utils import timezone
+
+        self._issue(user, workspace)
+        before = _connection(user, workspace).oauth_refresh_token_encrypted
+        code = self._code(user, workspace, "consent-while-off")
+        connection = _turn_off_connection(user, workspace)
+        # Pin the times so the code reads as issued before or after the
+        # turn-off. Neither lets it through.
+        now = timezone.now()
+        _pin_updated_at(connection, now)
+        _set_code_issued_at(code, now + timedelta(minutes=code_offset))
+
+        refused = self._exchange("consent-while-off")
+
+        assert refused.status_code == 400
+        assert refused.data == {"error": "invalid_grant"}
+        connection = _connection(user, workspace)
+        assert connection.is_active is False
+        assert connection.oauth_refresh_token_encrypted == before
+
+    def test_another_clients_consent_does_not_let_an_older_code_through(
+        self, user, workspace
+    ):
+        self._issue(user, workspace)
+        self._add_client("legacy-client-b")
+        self._code(user, workspace, "client-b-code", client_id="legacy-client-b")
+        _turn_off_connection(user, workspace)
+        self._code(user, workspace, "client-a-consent")
+
+        client_a = self._exchange("client-a-consent")
+        client_b = self._exchange("client-b-code", client_id="legacy-client-b")
+
+        for refused in (client_a, client_b):
+            assert refused.status_code == 400
+            assert refused.data == {"error": "invalid_grant"}
+        assert _connection(user, workspace).is_active is False
+
+    def test_turn_off_during_the_exchange_stays_and_nothing_is_issued(
+        self, monkeypatch, user, workspace
+    ):
+        from mcp_server.views import oauth as oauth_views
+
+        self._issue(user, workspace)
+        before = _connection(user, workspace).oauth_refresh_token_encrypted
+        self._code(user, workspace, "in-flight")
+        mint_refresh = oauth_views.generate_refresh_token
+
+        def turn_off_then_mint(**kwargs):
+            # The user turns the connection off after the exchange read it
+            # as enabled and before the exchange stores the new tokens.
+            _turn_off_connection(user, workspace)
+            return mint_refresh(**kwargs)
+
+        monkeypatch.setattr(oauth_views, "generate_refresh_token", turn_off_then_mint)
+
+        refused = self._exchange("in-flight")
+
+        assert refused.status_code == 400
+        assert refused.data == {"error": "invalid_grant"}
+        connection = _connection(user, workspace)
+        assert connection.is_active is False
+        assert connection.oauth_refresh_token_encrypted == before
+
+    def test_consent_after_turning_on_in_settings_works(self, user, workspace):
+        self._issue(user, workspace)
+        connection = _turn_off_connection(user, workspace)
+        connection.is_active = True
+        connection.save()
+        self._code(user, workspace, "consent-after-on")
+
+        issued = self._exchange("consent-after-on")
+
+        assert issued.status_code == 200
+        assert _connection(user, workspace).is_active is True
+        assert self._refresh(issued.data["refresh_token"]).status_code == 200
 
 
 class TestRefreshDuringAnOutage:

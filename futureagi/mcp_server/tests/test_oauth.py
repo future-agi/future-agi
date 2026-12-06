@@ -583,6 +583,17 @@ class TestSDKTokenEndpointCodeReplay:
         yield
         cache.clear()
 
+    @pytest.fixture(autouse=True)
+    def _connection_enabled(self, monkeypatch):
+        # These codes carry synthetic ids and no database is used. Tying a
+        # grant to a real connection is covered in test_oauth_active_principal.
+        from mcp_server import oauth_provider
+
+        monkeypatch.setattr(
+            oauth_provider, "_grant_connection", lambda *args: "connection-1"
+        )
+        monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
+
     def _challenge(self):
         import base64
         import hashlib

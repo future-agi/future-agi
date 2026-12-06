@@ -89,13 +89,91 @@ class AccountCheckUnavailable(Exception):
     lost grant and drop the refresh token."""
 
 
-def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
-    """Run the account check with the connection handling Django's request
-    cycle would give it. The OAuth app is served outside that cycle, so
-    without this a connection the database has dropped is reused and fails."""
+def _grant_connection(user_id, organization_id, workspace_id) -> str | None:
+    """The id of the MCP connection a new grant is tied to, or None to refuse.
+
+    Resolves the workspace the way requests to /mcp do: the code's workspace,
+    or the organization's default workspace when the code names none. Creates
+    the connection, enabled, when the user has none for that workspace, so a
+    refresh before the first /mcp request works. A connection the user turned
+    off is not turned back on here: the grant is refused, and the user turns
+    it on again in settings."""
+    from django.core.exceptions import ValidationError
+
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from mcp_server.usage_helpers import get_or_create_connection
+
+    try:
+        user = User.objects.filter(id=user_id).first()
+        organization = Organization.objects.filter(id=organization_id).first()
+        if user is None or organization is None:
+            return None
+        workspaces = Workspace.objects.all().filter(
+            organization=organization, is_active=True
+        )
+        if workspace_id:
+            workspace = workspaces.filter(id=workspace_id).first()
+            if workspace is None:
+                return None
+        else:
+            workspace = workspaces.filter(is_default=True).first()
+        connection = get_or_create_connection(user, organization, workspace)
+    except (ValueError, ValidationError):
+        return None
+    if not connection.is_active:
+        return None
+    return str(connection.id)
+
+
+def _grant_connection_on_fresh_connection(
+    user_id, organization_id, workspace_id
+) -> str | None:
+    """_grant_connection with the database connection handling described in
+    _principal_is_active_on_fresh_connection."""
     close_old_connections()
     try:
-        return _principal_is_active(user_id, organization_id)
+        return _grant_connection(user_id, organization_id, workspace_id)
+    finally:
+        close_old_connections()
+
+
+def _connection_is_active(user_id, connection_id) -> bool:
+    """Whether the MCP connection a refresh token is tied to still exists, is
+    the user's, and is enabled.
+
+    The token names the connection created or reused when it was first issued.
+    A connection that was turned off, deleted, or replaced by a new one after
+    a delete refuses the refresh, whichever way it was changed. A token that
+    names no connection was issued before tokens were tied to one and is
+    refused; the client asks the user to consent again."""
+    from django.core.exceptions import ValidationError
+
+    from mcp_server.models.connection import MCPConnection
+
+    if not connection_id:
+        return False
+    try:
+        return MCPConnection.no_workspace_objects.filter(
+            id=connection_id, user_id=user_id, is_active=True
+        ).exists()
+    except (ValueError, ValidationError):
+        return False
+
+
+def _principal_is_active_on_fresh_connection(
+    user_id, organization_id, connection_id=None
+) -> bool:
+    """Run the account and MCP connection checks with the connection handling
+    Django's request cycle would give them. The OAuth app is served outside
+    that cycle, so without this a connection the database has dropped is
+    reused and fails."""
+    close_old_connections()
+    try:
+        if not _principal_is_active(user_id, organization_id):
+            return False
+        return _connection_is_active(user_id, connection_id)
     finally:
         close_old_connections()
 
@@ -225,6 +303,10 @@ class FutureAGIRefreshToken(RefreshToken):
     # tokens issued before pairs were recorded.
     access_token_hash: str | None = None
     access_expires_at: int | None = None
+    # The MCP connection the grant is tied to. A refresh is refused unless
+    # that same connection still exists and is enabled. None for tokens
+    # issued before grants were tied to a connection.
+    connection_id: str | None = None
 
 
 def _without_disallowed_redirect_uris(
@@ -471,6 +553,36 @@ class FutureAGIOAuthProvider:
             authorization_code.organization_id,
         )
 
+        # Tie the grant to the user's MCP connection, created here if there is
+        # none. Done before the code is consumed, so a database outage leaves
+        # the code usable for a retry.
+        try:
+            connection_id = await sync_to_async(_grant_connection_on_fresh_connection)(
+                authorization_code.user_id,
+                authorization_code.organization_id,
+                authorization_code.workspace_id,
+            )
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_code_connection_check_unavailable",
+                user_id=authorization_code.user_id,
+                error_type=type(e).__name__,
+            )
+            raise AccountCheckUnavailable("the account could not be checked") from e
+        if connection_id is None:
+            # The connection is turned off, or the code's workspace is gone.
+            # The code is spent and nothing is issued.
+            await sync_to_async(cache.delete)(code_key)
+            logger.warning(
+                "oauth_code_connection_inactive",
+                client_id=authorization_code.client_id,
+                user_id=authorization_code.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code expired or already used",
+            )
+
         # Parallel submissions of the same code can all reach the owner claim,
         # but they carry the same principal. The atomic delete below still allows
         # only one submission to exchange the code; a losing replay cannot
@@ -532,6 +644,7 @@ class FutureAGIOAuthProvider:
             workspace_id=authorization_code.workspace_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
+            connection_id=connection_id,
         )
         await sync_to_async(cache.set)(
             f"{REFRESH_PREFIX}{refresh_token_str}",
@@ -635,11 +748,13 @@ class FutureAGIOAuthProvider:
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
-        # Check the account before the old token is deleted, so a refusal or a
-        # database outage leaves it in place.
+        # Check the account and the MCP connection before the old token is
+        # deleted, so a refusal or a database outage leaves it in place.
         try:
             active = await sync_to_async(_principal_is_active_on_fresh_connection)(
-                refresh_token.user_id, refresh_token.organization_id
+                refresh_token.user_id,
+                refresh_token.organization_id,
+                refresh_token.connection_id,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -705,6 +820,7 @@ class FutureAGIOAuthProvider:
             workspace_id=refresh_token.workspace_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
+            connection_id=refresh_token.connection_id,
         )
         await sync_to_async(cache.set)(
             f"{REFRESH_PREFIX}{new_refresh_str}",

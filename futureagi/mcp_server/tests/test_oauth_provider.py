@@ -52,10 +52,17 @@ def _clear_cache():
 @pytest.fixture(autouse=True)
 def _principals_active(monkeypatch):
     # These tests pin the provider's storage behaviour with synthetic ids and
-    # no database. The check that a token's user and membership are still
-    # active is covered against real rows in test_oauth_active_principal.py.
+    # no database. The checks that a token's user, membership and MCP
+    # connection are still active are covered against real rows in
+    # test_oauth_active_principal.py.
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._connection_is_active", lambda *args: True
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._grant_connection", lambda *args: "connection-1"
     )
     monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
 
@@ -226,6 +233,7 @@ class TestExchangeAuthorizationCode:
         assert access["user_id"] == "user-1"
         assert access["organization_id"] == "org-1"
         assert refresh["client_id"] == CLIENT_ID
+        assert refresh["connection_id"] == "connection-1"
 
     async def test_scopes_are_returned_space_delimited(self, provider, client):
         code = _code(scopes=["read", "write"])
@@ -332,6 +340,15 @@ class TestExchangeRefreshToken:
         assert access is not None
         assert access["user_id"] == "user-1"
         assert access["client_id"] == CLIENT_ID
+
+    async def test_new_refresh_token_keeps_the_connection(self, provider, client):
+        rt = _refresh().model_copy(update={"connection_id": "connection-1"})
+        _store_refresh(rt)
+
+        token = await provider.exchange_refresh_token(client, rt, ["read"])
+
+        refresh = cache.get(f"{REFRESH_PREFIX}{token.refresh_token}")
+        assert refresh["connection_id"] == "connection-1"
 
 
 class TestLoadAccessToken:
