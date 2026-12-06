@@ -133,7 +133,7 @@ const convertGraphSelectionsToFilters = (
   return filters;
 };
 import { ShowComponent } from "src/components/show";
-import { useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -275,6 +275,7 @@ import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulate
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { enqueueSnackbar } from "notistack";
+import { useSpanAnnotationSave } from "./useSpanAnnotationSave";
 import {
   useUpdateSavedView,
   useCreateSavedView,
@@ -737,6 +738,44 @@ const slotKeyFromColumnState = (columnState, fallbackSlotKey) => {
   return fallbackSlotKey;
 };
 
+// The saved-view id in the URL's tab key (`userTab` in user mode), or null off
+// a saved view. Reads window.location, which history.replaceState updates
+// synchronously. A bare "view-" returns "" (a saved-view tab with no id);
+// callers keep their own rule for that case, so don't coerce it to null.
+const readActiveViewTabId = (isUserMode) => {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get(isUserMode ? "userTab" : "tab");
+  return tab?.startsWith("view-") ? tab.replace("view-", "") : null;
+};
+
+// The chip scope a deep link carries (OBSERVE_LINK_FILTER_PARAM), hydrated
+// once on arrival. A link from a skill surface must land on exactly the traces
+// its number counted, so if any of its SKILL items can't be read, none of its
+// filters apply (`rejected` > 0, `rows` empty). Null when there is no link
+// scope: no param, a saved-view tab with an id (readActiveViewTabId; it loads
+// its own filters), or a link that can't be parsed — a hand-edited or
+// truncated link leaves the list unscoped rather than breaking the page.
+const readObserveLinkSeed = (isUserMode) => {
+  try {
+    if (readActiveViewTabId(isUserMode)) return null;
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get(OBSERVE_LINK_FILTER_PARAM);
+    if (!raw) return null;
+    // Ids come from the link's position, not getRandomId: React can run this
+    // initializer again (a render that suspends before mounting is discarded),
+    // and fresh random ids would change the trace list's request key.
+    let nextLinkRow = 0;
+    return hydrateFiltersWithSkills(JSON.parse(raw), {
+      createId: () => `observe-link-${nextLinkRow++}`,
+      hydrateOthers: hydrateStoredFilterList,
+      grain: "trace",
+      strict: true,
+    });
+  } catch {
+    return null;
+  }
+};
+
 const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
   const isUserMode = mode === "user";
@@ -790,19 +829,16 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
-  const { mutate: addAnnotationValues } = useMutation({
-    mutationFn: (data) =>
-      axios.post(endpoints.project.addAnnotationValuesForSpan(), data),
-    onSuccess: () => {
-      enqueueSnackbar("Annotation saved", { variant: "success" });
-      setOpenAnnotateDrawer(false);
-    },
-    onError: () => {
-      enqueueSnackbar("Failed to save annotation", { variant: "error" });
-    },
-  });
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
-  const [extraFilters, setExtraFiltersRaw] = useState([]);
+  // A link's chip scope seeds extraFilters synchronously, so the trace list's
+  // first request already carries it. Seeding it from an effect left a first
+  // render whose grid could start an unfiltered list; the hydrated rows (ids
+  // included) are read once and reused by the link effect below, because new
+  // ids would change the grid's request key and replace its datasource again.
+  const [observeLinkSeed] = useState(() => readObserveLinkSeed(isUserMode));
+  const [extraFilters, setExtraFiltersRaw] = useState(
+    () => observeLinkSeed?.rows ?? [],
+  );
   // A link from a skill surface (SKILL-TRACES §7.1 source bar, UX-02): its
   // source object and sort from the URL, the signature of the filters it
   // applied (the bar hides once the person edits them), and whether its
@@ -890,6 +926,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
+  const { mutate: addAnnotationValues } = useSpanAnnotationSave({
+    projectId: observeId,
+    onSaved: () => setOpenAnnotateDrawer(false),
+  });
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
   const { canEdit: canAddScenarios } = useSimulationAccess();
@@ -953,11 +993,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // Group-by changes off a saved view land on the corresponding default
       // tab — the saved view's filters/columns aren't meaningful for a
       // different group key, so we drop activeViewConfig and rewrite the
-      // tab URL key. Detect saved view via the URL `tab` (`userTab` in
-      // user mode) — `view-<id>` means we're on a custom saved view.
-      const params = new URLSearchParams(window.location.search);
-      const tabKey = isUserMode ? "userTab" : "tab";
-      const onSavedView = params.get(tabKey)?.startsWith("view-");
+      // tab URL key. Detect saved view via readActiveViewTabId — any
+      // `view-` tab counts here, including a bare `view-` with no id.
+      const onSavedView = readActiveViewTabId(isUserMode) !== null;
 
       switch (groupKey) {
         case "none":
@@ -2124,12 +2162,35 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   );
 
   const refreshAll = useCallback(
-    ({ includeAggregations = true } = {}) => {
+    ({
+      includeAggregations = true,
+      listOnly = false,
+      inPlace = false,
+    } = {}) => {
       setLatestActive(true);
-      refreshPrimary(false, { includeAggregations });
-      refreshCompare(false, { includeAggregations });
+      // Call-log grids and the project-settings save re-read the loaded rows
+      // in place. No event is sent here, so a header Reload sends its own.
+      if (inPlace || projectSource === PROJECT_SOURCE.SIMULATOR) {
+        refreshPrimary(false, { includeAggregations });
+        refreshCompare(false, { includeAggregations });
+        return false;
+      }
+      trackEvent(Events.pObserveRefreshClicked);
+      // `manual` makes the grids reload a list-only refresh on any page.
+      window.dispatchEvent(
+        new CustomEvent(
+          listOnly ? OBSERVE_LIST_REFRESH_EVENT : "observe-refresh",
+          { detail: listOnly ? { observeId, manual: true } : { observeId } },
+        ),
+      );
+      if (includeAggregations) {
+        queryClient.invalidateQueries({
+          queryKey: ["llm-tracing-graph"],
+        });
+      }
+      return true;
     },
-    [refreshCompare, refreshPrimary],
+    [observeId, projectSource, queryClient, refreshCompare, refreshPrimary],
   );
 
   const columnKey = useMemo(() => {
@@ -2801,60 +2862,47 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayStorageKey]);
 
-  // Seed the chip filters from a deep link. extraFilters is what the filter
-  // panel renders (ObserveToolbar treats it as its source of truth), so a link
-  // that scopes the list through this channel is visible and editable on
-  // arrival rather than silently applied. Same hydration the localStorage and
-  // saved-view paths use.
+  // Finish seeding the chip filters from a deep link. extraFilters is what the
+  // filter panel renders (ObserveToolbar treats it as its source of truth), so
+  // a link that scopes the list through this channel is visible and editable
+  // on arrival rather than silently applied. The rows themselves were applied
+  // by the extraFilters initializer (readObserveLinkSeed, same hydration the
+  // localStorage and saved-view paths use); this records what the link applied
+  // for the source bar, and adapts the rows for the voice screen.
   useEffect(() => {
-    if (activeViewTabId) return;
-    const raw = new URLSearchParams(window.location.search).get(
-      OBSERVE_LINK_FILTER_PARAM,
-    );
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw);
-      // A link from a skill surface must land on exactly the traces its
-      // number counted (SKILL-TRACES UX-02). If any of its SKILL items can't
-      // be read, apply none of its filters and say so, rather than widen it.
-      const { rows: linkRows, rejected } = hydrateFiltersWithSkills(parsed, {
-        createId: getRandomId,
-        hydrateOthers: hydrateStoredFilterList,
-        grain: "trace",
-        strict: true,
-      });
-      if (rejected > 0) {
-        // The list stays unfiltered; the notice shows until the person
-        // filters or changes the dates themselves.
-        setSkillLink((prev) => ({
-          ...prev,
-          unreadable: true,
-          signature: filtersSignature([]),
-          dateKey: JSON.stringify(primaryTraceDateFilter?.dateFilter ?? null),
-        }));
-        return;
-      }
-      const rows =
-        projectSource === PROJECT_SOURCE.SIMULATOR
-          ? normalizeVoiceCallSavedFilters(linkRows)
-          : linkRows;
-      if (rows.length > 0) {
-        if (hasSkillFilter(rows)) {
-          setSkillLink((prev) => ({
-            ...prev,
-            signature: filtersSignature(toBackendFilters(rows)),
-            dateKey: JSON.stringify(primaryTraceDateFilter?.dateFilter ?? null),
-          }));
-        }
-        // Leave filterChipsSaved false so the chip strip renders: unlike the
-        // localStorage restore below, a link's scope has never been saved, and
-        // the strip is what makes it visible and dismissable on arrival.
-        setExtraFiltersRaw(rows);
-      }
-    } catch {
-      // A hand-edited or truncated link should leave the list unscoped rather
-      // than break the page.
+    if (!observeLinkSeed) return;
+    const { rows: linkRows, rejected } = observeLinkSeed;
+    if (rejected > 0) {
+      // The list stays unfiltered; the notice shows until the person
+      // filters or changes the dates themselves.
+      setSkillLink((prev) => ({
+        ...prev,
+        unreadable: true,
+        signature: filtersSignature([]),
+        dateKey: JSON.stringify(primaryTraceDateFilter?.dateFilter ?? null),
+      }));
+      return;
     }
+    if (linkRows.length === 0) return;
+    const rows =
+      projectSource === PROJECT_SOURCE.SIMULATOR
+        ? normalizeVoiceCallSavedFilters(linkRows)
+        : linkRows;
+    if (hasSkillFilter(rows)) {
+      setSkillLink((prev) => ({
+        ...prev,
+        signature: filtersSignature(toBackendFilters(rows)),
+        dateKey: JSON.stringify(primaryTraceDateFilter?.dateFilter ?? null),
+      }));
+    }
+    // Leave filterChipsSaved false so the chip strip renders: unlike the
+    // localStorage restore below, a link's scope has never been saved, and the
+    // strip is what makes it visible and dismissable on arrival. Set the seeded
+    // array itself (not a re-hydrated copy with new ids): when it is still the
+    // state this is a no-op, so the trace list keeps its first request; it only
+    // changes state for the voice screen's rows, or to win over a mount-time
+    // write that ran before this effect, as the link always has.
+    setExtraFiltersRaw(rows);
     // Deliberately mount-only: later edits belong to the user, not the link.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2953,11 +3001,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const { mutate: updateWorkspaceSavedView } =
     useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
-  const activeViewTabId = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tab = isUserMode ? params.get("userTab") : params.get("tab");
-    return tab?.startsWith("view-") ? tab.replace("view-", "") : null;
-  }, [activeViewConfig, isUserMode]);
+  // activeViewConfig is the only dep that re-reads the URL after a view
+  // switch, so keep it even though the body doesn't use it.
+  const activeViewTabId = useMemo(
+    () => readActiveViewTabId(isUserMode),
+    [activeViewConfig, isUserMode],
+  );
 
   const buildViewConfig = useCallback(() => {
     // columnState lives inside `display` because the backend serializer

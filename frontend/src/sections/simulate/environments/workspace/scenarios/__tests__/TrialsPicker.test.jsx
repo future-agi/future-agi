@@ -1,8 +1,20 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
+const useCapabilities = vi.fn();
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => useCapabilities(),
+}));
+
 import TrialsPicker from "../TrialsPicker";
+
+beforeEach(() => {
+  useCapabilities.mockReturnValue({
+    data: { run_limits: { max_executions_per_run: 1000 } },
+  });
+});
 
 const openPicker = async (user, trials) => {
   render(<TrialsPicker trials={trials} onChange={vi.fn()} scenarioCount={2} />);
@@ -93,14 +105,36 @@ describe("TrialsPicker with a custom value out of range", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("names the 200-run limit when the scenarios times the repeats pass it", async () => {
+  it("names the server's run limit when the scenarios times the repeats pass it", async () => {
     const user = userEvent.setup();
-    const input = await openCustom(user, { scenarioCount: 30 });
-    await user.type(input, "8");
+    const input = await openCustom(user, { scenarioCount: 60 });
+    await user.type(input, "20");
 
     expect(
-      screen.getByText("Up to 200 runs at once: 30 × 8 is 240"),
+      screen.getByText("Up to 1000 runs at once: 60 × 20 is 1200"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set" })).toBeDisabled();
+  });
+
+  it("takes 30 × 8 when the server allows 1000 runs", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const input = await openCustom(user, { scenarioCount: 30, onChange });
+    await user.type(input, "8");
+
+    expect(screen.getByText("1 to 20 repeats")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Set" }));
+    expect(onChange).toHaveBeenCalledWith(8);
+  });
+
+  it("checks only the repeats when the server doesn't say its limit", async () => {
+    useCapabilities.mockReturnValue({ data: {} });
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const input = await openCustom(user, { scenarioCount: 60, onChange });
+    await user.type(input, "20");
+
+    await user.click(screen.getByRole("button", { name: "Set" }));
+    expect(onChange).toHaveBeenCalledWith(20);
   });
 });

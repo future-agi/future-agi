@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -12,7 +13,8 @@ import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 const mockNavigate = vi.fn();
 const mockSnackbar = vi.fn();
 const mockCreateJob = vi.fn();
-const preflight = { current: {} };
+const preflight = { current: {}, byVersion: {} };
+const pickedVersions = { current: [] };
 const versionsPage = { hasNextPage: false, fetchNextPage: vi.fn() };
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -39,6 +41,7 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
               preflight_status: "passed",
               source: { kind: "github", repository: "acme/agent" },
             },
+            ...pickedVersions.current,
           ],
         },
       ],
@@ -49,10 +52,63 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   }),
 }));
 
+const auth = vi.hoisted(() => ({ role: "Owner" }));
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
+
+vi.mock(
+  "src/api/simulate-environments/environments",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useUploadSecretFile: () => ({
+      mutate: (_vars, { onSuccess }) =>
+        onSuccess({
+          secret_ref: "ref-1",
+          environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+          name: "sa.json",
+          size: 2,
+        }),
+      isPending: false,
+      isError: false,
+    }),
+  }),
+);
+
+const agentDetail = { current: null, isLoading: false };
+const savedVersions = {};
+const mockChangeVersion = vi.fn();
+const mockPreflightArgs = vi.fn();
+const mockLinkMutate = vi.fn();
+const mockObsMutate = vi.fn();
+const mockFetchDetailRaw = vi.fn();
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   ...(await importOriginal()),
-  useAgentVersion: () => ({ data: undefined }),
-  useBuildPreflight: () => preflight.current,
+  fetchAgentDetailRaw: (...args) => mockFetchDetailRaw(...args),
+  useAgentVersion: (agentId, versionId) => ({
+    data: savedVersions[versionId],
+  }),
+  useAgentDetail: (agentId, { enabled = true } = {}) => ({
+    data: enabled ? agentDetail.current : undefined,
+    isLoading: enabled ? agentDetail.isLoading : false,
+  }),
+  useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
+  useBuildPreflight: (...args) => {
+    mockPreflightArgs(...args);
+    return preflight.byVersion[args[1]] ?? preflight.current;
+  },
+  useLinkObserveProject: () => ({ mutate: mockLinkMutate, isPending: false }),
+  useSetObservability: () => ({ mutate: mockObsMutate, isPending: false }),
+}));
+
+vi.mock("src/api/project/observe-project-list", () => ({
+  fetchAllObserveProjects: () =>
+    Promise.resolve([
+      { id: "p-free", name: "unlinked-proj", linked_agent: null },
+      {
+        id: "p-owned",
+        name: "other-proj",
+        linked_agent: { id: "a-other", name: "Other bot" },
+      },
+    ]),
 }));
 
 const mintKey = vi.fn(() => "key-1");
@@ -61,44 +117,116 @@ vi.mock("src/api/harness/harness", () => ({
   harnessIdempotencyKey: () => mintKey(),
 }));
 
-const AGENT = { id: "a1", name: "Support", activeVersionId: "v1" };
+const AGENT = {
+  id: "a1",
+  name: "Support",
+  activeVersionId: "v1",
+  observeProject: { id: "p-1", name: "support" },
+};
 
-const renderDialog = (onClose = vi.fn()) => {
-  render(<BuildEnvironmentDialog agent={AGENT} open onClose={onClose} />);
+const renderDialog = (onClose = vi.fn(), agent = AGENT) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <BuildEnvironmentDialog agent={agent} open onClose={onClose} />
+    </QueryClientProvider>,
+  );
   return onClose;
 };
 
 const buildButton = () =>
   screen.getByRole("button", { name: "Build environment" });
 
+const expectSubmitTooltip = async (expected) => {
+  const wrapper = buildButton().parentElement;
+  expect(wrapper).not.toBeNull();
+  fireEvent.mouseOver(wrapper);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(expected);
+};
+
 beforeEach(() => {
   versionsPage.hasNextPage = false;
   versionsPage.fetchNextPage = vi.fn();
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
+  auth.role = "Owner";
   mockCreateJob.mockReset();
+  mockChangeVersion.mockReset();
+  mockPreflightArgs.mockReset();
+  mockLinkMutate.mockReset();
+  mockObsMutate.mockReset();
+  mockFetchDetailRaw.mockReset();
+  agentDetail.current = null;
+  agentDetail.isLoading = false;
+  preflight.byVersion = {};
+  pickedVersions.current = [];
   mintKey.mockClear();
+  for (const id of Object.keys(savedVersions)) delete savedVersions[id];
 });
 
 describe("BuildEnvironmentDialog", () => {
-  it("won't build when the preflight finds a problem", () => {
+  it("renders the compact title without subtitle, quick-count chips, parallelism, or bottom callout", () => {
     preflight.current = {
       data: {
-        ok: false,
-        checks: [
-          { name: "code", status: "failed", message: "No code is stored" },
-        ],
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
       },
     };
     renderDialog();
-    expect(screen.getByText("No code is stored")).toBeInTheDocument();
-    expect(screen.getByTestId("build-env-reason")).toHaveTextContent(
-      "Fix what the preflight found first",
+
+    expect(
+      screen.getByText("Build an environment for Support"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/We read Support/)).toBeNull();
+    expect(screen.queryByText(/Parallel worlds/i)).toBeNull();
+    expect(
+      screen.queryByText(/One environment per materially different setup/i),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Copy as command" }),
+    ).toBeNull();
+    expect(screen.queryByTestId("build-env-reason")).toBeNull();
+  });
+
+  it("shows compact loading preflight card while checking", () => {
+    preflight.current = { isLoading: true };
+    renderDialog();
+    expect(screen.getByTestId("build-env-preflight-loading")).toHaveTextContent(
+      "Checking the source and credentials…",
     );
     expect(buildButton()).toBeDisabled();
   });
 
-  it("shows why the preflight failed and retries it", () => {
+  it("won't build when the preflight finds a problem, explains via button tooltip, and re-runs", async () => {
+    const refetch = vi.fn();
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          { name: "version", status: "ok", message: "v1 is ready" },
+          { name: "code", status: "failed", message: "No code is stored" },
+        ],
+      },
+      refetch,
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Needs attention — 1 of 2 checks failed");
+    expect(card).toHaveTextContent("No code is stored");
+    expect(card).toHaveTextContent("Verified");
+    expect(card).toHaveTextContent("Failed");
+    expect(buildButton()).toBeDisabled();
+
+    await expectSubmitTooltip("Fix what the preflight found first");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Re-run" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows why the preflight failed and retries it", async () => {
     const refetch = vi.fn();
     preflight.current = {
       isError: true,
@@ -106,15 +234,17 @@ describe("BuildEnvironmentDialog", () => {
       refetch,
     };
     renderDialog();
-    expect(screen.getByTestId("build-env-reason")).toHaveTextContent(
-      "GitHub is not reachable",
-    );
+
+    const card = screen.getByTestId("build-env-preflight-error");
+    expect(card).toHaveTextContent("GitHub is not reachable");
     expect(buildButton()).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await expectSubmitTooltip("GitHub is not reachable");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("builds from the chosen version and opens the new environment", async () => {
+  it("builds from the chosen version with default parallelism=1 and opens the new environment", async () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockResolvedValue({ job: { job_id: "job-9" } });
     const onClose = renderDialog();
@@ -130,6 +260,7 @@ describe("BuildEnvironmentDialog", () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     const [payload, key] = mockCreateJob.mock.calls[0];
     expect(payload.test_focus).toBe("Check refund eligibility.");
+    expect(payload.runtime).toBeUndefined();
     expect(payload.metadata).toMatchObject({
       agent_definition_id: "a1",
       agent_version_id: "v1",
@@ -217,11 +348,13 @@ describe("BuildEnvironmentDialog", () => {
     mockCreateJob.mockResolvedValue({ job: { job_id: "job-9" } });
     renderDialog();
 
-    expect(screen.getByText(WARNING.message)).toBeInTheDocument();
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Ready with warnings");
+    expect(card).toHaveTextContent(WARNING.message);
+    expect(card).toHaveTextContent("Warning");
     expect(
       screen.queryByRole("button", { name: "Build environment" }),
     ).toBeNull();
-    expect(screen.queryByTestId("build-env-reason")).toBeNull();
     expect(mockCreateJob).not.toHaveBeenCalled();
 
     fireEvent.click(anywayButton());
@@ -257,7 +390,7 @@ describe("BuildEnvironmentDialog", () => {
     expect(buildButton()).toBeDisabled();
   });
 
-  it("keeps the plain label with nothing to warn of", () => {
+  it("keeps the plain label and shows Ready to build with nothing to warn of", () => {
     preflight.current = {
       data: {
         ok: true,
@@ -265,6 +398,9 @@ describe("BuildEnvironmentDialog", () => {
       },
     };
     renderDialog();
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Ready to build");
+    expect(card).toHaveTextContent("Verified");
     expect(buildButton()).toBeEnabled();
   });
 
@@ -298,5 +434,547 @@ describe("BuildEnvironmentDialog", () => {
 
     expect(versionsPage.fetchNextPage).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("build-env-version")).toHaveValue("v1");
+  });
+
+  const KEY = "ANTHROPIC_API_KEY";
+  const rejected = (refetch = vi.fn()) => ({
+    data: {
+      ok: false,
+      invalid: [KEY],
+      checks: [
+        {
+          name: "keys",
+          status: "failed",
+          message: `The provider rejected ${KEY}`,
+        },
+      ],
+    },
+    refetch,
+  });
+
+  it("asks for new keys when the provider rejects the stored ones", async () => {
+    preflight.current = rejected();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(within(form).getByLabelText(KEY)).toBeInTheDocument();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  const OPENAI = "OPENAI_API_KEY";
+  const GOOGLE = "GOOGLE_APPLICATION_CREDENTIALS_JSON";
+  const rejectedAndMissing = () => ({
+    data: {
+      ok: false,
+      invalid: [OPENAI],
+      missing: [KEY, GOOGLE],
+      credential_files: [GOOGLE],
+      checks: [
+        {
+          name: "keys",
+          status: "blocked",
+          message: `The provider rejected ${OPENAI}`,
+        },
+        {
+          name: "values",
+          status: "warning",
+          message: `This version has no value for ${KEY}, ${GOOGLE}`,
+        },
+      ],
+    },
+    refetch: vi.fn(),
+  });
+
+  it("asks for the rejected key, the missing values and the credential file", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    preflight.current = rejectedAndMissing();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+    const list = within(form).getByTestId("agent-keys-rows");
+    expect(
+      within(list).queryByRole("button", {
+        name: "Save to the agent and continue",
+      }),
+    ).toBeNull();
+    delete Element.prototype.scrollIntoView;
+    const rows = within(form).getAllByTestId(/^agent-key-/);
+    expect(rows.map((row) => row.dataset.testid)).toEqual([
+      `agent-key-${KEY}`,
+      `agent-key-${GOOGLE}`,
+      `agent-key-${OPENAI}`,
+    ]);
+    expect(
+      within(form).getByLabelText(`Credential file for ${GOOGLE}`),
+    ).toHaveAttribute("type", "file");
+    expect(form.querySelector(`#agent-key-${GOOGLE}`)).toBeNull();
+    expect(within(form).getByLabelText(OPENAI)).toHaveAttribute(
+      "type",
+      "password",
+    );
+    expect(within(form).getByLabelText(KEY)).toHaveAttribute(
+      "type",
+      "password",
+    );
+  });
+
+  it("saves with only the rejected key filled, and sends an uploaded file", async () => {
+    preflight.current = rejectedAndMissing();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    const save = within(form).getByRole("button", {
+      name: "Save to the agent and continue",
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(KEY), {
+      target: { value: "sk-other" },
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(KEY), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(form).getByLabelText(OPENAI), {
+      target: { value: "sk-new" },
+    });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(mockChangeVersion.mock.calls[0][0]).toEqual({
+      kind: "credentials",
+      secret_values: { [OPENAI]: "sk-new" },
+    });
+
+    fireEvent.change(
+      within(form).getByLabelText(`Credential file for ${GOOGLE}`),
+      { target: { files: [new File(["{}"], "sa.json")] } },
+    );
+    fireEvent.click(save);
+    expect(mockChangeVersion.mock.calls[1][0]).toEqual({
+      kind: "credentials",
+      secret_values: { [OPENAI]: "sk-new" },
+      files: ["ref-1"],
+    });
+  });
+
+  it("offers the missing values without blocking Build", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: [KEY, GOOGLE],
+        credential_files: [GOOGLE],
+        checks: [
+          {
+            name: "values",
+            status: "warning",
+            message: `This version has no value for ${KEY}, ${GOOGLE}`,
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(within(form).getAllByText("Missing")).toHaveLength(2);
+    expect(
+      within(form).getAllByText(
+        "Leave it empty if the agent's Compose file or the test environment supplies it.",
+      ),
+    ).toHaveLength(2);
+    expect(
+      within(form).getByText("Update these values to continue"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
+  });
+
+  it("asks a phone agent for no tracing project and lets it build", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog(vi.fn(), { ...AGENT, source: "phone", observeProject: null });
+
+    expect(screen.queryByTestId("agent-project-note")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it("checks the version it builds from", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog();
+
+    expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v1", {
+      enabled: true,
+    });
+  });
+
+  it("points a managed agent to the environment that holds its keys", async () => {
+    preflight.current = rejected();
+    agentDetail.current = {
+      managedByEnvironment: true,
+      managedBy: { id: "env-7", name: "Refunds env" },
+    };
+    renderDialog();
+
+    const note = await screen.findByTestId("build-env-managed-keys");
+    expect(note).toHaveTextContent(`The provider rejected ${KEY}`);
+    expect(
+      within(note).getByRole("link", { name: "Open Refunds env" }),
+    ).toHaveAttribute("href", expect.stringContaining("env-7"));
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  it("hides the keys form while agent detail is loading, then shows the form or managed alert once resolved", () => {
+    preflight.current = rejected();
+    agentDetail.current = undefined;
+    agentDetail.isLoading = true;
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const dialog = () => (
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+
+    agentDetail.isLoading = false;
+    agentDetail.current = { managedByEnvironment: false, managedBy: null };
+    rerender(dialog());
+
+    expect(screen.getByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+
+    agentDetail.isLoading = true;
+    agentDetail.current = undefined;
+    rerender(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+
+    agentDetail.isLoading = false;
+    agentDetail.current = {
+      managedByEnvironment: true,
+      managedBy: { id: "env-7", name: "Refunds env" },
+    };
+    rerender(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.getByTestId("build-env-managed-keys")).toBeInTheDocument();
+  });
+
+  it("keeps the form while the new version is checked, then builds from it", () => {
+    const refetch = vi.fn();
+    preflight.current = rejected(refetch);
+    const client = new QueryClient();
+    const dialog = () => (
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog());
+
+    fireEvent.change(screen.getByLabelText(KEY), {
+      target: { value: "sk-new" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save to the agent and continue" }),
+    );
+    expect(mockChangeVersion).toHaveBeenCalledWith(
+      { kind: "credentials", secret_values: { [KEY]: "sk-new" } },
+      expect.any(Object),
+    );
+
+    act(() =>
+      mockChangeVersion.mock.calls[0][1].onSuccess({ version: { id: "v2" } }),
+    );
+    rerender(dialog());
+    expect(screen.getByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(
+      screen.getByText("Saved as a new version. Checking it…"),
+    ).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+
+    savedVersions.v2 = { id: "v2", label: "v2", check: "passed" };
+    rerender(dialog());
+    preflight.current = { data: { ok: true, checks: [] }, refetch };
+    rerender(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(refetch).toHaveBeenCalled();
+    expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v2", {
+      enabled: true,
+    });
+  });
+
+  const olderVersion = () => {
+    pickedVersions.current = [
+      {
+        id: "v0",
+        version_number: 0,
+        version_name_display: "v0",
+        is_active: false,
+        preflight_status: "passed",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+  };
+
+  const pickVersion = (label) => {
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: new RegExp(label) }));
+  };
+
+  it("lets an older version with working keys build while production's key is rejected", async () => {
+    olderVersion();
+    preflight.current = rejected();
+    preflight.byVersion = { v0: { data: { ok: true, checks: [] } } };
+    renderDialog();
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+
+    pickVersion("v0");
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it("asks for keys again when production is picked back", async () => {
+    olderVersion();
+    preflight.current = rejected();
+    preflight.byVersion = { v0: { data: { ok: true, checks: [] } } };
+    renderDialog();
+    pickVersion("v0");
+
+    pickVersion("v1");
+
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+  });
+
+  it("holds a build-time refusal against the version it was refused for", async () => {
+    olderVersion();
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], invalid: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+    fireEvent.click(buildButton());
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+
+    pickVersion("v0");
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it("says before saving that new keys go onto production when an older version is picked", async () => {
+    olderVersion();
+    preflight.current = { data: { ok: true, checks: [] } };
+    preflight.byVersion = { v0: rejected() };
+    renderDialog();
+
+    pickVersion("v0");
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(form).toHaveTextContent(
+      "saved on production (v1) as a new version, and this build then uses that new version instead of v0",
+    );
+  });
+
+  it("keeps the standard note when production is the version picked", async () => {
+    preflight.current = rejected();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+
+    expect(form).toHaveTextContent(
+      "They are saved to the agent as a new version",
+    );
+    expect(form).not.toHaveTextContent("saved on production");
+  });
+
+  it("asks for new keys when the build itself finds them rejected", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mintKey.mockReturnValueOnce("key-open").mockReturnValueOnce("key-fresh");
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], invalid: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("dialog")).queryByText(/agent_preflight/),
+    ).toBeNull();
+    expect(buildButton()).toBeDisabled();
+    expect(mintKey).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the build's rejected keys and says why Build is off", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], rejected: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(within(form).getByLabelText(KEY)).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Replace the rejected keys first");
+  });
+
+  it("keeps Build disabled for a viewer with permission wording when preflight is ok", async () => {
+    auth.role = "Viewer";
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog();
+
+    expect(buildButton()).toBeDisabled();
+    fireEvent.click(buildButton());
+    expect(mockCreateJob).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    await expectSubmitTooltip(
+      "You don't have permission to build an environment.",
+    );
+  });
+
+  it("says to replace the stored rejected keys rather than fix the preflight", async () => {
+    preflight.current = rejected();
+    renderDialog();
+
+    await screen.findByTestId("agent-keys-form");
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Replace the rejected keys first");
+  });
+
+  it("asks a viewer to get an editor for the stored rejected keys", async () => {
+    auth.role = "Viewer";
+    preflight.current = rejected();
+    renderDialog();
+
+    await screen.findByText(`The provider rejected ${KEY}`);
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Ask an editor to replace the rejected keys");
+  });
+
+  it("does not offer a viewer the agent keys form", async () => {
+    auth.role = "Viewer";
+    preflight.current = rejected();
+    renderDialog();
+
+    expect(
+      await screen.findByText(`The provider rejected ${KEY}`),
+    ).toBeVisible();
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+  });
+
+  it("enables building when unlinked, places the optional project note below preflight, and resolves the real server-assigned project after inline create", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    mockFetchDetailRaw.mockResolvedValue({
+      id: "a1",
+      agent_name: "Support",
+      observe_project: {
+        id: "11111111-2222-3333-4444-555555555555",
+        name: "support-2",
+        has_traces: false,
+      },
+    });
+    const unlinked = { ...AGENT, observeProject: null };
+    renderDialog(vi.fn(), unlinked);
+
+    expect(buildButton()).toBeEnabled();
+
+    const preflightCard = screen.getByTestId("build-env-preflight");
+    const note = screen.getByTestId("agent-project-note");
+    expect(
+      preflightCard.compareDocumentPosition(note) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(note).toHaveTextContent("Support has no tracing project");
+    expect(note).toHaveTextContent("You can still build without one.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create support" }));
+    expect(mockLinkMutate).toHaveBeenCalledWith(
+      { reserveProject: true, projectName: "support" },
+      expect.any(Object),
+    );
+    await act(async () => {
+      // Backend PUT /edit/ returns { message, agent } without observe_project.
+      await mockLinkMutate.mock.calls[0][1].onSuccess({
+        data: { message: "ok", agent: { id: "a1" } },
+      });
+    });
+
+    expect(mockFetchDetailRaw).toHaveBeenCalledWith("a1");
+    expect(buildButton()).toBeEnabled();
+    expect(screen.getByTestId("agent-project-linked")).toHaveTextContent(
+      "Traces go to support-2",
+    );
+  });
+
+  it("submits a build when the agent has no tracing project", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockResolvedValue({ job: { job_id: "job-unlinked" } });
+    const onClose = renderDialog(vi.fn(), { ...AGENT, observeProject: null });
+
+    expect(buildButton()).toBeEnabled();
+    fireEvent.click(buildButton());
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalledTimes(1));
+    expect(mockNavigate.mock.calls[0][0]).toContain("job-unlinked");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("fails closed on write controls when auth role is undefined or viewer", () => {
+    auth.role = undefined;
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog(vi.fn(), { ...AGENT, observeProject: null });
+    expect(
+      screen.getByRole("button", { name: "Create support" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Pick existing" }),
+    ).toBeDisabled();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  it("offers an optional observability switch for linked hosted Vapi/Retell agents with observability off", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    const hostedOff = {
+      ...AGENT,
+      source: "vapi",
+      provider: "vapi",
+      observabilityEnabled: false,
+      observeProject: { id: "p-vapi", name: "support-calls" },
+    };
+    renderDialog(vi.fn(), hostedOff);
+
+    expect(buildButton()).toBeEnabled();
+    const note = screen.getByTestId("agent-project-pull");
+    expect(note).toHaveTextContent("Pull its Vapi calls into support-calls");
+
+    fireEvent.click(within(note).getByRole("checkbox"));
+    expect(mockObsMutate).toHaveBeenCalledWith(
+      { enabled: true },
+      expect.any(Object),
+    );
   });
 });

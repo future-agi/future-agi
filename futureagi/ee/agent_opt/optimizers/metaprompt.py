@@ -9,7 +9,8 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import IterationHistory, OptimizationResult, average_score
+from .stepper import _score_text
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from tfc.utils.evaluation_denials import EvaluationDenied
 from .stepper import MetaPromptStepper
@@ -251,9 +252,9 @@ class MetaPromptOptimizer(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            # A row whose every eval was refused unsent is not measured: it
+            # is kept in the results but left out of the average.
+            avg_score = average_score(results)
             return IterationHistory(
                 prompt=stored_prompt,
                 average_score=avg_score,
@@ -289,7 +290,7 @@ class MetaPromptOptimizer(BaseOptimizer):
             formatted_lines.append(
                 f"  Input: {json.dumps(example_input, ensure_ascii=False)}"
             )
-            formatted_lines.append(f"  Score: {result.score:.2f}")
+            formatted_lines.append(f"  Score: {_score_text(result)}")
             formatted_lines.append(f"  Reason: {result.reason}")
             formatted_lines.append("---")
         return "\n".join(formatted_lines)

@@ -32,6 +32,7 @@ import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import {
@@ -412,7 +413,24 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
             </Box>
           </Popover>
           {/* Tag editor */}
-          {observeId && <TagEditor projectId={observeId} />}
+          {/* Keyed by project: a switch mounts a fresh editor (no open
+              picker or saved state carried over to the next project). */}
+          {observeId && (
+            <TagEditor
+              key={observeId}
+              projectId={observeId}
+              projectName={currentProject?.label}
+            />
+          )}
+          {/* Linked agent in header */}
+          {observeId && projectDetail && (
+            <ProjectAgentLink
+              key={`agent-link-${observeId}`}
+              projectId={observeId}
+              projectName={projectDetail.name || currentProject?.label}
+              linkedAgent={projectDetail.linked_agent ?? null}
+            />
+          )}
 
           {/* Show simulation calls toggle — moved to Display panel */}
         </Box>
@@ -543,9 +561,14 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
                 aria-label={reloadLabel}
                 onClick={() => {
                   // Use refreshData from LLMTracingView if available
-                  refreshData?.({ includeAggregations: false });
+                  const refreshHandled =
+                    refreshData?.(
+                      isAggregationRefreshing
+                        ? { includeAggregations: false, listOnly: true }
+                        : { includeAggregations: false },
+                    ) === true;
                   // Keep row/project data fresh. Aggregations listen for the
-                  // explicit event below and send `refresh=true` themselves.
+                  // explicit event below and send the exact refresh themselves.
                   queryClient.invalidateQueries({
                     queryKey: ["observe-projects"],
                   });
@@ -553,14 +576,16 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
                   // background revalidation), Reload stays available for the
                   // rows: it sends the list-only event, and the charts keep
                   // polling the refresh already under way.
-                  window.dispatchEvent(
-                    new CustomEvent(
-                      isAggregationRefreshing
-                        ? OBSERVE_LIST_REFRESH_EVENT
-                        : "observe-refresh",
-                      { detail: { observeId } },
-                    ),
-                  );
+                  if (!refreshHandled) {
+                    window.dispatchEvent(
+                      new CustomEvent(
+                        isAggregationRefreshing
+                          ? OBSERVE_LIST_REFRESH_EVENT
+                          : "observe-refresh",
+                        { detail: { observeId } },
+                      ),
+                    );
+                  }
                 }}
               >
                 {isAggregationRefreshing ? (
@@ -657,7 +682,9 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
           queryClient.invalidateQueries({ queryKey: ["project-list"] });
           setOpenConfigDialog(false);
         }}
-        refreshGrid={refreshData}
+        // A settings save re-reads the loaded rows in place; it is not a
+        // Reload, so it keeps the page and sends no forced chart read.
+        refreshGrid={() => refreshData?.({ inPlace: true })}
       />
     </Box>
   );

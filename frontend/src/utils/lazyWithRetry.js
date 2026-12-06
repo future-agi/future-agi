@@ -66,6 +66,9 @@ export function clearChunkReloadAttempt() {
 }
 
 export function requestChunkReload() {
+  // index.html's vite:preloadError handler already started a guarded reload
+  // of this document; its prevented import resolves without a module.
+  if (window.__RELOADING_FOR_VITE_PRELOAD_ERROR === true) return true;
   if (hasReloadAttempt() || !markReloadAttempt()) return false;
   window.location.reload();
   return true;
