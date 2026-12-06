@@ -1538,14 +1538,10 @@ def unbuilt_reason(exc):
     return "build_error"
 
 
-def log_org_config_unbuilt(org_id, reason):
-    """The one log line for an org whose config the gateway is not sent.
-
-    The gateway keeps that org's last loaded config, so this is the signal
-    that it is now stale. The org id and the reason class only: no value
-    from the config, and no error text, which can repeat one.
-    """
-    logger.warning("org_config_unbuilt", org_id=str(org_id), reason=reason)
+def log_org_config_unbuilt(org_id, reason, *, version=None):
+    """Report a stale config without logging payload values or error text."""
+    fields = {"version": version} if version is not None else {}
+    logger.warning("org_config_unbuilt", org_id=str(org_id), reason=reason, **fields)
 
 
 class OrgConfigRejected(ValueError):
@@ -1690,12 +1686,16 @@ _LAST_BULK_UNBUILT_KEY = "agentcc:org_config_bulk:unbuilt_org_ids"
 _LAST_BULK_UNBUILT_TTL = 60 * 60
 
 
-def remember_last_bulk_unbuilt(org_ids):
-    """Record the org ids a bulk sync left out, replacing the last record."""
+def remember_last_bulk_unbuilt(org_ids) -> bool:
+    """Record omitted org ids and return whether the cache write completed."""
     try:
-        cache.set(_LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL)
-    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
-        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        written = cache.set(
+            _LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL
+        )
+    except Exception:  # noqa: BLE001 - cache backend errors vary by backend
+        return False
+    # LocMemCache returns None on success; django-redis returns a boolean.
+    return written is not False
 
 
 def org_left_out_of_last_bulk(org_id):
