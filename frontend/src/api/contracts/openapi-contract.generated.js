@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1457,
+  endpointCount: 1456,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -492,6 +492,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/clients/": {
+      get: {
+        operationId: "accounts_clients_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ClientLibrariesResponse",
+          },
           400: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
@@ -30405,51 +30437,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
-      {
-        delete: {
-          operationId: "model-hub_skills_contexts_draft_checkpoints_delete",
-          runtimeRequestValidation: false,
-          runtimeResponseValidation: true,
-          requestBody: null,
-          queryParameters: {},
-          responses: {
-            400: {
-              $ref: "#/definitions/SkillsError",
-            },
-            401: {
-              $ref: "#/definitions/SkillsError",
-            },
-            403: {
-              $ref: "#/definitions/SkillsError",
-            },
-            404: {
-              $ref: "#/definitions/SkillsError",
-            },
-            409: {
-              $ref: "#/definitions/SkillsConflictError",
-            },
-            410: {
-              $ref: "#/definitions/SkillsError",
-            },
-            413: {
-              $ref: "#/definitions/SkillsError",
-            },
-            422: {
-              $ref: "#/definitions/SkillsChecksError",
-            },
-            428: {
-              $ref: "#/definitions/SkillsError",
-            },
-            503: {
-              $ref: "#/definitions/SkillsError",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
     "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
       {
         post: {
@@ -33460,50 +33447,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/SkillsCheckpointCreatedResponse",
           },
-          400: {
-            $ref: "#/definitions/SkillsError",
-          },
-          401: {
-            $ref: "#/definitions/SkillsError",
-          },
-          403: {
-            $ref: "#/definitions/SkillsError",
-          },
-          404: {
-            $ref: "#/definitions/SkillsError",
-          },
-          409: {
-            $ref: "#/definitions/SkillsConflictError",
-          },
-          410: {
-            $ref: "#/definitions/SkillsError",
-          },
-          413: {
-            $ref: "#/definitions/SkillsError",
-          },
-          422: {
-            $ref: "#/definitions/SkillsChecksError",
-          },
-          428: {
-            $ref: "#/definitions/SkillsError",
-          },
-          503: {
-            $ref: "#/definitions/SkillsError",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": {
-      delete: {
-        operationId: "model-hub_skills_draft_checkpoints_delete",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: true,
-        requestBody: null,
-        queryParameters: {},
-        responses: {
           400: {
             $ref: "#/definitions/SkillsError",
           },
@@ -75111,6 +75054,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ClientLibrariesResponse: {
+      required: ["window_days", "clients", "notice", "registry"],
+      type: "object",
+      properties: {
+        window_days: {
+          title: "Window days",
+          type: "integer",
+        },
+        clients: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientLibraryItem",
+          },
+        },
+        notice: {
+          $ref: "#/definitions/ClientNotice",
+        },
+        registry: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientRegistryEntry",
+          },
         },
       },
     },
@@ -129837,6 +129805,245 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClientLibraryItem: {
+      required: [
+        "id",
+        "name",
+        "package",
+        "language",
+        "version",
+        "status",
+        "unsupported_from",
+        "removed_in",
+        "replacement",
+        "guide_url",
+        "last_seen_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "typescript", "go"],
+          "x-nullable": true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "current",
+            "maintained",
+            "deprecated",
+            "unsupported",
+            "removed",
+            "unidentified",
+          ],
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        replacement: {
+          $ref: "#/definitions/ClientReplacement",
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        last_seen_at: {
+          title: "Last seen at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    ClientNotice: {
+      required: [
+        "client_id",
+        "client_name",
+        "package",
+        "replacement",
+        "status",
+        "unsupported_from",
+        "removed_in",
+        "guide_url",
+        "import_notice",
+        "migration",
+        "rollback_pin",
+      ],
+      type: "object",
+      properties: {
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        client_name: {
+          title: "Client name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+        replacement: {
+          $ref: "#/definitions/ClientReplacement",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["deprecated", "unsupported", "removed"],
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        import_notice: {
+          title: "Import notice",
+          type: "string",
+          minLength: 1,
+        },
+        migration: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientMigrationRow",
+          },
+        },
+        rollback_pin: {
+          title: "Rollback pin",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    ClientRegistryEntry: {
+      required: [
+        "id",
+        "name",
+        "package",
+        "language",
+        "status",
+        "import_patterns",
+        "unsupported_from",
+        "removed_in",
+        "guide_url",
+        "replacement_id",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "typescript", "go"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "current",
+            "maintained",
+            "deprecated",
+            "unsupported",
+            "removed",
+          ],
+        },
+        import_patterns: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        replacement_id: {
+          title: "Replacement id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     ColumnConfigResult: {
       required: ["name"],
       type: "object",
@@ -171664,6 +171871,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/InvestigationMemoryEntry",
           },
+        },
+      },
+    },
+    ClientReplacement: {
+      required: ["id", "name", "package"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ClientMigrationRow: {
+      required: ["label", "old", "new"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        old: {
+          title: "Old",
+          type: "string",
+          minLength: 1,
+        },
+        new: {
+          title: "New",
+          type: "string",
+          minLength: 1,
         },
       },
     },

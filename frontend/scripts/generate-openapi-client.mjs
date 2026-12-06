@@ -324,6 +324,12 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Client libraries: notice is null when no deprecated client is active;
+  // replacement is null for current, maintained and unidentified rows.
+  ClientLibraryItem: ["replacement"],
+  ClientNotice: ["replacement"],
+  ClientRegistryEntry: [],
+  ClientLibrariesResponse: ["notice"],
   // Workspace settings as code: nullable fields on plan changes, apply results,
   // pending/unpromoted plans, and managed setting items.
   PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
