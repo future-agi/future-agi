@@ -1,10 +1,14 @@
-from collections.abc import Iterable
-from typing import Any, NamedTuple
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from typing import Any, NamedTuple, TypeVar
 
 from pydantic import TypeAdapter
 from rest_framework import serializers
 
-from agentcc.guardrail_config_validation import BUILTIN_CONFIG_NAMES
+from agentcc.guardrail_config_validation import (
+    BUILTIN_CONFIG_ALIASES,
+    BUILTIN_CONFIG_NAMES,
+)
 from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
@@ -16,6 +20,7 @@ from agentcc.org_config_defaults import (
     normalize_cache_config,
     normalize_cost_tracking_config,
 )
+from agentcc.services.config_push import _build_key_policies, _load_guardrail_policies
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
     alerting_settings_error,
@@ -29,6 +34,7 @@ _BUILTINS = BUILTIN_CONFIG_NAMES | {
     "data-leakage-prevention",
 }
 _ENABLED = TypeAdapter(bool)
+_Identity = TypeVar("_Identity")
 
 
 class MissingEvalId(serializers.ValidationError):
@@ -50,9 +56,15 @@ class _EvalCheck(NamedTuple):
 
 
 def futureagi_check_config(
-    name: str, row: dict[str, Any], *, rule: bool, attaching_policy: bool = False
+    name: str,
+    row: dict[str, Any],
+    *,
+    rule: bool,
+    attaching_policy: bool = False,
+    inline: bool = False,
 ) -> dict[str, Any] | None:
-    if name in _BUILTINS:
+    # Inline checks already use wire names: push does not map their aliases.
+    if name in _BUILTINS and not (inline and name in BUILTIN_CONFIG_ALIASES):
         return None
     cfg = row.get("config")
     if rule and isinstance(cfg, list):
@@ -69,7 +81,10 @@ def futureagi_check_config(
 
 
 def futureagi_checks(
-    guardrails: object, *, attaching_policy: bool = False
+    guardrails: object,
+    *,
+    attaching_policy: bool = False,
+    inline_path: str | None = None,
 ) -> dict[str, _EvalCheck]:
     """Snapshot Future AGI check identities and enabled flags as projected by push."""
     if not isinstance(guardrails, dict):
@@ -78,7 +93,8 @@ def futureagi_checks(
     entries: Iterable[tuple[Any, Any, str]]
     if isinstance(checks, dict) and checks:
         is_map = True
-        entries = ((k, v, f"guardrails.checks.{k}") for k, v in checks.items())
+        prefix = inline_path or "guardrails"
+        entries = ((k, v, f"{prefix}.checks.{k}") for k, v in checks.items())
     else:
         is_map = False
         field = "checks" if isinstance(checks, list) and checks else "rules"
@@ -98,7 +114,11 @@ def futureagi_checks(
         # List projection keeps the last row of a name, regardless of provider.
         result.pop(name, None)
         config = futureagi_check_config(
-            name, row, rule=not is_map, attaching_policy=attaching_policy
+            name,
+            row,
+            rule=not is_map,
+            attaching_policy=attaching_policy,
+            inline=inline_path is not None,
         )
         if config is None:
             continue
@@ -118,7 +138,10 @@ def _usable_eval_id(value: object) -> bool:
 
 
 def prepare_guardrail_eval_ids(
-    previous: dict[str, _EvalCheck], result: dict[str, _EvalCheck]
+    previous: dict[_Identity, _EvalCheck],
+    result: dict[_Identity, _EvalCheck],
+    *,
+    inline: bool = False,
 ) -> None:
     """Require a selection only on creation (even if disabled) or off-to-on."""
     for name, check in result.items():
@@ -127,9 +150,14 @@ def prepare_guardrail_eval_ids(
             continue
         ids = check.config.get("eval_ids")
         if isinstance(ids, list) and ids:
-            if any(_usable_eval_id(item) for item in ids):
+            selected = [str(item) for item in ids if _usable_eval_id(item)]
+            if selected:
+                if inline:  # Inline policies bypass push's ID-to-string conversion.
+                    check.config["eval_ids"] = selected
                 continue
         elif _usable_eval_id(check.config.get("eval_id")):
+            if inline:
+                check.config["eval_id"] = str(check.config["eval_id"])
             # Push normalizes any present plural before the scalar. Keep the
             # selected legacy ID effective when the editor also sent an empty list.
             if "eval_ids" in check.config:
@@ -138,6 +166,47 @@ def prepare_guardrail_eval_ids(
                 }
             continue
         raise MissingEvalId(check.path)
+
+
+def _inline_policy_checks(
+    guardrails: object,
+) -> Iterator[tuple[tuple[str, str, int], _EvalCheck]]:
+    if not isinstance(guardrails, dict):
+        return
+    field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
+    policies = guardrails.get(field)
+    if not isinstance(policies, list) or not policies:
+        return
+    # _transform_guardrails rebuilds list-shaped checks/rules without siblings.
+    checks = guardrails.get("checks")
+    if not isinstance(checks, (dict, list)) or not checks:
+        checks = guardrails.get("rules")
+    if isinstance(checks, list):
+        return
+    occurrences: Counter[tuple[str, str]] = Counter()
+    for index, policy in enumerate(policies):
+        if (
+            isinstance(policy, dict)
+            and isinstance(policy.get("id"), str)
+            and isinstance(policy.get("checks"), dict)
+        ):
+            path = f"guardrails.{field}[{index}]"
+            for name, check in futureagi_checks(policy, inline_path=path).items():
+                # A repeated policy ID does not shadow the other policy's checks.
+                key = (policy["id"], name)
+                occurrences[key] += 1
+                yield (*key, occurrences[key]), check
+
+
+def prepare_inline_policy_eval_ids(
+    previous: dict[str, Any], result: dict[str, Any], org_id: str
+) -> None:
+    checks = dict(_inline_policy_checks(result))
+    # A live DB-backed assignment replaces the whole inline list at push time.
+    if checks and not _build_key_policies(org_id, _load_guardrail_policies(org_id)):
+        prepare_guardrail_eval_ids(
+            dict(_inline_policy_checks(previous)), checks, inline=True
+        )
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):

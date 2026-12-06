@@ -22,6 +22,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     futureagi_checks,
     prepare_guardrail_eval_ids,
+    prepare_inline_policy_eval_ids,
 )
 from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
 from agentcc.services.outbound_settings import (
@@ -99,8 +100,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 if checks_map or (isinstance(raw_rules, list) and raw_rules):
                     # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
-                        AgentccGuardrailPolicy.no_workspace_objects.select_for_update()
-                        .get_or_create(
+                        AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
                             organization=org,
                             name="__ui_guardrails__",
                             deleted=False,
@@ -111,15 +111,21 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             },
                         )
                     )
-                active = (
-                    AgentccOrgConfig.no_workspace_objects.select_for_update()
-                    .filter(organization=org, is_active=True, deleted=False)
-                    .first()
-                )
+                versions = AgentccOrgConfig.no_workspace_objects.using(
+                    transaction.get_connection().alias
+                ).filter(organization=org, deleted=False)
+                candidates = versions.filter(is_active=True)
+                active = candidates.select_for_update().first()
+                # At READ COMMITTED a lock wait can skip the now-inactive row
+                # without seeing its replacement until the next statement.
+                while active is None and candidates.exists():
+                    active = candidates.select_for_update().first()
+                previous = active.guardrails if active else {}
                 prepare_guardrail_eval_ids(
-                    futureagi_checks(active.guardrails if active else {}),
+                    futureagi_checks(previous),
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
                 )
+                prepare_inline_policy_eval_ids(previous, guardrails, str(org.id))
 
                 if policy is not None:
                     # The checks map key is the name the gateway and validation use.
@@ -160,18 +166,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         data["guardrails"] = {**guardrails, "rules": sanitized_rules}
 
                 # Compute next version number
-                max_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    or 0
-                )
+                max_version = versions.aggregate(Max("version"))["version__max"] or 0
                 next_version = max_version + 1
 
                 # Deactivate any currently active config for this org
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                candidates.update(is_active=False)
 
                 # Create the new version
                 config = AgentccOrgConfig.no_workspace_objects.create(

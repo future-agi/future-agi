@@ -268,21 +268,24 @@ def _guardrail_rule_slot(
     guardrails: dict[str, Any], name: str, changes: dict[str, Any]
 ) -> tuple[str, list[dict[str, Any]], int]:
     checks = guardrails.get("checks")
-    if isinstance(checks, list) and checks:
-        # For a Future AGI edit, select the effective row of a synced checks
-        # list, not a shadow rules array. Leave other providers' writes alone.
-        for i in reversed(range(len(checks))):
-            if isinstance(checks[i], dict) and checks[i].get("name") == name:
-                old = checks[i]
-                if futureagi_check_config(name, old, rule=True) is not None:
-                    return "checks", checks, i
-                changes = {**old, **changes}
-                break
-        else:
-            i = len(checks)
-        if futureagi_check_config(name, changes, rule=True) is not None:
-            return "checks", checks, i
     rules = guardrails.get("rules", [])
+    field, rows = "rules", rules
+    if isinstance(checks, list) and checks:
+        field, rows = "checks", checks
+    # Both list projections keep the last matching name, regardless of provider.
+    for i in reversed(range(len(rows))):
+        old = rows[i]
+        if isinstance(old, dict) and old.get("name") == name:
+            if futureagi_check_config(name, old, rule=True) is not None:
+                return field, rows, i
+            # Checks merge; a rules update replaces, and a toggle keeps the row.
+            changes = {**old, **changes} if field == "checks" else changes or old
+            break
+    else:
+        i = len(rows)
+    if futureagi_check_config(name, changes, rule=True) is not None:
+        return field, rows, i
+    # Preserve the existing write path for other providers.
     index = next(
         (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
     )

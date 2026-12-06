@@ -1,19 +1,23 @@
 """A Protect Template is required on creation or enable, not on every save."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
+from django.db import connection, connections, transaction
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
-from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
-from agentcc.services.config_push import _transform_guardrails
+from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
+from agentcc.services.config_push import _build_payload, _transform_guardrails
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
 
 ORG = "/agentcc/org-configs/"
 UPDATE = "/agentcc/gateways/default/update-guardrail/"
 TOGGLE = "/agentcc/gateways/default/toggle-guardrail/"
+ORG_PUSH = "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
 NAME = "futureagi-eval"
 MESSAGE = (
     "Select at least one Protect Template for this Future AGI guardrail "
@@ -36,11 +40,7 @@ def _post(
     error_at: str | None = None,
 ) -> None:
     versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
-    boundary = (
-        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
-        if url == ORG
-        else "agentcc.views.gateway.push_org_config"
-    )
+    boundary = ORG_PUSH if url == ORG else "agentcc.views.gateway.push_org_config"
     with patch(boundary, return_value=True) as push:
         response = client.post(url, payload, format="json")
     if error_at is None:
@@ -255,3 +255,172 @@ def test_other_gateway_adapters_do_not_need_a_template(
     check = {"enabled": True, "config": config}
     payload = _request(url, name, check, {"checks": {name: check}})
     _post(auth_client, organization, url, payload)
+
+
+def _inline(policy_id: str, check: dict) -> dict:
+    return {
+        "id": policy_id,
+        "key_ids": [f"key-{policy_id}"],
+        "checks": {"custom": check},
+    }
+
+
+@pytest.mark.parametrize("transition", ["create", "enable"])
+@pytest.mark.parametrize("field", ["key_policies", "keyPolicies"])
+def test_inline_policy_requires_selection_within_its_own_identity(
+    auth_client: APIClient, organization: Organization, transition: str, field: str
+) -> None:
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    sibling = _inline("sibling", on)
+    previous = [sibling]
+    if transition == "enable":
+        previous.insert(0, _inline("target", {"config": on["config"]}))
+    _seed(organization, {"key_policies": previous})
+    _post(
+        auth_client,
+        organization,
+        ORG,
+        {"guardrails": {field: [sibling, _inline("target", on)]}},
+        error_at=f"guardrails.{field}[1].checks.custom.config.eval_ids",
+    )
+
+
+@pytest.mark.parametrize(
+    "selection", [{"eval_ids": [5]}, {"eval_ids": [], "eval_id": 5}]
+)
+def test_inline_policy_carries_old_check_and_runs_selected_template(
+    auth_client: APIClient, organization: Organization, selection: dict
+) -> None:
+    check = {"enabled": True, "config": {"provider": "futureagi"}}
+    old = _inline("original", check)
+    _seed(organization, {"key_policies": [old]})
+    new = _inline("new", {**check, "config": {**check["config"], **selection}})
+    _post(
+        auth_client,
+        organization,
+        ORG,
+        {"guardrails": {"fail_open": True, "key_policies": [new, old]}},
+    )
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    wire = _build_payload(str(organization.id), active)["guardrails"]["key_policies"]
+    selected = wire[0]["checks"]["custom"]["config"]
+    assert (selected.get("eval_ids") or [selected["eval_id"]]) == ["5"]
+    assert wire[1]["checks"]["custom"] == check
+
+
+def test_inline_policy_disable_and_removal_do_not_require_templates(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    off = {**on, "enabled": False}
+    _seed(
+        organization, {"key_policies": [_inline("disable", on), _inline("remove", on)]}
+    )
+    result = {"key_policies": [_inline("disable", off)]}
+    _post(auth_client, organization, ORG, {"guardrails": result})
+
+
+@pytest.mark.parametrize("shadow", ["checks", "rules", "db"])
+def test_inline_policy_is_not_validated_when_push_replaces_it(
+    auth_client: APIClient, organization: Organization, shadow: str
+) -> None:
+    _seed(organization, {})
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    guardrails = {"key_policies": [_inline("inline", on)]}
+    if shadow == "db":
+        key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization, name="assigned", gateway_key_id="assigned"
+        )
+        AgentccGuardrailPolicy.no_workspace_objects.create(
+            organization=organization,
+            name="assigned",
+            scope="key",
+            runs_on_gateway=True,
+            applied_keys=[str(key.pk)],
+            checks=[{"name": "secret-detection", "enabled": False}],
+        )
+    else:
+        guardrails[shadow] = [{"name": "secret-detection", "enabled": False}]
+    _post(auth_client, organization, ORG, {"guardrails": guardrails})
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    wire = _build_payload(str(organization.id), active)["guardrails"]
+    assert all(policy["id"] != "inline" for policy in wire.get("key_policies", []))
+
+
+@pytest.mark.parametrize("url", [UPDATE, TOGGLE])
+@pytest.mark.parametrize("turn_on", [False, True])
+def test_gateway_edit_uses_the_last_rule_of_a_name(
+    auth_client: APIClient, organization: Organization, url: str, turn_on: bool
+) -> None:
+    shadow = {"name": NAME, "enabled": turn_on, "config": {"eval_id": "shadow"}}
+    winner = {"name": NAME, "enabled": not turn_on}
+    _seed(organization, {"rules": [shadow, winner]})
+    _post(
+        auth_client,
+        organization,
+        url,
+        _request(url, NAME, {"enabled": turn_on}, {}),
+        error_at="guardrails.rules[1].config.eval_ids" if turn_on else None,
+    )
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    assert active.guardrails["rules"][0] == shadow
+    assert _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_create_relocks_active_version_after_an_overlapping_save(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL row locks")
+    guardrails = {"checks": [{"name": NAME, "enabled": True}]}
+    _seed(organization, guardrails)
+    versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
+
+    def save() -> None:
+        try:
+            response = auth_client.post(
+                ORG, {"guardrails": {**guardrails, "fail_open": True}}, format="json"
+            )
+            assert response.status_code == 200, response.json()
+        finally:
+            connections.close_all()
+
+    with (
+        patch(ORG_PUSH, return_value=True) as push,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        # Keep the replacement uncommitted until the POST waits on version 1.
+        with transaction.atomic():
+            versions.update(is_active=False)
+            versions.create(
+                organization=organization,
+                version=2,
+                is_active=True,
+                guardrails=guardrails,
+            )
+            saving = pool.submit(save)
+            deadline = time.monotonic() + 15
+            with connection.cursor() as cursor:
+                while True:
+                    cursor.execute(
+                        "SELECT 1 FROM pg_locks WHERE NOT granted "
+                        "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                    )
+                    if cursor.fetchone():
+                        break
+                    assert not saving.done(), "POST did not wait on the old version"
+                    assert time.monotonic() < deadline, "POST did not reach the lock"
+                    time.sleep(0.02)
+        saving.result(timeout=15)
+        push.assert_called_once()
+    active = versions.get(is_active=True)
+    assert active.version == 3
+    assert active.guardrails["fail_open"] is True
+    assert active.guardrails["checks"] == guardrails["checks"]
