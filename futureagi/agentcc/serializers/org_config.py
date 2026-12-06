@@ -192,7 +192,8 @@ def _inline_policy_checks(
             and isinstance(policy.get("checks"), dict)
         ):
             path = f"guardrails.{field}[{index}]"
-            key_ids = policy.get("key_ids")
+            # Same precedence as the policy field: snake_case wins when present.
+            key_ids = policy["key_ids"] if "key_ids" in policy else policy.get("keyIds")
             keys = (
                 tuple(sorted(str(k) for k in key_ids))
                 if isinstance(key_ids, list)

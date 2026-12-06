@@ -374,13 +374,19 @@ def test_inline_policy_is_validated_while_a_stored_policy_replaces_it(
     )
 
 
+@pytest.mark.parametrize("keys_field", ["key_ids", "keyIds"])
 def test_reordering_inline_policies_with_one_id_keeps_each_identity(
-    auth_client: APIClient, organization: Organization
+    auth_client: APIClient, organization: Organization, keys_field: str
 ) -> None:
     on = {"enabled": True, "config": {"provider": "futureagi"}}
     off = {**on, "enabled": False}
-    first = {**_inline("dup", on), "key_ids": ["key-a"]}
-    second = {**_inline("dup", off), "key_ids": ["key-b"]}
+
+    def policy(check: dict, key: str) -> dict:
+        row = {k: v for k, v in _inline("dup", check).items() if k != "key_ids"}
+        return {**row, keys_field: [key]}
+
+    first = policy(on, "key-a")
+    second = policy(off, "key-b")
     _seed(organization, {"key_policies": [first, second]})
     # Moving key-b to the front and enabling it must not inherit key-a's
     # already-enabled state from the same position.
@@ -497,13 +503,17 @@ def test_checks_map_key_names_the_check(
     assert list(saved.guardrails["checks"]) == [NAME]
 
 
+@pytest.mark.parametrize("same_keys", [False, True])
 def test_repeated_inline_policy_id_is_checked_per_policy(
-    auth_client: APIClient, organization: Organization
+    auth_client: APIClient, organization: Organization, same_keys: bool
 ) -> None:
-    # A second policy under an existing ID is a new check, not the old one.
+    # A second policy under an existing ID is a new check, not the old one,
+    # whether its keys differ or it repeats the same keys.
     on = {"enabled": True, "config": {"provider": "futureagi"}}
     _seed(organization, {"key_policies": [_inline("dup", on)]})
-    second = {**_inline("dup", on), "key_ids": ["key-dup-2"]}
+    second = _inline("dup", on)
+    if not same_keys:
+        second["key_ids"] = ["key-dup-2"]
     _post(
         auth_client,
         organization,
