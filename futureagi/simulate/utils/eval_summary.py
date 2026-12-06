@@ -201,7 +201,7 @@ UNSCORED_OUTPUTS = frozenset({NOT_APPLICABLE_OUTPUT, INCONCLUSIVE_OUTPUT})
 
 def _calculate_pass_fail_stats(eval_config, outputs):
     """Calculate Pass/Fail statistics"""
-    unscored = Counter()
+    unscored: Counter[str] = Counter()
     pass_count = 0
     fail_count = 0
 
