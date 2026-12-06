@@ -25,6 +25,12 @@ DEFAULT_UNAVAILABLE_CLOSE_SECONDS = 60
 # A refused SAML credential. Clients do not reconnect after it.
 SAML_REVOKED_CLOSE_CODE = 4001
 DEFAULT_TOKEN_REVALIDATE_SECONDS = 30
+# An access-token check that cannot complete on an admitted socket is retried
+# once, after this pause, unless the last successful check is older than
+# TOKEN_CHECK_ERROR_GRACE_SECONDS; then, or when the retry fails too, the
+# socket closes with 1011.
+TOKEN_RECHECK_DELAY_SECONDS = 0.25
+TOKEN_CHECK_ERROR_GRACE_SECONDS = 60
 
 
 class SamlSocketGuard:
@@ -43,9 +49,21 @@ class SamlSocketGuard:
     with 4003, the code clients answer by refreshing and reconnecting. Inbound
     frames always check; pushes reuse a check for
     ``SOCKET_TOKEN_REVALIDATE_SECONDS``. The check only reads the row, so an
-    open socket never extends the session. A check that cannot complete keeps
-    the socket open and records nothing. A scope without a token id is not
-    checked.
+    open socket never extends the session. A token refused before the socket
+    was accepted is accepted first, so the browser sees the 4003. A scope
+    without a token id is not checked.
+
+    An access-token check that cannot complete (for example a database error)
+    refuses nothing but delivers nothing either. At connect, the socket is
+    accepted and closed with 1011 at once. On an admitted socket, if the last
+    successful check is more than ``TOKEN_CHECK_ERROR_GRACE_SECONDS`` old when
+    the error happens, the socket closes with 1011 at once; otherwise the token
+    is checked once more right away. A successful re-check lets the frame
+    through; another error closes with 1011, including an error from a
+    concurrent check while the re-check is pending. This is evaluated only
+    when a check fails; there is no timer. A 1011 close does not mark the socket
+    revoked, so the consumer's running work is not stopped and the client
+    reconnects with backoff.
     """
 
     def __init__(self, consumer):
@@ -55,6 +73,17 @@ class SamlSocketGuard:
         self._last_validated_at: float | None = None
         self._validated_once = False
         self._unavailable_since: float | None = None
+        # When an access-token check last completed and found the token
+        # active. Unlike ``_last_validated_at``, ``expire`` and failed checks
+        # leave it alone.
+        self._last_good_token_check_at: float | None = None
+        # Token checks that could not complete since the last one that did.
+        # Concurrent checks share it, so two errors in a row close the socket
+        # even when they come from different tasks.
+        self._token_check_errors = 0
+        # Whether the access-token check has let the socket through; until
+        # then the consumer has not accepted it.
+        self._token_admitted = False
         self._generation = 0
         # Checks again once the window ends, so a pending socket that
         # receives no traffic still closes.
@@ -169,13 +198,11 @@ class SamlSocketGuard:
         generation = self._generation
         try:
             active = await self._token_is_active(token_id)
-        except Exception as exc:  # noqa: BLE001 - an unchecked token is not refused
-            security_logger.warning(
-                "socket_token_check_unavailable",
-                error_type=type(exc).__name__,
-                transport="websocket",
-            )
-            return True
+        except Exception as exc:  # noqa: BLE001 - unchecked is not refused
+            active = await self._recheck_token_after_error(token_id, type(exc).__name__)
+            if active is None:
+                return False
+        self._token_check_errors = 0
 
         # The socket may have closed while the row was read.
         if self._is_inactive() or self._closed_for_membership():
@@ -187,9 +214,78 @@ class SamlSocketGuard:
                 event="socket_token_revoked",
             )
             return False
+        self._last_good_token_check_at = time.monotonic()
         if generation == self._generation:
             self._last_validated_at = now_monotonic
+        self._token_admitted = True
         return True
+
+    async def _recheck_token_after_error(
+        self, token_id, error_type: str
+    ) -> bool | None:
+        """Check the token once more after a check that could not complete.
+
+        Returns the re-check's result, or ``None`` once the socket is closed
+        (or was already closed). At connect, or when the last successful check
+        is more than ``TOKEN_CHECK_ERROR_GRACE_SECONDS`` old, nothing is
+        retried and the socket closes with 1011.
+        """
+
+        # Nothing may reuse an earlier result while the token is unchecked.
+        self._last_validated_at = None
+        security_logger.warning(
+            "socket_token_check_unavailable",
+            error_type=error_type,
+            attempt="check",
+            transport="websocket",
+        )
+        if self._is_inactive() or self._closed_for_membership():
+            return None
+        self._token_check_errors += 1
+        last_good = self._last_good_token_check_at
+        if (
+            self._token_check_errors > 1
+            or not self._token_admitted
+            or last_good is None
+            or time.monotonic() - last_good > TOKEN_CHECK_ERROR_GRACE_SECONDS
+        ):
+            await self._close_token_check_unavailable()
+            return None
+
+        await asyncio.sleep(TOKEN_RECHECK_DELAY_SECONDS)
+        if self._is_inactive() or self._closed_for_membership():
+            return None
+        try:
+            return await self._token_is_active(token_id)
+        except Exception as exc:  # noqa: BLE001 - a second error in a row closes
+            security_logger.warning(
+                "socket_token_check_unavailable",
+                error_type=type(exc).__name__,
+                attempt="recheck",
+                transport="websocket",
+            )
+            await self._close_token_check_unavailable()
+            return None
+
+    async def _close_token_check_unavailable(self) -> None:
+        """Close with 1011: the token could not be checked, not refused.
+
+        The socket is not marked revoked and the consumer's revocation hook is
+        not called, so in-flight work keeps running and the client reconnects.
+        """
+
+        if self._is_inactive() or self._closed_for_membership():
+            return
+        # Before any await, so a concurrent check cannot close again.
+        self.closed = True
+        self._cancel_window_check()
+        security_logger.warning(
+            "socket_token_check_failed_closed", transport="websocket"
+        )
+        if not self._token_admitted:
+            # Accept only to deliver 1011; this does not admit the socket.
+            await self.consumer.accept()
+        await self.consumer.close(code=UNAVAILABLE_CLOSE_CODE)
 
     def _closed_for_membership(self) -> bool:
         """Whether the consumer's membership guard already closed the socket.
@@ -328,6 +424,11 @@ class SamlSocketGuard:
         self.revoked = True
         self._cancel_window_check()
         security_logger.warning(event, reason=reason, transport="websocket")
+        if code == INVALID_TOKEN_CLOSE_CODE and not self._token_admitted:
+            # Retired between the middleware's check and the consumer's: as
+            # the middleware does, accept first, because a browser sees 4003
+            # only on an accepted socket and otherwise reports a plain drop.
+            await self.consumer.accept()
         await self.consumer.close(code=code)
         # Whichever path found the refusal (a frame, a push or the window
         # timer), the consumer stops its work for this sign-in now.

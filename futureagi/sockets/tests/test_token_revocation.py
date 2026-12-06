@@ -39,12 +39,15 @@ from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     outputs,
     process_channel_layer,
 )
+from tfc.middleware import jwt_auth
 from tfc.middleware.jwt_auth import AUTH_PROTOCOL, JWTAuthMiddleware, _access_token_id
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 # The close code for a retired token; clients refresh and reconnect after it.
 TOKEN_CLOSE_CODE = 4003
+# The token could not be checked; clients reconnect with backoff.
+OUTAGE_CLOSE_CODE = 1011
 SAML_CLOSE_CODE = 4001
 CONNECT = "/ws/connect/"
 SIMULATION = "/ws/simulation-updates/"
@@ -275,7 +278,7 @@ def test_token_check_never_extends_the_session():
     asyncio.run(run())
 
 
-def test_unavailable_token_check_keeps_the_socket_open(settings):
+def test_token_check_outage_closes_with_1011_and_delivers_nothing(settings):
     settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 0
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
@@ -285,7 +288,7 @@ def test_unavailable_token_check_keeps_the_socket_open(settings):
             await sync_to_async(access_token)(member), org
         )
         try:
-            # Retired, but the check cannot read that: nothing is refused.
+            # Retired, but the check cannot read that.
             await sync_to_async(retire_tokens)(member)
             with patch.object(
                 SamlSocketGuard,
@@ -293,13 +296,44 @@ def test_unavailable_token_check_keeps_the_socket_open(settings):
                 new_callable=AsyncMock,
                 side_effect=OperationalError("synthetic database outage"),
             ) as check:
+                # The check and its immediate re-check both fail: the push is
+                # not delivered and the socket closes as unavailable.
                 message = {"marker": uuid4().hex}
                 await broadcast(org, message)
-                assert await socket.receive_json_from(timeout=10) == message
-                await socket.send_json_to({"type": "ping"})
-                assert await socket.receive_json_from(timeout=10) == {"type": "pong"}
-                assert check.await_count >= 2
-            assert await socket.receive_nothing(timeout=0.5)
+                events = await outputs(socket, settle=1.0)
+                assert (frames(events), closed(events)) == ([], [OUTAGE_CLOSE_CODE])
+                assert check.await_count == 2
+        finally:
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+def test_token_retired_during_the_handshake_closes_with_4003_after_accept():
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    real_decode = jwt_auth.decode_token
+
+    def decode_then_retire(token, **kwargs):
+        # The middleware accepts the token; the logout lands before the
+        # consumer's own check.
+        decoded = real_decode(token, **kwargs)
+        retire_tokens(member)
+        return decoded
+
+    async def run():
+        token = await sync_to_async(access_token)(member)
+        socket = WebsocketCommunicator(
+            APPLICATION,
+            f"{PROMPT_STREAM}?workspace_id={workspace.pk}",
+            subprotocols=offer(token),
+        )
+        try:
+            with patch.object(jwt_auth, "decode_token", side_effect=decode_then_retire):
+                # Accepted first, so the browser sees the 4003 and refreshes.
+                assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+            events = await outputs(socket, settle=0.5)
+            assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
         finally:
             await socket.disconnect()
 
@@ -330,13 +364,14 @@ def test_scope_without_a_token_id_is_not_checked(settings):
 
 
 def token_consumer(**attributes):
+    attributes.setdefault("accept", AsyncMock())
+    attributes.setdefault("close", AsyncMock())
     return types.SimpleNamespace(
         scope={
             "user": types.SimpleNamespace(id=uuid4()),
             "auth_scope": None,
             "auth_token_id": str(uuid4()),
         },
-        close=AsyncMock(),
         **attributes,
     )
 
@@ -345,16 +380,254 @@ def test_retired_token_closes_with_the_reconnect_code_and_stops_work():
     consumer = token_consumer(_on_saml_revoked=AsyncMock())
     guard = SamlSocketGuard(consumer)
 
+    async def run():
+        # Admitted at connect, then retired.
+        assert await guard.ensure_live(inbound=True)
+        assert not await guard.ensure_live(inbound=True)
+        # A closed socket is not checked or closed again.
+        assert not await guard.ensure_live(inbound=True)
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, False],
+    ):
+        asyncio.run(run())
+
+    # The consumer accepted the socket itself; the guard only closes it.
+    consumer.accept.assert_not_awaited()
+    consumer.close.assert_awaited_once_with(code=TOKEN_CLOSE_CODE)
+    consumer._on_saml_revoked.assert_awaited_once()
+    assert guard.revoked
+
+
+def test_token_retired_before_accept_is_accepted_then_closed_with_4003():
+    calls = []
+    consumer = token_consumer(
+        accept=AsyncMock(side_effect=lambda: calls.append("accept")),
+        close=AsyncMock(side_effect=lambda code: calls.append(("close", code))),
+    )
+    guard = SamlSocketGuard(consumer)
+
     with patch.object(
         SamlSocketGuard, "_token_is_active", new_callable=AsyncMock, return_value=False
     ):
-        assert not asyncio.run(guard.ensure_live(inbound=False))
-        # A closed socket is not checked or closed again.
+        # The consumer's connect-time check; it has not accepted yet.
         assert not asyncio.run(guard.ensure_live(inbound=True))
+
+    assert calls == ["accept", ("close", TOKEN_CLOSE_CODE)]
+    assert guard.revoked
+
+
+OUTAGE = OperationalError("synthetic database outage")
+
+
+def test_failed_token_check_at_connect_accepts_then_closes_with_1011():
+    calls = []
+    consumer = token_consumer(
+        accept=AsyncMock(side_effect=lambda: calls.append("accept")),
+        close=AsyncMock(side_effect=lambda code: calls.append(("close", code))),
+        _on_saml_revoked=AsyncMock(),
+    )
+    guard = SamlSocketGuard(consumer)
+
+    with patch.object(
+        SamlSocketGuard, "_token_is_active", new_callable=AsyncMock, side_effect=OUTAGE
+    ) as check:
+        # The consumer's connect-time check; it has not accepted yet.
+        assert not asyncio.run(guard.ensure_live(inbound=True))
+
+    # No re-check at connect: accepted only so the browser sees the 1011.
+    assert check.await_count == 1
+    assert calls == ["accept", ("close", OUTAGE_CLOSE_CODE)]
+    assert guard.closed
+    assert not guard.revoked
+    consumer._on_saml_revoked.assert_not_awaited()
+
+
+@pytest.mark.parametrize("inbound", [True, False], ids=["frame", "push"])
+def test_failed_token_check_rechecked_at_once_delivers_on_success(settings, inbound):
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 0
+    consumer = token_consumer()
+    guard = SamlSocketGuard(consumer)
+
+    async def run():
+        # Admitted at connect.
+        assert await guard.ensure_live(inbound=True)
+        # Each error is followed by one immediate re-check that succeeds, so
+        # the frame or push goes through and the socket stays open.
+        assert await guard.ensure_live(inbound=inbound)
+        assert await guard.ensure_live(inbound=inbound)
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, OUTAGE, True, OUTAGE, True],
+    ) as check:
+        asyncio.run(run())
+
+    assert check.await_count == 5
+    consumer.accept.assert_not_awaited()
+    consumer.close.assert_not_awaited()
+    assert not guard.revoked
+    assert not guard.closed
+
+
+def test_two_failed_token_checks_in_a_row_close_with_1011_not_revoked():
+    consumer = token_consumer(_on_saml_revoked=AsyncMock())
+    guard = SamlSocketGuard(consumer)
+
+    async def run():
+        assert await guard.ensure_live(inbound=True)
+        # The check and its re-check fail: nothing is delivered.
+        assert not await guard.ensure_live(inbound=True)
+        # A closed socket is not checked or closed again.
+        assert not await guard.ensure_live(inbound=False)
+        assert not await guard.ensure_live(inbound=True)
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, OUTAGE, OUTAGE],
+    ) as check:
+        asyncio.run(run())
+
+    assert check.await_count == 3
+    # Admitted by then, so the consumer already accepted the socket.
+    consumer.accept.assert_not_awaited()
+    consumer.close.assert_awaited_once_with(code=OUTAGE_CLOSE_CODE)
+    assert guard.closed
+    assert not guard.revoked
+    # The sign-in was not refused, so the consumer's work is not stopped.
+    consumer._on_saml_revoked.assert_not_awaited()
+
+
+def test_concurrent_failed_token_checks_share_one_error_allowance(settings):
+    """A second error while the first error's re-check is pending closes."""
+
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 0
+    consumer = token_consumer(_on_saml_revoked=AsyncMock())
+    guard = SamlSocketGuard(consumer)
+
+    async def run():
+        assert await guard.ensure_live(inbound=True)
+        # A frame and a push both hit the outage before either re-check runs.
+        return await asyncio.gather(
+            guard.ensure_live(inbound=True),
+            guard.ensure_live(inbound=False),
+        )
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, OUTAGE, OUTAGE, True],
+    ) as check:
+        results = asyncio.run(run())
+
+    # Nothing is delivered and no re-check runs: two errors in a row close.
+    assert results == [False, False]
+    assert check.await_count == 3
+    consumer.close.assert_awaited_once_with(code=OUTAGE_CLOSE_CODE)
+    assert guard.closed
+    assert not guard.revoked
+    consumer._on_saml_revoked.assert_not_awaited()
+
+
+def test_failed_token_check_long_after_the_last_success_closes_at_once():
+    consumer = token_consumer(_on_saml_revoked=AsyncMock())
+    guard = SamlSocketGuard(consumer)
+
+    async def run():
+        assert await guard.ensure_live(inbound=True)
+        # The last successful check is now more than 60 s old.
+        guard._last_good_token_check_at -= 61
+        assert not await guard.ensure_live(inbound=True)
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, OUTAGE],
+    ) as check:
+        asyncio.run(run())
+
+    # No re-check.
+    assert check.await_count == 2
+    consumer.close.assert_awaited_once_with(code=OUTAGE_CLOSE_CODE)
+    assert guard.closed
+    assert not guard.revoked
+    consumer._on_saml_revoked.assert_not_awaited()
+
+
+def test_recheck_that_finds_the_token_retired_closes_with_4003():
+    consumer = token_consumer(_on_saml_revoked=AsyncMock())
+    guard = SamlSocketGuard(consumer)
+
+    async def run():
+        assert await guard.ensure_live(inbound=True)
+        assert not await guard.ensure_live(inbound=True)
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, OUTAGE, False],
+    ):
+        asyncio.run(run())
 
     consumer.close.assert_awaited_once_with(code=TOKEN_CLOSE_CODE)
     consumer._on_saml_revoked.assert_awaited_once()
     assert guard.revoked
+
+
+@pytest.mark.parametrize("cause", ["outage", "retired"])
+def test_prompt_stream_runs_survive_an_outage_close_but_not_a_retired_token(cause):
+    consumer = PromptStreamConsumer()
+    consumer.scope = {
+        "type": "websocket",
+        "user": types.SimpleNamespace(id=uuid4()),
+        "auth_scope": None,
+        "auth_token_id": str(uuid4()),
+    }
+    consumer.accept = AsyncMock()
+    consumer.close = AsyncMock()
+    second = [OUTAGE, OUTAGE] if cause == "outage" else [False]
+
+    async def run():
+        assert await consumer._guard.ensure_live(inbound=True)
+        task = consumer._create_task(asyncio.sleep(3600))
+        try:
+            assert not await consumer._guard.ensure_live(inbound=True)
+            await consumer.disconnect(OUTAGE_CLOSE_CODE)
+            # Let a requested cancellation take effect.
+            for _ in range(3):
+                await asyncio.sleep(0)
+            return task.cancelled()
+        finally:
+            task.cancel()
+
+    with patch.object(
+        SamlSocketGuard,
+        "_token_is_active",
+        new_callable=AsyncMock,
+        side_effect=[True, *second],
+    ):
+        cancelled = asyncio.run(run())
+
+    if cause == "outage":
+        # A run the server could not re-authorize keeps going; its output is
+        # saved and the client reconnects.
+        assert not cancelled
+        assert not consumer._guard.revoked
+        consumer.close.assert_awaited_once_with(code=OUTAGE_CLOSE_CODE)
+    else:
+        assert cancelled
+        assert consumer._guard.revoked
+        consumer.close.assert_awaited_once_with(code=TOKEN_CLOSE_CODE)
 
 
 def test_socket_closed_for_membership_is_not_closed_again():

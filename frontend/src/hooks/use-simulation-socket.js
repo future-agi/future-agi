@@ -12,6 +12,9 @@ import logger from "src/utils/logger";
 const RECONNECT_BASE_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
 
+// An open socket that lasts this long resets the reconnect back-off.
+const STABLE_OPEN_MS = 10000;
+
 // Exponential backoff, capped. Token rejections back off on their own count:
 // the server accepts the handshake before it checks the token, so "open"
 // alone does not mean the token was accepted.
@@ -32,6 +35,9 @@ export const useSimulationSocket = (testId, onUpdate) => {
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
   const retriesRef = useRef(0);
+  // When the current socket opened; a socket that stays open this long
+  // counts as a good connection for the back-off.
+  const openedAtRef = useRef(null);
   const timerRef = useRef(null);
   // Track whether the hook is still mounted
   const mountedRef = useRef(true);
@@ -121,10 +127,10 @@ export const useSimulationSocket = (testId, onUpdate) => {
     socketRef.current = ws;
 
     ws.onopen = () => {
-      // Reset the back-off for ordinary drops: this server sends no frame on
-      // connect. Token rejections keep their own count, reset only by a
-      // server frame.
-      retriesRef.current = 0;
+      // The server can accept only to deliver a close code (1011 when it
+      // cannot check the sign-in), so opening alone does not reset the
+      // back-off. A server frame, or staying open STABLE_OPEN_MS, does.
+      openedAtRef.current = Date.now();
     };
 
     ws.onmessage = (event) => {
@@ -170,6 +176,13 @@ export const useSimulationSocket = (testId, onUpdate) => {
         return;
       }
 
+      if (
+        openedAtRef.current !== null &&
+        Date.now() - openedAtRef.current >= STABLE_OPEN_MS
+      ) {
+        retriesRef.current = 0;
+      }
+      openedAtRef.current = null;
       scheduleReconnect(backoffDelay(retriesRef.current));
       retriesRef.current += 1;
     };
@@ -183,6 +196,10 @@ export const useSimulationSocket = (testId, onUpdate) => {
       mountedRef.current = false;
       // An in-flight token refresh belongs to this socket only.
       socketIdRef.current += 1;
+      // Retry budgets belong to this test and token; the next effect starts
+      // over.
+      authFailuresRef.current = 0;
+      retriesRef.current = 0;
       clearTimeout(timerRef.current);
       if (socketRef.current) {
         socketRef.current.close();

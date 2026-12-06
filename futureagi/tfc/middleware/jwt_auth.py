@@ -16,9 +16,17 @@ User = get_user_model()
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
+# The token is valid but belongs to another user than the browser tab shows
+# (another account signed in from a different tab). Clients do not reconnect.
+ACCOUNT_SWITCHED_CLOSE_CODE = 4001
+ACCOUNT_SWITCHED_REASON = "account_switched"
 _AUTH_UNAVAILABLE = object()
 
 AUTH_PROTOCOL = "fi.auth.v1"
+BEARER_PREFIX = "bearer."
+# Optional third offer: the user id the browser tab shows, percent-encoded.
+# Sent in the offer rather than the query string, which is access-logged.
+USER_ID_PREFIX = "uid."
 # Routes whose browser clients send the credential in the subprotocol offer.
 # Matched exactly against the path with root_path removed; the query string is
 # not part of the ASGI path, so query parameters such as test_id and
@@ -55,10 +63,10 @@ class JWTAuthMiddleware:
         self.inner = inner
 
     async def close_connection(self, send, code, reason):
-        # A browser can only see our application-specific token rejection code
-        # after acceptance. An unavailable auth check must not open a socket;
+        # A browser can only see our application-specific close codes after
+        # acceptance. An unavailable auth check must not open a socket;
         # browsers surface that handshake failure as an ordinary network drop.
-        if code == INVALID_TOKEN_CLOSE_CODE:
+        if code in (INVALID_TOKEN_CLOSE_CODE, ACCOUNT_SWITCHED_CLOSE_CODE):
             await send({"type": "websocket.accept"})
 
         await send(
@@ -74,6 +82,7 @@ class JWTAuthMiddleware:
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
         reply = send
+        offered_user_id = None
         if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
             # Browsers require a selected protocol even to receive a 4003 close.
             async def select_protocol(message):
@@ -83,12 +92,19 @@ class JWTAuthMiddleware:
 
             reply = select_protocol
             token = None
+            # Exactly [fi.auth.v1, bearer.<token>] or, with the tab's user id,
+            # [fi.auth.v1, bearer.<token>, uid.<id>]; anything else is refused.
             if (
-                len(protocols) == 2
+                len(protocols) in (2, 3)
                 and protocols[0] == AUTH_PROTOCOL
-                and protocols[1].startswith("bearer.")
+                and protocols[1].startswith(BEARER_PREFIX)
+                and (len(protocols) == 2 or protocols[2].startswith(USER_ID_PREFIX))
             ):
-                token = unquote(protocols[1].removeprefix("bearer."))
+                if len(protocols) == 3:
+                    offered_user_id = unquote(protocols[2].removeprefix(USER_ID_PREFIX))
+                # An empty user id offer is malformed, not absent.
+                if offered_user_id != "":
+                    token = unquote(protocols[1].removeprefix(BEARER_PREFIX))
         else:
             # Older clients and routes not yet migrated use the original handshake.
             # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
@@ -118,6 +134,15 @@ class JWTAuthMiddleware:
             return
 
         user, auth_scope, _token = auth_result
+        user_id = str(getattr(user, "id", ""))
+        if offered_user_id is not None and offered_user_id.lower() != user_id.lower():
+            # The shared token now belongs to an account another tab signed
+            # in to. Logs carry the path only, never either user id.
+            logger.info("websocket_account_switched", path=path)
+            await self.close_connection(
+                reply, ACCOUNT_SWITCHED_CLOSE_CODE, ACCOUNT_SWITCHED_REASON
+            )
+            return
         scope["user"] = user
         scope["auth_scope"] = auth_scope
         # A SAML scope carries its token id; any other sign-in has no auth

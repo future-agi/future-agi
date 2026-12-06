@@ -10,6 +10,12 @@ import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 // rejects the token, so "open" alone does not mean the socket is usable.
 export const AUTH_REJECTED_CLOSE_CODE = 4003;
 
+// The token is valid but belongs to another account than this tab shows
+// (another account signed in from a different tab). The server sends 4001
+// with this reason; refreshing would not help, so nothing reconnects.
+export const ACCOUNT_SWITCHED_CLOSE_CODE = 4001;
+export const ACCOUNT_SWITCHED_CLOSE_REASON = "account_switched";
+
 // Stop after this many consecutive token rejections; a new token or a page
 // reload starts over.
 export const MAX_AUTH_FAILURES = 3;

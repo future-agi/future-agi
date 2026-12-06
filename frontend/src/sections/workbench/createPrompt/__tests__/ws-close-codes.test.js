@@ -26,10 +26,15 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/utils/recaptchaService", () => ({
   getRecaptchaToken: vi.fn(),
 }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
+import { enqueueSnackbar } from "notistack";
 import { WS_CLOSE_CODES } from "src/utils/constants";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
+  ACCOUNT_SWITCHED_MESSAGE,
   authFailMessage,
+  handleAuthFailClose,
   isAuthFailCloseCode,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
@@ -107,6 +112,20 @@ describe("authFailMessage", () => {
     );
     expect(authFailMessage(undefined)).toBe("Permission denied");
   });
+
+  it("asks for a reload on the server's account-switch close", () => {
+    expect(authFailMessage({ code: 4001, reason: "account_switched" })).toBe(
+      ACCOUNT_SWITCHED_MESSAGE,
+    );
+  });
+
+  it("keeps the generic text for other 4001 closes", () => {
+    // SAML revocation and unauthenticated prompt-stream closes send no reason.
+    expect(authFailMessage({ code: 4001 })).toBe("Permission denied");
+    expect(authFailMessage({ code: 4003, reason: "account_switched" })).toBe(
+      "account_switched",
+    );
+  });
 });
 
 describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
@@ -121,6 +140,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
   beforeEach(() => {
     sockets = [];
     localStorage.clear();
+    sessionStorage.clear();
     originalWebSocket = globalThis.WebSocket;
     class FakeWebSocket {
       constructor(url, protocols) {
@@ -144,6 +164,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   const openRun = (token) =>
@@ -187,6 +208,59 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
 
     expect(sockets[0].protocols).toBeUndefined();
     expect(new URL(sockets[0].url).searchParams.has("token")).toBe(false);
+  });
+
+  describe("when another tab may have replaced the shared token", () => {
+    beforeEach(() => {
+      vi.mocked(enqueueSnackbar).mockClear();
+      // This tab shows account A; the stored token is whatever the last
+      // sign-in in any tab wrote.
+      sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+      localStorage.setItem("accessToken", "token-b");
+    });
+
+    it("names the tab's account in the offer so the server can refuse it", () => {
+      openRun(undefined);
+
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0].protocols).toEqual([
+        "fi.auth.v1",
+        "bearer.token-b",
+        "uid.user-a",
+      ]);
+      const url = new URL(sockets[0].url);
+      expect(url.searchParams.has("uid")).toBe(false);
+      expect(sockets[0].url).not.toContain("user-a");
+    });
+
+    it("shows the reload message and settles the run on the server's 4001", async () => {
+      const cleanup = vi.fn();
+      const promise = new Promise((resolve, reject) => {
+        runPromptOverSocket({
+          url: "ws://test/ws/prompt-stream/?workspace_id=w",
+          payload: { type: "run_template" },
+          onMessage: vi.fn(),
+          onError: vi.fn(),
+          onClose: (event) => {
+            if (!handleAuthFailClose({ event, cleanup, reject })) resolve();
+          },
+        });
+      });
+
+      // The server accepts, then closes: the token is another account's.
+      sockets[0].onclose({
+        code: WS_CLOSE_CODES.UNAUTHENTICATED,
+        reason: "account_switched",
+      });
+
+      await expect(promise).rejects.toThrow(ACCOUNT_SWITCHED_MESSAGE);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(ACCOUNT_SWITCHED_MESSAGE, {
+        variant: "error",
+      });
+      // No retry: only the one socket was ever opened.
+      expect(sockets).toHaveLength(1);
+    });
   });
 
   it("stops the spinner, clears the fallback timer, closes the socket, and settles the Promise on a 4003 close", async () => {
