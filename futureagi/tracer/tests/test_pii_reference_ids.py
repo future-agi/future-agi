@@ -528,14 +528,16 @@ GRID_VALUES = {
     "across the end": (GRID_END - 6, GRID_END + 8),
     "to the end": (GRID_START + 5, GRID_END),
 }
-# One or two names in the token, each before, inside, after or spanning the
-# value finding.
+# One or two names in the token, each overlapping the value finding: from the
+# token's start over the value's start, inside the value, from the value's end
+# to the token's end (inside the value when the value runs to or past the
+# token's end), or over the whole token.
 GRID_NAMES = [
-    ("before",),
+    ("over the start",),
     ("inside",),
-    ("after",),
+    ("over the end",),
     ("spanning",),
-    ("before", "after"),
+    ("over the start", "over the end"),
     ("spanning", "inside"),
 ]
 
@@ -544,9 +546,9 @@ def _grid_name(shape, value_start, value_end):
     """The span of a name of *shape* in the grid token around the value."""
     end = min(value_end, GRID_END)
     return {
-        "before": (GRID_START, value_start + 3),
+        "over the start": (GRID_START, value_start + 3),
         "inside": (value_start + 2, end - 2),
-        "after": (end - 3, GRID_END),
+        "over the end": (end - 3, GRID_END),
         "spanning": (GRID_START, GRID_END),
     }[shape]
 
@@ -572,44 +574,147 @@ class TestGuardKeptNamesOnlyAddRedaction:
     from what is redacted without it, whatever its place and score."""
 
     @pytest.mark.parametrize("names", GRID_NAMES)
-    @pytest.mark.parametrize("name_entity", ["PERSON", "LOCATION"])
     @pytest.mark.parametrize("name_score", [0.95, 0.5])
     @pytest.mark.parametrize("value_entity", ["API_KEY", "PHONE_NUMBER"])
     @pytest.mark.parametrize("where", list(GRID_VALUES))
     def test_no_character_redacted_before_is_lost(
-        self, names, name_entity, name_score, value_entity, where
+        self, names, name_score, value_entity, where
     ):
         from tracer.utils import pii_scrubber
 
         value_start, value_end = GRID_VALUES[where]
         value = (value_entity, value_start, value_end, 0.75)
         named = [
-            (name_entity, *_grid_name(shape, value_start, value_end), name_score)
+            ("PERSON", *_grid_name(shape, value_start, value_end), name_score)
             for shape in names
         ]
         hits = [value, *named]
-        if name_entity == "PERSON":
-            # The grid exercises the guard: every name is on an ID-shaped
-            # token, and the guard keeps it.
-            for _, start, end, _ in named:
-                assert pii_scrubber._is_reference_id(GRID_TEXT, "PERSON", start, end)
-                assert pii_scrubber._keeps_name(GRID_TEXT, start, end)
+        # The grid exercises the guard: every name is on an ID-shaped token,
+        # and the guard keeps it.
+        for _, start, end, _ in named:
+            assert pii_scrubber._is_reference_id(GRID_TEXT, "PERSON", start, end)
+            assert pii_scrubber._keeps_name(GRID_TEXT, start, end)
 
         found = _find_spans(GRID_TEXT, *hits)
 
         # Every character redacted with all findings at their own scores (as
-        # before the ID rule) is still redacted.
+        # before the ID rule) is still redacted: no name here is dropped.
         assert _chars(_settle_as_before(hits)) <= _chars(found)
-        # Every finding reported without the guard-kept names (all names here
-        # are on the ID-shaped token; places are not subject to the rule) is
-        # reported as it is: no value finding loses a character.
+        # Every finding reported without the guard-kept names is reported as
+        # it is: no value finding loses a character.
         without_kept_names = [h for h in hits if h[0] != "PERSON"]
         assert set(_settle_as_before(without_kept_names)) <= set(found)
-        if name_entity == "PERSON":
-            # The value is reported whole, and the names add all their text.
-            assert value[:3] in found
-            assert _chars([h[:3] for h in named]) <= _chars(found)
-            assert {e for e, _, _ in found} <= {value_entity, "PERSON"}
+        # The value is reported whole, and the names add all their text.
+        assert value[:3] in found
+        assert _chars([h[:3] for h in named]) <= _chars(found)
+        assert {e for e, _, _ in found} <= {value_entity, "PERSON"}
+
+
+# Chains of overlapping findings with a name on an ID-shaped token in them.
+# The name is kept on a secret-shaped token (``sk_`` after a joiner) and
+# dropped on a plain lower-case ID. Offsets are from the start of the token.
+CHAIN_TOKENS = {
+    "kept": "acct-" + "sk" + "_" + BODY,
+    "dropped": "order-" + BODY,
+}
+CHAIN_CASES = {
+    # Without the rule the name knocks out the key and the place is kept.
+    "name, key, place": [
+        ("PERSON", 0, 10, 0.95),
+        ("API_KEY", 5, 20, 0.9),
+        ("LOCATION", 15, 30, 0.6),
+    ],
+    "place, key, name": [
+        ("LOCATION", 0, 12, 0.6),
+        ("API_KEY", 8, 22, 0.9),
+        ("PERSON", 18, 30, 0.95),
+    ],
+    "name, key, place, phone": [
+        ("PERSON", 0, 10, 0.95),
+        ("API_KEY", 5, 20, 0.9),
+        ("LOCATION", 15, 30, 0.8),
+        ("PHONE_NUMBER", 25, 40, 0.7),
+    ],
+    "name, phone, place past the token": [
+        ("PERSON", 0, 10, 0.95),
+        ("PHONE_NUMBER", 5, 20, 0.75),
+        ("LOCATION", 15, 50, 0.6),
+    ],
+    "key, name, place": [
+        ("API_KEY", 0, 12, 0.9),
+        ("PERSON", 8, 20, 0.95),
+        ("LOCATION", 16, 30, 0.6),
+    ],
+    "name below the key, place": [
+        ("PERSON", 0, 10, 0.5),
+        ("API_KEY", 5, 20, 0.9),
+        ("LOCATION", 15, 30, 0.6),
+    ],
+    "two names, key, place": [
+        ("PERSON", 0, 10, 0.95),
+        ("API_KEY", 5, 20, 0.9),
+        ("PERSON", 18, 28, 0.95),
+        ("LOCATION", 25, 40, 0.6),
+    ],
+}
+
+
+def _chain(kind, case):
+    """The text with the chain token of *kind*, and the hits of *case* on it."""
+    token = CHAIN_TOKENS[kind]
+    text = f"Ref {token} 5550100 sent"
+    at = text.index(token)
+    hits = [
+        (entity, at + start, at + end, score)
+        for entity, start, end, score in CHAIN_CASES[case]
+    ]
+    return text, hits
+
+
+class TestChainsKeepWhatWasRedacted:
+    """A name on an ID-shaped token that used to knock out a value can let
+    that value knock out a third finding. The result still redacts every
+    character the settle without the rule redacts, except characters that
+    settle gave to a dropped name."""
+
+    @pytest.mark.parametrize("case", list(CHAIN_CASES))
+    @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
+    def test_no_character_redacted_before_is_lost(self, kind, case):
+        from tracer.utils import pii_scrubber
+
+        text, hits = _chain(kind, case)
+        names = [h for h in hits if h[0] == "PERSON"]
+        # Every name is on an ID-shaped token; the guard keeps it on the
+        # secret-shaped one only.
+        for _, start, end, _ in names:
+            assert pii_scrubber._is_reference_id(text, "PERSON", start, end)
+            assert pii_scrubber._keeps_name(text, start, end) == (kind == "kept")
+
+        found = _find_spans(text, *hits)
+
+        before = _settle_as_before(hits)
+        dropped = [f for f in before if f[0] == "PERSON" and kind == "dropped"]
+        assert _chars(before) - _chars(dropped) <= _chars(found)
+        # Every finding reported without the names is reported as it is.
+        without_names = [h for h in hits if h[0] != "PERSON"]
+        assert set(_settle_as_before(without_names)) <= set(found)
+        if kind == "kept":
+            assert _chars([h[:3] for h in names]) <= _chars(found)
+        else:
+            assert "PERSON" not in {e for e, _, _ in found}
+
+    @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
+    def test_a_place_beyond_a_key_keeps_its_text(self, kind):
+        """A name over a key over a place: without the rule the name knocks
+        out the key and the place is kept. The key now wins over the place,
+        which still adds its text past the key; a kept name adds its text
+        before the key, a dropped one adds nothing."""
+        text, hits = _chain(kind, "name, key, place")
+        at = text.index(CHAIN_TOKENS[kind])
+        expected = [("API_KEY", at + 5, at + 20), ("LOCATION", at + 20, at + 30)]
+        if kind == "kept":
+            expected.insert(0, ("PERSON", at, at + 5))
+        assert _find_spans(text, *hits) == expected
 
 
 class TestRealNamesAreStillFound:

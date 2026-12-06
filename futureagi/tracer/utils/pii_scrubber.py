@@ -559,44 +559,71 @@ def _uncovered(
 
 def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     """The analyzer results *found* on *text* as findings without overlaps,
-    after the reference-ID rule, in one pass.
+    after the reference-ID rule, in three passes.
 
-    First, every finding except a name on an ID-shaped token
+    (a) Every finding except a name on an ID-shaped token
     (``_is_reference_id``) is settled at its own score, as without this rule:
     the higher score wins where two overlap. A name on an ID-shaped token is
     dropped, so it never hides a value it overlapped, unless a guard keeps it
     (``_keeps_name``). Places are not subject to the rule, so every place
     finding is settled here.
 
-    Then each name a guard keeps is added only over the characters that no
-    finding of the first settle holds: each run of its text outside them is
-    reported as a name finding of its own, and a name wholly inside such a
-    finding adds nothing. Guard-kept names are added highest score first, a
-    later one only over characters an earlier one did not take. So every
-    finding of the first settle is reported as it is, with its own entity and
-    span, and a guard-kept name only adds redacted characters: the result
-    never redacts less than the first settle alone. A name split this way is
-    reported in parts, around the value it overlapped (a phone number or a
+    (b) Each name a guard keeps is added only over the characters that no
+    finding so far holds: each run of its text outside them is reported as a
+    name finding of its own, and a name wholly inside such a finding adds
+    nothing. Guard-kept names are added highest score first, a later one only
+    over characters an earlier one did not take.
+
+    (c) All findings are settled once more as without this rule, names on
+    ID-shaped tokens included. Each finding of that settle other than such a
+    name is added, with its own entity, over the runs of its text that no
+    finding so far holds. A name left out of (a) can let a value there knock
+    out a third finding that the settle without this rule kept (a kept name
+    over a key over a place); this pass gives that finding its characters
+    back.
+
+    So every finding of (a) is reported as it is, with its own entity and
+    span, and the result redacts every character that the settle without this
+    rule redacts, except characters that settle gave to a dropped name on an
+    ID-shaped token. A guard-kept name is redacted in full. A finding added in
+    (b) or (c) is reported in parts, around what earlier passes hold (a phone or a
     key inside a secret), and a part can be as short as one joiner."""
+    every = [(r.entity_type, r.start, r.end, r.score) for r in found]
+    # (a) Everything but the names on ID-shaped tokens.
     hits = []
     kept_names = []
-    for r in found:
-        hit = (r.entity_type, r.start, r.end, r.score)
-        if _is_reference_id(text, r.entity_type, r.start, r.end):
-            if _keeps_name(text, r.start, r.end):
+    for hit in every:
+        entity, start, end, _ = hit
+        if _is_reference_id(text, entity, start, end):
+            if _keeps_name(text, start, end):
                 kept_names.append(hit)
             continue
         hits.append(hit)
     settled = _without_overlaps(text, hits)
-    if not kept_names:
+    if len(hits) == len(every):
+        # No name on an ID-shaped token: this is the settle without the rule.
         return settled
     taken = [(f.start, f.end) for f in settled]
     parts = []
+    # (b) Guard-kept names, highest score first.
     for entity, start, end, score in sorted(
         kept_names, key=lambda h: (-h[3], h[1], h[2])
     ):
         runs = _uncovered(start, end, taken)
         parts.extend((entity, s, e, score) for s, e in runs)
+        taken.extend(runs)
+    # (c) What the settle without the rule redacts, names on ID-shaped tokens
+    # aside. Its findings never overlap each other.
+    scores: dict[tuple[str, int, int], float] = {}
+    for entity, start, end, score in every:
+        key = (entity, start, end)
+        scores[key] = max(score, scores.get(key, score))
+    for f in _without_overlaps(text, every):
+        if _is_reference_id(text, f.entity, f.start, f.end):
+            continue
+        runs = _uncovered(f.start, f.end, taken)
+        score = scores[(f.entity, f.start, f.end)]
+        parts.extend((f.entity, s, e, score) for s, e in runs)
         taken.extend(runs)
     # The parts never overlap each other or a settled finding, so all are kept.
     return sorted([*settled, *_without_overlaps(text, parts)], key=lambda f: f.start)
