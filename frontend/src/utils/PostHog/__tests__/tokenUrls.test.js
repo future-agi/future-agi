@@ -223,6 +223,12 @@ describe("redact one-time tokens in analytics URLs", () => {
     expect(event.$set_once.$initial_current_url).toBe(location.href);
   });
 
+  it.each(["/dashboard", `/shared/${mark}`])("never loads the support widget on %s", async (path) => {
+    const { ph } = await start(path);
+    expect(ph.init.mock.lastCall[1].disable_conversations).toBe(true);
+    expect(ph.config.disable_conversations).toBe(true);
+  });
+
   it("masks token API URLs in replay without changing ordinary requests", async () => {
     const { ph } = await start("/dashboard");
     const mask = ph.config.session_recording.maskCapturedNetworkRequestFn;

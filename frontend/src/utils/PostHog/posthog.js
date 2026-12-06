@@ -213,6 +213,9 @@ export const initPostHog = () => {
       capture_pageview: "history_change",
       // Feature flags load on init except on protected landings.
       advanced_disable_feature_flags: false,
+      // The app has no PostHog support widget. Its requests send the page URL
+      // directly, without before_send, so never load it from remote config.
+      disable_conversations: true,
       // Local dev and tokenRouteConfig both use the SDK's disable_session_recording.
       disable_session_recording: CURRENT_ENVIRONMENT === "local",
       loaded: (ph) => {
