@@ -6487,6 +6487,147 @@ class TestDashboardQueryBuilder:
             ("other", "object config, other project"),
         ]
 
+    @pytest.mark.parametrize("output_type", ["PASS_FAIL", "CHOICE", "SCORE"])
+    def test_eval_metric_breakdown_label_reads_not_set_without_a_matched_row_sql(
+        self, output_type
+    ):
+        """SQL shape only: the label reads "(not set)" when the span has no
+        matched eval row. ClickHouse fills an unmatched LEFT JOIN row with
+        column defaults (id 0), so the label checks the constant
+        ``eval_matched`` marker the eval rows carry, not ``id IS NULL``. The
+        real-ClickHouse test
+        ``test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans``
+        runs these labels over stored rows.
+        """
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [str(uuid.uuid4())],
+                "organization_id": str(uuid.uuid4()),
+                "workspace_id": str(uuid.uuid4()),
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "labelled_eval",
+                        "type": "eval_metric",
+                        "config_id": str(uuid.uuid4()),
+                        "output_type": output_type,
+                    }
+                ],
+            }
+        )
+        params = {}
+        [info] = builder._resolve_all_breakdowns(params)
+
+        assert info["expr"].startswith(
+            "if(ifNull(ev0.eval_matched, 0) = 0, '(not set)', "
+        )
+        assert "ev0.id IS NULL" not in info["expr"]
+        assert "toUInt8(1) AS eval_matched, " in info["join"]
+        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL " in info["join"]
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans(
+        self, isolated_eval_usage_analytics
+    ):
+        """Runs the builder's eval breakdown label and join on ClickHouse.
+
+        One stored eval row ran on the dashboard project's trace. The span on
+        that trace reads the row's label; a span of another project on the same
+        trace id, and a span of the same project on another trace, read
+        "(not set)" for every output type, not the label of a default-filled
+        row ("Failed", "0" or "").
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        dashboard_project = str(uuid.uuid4())
+        other_project = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        other_trace_id = str(uuid.uuid4())
+
+        ch.ch_client.execute(
+            f"INSERT INTO {ch.usage_table} "
+            "(id, log_id, organization_id, workspace_id, status, config, "
+            "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+            "_peerdb_is_deleted, _peerdb_version) "
+            "SELECT 1, generateUUIDv4(), toUUID(%(organization_id)s), "
+            "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+            "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+            {
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "config": json.dumps(
+                    {
+                        "output": {"output": "Passed"},
+                        "trace_id": trace_id,
+                        "project_id": dashboard_project,
+                    }
+                ),
+                "template_id": template_id,
+            },
+        )
+
+        labels_by_output_type = {}
+        for output_type in ("PASS_FAIL", "CHOICE", "SCORE"):
+            builder = DashboardQueryBuilder(
+                {
+                    "project_ids": [dashboard_project, other_project],
+                    "organization_id": organization_id,
+                    "workspace_id": workspace_id,
+                    "granularity": "day",
+                    "time_range": {"preset": "7D"},
+                    "metrics": [],
+                    "breakdowns": [
+                        {
+                            "name": "labelled_eval",
+                            "type": "eval_metric",
+                            "config_id": template_id,
+                            "output_type": output_type,
+                        }
+                    ],
+                }
+            )
+            params = {}
+            [info] = builder._resolve_all_breakdowns(params)
+            params.update(
+                {
+                    "span_project_dashboard": dashboard_project,
+                    "span_project_other": other_project,
+                    "span_trace_id": trace_id,
+                    "span_other_trace_id": other_trace_id,
+                }
+            )
+            # Three spans typed like the spans table (project_id UUID,
+            # trace_id String); only the first matches the stored eval row.
+            sql = (
+                "SELECT s.span_name AS span_name, "
+                f"{info['expr']} AS label "
+                "FROM (SELECT 'matched' AS span_name, "
+                "toUUID(%(span_project_dashboard)s) AS project_id, "
+                "toString(%(span_trace_id)s) AS trace_id "
+                "UNION ALL SELECT 'other project' AS span_name, "
+                "toUUID(%(span_project_other)s) AS project_id, "
+                "toString(%(span_trace_id)s) AS trace_id "
+                "UNION ALL SELECT 'other trace' AS span_name, "
+                "toUUID(%(span_project_dashboard)s) AS project_id, "
+                "toString(%(span_other_trace_id)s) AS trace_id) AS s "
+                f"{info['join']}"
+            )
+            result = ch.execute_ch_query(sql, params)
+            labels_by_output_type[output_type] = {
+                row["span_name"]: row["label"] for row in result.data
+            }
+
+        for output_type, labels in labels_by_output_type.items():
+            assert set(labels) == {"matched", "other project", "other trace"}
+            assert labels["other project"] == "(not set)", output_type
+            assert labels["other trace"] == "(not set)", output_type
+            assert labels["matched"] != "(not set)", output_type
+        assert labels_by_output_type["PASS_FAIL"]["matched"] in {"Passed", "Failed"}
+
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
             "project_ids": ["proj1"],

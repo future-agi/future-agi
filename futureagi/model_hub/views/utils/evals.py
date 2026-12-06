@@ -27,6 +27,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_column_types,
     read_evaluation_workspace,
 )
+from model_hub.utils.eval_usage_log_config import without_run_location_keys
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -49,13 +50,6 @@ try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
-
-# Top-level usage-log keys that name the trace and project an eval ran on.
-# Readers join a log to a span by them (the ``eval_trace_id`` column and the
-# eval usage project expression). Trace-attached runs write them server-side
-# and do not go through ``run_eval_func``, so the caller's runtime config does
-# not supply them here.
-_RUN_LOCATION_CONFIG_KEYS = frozenset({"trace_id", "project_id"})
 
 
 def _canonical_playground_output(value, response, template, api_call_log_row):
@@ -193,7 +187,7 @@ def run_eval_func(
             "reference_id": str(template.id),
             "is_futureagi_eval": futureagi_eval,
         }
-        source_config.update(config)
+        source_config.update(without_run_location_keys(config))
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         source_config.update({"mappings": mappings, "source": "eval_playground"})
@@ -287,15 +281,11 @@ def run_eval_func(
         if model:
             source_config.update({"model": str(model)})
         if config is not None:
-            # Copies every key except _RUN_LOCATION_CONFIG_KEYS; the caller's
+            # The run location keys (trace_id, project_id) are written by the
+            # server on trace-attached runs, which do not go through
+            # run_eval_func; every other caller key is copied. The caller's
             # dict is not modified.
-            source_config.update(
-                {
-                    key: value
-                    for key, value in config.items()
-                    if key not in _RUN_LOCATION_CONFIG_KEYS
-                }
-            )
+            source_config.update(without_run_location_keys(config))
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
 

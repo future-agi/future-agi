@@ -210,6 +210,40 @@ def test_the_billing_log_still_carries_the_marker(config):
     assert "is_futureagi_eval" in logged[-1]
 
 
+def test_the_billing_log_takes_no_run_location_from_the_rows_settings(
+    user, workspace, template
+):
+    """The usage log's top-level ``trace_id`` and ``project_id`` join it to a
+    span; they are written by the server. An external run copies every other
+    key of the row's settings into the log, and leaves the row unchanged."""
+    settings = {
+        "my_setting": "keep",
+        "trace_id": "11111111-1111-4111-8111-111111111111",
+        "project_id": "22222222-2222-4222-8222-222222222222",
+    }
+    config = _make_config(user, workspace, template, config=dict(settings))
+    logged = []
+    real = external_eval_module.log_and_deduct_cost_for_api_request
+
+    def _spy(*args, **kwargs):
+        logged.append(dict(kwargs.get("config") or {}))
+        return real(*args, **kwargs)
+
+    with (
+        patch.object(external_eval_module, "log_and_deduct_cost_for_api_request", _spy),
+        patch.object(external_eval_module, "_send_eval_result"),
+    ):
+        external_eval_module._execute_evaluation_on_external_platform(config)
+
+    [log_config] = logged
+    assert "trace_id" not in log_config
+    assert "project_id" not in log_config
+    assert log_config["my_setting"] == "keep"
+    assert "is_futureagi_eval" in log_config
+    assert config.config == settings
+    assert _reload(config).config == settings
+
+
 def test_a_second_run_takes_the_text_from_the_template_again(config, template):
     with patch.object(external_eval_module, "_send_eval_result"):
         external_eval_module._execute_evaluation_on_external_platform(config)

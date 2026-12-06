@@ -80,6 +80,7 @@ from model_hub.utils.eval_metadata import (
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_usage_log_config import without_run_location_keys
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
@@ -1708,8 +1709,11 @@ class EvaluationRunner:
         if "version_id" not in api_call_config and self._resolved_version:
             api_call_config["version_id"] = str(self._resolved_version.id)
             api_call_config["version_number"] = self._resolved_version.version_number
-        # else:
-        api_call_config.update(config)
+        # ``config`` is the metric's stored runtime config (or the preview
+        # call's own). The run location keys (trace_id, project_id) are
+        # written by the server, so they are not copied from it; every other
+        # key is. ``source_configs`` above are built by the server.
+        api_call_config.update(without_run_location_keys(config))
         if preview:
             required_field = req_map.get("required_field")
             mapping = req_map.get("mapping")

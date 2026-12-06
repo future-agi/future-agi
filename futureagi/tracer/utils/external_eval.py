@@ -4,6 +4,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from model_hub.utils.eval_usage_log_config import without_run_location_keys
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type, _is_jev_evaluator
 from tfc.constants.api_calls import APICallStatusChoices
@@ -52,7 +53,10 @@ def _run_external_platform_evaluation(
 def _log_and_deduct_cost_for_external_eval(
     config: ExternalEvalConfig, is_futureagi_eval: bool, emit_usage: bool = True
 ):
-    log_config = dict(config.config or {})
+    # The row's settings come from the SDK caller. The run location keys
+    # (trace_id, project_id) are written by the server, so they are not copied
+    # from them; every other key is.
+    log_config = without_run_location_keys(config.config)
     log_config["is_futureagi_eval"] = is_futureagi_eval
 
     api_call_type = _get_api_call_type(
