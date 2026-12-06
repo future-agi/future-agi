@@ -322,8 +322,7 @@ def queue_message(label, migrations_dir, last, own, origin, branch):
         )
     if len(mine) == len(last):
         return text + (
-            f"What to do: #{own} adds all of them itself; {follow} in #{own}, "
-            "and push."
+            f"What to do: #{own} adds all of them itself; {follow} in #{own}, and push."
         )
     if ahead:
         others = " and ".join(f"#{number}" for number in ahead)
