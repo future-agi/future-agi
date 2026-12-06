@@ -13061,7 +13061,7 @@
         "/agentcc/request-logs/metadata-values/": {
             "get": {
                 "operationId": "agentcc_request-logs_metadata_values",
-                "description": "Application, service and custom tag values seen in recent requests.",
+                "description": "Provider, model, application, service and custom tags seen in recent requests.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -124029,12 +124029,28 @@
         },
         "AgentccRequestLogMetadataValues": {
             "required": [
+                "provider",
+                "model",
                 "application",
                 "service",
                 "tags"
             ],
             "type": "object",
             "properties": {
+                "provider": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "model": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "application": {
                     "type": "array",
                     "items": {
