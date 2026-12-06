@@ -478,10 +478,11 @@ def test_an_id_holding_pii_is_stored_redacted_and_the_parent_link_holds(
     "span_id",
     [
         "span_0123456789abcdef",
-        "00f067aa0ba902b7",
-        "4bf92f3577b34da6a3ce929d0e0e4736",
         "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
         "api_journey_bulk_span_k3x9",
+        # Decimal digits only: OTel's shape, but it could be a card number.
+        "1234567890123456",
+        "12345678901234567890123456789012",
     ],
 )
 def test_ordinary_ids_are_scanned_and_stored_as_sent(
@@ -496,6 +497,27 @@ def test_ordinary_ids_are_scanned_and_stored_as_sent(
     assert response.status_code == 200, response.content
     assert span_id in _scanned_texts()
     assert _stored(span_id).id == span_id
+
+
+@pytest.mark.parametrize(
+    "span_id", ["00f067aa0ba902b7", "4bf92f3577b34da6a3ce929d0e0e4736"]
+)
+def test_ids_written_as_otel_writes_them_are_kept_without_a_scan(
+    auth_client, project, trace, span_id
+):
+    """16 or 32 hex digits with a letter among them: kept as the OTLP paths keep
+    them, so a tree sent partly here and partly there stays linked."""
+    _redaction(project, True)
+    parent_id = "a3ce929d0e0e4736"
+    sent = {**_span(project, trace, span_id), "parent_span_id": parent_id}
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    assert _stored(span_id).parent_span_id == parent_id
+    scanned = _scanned_texts()
+    assert span_id not in scanned
+    assert parent_id not in scanned
 
 
 def test_an_id_with_a_found_value_is_not_stored_as_sent(auth_client, project, trace):

@@ -37,6 +37,7 @@ from tracer.utils.pii_scrubber import (
     PIIScrubError,
     ScrubCache,
     require_engines,
+    scrub_column_source_values,
     scrub_pii_in_id,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
@@ -358,7 +359,9 @@ def scrub_pii_in_otel_spans(
 #   eval_id                        | value becomes <ENTITY:digest>, the same for
 #                                  | the same value in the project and different
 #                                  | for different ones; two different ids that
-#                                  | would be stored as one refuse the request
+#                                  | would be stored as one refuse the request.
+#                                  | An id or parent_span_id written as OTel
+#                                  | writes one is kept (``_is_otel_hex_id``)
 #   model, provider,               | scrubbed whole (semconv_source has no fixed
 #   operation_name, semconv_source,| set of values)
 #   name                           |
@@ -609,6 +612,9 @@ def _scrub_row_field(
     if field in _SPAN_ROW_STRUCTURAL_FIELDS or field in _SPAN_ROW_CHOICE_FIELDS:
         return value
     if field in _SPAN_ROW_ID_FIELDS:
+        # As the OTLP paths store it, so a tree keeps its links across paths.
+        if _is_otel_hex_id(field, value):
+            return value
         return _scrub_id(field, value, sign)
     for name, key, kind in _SPAN_ROW_BATCH_FIELDS:
         if field != name:
@@ -709,7 +715,9 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
       becomes ``<ENTITY:digest>``, an HMAC keyed by the project, so the same id
       gets the same token across requests and different ids different tokens;
       an id those tokens would make longer than its column becomes one keyed
-      token over the whole id instead of being cut;
+      token over the whole id instead of being cut. An id or parent id written
+      as OTel writes one (``_is_otel_hex_id``) is kept, as the OTLP paths keep
+      it;
     * every other field whole, as the Langfuse upsert scrubs input, output and
       metadata, including the model and provider names and a field this module
       does not name. Text that scrubbing changed is cut to its column's length.
@@ -766,7 +774,7 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
 # Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``).
 # Conversion takes the ids from the span, which the scrub before it does not
 # reach, and the others from attributes that scrub already scrubbed whole
-# (``pii_scrubber._COLUMN_SOURCE_KEYS``); scrubbing them again changes nothing
+# (``pii_scrubber._is_column_source_key``); scrubbing them again changes nothing
 # and keeps a column safe if conversion reads a key that list misses.
 _CONVERTED_ID_FIELDS = ("id", "parent_span_id")
 _CONVERTED_TEXT_FIELDS = (
@@ -812,14 +820,46 @@ _OTEL_HEX_ID = re.compile(r"[0-9a-fA-F]{16}|[0-9a-fA-F]{32}")
 
 def _is_otel_hex_id(field: str, value: object) -> bool:
     """Whether *value* of *field* is one of ``_CONVERTED_ID_FIELDS`` written as
-    OTel writes an id (``_OTEL_HEX_ID``). Such an id is stored as sent on the
-    single-span and batch paths alike: it holds no text, and the analyser could
-    only read its digits as a number (a card number that passes the checksum)."""
+    OTel writes an id (``_OTEL_HEX_ID``), with at least one letter among its
+    digits. Such an id is stored as sent on the single-span, batch and bulk paths
+    alike: it holds no text, and the analyser could only read its digits as a
+    number (a card number that passes the checksum). An id of decimal digits
+    only could be a card number, so it is scanned like any other id."""
     return (
         field in _CONVERTED_ID_FIELDS
         and isinstance(value, str)
         and _OTEL_HEX_ID.fullmatch(value) is not None
+        and not value.isdigit()
     )
+
+
+def _cut_converted_text(row: dict) -> None:
+    """Cut each text of ``_CONVERTED_TEXT_FIELDS`` in *row* that is longer than
+    its column to the column's length. The attribute scrub before conversion may
+    already have put a token longer than the value it replaced there; scrubbed
+    again, such text does not change, so ``_scrub_whole`` does not cut it."""
+    for field in _CONVERTED_TEXT_FIELDS:
+        value: object = row.get(field)
+        limit = _column_length(field)
+        if isinstance(value, str) and limit is not None and len(value) > limit:
+            row[field] = value[:limit]
+
+
+def _scrub_converted_attributes(row: dict, cache: ScrubCache | None) -> None:
+    """Scrub whole, again, the values of the span's attributes (and of their
+    legacy copy) that a column is read from (``scrub_column_source_values``).
+    Conversion can write such a key from one the scrub before it did not treat
+    as a column's source; the stored attribute then still holds what its column
+    holds."""
+    attributes = row.get("span_attributes")
+    legacy = row.get("eval_attributes")
+    if isinstance(attributes, dict):
+        scrubbed = scrub_column_source_values(attributes, cache=cache)
+        row["span_attributes"] = scrubbed
+        if legacy is attributes:
+            row["eval_attributes"] = scrubbed
+    if isinstance(legacy, dict) and legacy is not attributes:
+        row["eval_attributes"] = scrub_column_source_values(legacy, cache=cache)
 
 
 def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> None:
@@ -828,11 +868,14 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     ``_CONVERTED_TEXT_FIELDS`` whole, and ``_CONVERTED_ID_FIELDS`` with the keyed
     tokens of the span's project that bulk create gives them, so a child still
     names its parent, whichever path stored either. An id written as OTel writes
-    one (``_is_otel_hex_id``) is kept as sent. The end user's ids get keyed
-    tokens of the same project (``_scrub_converted_end_user``). *parsed* is the
-    converter's result; the single-span and batch paths both call this, so the
-    same span is stored the same way by either. Whole-value results are kept in
-    *cache* when one is given.
+    one (``_is_otel_hex_id``) is kept as sent. Each text of
+    ``_CONVERTED_TEXT_FIELDS`` is then cut to its column's length
+    (``_cut_converted_text``), and the attributes those fields are read from are
+    scrubbed whole again (``_scrub_converted_attributes``). The end user's ids
+    get keyed tokens of the same project (``_scrub_converted_end_user``).
+    *parsed* is the converter's result; the single-span and batch paths both call
+    this, so the same span is stored the same way by either. Whole-value results
+    are kept in *cache* when one is given.
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then not store the span. No error carries a value.
@@ -845,6 +888,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
             value: object = row.get(field)
             if value is not None and not _is_otel_hex_id(field, value):
                 row[field] = _scrub_row_field(field, value, {}, sign, cache)
+        _cut_converted_text(row)
+        _scrub_converted_attributes(row, cache)
         _scrub_converted_end_user(parsed, sign)
     except PIIScrubError:
         raise

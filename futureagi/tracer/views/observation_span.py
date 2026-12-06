@@ -1949,7 +1949,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 # Every span is converted and scrubbed before the first is
-                # stored: when any of them fails, none is stored.
+                # stored: when conversion or the scrub fails for any of them,
+                # none is stored. Storing is span by span and not atomic: a
+                # span refused while it is stored leaves the spans already
+                # stored before it.
                 prepared = [
                     executor.submit(
                         prepare_otel_span,

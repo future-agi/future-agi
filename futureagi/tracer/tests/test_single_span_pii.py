@@ -1097,6 +1097,55 @@ def test_a_parent_and_its_child_sent_as_single_spans_stay_linked(
     assert stored_child.trace_id == stored_parent.trace_id
 
 
+# A card number that passes the checksum, written in decimal digits only.
+CARD_DIGITS = "4111111111111111"
+
+
+def _find_card_too(*, text, **_kwargs):
+    """``_find``, and ``CARD_DIGITS`` as a card number wherever it occurs."""
+    cards = [
+        SimpleNamespace(
+            entity_type="CREDIT_CARD", start=hit.start(), end=hit.end(), score=1
+        )
+        for hit in re.finditer(CARD_DIGITS, text)
+    ]
+    return _find(text=text) + cards
+
+
+@pytest.mark.django_db
+def test_a_child_sent_as_a_single_span_names_a_hex_parent_stored_by_bulk_create(
+    auth_client, organization, user, workspace, engines
+):
+    """Bulk create keeps an id written as OTel writes one, as this path does, even
+    where the analyser reads a card number in its digits, so the link holds
+    across them."""
+    pii_scrubber._analyzer.analyze.side_effect = _find_card_too
+    project = _project(organization, workspace, redaction=True)
+    trace = Trace.objects.create(project=project)
+    parent_id = f"{CARD_DIGITS}00f067aa0ba902b7"
+    parent = {
+        "id": parent_id,
+        "project": str(project.id),
+        "trace": str(trace.id),
+        "name": "parent",
+        "observation_type": "chain",
+    }
+    response = auth_client.post(
+        BULK_INGEST, {"observation_spans": [parent]}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    child = _span(project)
+    child["trace_id"] = trace.id.hex
+    child["parent_id"] = parent_id
+
+    span = create_single_otel_span(child, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    assert ObservationSpan.objects.filter(id=parent_id, trace=trace).exists()
+    assert span.parent_span_id == parent_id
+    assert span.trace_id == trace.id
+
+
 def _link(attributes):
     """A link to another span, with *attributes*."""
     return {
@@ -1314,6 +1363,79 @@ def test_each_column_and_the_attribute_it_is_read_from_agree(
             assert EMAIL not in json.dumps(stored), column
         else:
             assert stored == sent, column
+
+
+# Each column filled from an attribute, that attribute, and the column's length.
+LONG_COLUMN_SOURCES = [
+    ("model", "llm.model_name", 255),
+    ("provider", "llm.system", 255),
+    ("operation_name", "gen_ai.operation.name", 100),
+]
+# Sent in such an attribute: longer than any of those columns.
+LONG_TEXT = f"{EMAIL} " + "m" * 300
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("column,key,length", LONG_COLUMN_SOURCES)
+def test_a_redacted_column_value_longer_than_its_column_is_cut_and_stored(
+    organization, user, workspace, engines, column, key, length
+):
+    """The attribute scrub already put the token in, so the scrub after
+    conversion changes nothing; the column is still cut to its length and the
+    span is stored. The attribute keeps the whole redacted text."""
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    data["attributes"][key] = LONG_TEXT
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    redacted = LONG_TEXT.replace(EMAIL, TOKEN)
+    assert getattr(span, column) == redacted[:length]
+    assert span.span_attributes[key] == redacted
+    assert span.eval_attributes[key] == redacted
+
+
+# The attributes the Langfuse SDK sends a generation's model name and request
+# parameters in; ``user`` is the request parameter that names the end user.
+LANGFUSE_MODEL_ATTRIBUTES = {
+    "langfuse.observation.type": "generation",
+    "langfuse.observation.model.name": f"gpt-4o {EMAIL}",
+    "langfuse.observation.model.parameters": json.dumps(
+        {"user": EMAIL, "temperature": 0.2}
+    ),
+}
+
+
+def _as_object(value):
+    """*value*, or the object it is the JSON text of."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_the_langfuse_model_attributes_are_tokens_only_when_redacting(
+    organization, user, workspace, engines, redaction
+):
+    """This path runs no adapter: the Langfuse SDK's model name and request
+    parameters are stored under the keys they were sent with, and no column is
+    filled from them."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    data["attributes"].update(LANGFUSE_MODEL_ATTRIBUTES)
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    value = TOKEN if redaction else EMAIL
+    for attributes in (span.span_attributes, span.eval_attributes):
+        name = attributes["langfuse.observation.model.name"]
+        parameters = attributes["langfuse.observation.model.parameters"]
+        assert name == f"gpt-4o {value}"
+        assert _as_object(parameters) == {"user": value, "temperature": 0.2}
+    if redaction:
+        stored = [span.span_attributes, span.eval_attributes, span.model]
+        assert EMAIL not in json.dumps(stored, default=str)
 
 
 # --- Every span of a request is scrubbed before any is stored -------------------

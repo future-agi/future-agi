@@ -8,7 +8,7 @@ traces into the FutureAGI database.
 from datetime import datetime
 
 import structlog
-from django.db import transaction
+from django.db import models, transaction
 
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
@@ -32,10 +32,27 @@ _PII_ENGINES_UNAVAILABLE = (
     "PII redaction is enabled, but its engines are unavailable. "
     "Rebuild the backend image with EXTRAS=pii."
 )
-# The trace and observation fields that carry content. Every span attribute the
-# upsert derives from them (input.value, raw.input, query, flattened messages,
-# metadata) is built after redaction, so it only ever holds redacted values.
-_PII_FIELDS = ("input", "output", "metadata")
+# The trace fields and the observation fields that carry content or free text.
+# Every column and span attribute the upsert derives from them (input.value,
+# raw.input, query, flattened messages, metadata, tag.tags, llm.model_name, the
+# provider guessed from the model, llm.invocation_parameters, the root span's
+# name) is built after redaction, so it only ever holds redacted values.
+_TRACE_PII_FIELDS = ("input", "output", "metadata", "name", "tags")
+_OBSERVATION_PII_FIELDS = (
+    "input",
+    "output",
+    "metadata",
+    "name",
+    "model",
+    "modelParameters",
+)
+# The columns each text field above is stored in. A token can be longer than the
+# value it replaces, so redacted text is cut to the shortest of them, before any
+# copy of it is made.
+_FIELD_COLUMNS: dict[str, tuple[tuple[type[models.Model], str], ...]] = {
+    "name": ((Trace, "name"), (ObservationSpan, "name")),
+    "model": ((ObservationSpan, "model"),),
+}
 # A score's free-text fields, stored on its eval log. ``value`` is listed for a
 # client that sends text there: a string is redacted, a number passes unchanged.
 _SCORE_PII_FIELDS = ("comment", "stringValue", "value")
@@ -86,12 +103,28 @@ def langfuse_pii_redaction_enabled(project) -> bool:
     return bool(settings.get(name, True))
 
 
-def _redacted_fields(body: dict, fields: tuple[str, ...] = _PII_FIELDS) -> dict:
-    """A copy of *body* with its *fields* scrubbed (strict)."""
+def _cut_to_columns(field: str, value: object, scrubbed: object) -> object:
+    """*scrubbed*, the redacted *value* of *field*, cut to the shortest column it
+    is stored in (``_FIELD_COLUMNS``) when redaction changed the text."""
+    if not isinstance(scrubbed, str) or scrubbed == value:
+        return scrubbed
+    limits: list[int] = []
+    for model, name in _FIELD_COLUMNS.get(field, ()):
+        limit: int | None = model._meta.get_field(name).max_length
+        if limit is not None:
+            limits.append(limit)
+    return scrubbed[: min(limits)] if limits else scrubbed
+
+
+def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
+    """A copy of *body* with its *fields* scrubbed (strict) and redacted text cut
+    to its columns (``_cut_to_columns``)."""
     redacted = dict(body)
     for field in fields:
-        if redacted.get(field) is not None:
-            redacted[field] = scrub_pii_in_value(redacted[field], strict=True)
+        value: object = redacted.get(field)
+        if value is not None:
+            scrubbed: object = scrub_pii_in_value(value, strict=True)
+            redacted[field] = _cut_to_columns(field, value, scrubbed)
     return redacted
 
 
@@ -100,11 +133,13 @@ def redact_langfuse_traces(
 ) -> list[dict]:
     """Copies of *assembled_traces* with PII redacted, made before any is stored.
 
-    Each trace's and each observation's input, output and metadata, and each
-    score's comment, stringValue and a string value, go through the batch ingest
-    path's scrubber (strict). A trace's ``userId``, which the end user and its id
-    are derived from, gets the keyed token the OTLP paths give an end user id of
-    project *project_pk* (``redact_end_user_id``). Raises ``PIIScrubError`` when
+    Each trace's input, output, metadata, name and tags, each observation's
+    input, output, metadata, name, model and modelParameters, and each score's
+    comment, stringValue and a string value, go through the batch ingest path's
+    scrubber (strict), whole; a redacted name or model is cut to its columns. The
+    provider is guessed from the redacted model. A trace's ``userId``, which the
+    end user and its id are derived from, gets the keyed token the OTLP paths give
+    an end user id of project *project_pk* (``redact_end_user_id``). Raises ``PIIScrubError`` when
     the engines are unavailable or a value cannot be scrubbed, so the caller
     stores nothing of the request. The error never carries a value.
     """
@@ -113,11 +148,15 @@ def redact_langfuse_traces(
     try:
         redacted: list[dict] = []
         for trace in assembled_traces:
-            scrubbed = _redacted_fields(trace)
+            scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
             if scrubbed.get("userId") is not None:
                 scrubbed["userId"] = redact_end_user_id(scrubbed["userId"], project_pk)
             scrubbed["observations"] = [
-                _redacted_fields(obs) if isinstance(obs, dict) else obs
+                (
+                    _redacted_fields(obs, _OBSERVATION_PII_FIELDS)
+                    if isinstance(obs, dict)
+                    else obs
+                )
                 for obs in trace.get("observations") or []
             ]
             scrubbed["scores"] = [

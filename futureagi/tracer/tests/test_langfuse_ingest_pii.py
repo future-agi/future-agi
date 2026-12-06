@@ -23,6 +23,7 @@ from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
+from tracer.utils.adapters.base import guess_provider
 from tracer.views import langfuse_ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -266,6 +267,72 @@ def test_score_value_is_redacted_when_it_is_a_string(monkeypatch):
     )
 
     assert [s["value"] for s in redacted["scores"]] == [f"escalated by {TOKEN}", 0.9]
+
+
+@pytest.mark.parametrize("redact", [True, False])
+def test_names_tags_model_and_parameters_agree_in_every_copy(
+    monkeypatch, api_client, organization, workspace, redact
+):
+    """The trace's name and tags and the observation's name, model and request
+    parameters are stored in columns and copied into span attributes, and the
+    provider is guessed from the model. A redacting project stores the same
+    redacted value in the column and in every copy; another stores the value
+    sent."""
+    _engines(monkeypatch)
+    _project(organization, workspace, redact=redact)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-1", "obs-1")
+    events[0]["body"].update({"name": f"chat for {EMAIL}", "tags": [f"by {EMAIL}"]})
+    events[1]["body"].update(
+        {
+            "name": f"call for {EMAIL}",
+            "model": f"gpt-4o {EMAIL}",
+            "modelParameters": {"temperature": 0.2, "user": EMAIL},
+        }
+    )
+
+    response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    traces, spans = _stored(organization)
+    (trace,) = traces
+    root = next(s for s in spans if s.id == "root-trace-1")
+    obs = next(s for s in spans if s.id == "obs-1")
+    value = TOKEN if redact else EMAIL
+    tags = [f"by {value}"]
+    assert trace.name == root.name == f"chat for {value}"
+    # The upsert adds its own tag to the trace's column only.
+    assert trace.tags == [*tags, "langfuse"]
+    assert obs.name == f"call for {value}"
+    assert obs.model == f"gpt-4o {value}"
+    assert obs.provider == guess_provider(obs.model)
+    assert obs.model_parameters == {"temperature": 0.2, "user": value}
+    for attributes in (obs.span_attributes, obs.eval_attributes):
+        assert attributes["tag.tags"] == tags
+        assert attributes["llm.model_name"] == obs.model
+        assert attributes["llm.provider"] == obs.provider
+        assert attributes["llm.invocation_parameters"] == obs.model_parameters
+    if redact:
+        stored = [
+            [trace.name, trace.tags, root.name, obs.name, obs.model],
+            [obs.model_parameters, obs.span_attributes, obs.eval_attributes],
+        ]
+        assert EMAIL not in json.dumps(stored, default=str)
+
+
+def test_a_redacted_name_or_model_longer_than_its_columns_is_cut(monkeypatch):
+    """A token can be longer than the value it replaces. The text is cut to its
+    columns when it is redacted, before the transformer copies it anywhere."""
+    _engines(monkeypatch)
+    name = f"{EMAIL} " + "n" * 2100
+    model = f"{EMAIL} " + "m" * 300
+
+    trace = {"id": "t", "name": name, "observations": [{"id": "o", "model": model}]}
+
+    [redacted] = langfuse_upsert.redact_langfuse_traces([trace], "p")
+
+    assert redacted["name"] == name.replace(EMAIL, TOKEN)[:2000]
+    assert redacted["observations"][0]["model"] == model.replace(EMAIL, TOKEN)[:255]
 
 
 # A value that is wholly one base64 data URI of an image (48 bytes, so the

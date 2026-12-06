@@ -22,6 +22,7 @@ from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_use
 from tracer.utils import pii_scrubber, trace_ingestion
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
+    scrub_converted_otel_span,
     scrub_pii_in_span_rows,
 )
 
@@ -338,8 +339,114 @@ def test_each_column_and_the_attribute_it_is_read_from_agree(
             assert row[column] == sent, column
 
 
-# A card number that passes the checksum, written in hex digits only, so it can
-# be a span id as OTel writes one (16 hex digits).
+# Each column filled from an attribute, that attribute, and the column's length.
+LONG_COLUMN_SOURCES = [
+    ("model", "llm.model_name", 255),
+    ("provider", "llm.system", 255),
+    ("operation_name", "gen_ai.operation.name", 100),
+]
+# Sent in such an attribute: longer than any of those columns.
+LONG_TEXT = f"{EMAIL} " + "m" * 300
+
+
+@pytest.mark.parametrize("column,key,length", LONG_COLUMN_SOURCES)
+def test_a_redacted_column_value_longer_than_its_column_is_cut(
+    organization, workspace, column, key, length
+):
+    """The attribute scrub already put the token in, so the scrub after
+    conversion changes nothing; the column is still cut to its length, so the
+    span can be stored. The attribute keeps the whole redacted text."""
+    project = _project(organization, workspace, redaction=True)
+    span = _batch_span(project, **{key: LONG_TEXT})
+
+    (parsed,) = _converted([span], organization, workspace)
+
+    row = parsed["observation_span"]
+    redacted = LONG_TEXT.replace(EMAIL, TOKEN)
+    assert row[column] == redacted[:length]
+    assert row["span_attributes"][key] == redacted
+    assert row["eval_attributes"][key] == redacted
+
+
+# The attributes the Langfuse SDK sends a generation's model name and request
+# parameters in; ``user`` is the request parameter that names the end user.
+LANGFUSE_MODEL_ATTRIBUTES = {
+    "langfuse.observation.type": "generation",
+    "langfuse.observation.model.name": f"gpt-4o {EMAIL}",
+    "langfuse.observation.model.parameters": json.dumps(
+        {"user": EMAIL, "temperature": 0.2}
+    ),
+}
+
+
+def _as_object(value):
+    """*value*, or the object it is the JSON text of."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_the_langfuse_adapter_copies_and_columns_agree(
+    organization, workspace, redaction
+):
+    """The Langfuse adapter moves the SDK's model name and request parameters to
+    ``llm.model_name`` and ``llm.invocation_parameters`` and guesses the provider
+    from the name; the model and provider columns are read from those copies. A
+    redacting project stores the same token in each column and copy, and keeps no
+    ``langfuse.*`` source attribute; another stores the value sent."""
+    project = _project(organization, workspace, redaction=redaction)
+    span = _batch_span(project, **LANGFUSE_MODEL_ATTRIBUTES)
+
+    (parsed,) = _converted([span], organization, workspace)
+
+    row = parsed["observation_span"]
+    value = TOKEN if redaction else EMAIL
+    assert row["model"] == f"gpt-4o {value}"
+    assert row["provider"] == "openai"
+    for attributes in (row["span_attributes"], row["eval_attributes"]):
+        assert not any(key.startswith("langfuse.") for key in attributes)
+        assert attributes["llm.model_name"] == row["model"]
+        assert attributes["llm.provider"] == row["provider"]
+        parameters = _as_object(attributes["llm.invocation_parameters"])
+        assert parameters == {"user": value, "temperature": 0.2}
+    if redaction:
+        stored = [row["span_attributes"], row["eval_attributes"], row["model"]]
+        assert EMAIL not in json.dumps(stored, default=str)
+
+
+@pytest.mark.parametrize("shared", [True, False], ids=["one-dict", "two-dicts"])
+def test_column_sources_conversion_writes_are_scrubbed_after_it(shared):
+    """A key a column is read from that conversion writes after the attribute
+    scrub, as an adapter does, is scrubbed whole after conversion too, in the
+    attributes and in their legacy copy; other keys are kept."""
+    attributes = {
+        "llm.model_name": f"gpt-4o {EMAIL}",
+        "llm.invocation_parameters": {"user": EMAIL, "temperature": 0.2},
+        "langfuse.observation.model.name": f"gpt-4o {EMAIL}",
+        "app.note": "kept",
+    }
+    row = {
+        "project": SimpleNamespace(pk="project-a"),
+        "model": f"gpt-4o {EMAIL}",
+        "span_attributes": attributes,
+        "eval_attributes": attributes if shared else dict(attributes),
+    }
+
+    scrub_converted_otel_span({"observation_span": row})
+
+    expected = {
+        "llm.model_name": f"gpt-4o {TOKEN}",
+        "llm.invocation_parameters": {"user": TOKEN, "temperature": 0.2},
+        "langfuse.observation.model.name": f"gpt-4o {TOKEN}",
+        "app.note": "kept",
+    }
+    assert row["span_attributes"] == expected
+    assert row["eval_attributes"] == expected
+    assert row["span_attributes"]["llm.model_name"] == row["model"]
+    assert (row["eval_attributes"] is row["span_attributes"]) is shared
+
+
+# A card number that passes the checksum, written in decimal digits only, which
+# are hex digits too.
 CARD_DIGITS = "4111111111111111"
 
 
@@ -357,18 +464,28 @@ def _find_card_too(*, text, **_kwargs):
 @pytest.mark.parametrize(
     "span_id,parent_id,kept",
     [
-        (CARD_DIGITS, "00f067aa0ba902b7", True),
-        (CARD_DIGITS * 2, "00f067aa0ba902b7", True),
+        ("00f067aa0ba902b7", "4bf92f3577b34da6", True),
+        (f"{CARD_DIGITS}00f067aa0ba902b7", "00f067aa0ba902b7", True),
+        (CARD_DIGITS, "00f067aa0ba902b7", False),
+        (CARD_DIGITS * 2, "00f067aa0ba902b7", False),
         (f"span-{EMAIL}", f"parent-{EMAIL}", False),
     ],
-    ids=["16-hex-digits", "32-hex-digits", "not-hex"],
+    ids=[
+        "16-hex-digits",
+        "32-hex-digits-holding-a-card-number",
+        "16-decimal-digits",
+        "32-decimal-digits",
+        "not-hex",
+    ],
 )
 def test_the_single_span_and_batch_paths_store_the_same_ids(
     organization, workspace, span_id, parent_id, kept
 ):
-    """An id written as OTel writes one is stored as sent on both paths, even
-    where the analyser reads a card number in its digits; any other id gets the
-    project's keyed token on both. The trace id is stored as sent on both."""
+    """An id written as OTel writes one, with a letter among its hex digits, is
+    stored as sent on both paths, even where the analyser reads a card number in
+    its digits. An id of decimal digits only could be a card number, so it is
+    scanned; it and any other id get the project's keyed tokens on both. The
+    trace id is stored as sent on both."""
     pii_scrubber._analyzer.analyze.side_effect = _find_card_too
     project = _project(organization, workspace, redaction=True)
     span = _batch_span(project)
@@ -386,6 +503,9 @@ def test_the_single_span_and_batch_paths_store_the_same_ids(
     assert stored.parent_span_id == batch["parent_span_id"]
     if kept:
         assert (batch["id"], batch["parent_span_id"]) == (span_id, parent_id)
+    elif span_id.isdigit():
+        assert re.fullmatch(r"(<CREDIT_CARD:[0-9a-f]{12}>)+", batch["id"])
+        assert batch["parent_span_id"] == parent_id
     else:
         assert batch["id"] == f"span-{_id_token(project, EMAIL)}"
         assert batch["parent_span_id"] == f"parent-{_id_token(project, EMAIL)}"

@@ -2399,3 +2399,56 @@ class TestColumnSourceKeys:
         attributes = {"gen_ai.response.id": self.EMAIL, "app.model": self.EMAIL}
 
         assert self._scrub(attributes) == attributes
+
+    @pytest.mark.parametrize(
+        "attributes",
+        [
+            {"langfuse.observation.model.name": f"gpt-4o {EMAIL}"},
+            {"Langfuse.Observation.Model.Name": f"gpt-4o {EMAIL}"},
+            {"langfuse.observation.model.parameters": json.dumps({"user": EMAIL})},
+            {"langfuse.observation.model.parameters": {"user": EMAIL, "n": 1}},
+            {"langfuse": {"observation": {"model": {"name": f"gpt-4o {EMAIL}"}}}},
+            {"langfuse.observation.model": {"parameters": {"user": EMAIL}}},
+        ],
+        ids=[
+            "name",
+            "name-any-case",
+            "parameters-json-text",
+            "parameters-object",
+            "nested-name",
+            "nested-parameters",
+        ],
+    )
+    def test_the_langfuse_model_attributes_are_scrubbed_whole(self, attributes):
+        """The Langfuse adapter reads the model name and request parameters from
+        these; ``user`` in the parameters is not a content key, so only the
+        whole-value rule reaches it."""
+        stored = self._scrub(attributes)
+
+        assert self.EMAIL not in json.dumps(stored)
+        assert self.TOKEN in json.dumps(stored)
+
+    def test_column_source_values_are_scrubbed_again_and_others_kept(self):
+        from tracer.utils import pii_scrubber
+
+        attributes = {
+            "llm.model_name": f"model for {self.EMAIL}",
+            "llm.invocation_parameters": {"user": self.EMAIL},
+            "langfuse.observation.model.name": f"model for {self.EMAIL}",
+            "app.note": f"note for {self.EMAIL}",
+        }
+
+        def scan(text, *, strict):
+            return text.replace(self.EMAIL, self.TOKEN)
+
+        with mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan):
+            stored = pii_scrubber.scrub_column_source_values(attributes)
+
+        assert stored == {
+            "llm.model_name": f"model for {self.TOKEN}",
+            "llm.invocation_parameters": {"user": self.TOKEN},
+            "langfuse.observation.model.name": f"model for {self.TOKEN}",
+            "app.note": f"note for {self.EMAIL}",
+        }
+        # The dict that was passed in is not edited.
+        assert attributes["llm.model_name"] == f"model for {self.EMAIL}"

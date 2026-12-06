@@ -742,8 +742,21 @@ _COLUMN_SOURCE_KEYS = frozenset(
         "tag.tags",
     }
 )
-# Attributes whose whole value is scrubbed.
+# The same for the attributes the Langfuse adapter reads a span's model name and
+# request parameters from (``adapters/langfuse.py``), named by this prefix. The
+# paths that run no adapter store them under the key they were sent with.
+_COLUMN_SOURCE_KEY_PREFIXES = ("langfuse.observation.model.",)
+# Attributes whose whole value is scrubbed, with those named by
+# ``_COLUMN_SOURCE_KEY_PREFIXES``.
 _WHOLE_VALUE_KEYS = _METADATA_KEYS | _COLUMN_SOURCE_KEYS
+
+
+def _is_column_source_key(path: str) -> bool:
+    """Whether *path*, a key or the dotted path of nested keys, is one of
+    ``_COLUMN_SOURCE_KEYS`` or starts with ``_COLUMN_SOURCE_KEY_PREFIXES``, in any
+    letter case."""
+    lower = path.lower()
+    return lower in _COLUMN_SOURCE_KEYS or lower.startswith(_COLUMN_SOURCE_KEY_PREFIXES)
 
 
 def scrub_pii_in_value(
@@ -801,9 +814,9 @@ def _scrub_nested(
     path of nested keys), with the value of every nested key that is a content
     key scrubbed. A nested key matches by its own name or by its dotted path from
     the attribute, so ``{"data": {"content": ...}}`` matches as
-    ``data.content``. A key whose dotted path is one of ``_COLUMN_SOURCE_KEYS``
-    (``{"gen_ai": {"request": {"model": ...}}}``, which conversion reads as
-    ``gen_ai.request.model``) is scrubbed whole too. Dicts, lists and the JSON
+    ``data.content``. A key whose dotted path is a column's source
+    (``_is_column_source_key``: ``{"gen_ai": {"request": {"model": ...}}}``,
+    which conversion reads as ``gen_ai.request.model``) is scrubbed whole too. Dicts, lists and the JSON
     text of either are walked; keys, order and every other leaf are kept. A dict
     or list nested past ``NESTED_KEY_MAX_DEPTH`` levels is scrubbed whole."""
     if isinstance(value, str):
@@ -821,7 +834,7 @@ def _scrub_nested(
         if (
             _is_content_key(name)
             or _is_content_key(nested)
-            or nested.lower() in _COLUMN_SOURCE_KEYS
+            or _is_column_source_key(nested)
         ):
             scrubbed[key] = _scrub_value(item, strict, cache)
         else:
@@ -834,8 +847,8 @@ def _scrub_attributes(
 ) -> dict:
     """*attributes* with the values of content keys and of ``_WHOLE_VALUE_KEYS``
     (metadata, and the sources of the model, provider, operation name, request
-    parameters and tags columns) scrubbed, and content keys nested in the value
-    of any other key (``_scrub_nested``)."""
+    parameters and tags columns, ``_is_column_source_key``) scrubbed, and content
+    keys nested in the value of any other key (``_scrub_nested``)."""
     scrubbed = {}
     for key, value in attributes.items():
         if (
@@ -845,11 +858,34 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
-        elif _is_content_key(key) or str(key).lower() in _WHOLE_VALUE_KEYS:
+        elif (
+            _is_content_key(key)
+            or str(key).lower() in _WHOLE_VALUE_KEYS
+            or _is_column_source_key(str(key))
+        ):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
             scrubbed[key] = _scrub_nested(str(key), value, strict, cache, 0)
     return scrubbed
+
+
+def scrub_column_source_values(
+    attributes: dict, *, cache: ScrubCache | None = None
+) -> dict:
+    """*attributes* with the value of each key a column is read from
+    (``_is_column_source_key``) scrubbed whole and strictly, as
+    ``scrub_span_attributes`` scrubs it, and every other value kept; the dict is
+    not edited. For attributes conversion may have written such a key into after
+    they were scrubbed. Results are kept in, and taken from, *cache* when one is
+    given."""
+    return {
+        key: (
+            _scrub_value(value, True, cache)
+            if isinstance(key, str) and _is_column_source_key(key)
+            else value
+        )
+        for key, value in attributes.items()
+    }
 
 
 def scrub_span_attributes(
