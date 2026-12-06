@@ -624,7 +624,7 @@ func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 	})
 }
 
-func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
+func TestPerOrg_SummaryFirstRestoresMonthlyOrgAndKeyButNotDailyUser(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const orgID = "org-1"
 		store := tenant.NewStore()
@@ -644,13 +644,20 @@ func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
 		})
 		budgets := &tenant.BudgetsConfig{
 			Enabled:   true,
-			OrgLimit:  50,
+			OrgLimit:  150,
 			HardLimit: true,
 			Users:     map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10, Period: "daily"}},
 			Keys:      map[string]*tenant.BudgetLevelConfig{"build-service": {Limit: 10, Period: "monthly"}},
 		}
 		store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
-		rc := makeRC("model", "provider", map[string]string{
+		rc := makeRC("model", "provider", map[string]string{tenant.MetadataKeyOrgID: orgID})
+		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+			t.Fatalf("under-budget monthly org: got %v, want continue", result)
+		}
+		if got := rc.Metadata["org_budget_remaining"]; got != "50.00" {
+			t.Errorf("monthly org remaining = %q, want 50.00 after replay", got)
+		}
+		rc = makeRC("model", "provider", map[string]string{
 			tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice",
 		})
 		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
@@ -669,6 +676,137 @@ func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
 			t.Errorf("monthly key remaining = %q, want 2.00 after replay", got)
 		}
 	})
+}
+
+func TestPerOrg_RestartOrgAndUserWindows(t *testing.T) {
+	const orgID = "org-1"
+	for _, order := range []string{"config-first", "summary-first"} {
+		for _, tc := range []struct {
+			name, orgPeriod, userPeriod string
+			monthOffset                 int
+			orgRemaining, userRemaining string
+			seeds                       map[[4]string]float64
+		}{
+			{"monthly org, daily user", "", "daily", 0, "25.00", "10.00", map[[4]string]float64{{orgID, "org", "", "monthly"}: 25}},
+			{"daily org, monthly user", "daily", "", 0, "50.00", "4.00", map[[4]string]float64{{orgID, "user", "alice", "monthly"}: 6}},
+			{"previous month", "", "", -1, "50.00", "10.00", nil},
+		} {
+			t.Run(order+"/"+tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					store := tenant.NewStore()
+					p := New(nil, testPricing(), true, store)
+					ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
+					p.SetRedisBudget(ledger)
+					restore := p.NewStartupRestore()
+					store.SetOnChange(func(id string) {
+						p.InvalidateOrg(id)
+						restore.ConfigChanged(id)
+					})
+					budgets := &tenant.BudgetsConfig{
+						Enabled:       true,
+						DefaultPeriod: "monthly",
+						OrgPeriod:     tc.orgPeriod,
+						OrgLimit:      50,
+						HardLimit:     true,
+						Users:         map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10, Period: tc.userPeriod}},
+					}
+					loadConfig := func() {
+						store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
+					}
+					if order == "config-first" {
+						loadConfig()
+					}
+					start := budgetpkg.PeriodStart("monthly", time.Now().UTC()).AddDate(0, tc.monthOffset, 0)
+					restore.Restore(&tenant.SpendSummary{
+						Period:      "monthly",
+						PeriodStart: start.Format(time.RFC3339),
+						Orgs:        map[string]tenant.OrgSpendSummary{orgID: {TotalSpend: 25, PerUser: map[string]float64{"alice": 6}}},
+					})
+					if order == "summary-first" {
+						if len(ledger.seeds) != 0 {
+							t.Fatal("Redis seeded before tenant config was available")
+						}
+						loadConfig()
+					}
+					if !maps.Equal(ledger.seeds, tc.seeds) {
+						t.Errorf("Redis seeds = %v, want %v", ledger.seeds, tc.seeds)
+					}
+					p.SetRedisBudget(nil)
+					for user, want := range map[string]string{"": tc.orgRemaining, "alice": tc.userRemaining} {
+						rc := makeRC("model", "provider", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_owner": user})
+						if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+							t.Fatalf("user %q: got %v, want continue", user, result)
+						}
+						if got := rc.Metadata["org_budget_remaining"]; got != want {
+							t.Errorf("user %q: remaining = %q, want %q", user, got, want)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestPerOrg_LocalSnapshotFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		live, want, wantModel float64
+		rollover              bool
+	}{
+		{"smaller live balance", 2, 8, 4, false},
+		{"larger live balance", 11, 11, 11, false},
+		{"larger balance in previous window", 11, 8, 4, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const orgID = "org-1"
+				budgets := &tenant.BudgetsConfig{
+					Enabled:  true,
+					OrgLimit: 50,
+					Users:    map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10}},
+					Keys:     map[string]*tenant.BudgetLevelConfig{"build-service": {Limit: 10}},
+				}
+				p := New(nil, testPricing(), true, testTenantStore(orgID, budgets))
+				restore := p.NewStartupRestore()
+				restore.ConfigChanged(orgID)
+				rc := makeRC("live", "provider", map[string]string{
+					tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice", "auth_key_name": "build-service",
+				})
+				p.recordOrgHierarchicalSpend(budgets, orgID, rc, tc.live)
+				if tc.rollover {
+					start := budgetpkg.PeriodStart("monthly", time.Now().UTC())
+					time.Sleep(time.Until(start.AddDate(0, 1, 0)))
+				}
+				now := time.Now().UTC()
+				restore.Restore(&tenant.SpendSummary{
+					Period:      "monthly",
+					PeriodStart: budgetpkg.PeriodStart("monthly", now).Format(time.RFC3339),
+					Orgs: map[string]tenant.OrgSpendSummary{orgID: {
+						TotalSpend: 8,
+						PerModel:   map[string]float64{"live": 4, "snapshot-only": 4},
+						PerUser:    map[string]float64{"alice": 8},
+						PerKey:     map[string]float64{"build-service": 8},
+					}},
+				})
+				for level, key := range map[string]string{"org": "", "user": "alice", "key": "build-service"} {
+					bc := p.getOrgHierarchy(orgID).getOrCreateCounter(level, key)
+					got, models := p.getCounterSpend(bc, "monthly", now)
+					if got != tc.want {
+						t.Errorf("%s spend = %v, want %v", level, got, tc.want)
+					}
+					var wantModels map[string]float64
+					if level == "org" {
+						wantModels = map[string]float64{"live": tc.wantModel, "snapshot-only": 4}
+					} else if !tc.rollover {
+						wantModels = map[string]float64{"live": tc.live}
+					}
+					if !maps.Equal(models, wantModels) {
+						t.Errorf("%s model spend = %v, want %v", level, models, wantModels)
+					}
+				}
+			})
+		})
+	}
 }
 
 func TestPerOrg_TagLevelBlocks(t *testing.T) {

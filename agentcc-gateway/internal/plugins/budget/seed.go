@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"cmp"
 	"log/slog"
 	"maps"
 	"sync"
@@ -17,11 +18,10 @@ type spendSeeder interface {
 // StartupRestore joins a single spend fetch with each org's first config load.
 // Config changes after the restore must not replay the startup balance.
 type StartupRestore struct {
-	plugin      *Plugin
-	mu          sync.Mutex
-	ready       map[string]bool // completed config callbacks; nil once the summary arrives
-	pending     *tenant.SpendSummary
-	configFirst map[string]bool // pending orgs present in the store when Restore accepted the summary
+	plugin  *Plugin
+	mu      sync.Mutex
+	ready   map[string]bool // completed config callbacks; nil once the summary arrives
+	pending *tenant.SpendSummary
 }
 
 func (p *Plugin) NewStartupRestore() *StartupRestore {
@@ -35,16 +35,6 @@ func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 	ready := r.ready
 	r.ready = nil
 	if summary != nil && len(summary.Orgs) != 0 && r.plugin.tenantStore != nil {
-		// MergeBulk publishes configs before notifying us. Take one store
-		// snapshot to decide which orgs may restore local org/user spend;
-		// the callback determines when it is safe to seed, not what to seed.
-		configs := r.plugin.tenantStore.GetAll()
-		r.configFirst = make(map[string]bool)
-		for orgID := range summary.Orgs {
-			if configs[orgID] != nil {
-				r.configFirst[orgID] = true
-			}
-		}
 		pending := *summary
 		pending.Orgs = maps.Clone(summary.Orgs)
 		r.pending = &pending
@@ -76,7 +66,6 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
 		r.pending = nil // none of the remaining orgs can use this snapshot
-		r.configFirst = nil
 		r.mu.Unlock()
 		return
 	}
@@ -86,80 +75,48 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 		r.mu.Unlock()
 		return
 	}
-	configFirst := r.configFirst[orgID]
-	delete(r.configFirst, orgID)
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
-		r.configFirst = nil
 	}
 	r.mu.Unlock()
-	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend, configFirst)
+	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend)
 }
 
-func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary, configFirst bool) {
-	if orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
+	budgets := orgCfg.Budgets
+	if budgets == nil || !budgets.Enabled {
 		return
 	}
 
 	hc := p.getOrgHierarchy(orgID)
-
-	defaultPeriod := orgCfg.Budgets.DefaultPeriod
-	if defaultPeriod == "" {
-		defaultPeriod = "monthly"
-	}
-
-	// Only named keys support deferred replay. Keep the local org and user
-	// restores on their original path, when config preceded the summary.
-	if configFirst && orgCfg.Budgets.OrgLimit > 0 {
-		orgPeriod := orgCfg.Budgets.OrgPeriod
-		if orgPeriod == "" {
-			orgPeriod = defaultPeriod
-		}
-		bc := hc.getOrCreateCounter("org", "")
-		seedCounter(bc, orgPeriod, now, summary.TotalSpend, summary.PerModel)
-	}
-
-	// The summary covers one window. Never put its spend in a key counter
-	// for a different window, whether local or shared across replicas.
 	seeder, _ := p.redisBudget.(spendSeeder)
-	for keyName, lc := range orgCfg.Budgets.Keys {
-		spend, ok := summary.PerKey[keyName]
-		if lc == nil || !ok {
-			continue
-		}
-		period := lc.Period
-		if period == "" {
-			period = defaultPeriod
-		}
+	// Use the time validated by CurrentAt for both ledgers, even if the
+	// window rolls over between checking the period and writing the floor.
+	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
+		period = cmp.Or(period, budgets.DefaultPeriod, "monthly")
 		if period != summaryPeriod {
-			continue
+			return
 		}
-		if lc.Limit > 0 {
-			bc := hc.getOrCreateCounter("key", keyName)
-			seedCounter(bc, period, now, spend, nil)
+		if limit > 0 {
+			seedCounter(hc.getOrCreateCounter(level, key), period, now, spend, models)
 		}
 		if seeder != nil {
-			seeder.SeedSpendFloorAt(orgID, "key", keyName, period, now, spend, nil)
+			seeder.SeedSpendFloorAt(orgID, level, key, period, now, spend, models)
 		}
 	}
 
-	// Seed per-user counters.
-	if configFirst {
-		for userName, lc := range orgCfg.Budgets.Users {
-			if lc == nil || lc.Limit <= 0 {
-				continue
-			}
-			spend, ok := summary.PerUser[userName]
-			if !ok {
-				continue
-			}
-			period := lc.Period
-			if period == "" {
-				period = defaultPeriod
-			}
-			bc := hc.getOrCreateCounter("user", userName)
-			seedCounter(bc, period, now, spend, nil)
+	if budgets.OrgLimit > 0 {
+		seed("org", "", budgets.OrgPeriod, budgets.OrgLimit, summary.TotalSpend, summary.PerModel)
+	}
+	for key, lc := range budgets.Keys {
+		if spend, ok := summary.PerKey[key]; lc != nil && ok {
+			seed("key", key, lc.Period, lc.Limit, spend, nil)
+		}
+	}
+	for user, lc := range budgets.Users {
+		if spend, ok := summary.PerUser[user]; lc != nil && ok {
+			seed("user", user, lc.Period, lc.Limit, spend, nil)
 		}
 	}
 
@@ -177,10 +134,13 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 	if bc.periodStart.After(start) {
 		return // a live request already advanced this counter past the snapshot
 	}
-	bc.periodStart = start
-	bc.totalSpend = totalSpend
-	bc.modelSpend = make(map[string]float64)
+	if bc.periodStart.Before(start) {
+		bc.periodStart = start
+		bc.totalSpend = 0
+		clear(bc.modelSpend)
+	}
+	bc.totalSpend = max(bc.totalSpend, totalSpend)
 	for m, s := range modelSpend {
-		bc.modelSpend[m] = s
+		bc.modelSpend[m] = max(bc.modelSpend[m], s)
 	}
 }

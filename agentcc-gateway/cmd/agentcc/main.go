@@ -235,15 +235,8 @@ func main() {
 					if !summary.CurrentAt(now) {
 						return
 					}
-					// Seed global tracker org level.
+					// Tenant counters (including Redis) wait for config in startupRestore.
 					tracker.SeedSpendAt("org", orgID, summary.Period, now, orgSpend.TotalSpend, orgSpend.PerModel)
-					// Also seed Redis if available.
-					if redisBudgetStore != nil {
-						redisBudgetStore.SeedSpendAt(orgID, "org", "", summary.Period, now, orgSpend.TotalSpend, orgSpend.PerModel)
-						for userName, spend := range orgSpend.PerUser {
-							redisBudgetStore.SeedSpendAt(orgID, "user", userName, summary.Period, now, spend, nil)
-						}
-					}
 				}
 			}()
 		}
