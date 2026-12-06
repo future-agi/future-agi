@@ -1,3 +1,4 @@
+import inspect
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -77,6 +78,18 @@ def restored_workspace_context(*, workspace=_UNSET, organization=_UNSET, user=_U
 
 def restores_workspace_context(func):
     """Restore the caller's context after a synchronous function sets its own."""
+
+    # Calling these returns before the body runs, so the restore would happen
+    # first and the body would later run with the caller's context changed.
+    if (
+        inspect.iscoroutinefunction(func)
+        or inspect.isasyncgenfunction(func)
+        or inspect.isgeneratorfunction(func)
+    ):
+        raise TypeError(
+            "restores_workspace_context supports synchronous functions only; "
+            f"{getattr(func, '__qualname__', func)!r} is a coroutine or generator function"
+        )
 
     @wraps(func)
     def wrapper(*args, **kwargs):
