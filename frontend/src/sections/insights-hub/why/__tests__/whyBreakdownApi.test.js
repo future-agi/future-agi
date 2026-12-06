@@ -3,10 +3,12 @@ import { scopeFromSeed } from "src/sections/projects/observeScope";
 import {
   askQuestions,
   askSeed,
+  causeHeadline,
   causeRows,
   changeWindows,
   formatLevel,
   formatPart,
+  formatPartSize,
   largestRemainder,
   partDigits,
   promptDiffLines,
@@ -144,6 +146,100 @@ describe("the headline's rounding", () => {
     [null, "%", 1, "–"],
   ])("writes the level %s %s at %s decimals as %s", (value, unit, d, text) => {
     expect(formatLevel(value, unit, d)).toBe(text);
+  });
+});
+
+describe("one string for the cause's points", () => {
+  const modelFor = (after, d, rest) =>
+    waterfallModel(
+      resultWith({
+        waterfall: waterfall(
+          92,
+          after,
+          [step("Prompt v2.4", d, PROMPT_EVENT, "prompt")],
+          rest,
+        ),
+      }),
+    );
+  // The cause's points as the bar and the row print them.
+  const partText = (model) => {
+    const cause = model.columns.find((c) => c.cause);
+    return formatPart(cause.shown, model.unit, model.partDecimals, true);
+  };
+
+  it("writes a part's size with no sign and no unit, keeping its zeros", () => {
+    expect(formatPartSize(-10.45, 2)).toBe("10.45");
+    expect(formatPartSize(-10.4, 2)).toBe("10.40");
+    expect(formatPartSize(10.4, 2)).toBe("10.40");
+    expect(formatPartSize(-10.4, 2, false)).toBe("10.4");
+    expect(formatPartSize(1240, 0)).toBe("1,240");
+    expect(formatPartSize(0, 6)).toBe("0");
+    expect(formatPartSize(null, 1)).toBe("–");
+  });
+
+  it.each([
+    // A cause of −10.45 in a change of −9.8: two decimals.
+    [82.2, -10.45, 0.65, "Prompt v2.4 · 10.4 of 9.8 points", "10.45"],
+    // A cause of −10.4 beside +0.65: padded to "10.40".
+    [82.25, -10.4, 0.65, "Prompt v2.4 · 10.4 of 9.75 points", "10.40"],
+    // Already the same: the headline is left as saved.
+    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30.2"],
+  ])(
+    "writes the headline's cause as the bar does (after %s, cause %s)",
+    (after, d, rest, saved, points) => {
+      const model = modelFor(after, d, rest);
+      expect(partText(model)).toBe(`−${points}`);
+      const shown = causeHeadline(saved, model);
+      expect(shown).toBe(saved.replace(/ · [\d.]+ of /, ` · ${points} of `));
+      expect(shown.match(/([\d.,]+) of/)[1]).toBe(points);
+    },
+  );
+
+  it("keeps a $ in front of the cause's points and the unit after them", () => {
+    const model = {
+      unit: "USD",
+      partDecimals: 3,
+      columns: [{ kind: "step", cause: true, d: -0.0153, shown: -0.015 }],
+    };
+    expect(causeHeadline("Model swap · $0.0153 of $0.02", model)).toBe(
+      "Model swap · $0.015 of $0.02",
+    );
+    const ms = {
+      unit: "ms",
+      partDecimals: 1,
+      columns: [{ kind: "step", cause: true, d: 120.4, shown: 120.4 }],
+    };
+    expect(formatPart(120.4, "ms", ms.partDecimals, true)).toBe("+120.4 ms");
+    expect(causeHeadline("Model swap · 120 ms of 130 ms", ms)).toBe(
+      "Model swap · 120.4 ms of 130 ms",
+    );
+  });
+
+  it("keeps the saved headline with no cause, or a number that is not the cause's", () => {
+    const model = modelFor(82.25, -10.4, 0.65);
+    expect(causeHeadline("Prompt v2.4 · 12 of 9.75 points", model)).toBe(
+      "Prompt v2.4 · 12 of 9.75 points",
+    );
+    expect(causeHeadline("Prompt v2.4 caused the drop", model)).toBe(
+      "Prompt v2.4 caused the drop",
+    );
+    expect(causeHeadline("Prompt v2.4 · 10.4 of 9.75 points", null)).toBe(
+      "Prompt v2.4 · 10.4 of 9.75 points",
+    );
+    const noCause = waterfallModel(
+      resultWith({
+        cause_event_id: null,
+        waterfall: waterfall(
+          92,
+          82.25,
+          [step("Prompt v2.4", -10.4, PROMPT_EVENT, "prompt")],
+          0.65,
+        ),
+      }),
+    );
+    expect(causeHeadline("Prompt v2.4 · 10.4 of 9.75 points", noCause)).toBe(
+      "Prompt v2.4 · 10.4 of 9.75 points",
+    );
   });
 });
 

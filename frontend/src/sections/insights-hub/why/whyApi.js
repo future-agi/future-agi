@@ -663,6 +663,20 @@ export function formatLevel(value, unit, digits) {
 }
 
 /**
+ * A part's size at `digits` decimals, with no sign and no unit: "10.40",
+ * "30.2", "0.015". This is the one place a part's points are written: the
+ * waterfall's bars and the cause rows write them through `formatPart`, and
+ * the headline writes the cause's points with it directly, so one part
+ * reads as the same string everywhere. With `fixed`, the trailing zeros
+ * stay ("10.40", not "10.4"). Zero stays "0".
+ */
+export function formatPartSize(value, digits, fixed = true) {
+  if (!isNumber(value)) return "–";
+  const rounded = Number(value.toFixed(digits));
+  return trim(Math.abs(rounded), digits, fixed && rounded !== 0);
+}
+
+/**
  * A signed part in its unit: "−30", "+2.5", "+120 ms", "+$0.015". With
  * `fixed`, every part keeps `digits` decimals, so the parts of one change
  * read alike: "−10.45" beside "+0.60", not "+0.6". Zero stays "0".
@@ -671,7 +685,7 @@ export function formatPart(value, unit, digits, fixed = false) {
   if (!isNumber(value)) return "–";
   const rounded = Number(value.toFixed(digits));
   const sign = rounded < 0 ? "−" : rounded > 0 ? "+" : "";
-  const size = trim(Math.abs(rounded), digits, fixed && rounded !== 0);
+  const size = formatPartSize(value, digits, fixed);
   if (unit === "ms") return `${sign}${size} ms`;
   if (unit === "USD") return `${sign}$${size}`;
   return `${sign}${size}`;
@@ -827,6 +841,44 @@ export function waterfallModel(result) {
     ...shown.map((value) => decimalsUsed(value, digits)),
   );
   return { columns, delta, total, digits, partDecimals, unit };
+}
+
+// The cause's points in the last part of a saved headline ("30.2" in
+// "Prompt v2.4 · 30.2 of 31 points"): the number that part starts with,
+// after any "$", just before " of " or " ms of ".
+const HEADLINE_POINTS = /^(\D*)(\d[\d,]*(?:\.\d+)?)(?=(?: ms)? of )/;
+const HEADLINE_SEPARATOR = " · ";
+
+/**
+ * The saved headline with the cause's points written as the waterfall's
+ * bar and the cause row write them (`formatPartSize` at the model's
+ * `partDecimals`), so the three read the same string: "10.40 of 9.75
+ * points" beside "−10.40", not "10.4". Only that number changes; any "$"
+ * in front of it, the total and the words stay as saved. The headline is
+ * kept as saved with no cause in the waterfall, or when its number is not
+ * the cause's points (more than about 1% off).
+ */
+export function causeHeadline(headline, model) {
+  if (!isText(headline)) return headline;
+  const cause = listOf(model?.columns).find((column) => column?.cause);
+  if (!cause || !isNumber(cause.d) || !isNumber(cause.shown)) return headline;
+  const cut = headline.lastIndexOf(HEADLINE_SEPARATOR);
+  const head =
+    cut === -1 ? "" : headline.slice(0, cut + HEADLINE_SEPARATOR.length);
+  const tail = headline.slice(head.length);
+  const match = tail.match(HEADLINE_POINTS);
+  if (!match) return headline;
+  const [whole, before, written] = match;
+  const saved = Number(written.replace(/,/g, ""));
+  const point = written.indexOf(".");
+  const decimals = point === -1 ? 0 : written.length - point - 1;
+  const size = Math.abs(cause.d);
+  const slack = Math.max(size * 0.01, 0.5 * 10 ** -decimals) + 1e-9;
+  if (!Number.isFinite(saved) || Math.abs(saved - size) > slack) {
+    return headline;
+  }
+  const points = formatPartSize(cause.shown, model.partDecimals);
+  return `${head}${before}${points}${tail.slice(whole.length)}`;
 }
 
 const DIFF_OPS = { "+": "add", "-": "del", " ": "same" };

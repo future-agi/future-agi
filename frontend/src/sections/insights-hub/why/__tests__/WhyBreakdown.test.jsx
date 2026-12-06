@@ -118,14 +118,23 @@ const waterfallOf = (before, after, steps, rest) => [
   { kind: "anchor", label: "After", value: after },
 ];
 
-// The points the headline counts as explained, e.g. 30.2 in "30.2 of 31".
-const headlinePoints = () => {
-  const text = screen.getByRole("heading", { level: 3 }).textContent;
-  return Number(text.match(/([\d.]+) of/)[1]);
+// The cause's points as each place prints them, compared as strings so a
+// trailing zero counts: "30.2" in the headline's "30.2 of 31", and the
+// cause row and the cause's bar without their sign.
+const headline = () => screen.getByRole("heading", { level: 3 }).textContent;
+const headlinePoints = () => headline().match(/([\d.,]+) of/)[1];
+const unsigned = (text) => text.replace(/^[−+]/, "");
+const causePoints = () =>
+  unsigned(within(caused()).getByTestId("why-cause-points").textContent);
+const causeBarPoints = () => {
+  const bar = waterfall().querySelector("[data-head='true']");
+  return unsigned(within(bar).getByTestId("why-waterfall-value").textContent);
 };
-const causePoints = () => {
-  const text = within(caused()).getByTestId("why-cause-points").textContent;
-  return Number(text.replace("−", ""));
+// The headline, the cause's bar and the cause row print one string.
+const expectOneCauseString = (points) => {
+  expect(headlinePoints()).toBe(points);
+  expect(causeBarPoints()).toBe(points);
+  expect(causePoints()).toBe(points);
 };
 
 beforeEach(() => {
@@ -157,8 +166,8 @@ describe("What caused how much", () => {
 
   it("prints the cause's points as the headline does", () => {
     renderPage();
-    expect(headlinePoints()).toBe(30.2);
-    expect(causePoints()).toBe(headlinePoints());
+    expect(headline()).toBe("Prompt v2.4 · 30.2 of 31 points");
+    expectOneCauseString("30.2");
     expect(barValues()[1]).toBe("−30.2");
   });
 
@@ -182,7 +191,8 @@ describe("What caused how much", () => {
       }),
     );
     renderPage();
-    expect(causePoints()).toBe(headlinePoints());
+    expect(headline()).toBe("Prompt v2.4 · 30.2 of 30.9 points");
+    expectOneCauseString("30.2");
     expect(barValues()).toEqual(["92%", "−30.2", "−0.7", "61.1%"]);
   });
 
@@ -228,6 +238,10 @@ describe("What caused how much", () => {
   });
 
   it("writes every part at the same decimals when the cause is 10 or more and the change under 10", () => {
+    const base = explanation().result;
+    // What the engine saves: each number with three significant digits,
+    // so the cause reads "10.4" where the waterfall needs two decimals.
+    const verdictOf = (saved) => ({ ...base.verdict, headline: saved });
     const waterfallFor = (after, rest) =>
       waterfallOf(
         92,
@@ -237,25 +251,42 @@ describe("What caused how much", () => {
       );
     // A change of −9.8 beside a cause of −10.45: two decimals for both.
     state.query = loaded(
-      breakdownExplanation({ result: { waterfall: waterfallFor(82.2, 0.65) } }),
+      breakdownExplanation({
+        result: {
+          verdict: verdictOf("Prompt v2.4 · 10.4 of 9.8 points"),
+          waterfall: waterfallFor(82.2, 0.65),
+        },
+      }),
     );
     const { unmount } = renderPage();
     expect(barValues()).toEqual(["92%", "−10.45", "+0.65", "82.2%"]);
     expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
       /^−10\.45$/,
     );
+    // The headline writes the cause as the bar and the row do.
+    expect(headline()).toBe("Prompt v2.4 · 10.45 of 9.8 points");
+    expectOneCauseString("10.45");
     unmount();
     // A part with a trailing zero keeps it: "+0.60", not "+0.6".
     state.query = loaded(
-      breakdownExplanation({ result: { waterfall: waterfallFor(82.15, 0.6) } }),
+      breakdownExplanation({
+        result: {
+          verdict: verdictOf("Prompt v2.4 · 10.4 of 9.85 points"),
+          waterfall: waterfallFor(82.15, 0.6),
+        },
+      }),
     );
     const { unmount: unmountRest } = renderPage();
     expect(barValues()).toEqual(["92%", "−10.45", "+0.60", "82.15%"]);
+    expect(headline()).toBe("Prompt v2.4 · 10.45 of 9.85 points");
+    expectOneCauseString("10.45");
     unmountRest();
-    // The cause row pads too: "−10.40" beside "+0.65", not "−10.4".
+    // The cause row and the headline pad too: "10.40" beside "+0.65", not
+    // "10.4".
     state.query = loaded(
       breakdownExplanation({
         result: {
+          verdict: verdictOf("Prompt v2.4 · 10.4 of 9.75 points"),
           waterfall: waterfallOf(
             92,
             82.25,
@@ -270,6 +301,8 @@ describe("What caused how much", () => {
     expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
       /^−10\.40$/,
     );
+    expect(headline()).toBe("Prompt v2.4 · 10.40 of 9.75 points");
+    expectOneCauseString("10.40");
   });
 
   it("keeps whole parts whole when the change is written with a tenth", () => {

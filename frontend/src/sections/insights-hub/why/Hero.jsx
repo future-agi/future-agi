@@ -1,16 +1,23 @@
-import React from "react";
+import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CheckedStrip from "./CheckedStrip";
 import ForkChart from "./ForkChart";
 import NumberTiles from "./NumberTiles";
-import { confidenceLine, shownChecks } from "./whyApi";
+import {
+  causeHeadline,
+  confidenceLine,
+  shownChecks,
+  waterfallModel,
+} from "./whyApi";
 
 // The answer, above the fold: the headline (the cause and its points), the
-// Checked strip, the chart and the two "how sure" numbers. How sure we are,
-// in a word and why, the verdict's sentence and the checks behind it sit in
-// the headline's ⓘ, not on the page.
+// Checked strip, the chart and the two "how sure" numbers. The headline
+// writes the cause's points as the waterfall's bar and the cause row do,
+// so all three read the same string. How sure we are, in a word and why,
+// the verdict's sentence and the checks behind it sit in the headline's ⓘ,
+// not on the page.
 
 const CHECK_MARK = { pass: "Passed", fail: "Failed" };
 
@@ -49,14 +56,17 @@ export default function Hero({
   openLane = null,
   onOpenChip,
 }) {
-  const result = explanation?.result ?? {};
+  const saved = explanation?.result;
+  const result = saved ?? {};
   const verdict = result.verdict ?? null;
   const sure = confidenceLine(result, sources);
   const checks = shownChecks(result);
+  // The same model the waterfall draws, so the cause's points match it.
+  const model = useMemo(() => waterfallModel(saved), [saved]);
   // A completed snapshot is final, so a missing headline is not "yet".
   const headline =
     typeof verdict?.headline === "string" && verdict.headline.trim()
-      ? verdict.headline
+      ? causeHeadline(verdict.headline, model)
       : "No verdict";
   return (
     <Box component="section" aria-label="The answer">
