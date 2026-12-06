@@ -263,6 +263,34 @@ def default_threads(env=None) -> int | None:
     return max(1, env_int("TEMPORAL_DEFAULT_ACTIVITY_THREADS", 1, env=env))
 
 
+ENABLED_SETTING = "TEMPORAL_ACTIVITY_POOLS_ENABLED"
+_OFF = frozenset({"0", "false", "no", "off"})
+_ON = frozenset({"1", "true", "yes", "on"})
+
+
+def pools_enabled(env=None) -> bool:
+    """The runtime kill switch. Unset or blank means on; a value that is
+    neither on nor off is logged and keeps the default, on."""
+    env = os.environ if env is None else env
+    raw = (env.get(ENABLED_SETTING) or "").strip().lower()
+    if not raw or raw in _ON:
+        return True
+    if raw in _OFF:
+        return False
+    logger.error("activity_pools_setting_invalid", setting=ENABLED_SETTING)
+    return True
+
+
+def install_from_env(loop, env=None) -> "PoolInterceptor | None":
+    """What the worker calls. With the switch off this returns None and never
+    touches ``loop``: no routing executor and no interceptor, so every
+    activity runs on the loop's stock default executor exactly as before."""
+    if not pools_enabled(env):
+        logger.warning("activity_pools_disabled", setting=ENABLED_SETTING)
+        return None
+    return install(loop)
+
+
 def install(
     loop,
     *,

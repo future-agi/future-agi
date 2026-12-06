@@ -287,3 +287,40 @@ def test_a_nested_call_from_a_pooled_thread_does_not_wait_for_its_own_pool():
     nested, pooled = asyncio.run(run())
     assert nested.startswith("asyncio")
     assert pooled.startswith("activity-eval_batch")
+
+
+class _SpyLoop:
+    """Stands in for the worker loop: records any executor installed on it."""
+
+    def __init__(self):
+        self.installed = []
+
+    def set_default_executor(self, executor):
+        self.installed.append(executor)
+
+    def create_task(self, coro, **_kwargs):
+        coro.close()
+        return None
+
+
+@pytest.mark.parametrize("value", ["false", "0", "off", " No "])
+def test_the_kill_switch_keeps_the_stock_executor_and_adds_no_interceptor(value):
+    loop = _SpyLoop()
+
+    assert ap.install_from_env(loop, env={ap.ENABLED_SETTING: value}) is None
+    assert loop.installed == []
+
+
+@pytest.mark.parametrize(
+    "env", [{}, {ap.ENABLED_SETTING: ""}, {ap.ENABLED_SETTING: "true"}]
+)
+def test_pools_are_on_unless_switched_off(env):
+    assert ap.pools_enabled(env) is True
+
+
+def test_an_unreadable_kill_switch_is_logged_and_keeps_the_default():
+    from structlog.testing import capture_logs
+
+    with capture_logs() as records:
+        assert ap.pools_enabled({ap.ENABLED_SETTING: "maybe"}) is True
+    assert [r["event"] for r in records] == ["activity_pools_setting_invalid"]

@@ -86,6 +86,13 @@ def test_activity_pool_admission_runs_before_the_other_interceptors():
 
 
 @pytest.mark.unit
+def test_with_pools_switched_off_no_pool_interceptor_is_added():
+    assert [type(one) for one in _worker_interceptors("tasks_s", None)] == [
+        MediaToolActivityInterceptor
+    ]
+
+
+@pytest.mark.unit
 def test_exact_worker_disables_sticky_workflow_cache_for_single_slot_queue():
     assert _workflow_cache_kwargs("exact_aggregation") == {"max_cached_workflows": 0}
 
