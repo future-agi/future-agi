@@ -28643,9 +28643,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/SkillsContextRevision",
+          $ref: "#/definitions/SkillsHubEmptyRequest",
         },
-        queryParameters: {},
+        queryParameters: {
+          revision: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+        },
         responses: {
           400: {
             $ref: "#/definitions/SkillsError",
@@ -68873,7 +68881,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["sync", "upload", "credentials", "manual", "move"],
+          enum: ["sync", "upload", "credentials", "manual", "skills", "move"],
         },
         archive_artifact_id: {
           title: "Archive artifact id",
@@ -68927,6 +68935,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SecretReference",
           },
           maxItems: 10,
+        },
+        attach: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentVersionSkillAttachItem",
+          },
+        },
+        detach: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 200,
         },
       },
     },
@@ -69334,6 +69356,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source: {
           $ref: "#/definitions/AgentVersionSource",
         },
+        library_skills: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentVersionLibrarySkill",
+          },
+          readOnly: true,
+        },
         origin: {
           title: "Origin",
           type: "string",
@@ -69526,6 +69555,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
+        },
+        library_skills: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentVersionLibrarySkill",
+          },
+          readOnly: true,
         },
         created_at: {
           title: "Created at",
@@ -114175,6 +114211,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 500,
         },
+        require_note_without_evidence: {
+          title: "Require note without evidence",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     SkillsHubTagsRequest: {
@@ -126762,6 +126803,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source: {
           $ref: "#/definitions/AgentVersionSource",
         },
+        library_skills: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentVersionLibrarySkill",
+          },
+          readOnly: true,
+        },
         origin: {
           title: "Origin",
           type: "string",
@@ -126811,6 +126859,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+      },
+    },
+    AgentVersionSkillAttachItem: {
+      required: ["skill_id", "selector"],
+      type: "object",
+      properties: {
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+        },
+        selector: {
+          $ref: "#/definitions/AgentVersionSkillSelector",
         },
       },
     },
@@ -126923,6 +126985,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    AgentVersionLibrarySkill: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        skill_name: {
+          title: "Skill name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        skill_description: {
+          title: "Skill description",
+          type: "string",
+          readOnly: true,
+        },
+        selector: {
+          $ref: "#/definitions/AgentVersionSkillSelectorResponse",
+        },
+        selector_kind: {
+          title: "Selector kind",
+          type: "string",
+          enum: ["label", "version"],
+          readOnly: true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        resolved_version_id: {
+          title: "Resolved version id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        resolved_version_number: {
+          title: "Resolved version number",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        display: {
+          title: "Display",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        attached_at: {
+          title: "Attached at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+      },
     },
     AgentVersionSource: {
       required: ["kind"],
@@ -165492,6 +165623,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        used_by: {
+          title: "Used by",
+          type: "integer",
+          readOnly: true,
+        },
         source: {
           title: "Source",
           type: "object",
@@ -165598,6 +165734,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         permissions: {
           $ref: "#/definitions/SkillsHubSkillPermissions",
+        },
+        agents: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubSkillAttachedAgent",
+          },
+          readOnly: true,
         },
       },
     },
@@ -171161,6 +171304,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentVersionSkillSelector: {
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 40,
+          minLength: 1,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     AgentToolSignature: {
       type: "object",
       properties: {
@@ -171186,6 +171345,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    AgentVersionSkillSelectorResponse: {
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
         },
       },
     },
@@ -191169,6 +191345,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        used_by: {
+          title: "Used by",
+          type: "integer",
+          readOnly: true,
+        },
       },
     },
     SkillsContextCapabilityInspection: {
@@ -191863,6 +192044,108 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Is mine",
           type: "boolean",
           readOnly: true,
+        },
+      },
+    },
+    SkillsHubSkillAttachedAgent: {
+      required: [
+        "agent_id",
+        "agent_name",
+        "agent_version_id",
+        "agent_version_number",
+        "source",
+        "observe_project",
+        "selector",
+        "selector_kind",
+        "label",
+        "resolved_version_id",
+        "resolved_version_number",
+        "display",
+        "attached_at",
+      ],
+      type: "object",
+      properties: {
+        agent_id: {
+          title: "Agent id",
+          type: "string",
+          format: "uuid",
+        },
+        agent_name: {
+          title: "Agent name",
+          type: "string",
+          minLength: 1,
+        },
+        agent_version_id: {
+          title: "Agent version id",
+          type: "string",
+          format: "uuid",
+        },
+        agent_version_number: {
+          title: "Agent version number",
+          type: "integer",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        managed_by_environment: {
+          title: "Managed by environment",
+          type: "boolean",
+          default: false,
+        },
+        observe_project: {
+          required: ["id", "name"],
+          type: "object",
+          properties: {
+            id: {
+              title: "Id",
+              type: "string",
+              format: "uuid",
+            },
+            name: {
+              title: "Name",
+              type: "string",
+              minLength: 1,
+            },
+          },
+          "x-nullable": true,
+        },
+        selector: {
+          $ref: "#/definitions/SkillsHubSkillAttachedAgentSelector",
+        },
+        selector_kind: {
+          title: "Selector kind",
+          type: "string",
+          enum: ["label", "version"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        resolved_version_id: {
+          title: "Resolved version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        resolved_version_number: {
+          title: "Resolved version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        display: {
+          title: "Display",
+          type: "string",
+          minLength: 1,
+        },
+        attached_at: {
+          title: "Attached at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -199686,6 +199969,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    SkillsHubSkillAttachedAgentSelector: {
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+      },
     },
     CohortCost: {
       required: ["per_trace_mean"],

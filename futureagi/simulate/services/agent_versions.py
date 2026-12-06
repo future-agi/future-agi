@@ -70,8 +70,9 @@ KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
 KIND_CREDENTIALS = "credentials"
 KIND_MANUAL = "manual"
+KIND_SKILLS = "skills"
 KIND_MOVE = "move"
-KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_MOVE)
+KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_SKILLS, KIND_MOVE)
 
 _VOICE_HOSTED_PROVIDERS = frozenset(
     {"vapi", "retell", "bland", "livekit", "livekit_bridge"}
@@ -896,6 +897,64 @@ def manual_version(
     )
 
 
+def skills_version(
+    definition: AgentDefinition,
+    *,
+    attach: Iterable[Mapping[str, Any]] = (),
+    detach: Iterable[UUID] = (),
+    user: Any = None,
+    workspace: Any = None,
+) -> AgentVersion:
+    """Attach or detach workspace library skills as a new commit-less agent version."""
+    from simulate.services.agent_skills import (
+        plan_skills_change,
+        supports_library_skills,
+    )
+
+    workspace_id = getattr(workspace, "pk", None) or getattr(workspace, "id", None)
+    with transaction.atomic():
+        locked_definition = (
+            AgentDefinition.no_workspace_objects.select_for_update().get(
+                id=definition.id
+            )
+        )
+        if environment_owned(locked_definition.id):
+            raise HostedHarnessError(
+                "managed_by_environment",
+                "An environment manages this agent; change its skills from there",
+                status_code=409,
+            )
+        parent = _parent(locked_definition)
+        parent_runtime = _runtime(parent)
+        if not supports_library_skills(locked_definition, parent_runtime):
+            raise HostedHarnessError(
+                "skills_unsupported",
+                "Skills can only be attached to code or upload agents",
+                status_code=400,
+            )
+        next_bindings, changed, summary = plan_skills_change(
+            locked_definition,
+            parent,
+            attach=attach,
+            detach=detach,
+            workspace_id=workspace_id,
+            lock_skills=True,
+        )
+        if not changed:
+            return parent
+        return create_agent_version(
+            locked_definition,
+            parent=parent,
+            env=None,
+            trigger=Trigger.SKILLS,
+            user=user,
+            library_skills=next_bindings,
+            commit_message_override=f"Skills: {summary}",
+            force_new=True,
+            copy_parent_preflight=True,
+        )
+
+
 def move_version(
     definition: AgentDefinition,
     *,
@@ -1151,6 +1210,9 @@ def change_version(
     secret_files: Iterable[Any] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
+    attach: Iterable[Mapping[str, Any]] = (),
+    detach: Iterable[UUID] = (),
+    workspace: Any = None,
     provider: str | None = None,
     assistant_id: str | None = None,
 ) -> VersionChange:
@@ -1179,6 +1241,14 @@ def change_version(
     elif kind == KIND_MANUAL:
         version = manual_version(
             definition, prompt=prompt, settings=settings, user=user
+        )
+    elif kind == KIND_SKILLS:
+        version = skills_version(
+            definition,
+            attach=attach,
+            detach=detach,
+            user=user,
+            workspace=workspace,
         )
     elif kind == KIND_MOVE:
         version = move_version(

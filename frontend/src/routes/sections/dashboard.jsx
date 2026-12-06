@@ -580,6 +580,9 @@ const AgentOverviewTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentOverviewTab"),
 );
+const AgentSkillsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentSkillsTab"),
+);
 const AgentDefinitionTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
@@ -1487,6 +1490,7 @@ export const dashboardRoutes = (
           children: [
             { index: true, element: <AgentDetailIndexRedirect /> },
             { path: "overview", element: <AgentOverviewTab /> },
+            { path: "skills", element: <AgentSkillsTab /> },
             { path: "definition", element: <AgentDefinitionTab /> },
             {
               path: "values",
