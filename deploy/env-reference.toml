@@ -1098,7 +1098,7 @@ Distributed's `backend` read them too.
     keys = ["VOICE_CREDENTIAL_REENTRY_ENFORCED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` (`1` and `yes` also work) makes a voice agent's key saved before keys were tied to an agent version, with no provider or version recorded on it, have to be entered again with its provider and assistant before it is used. `false` keeps such a key working as before on a Save or Version Sync that keeps its destination, and when call logs are read with it; changing the provider, assistant, LiveKit server or dispatch name needs the key entered again either way."
+    text = "`true` (`1` and `yes` also work) makes a voice agent's key saved before keys were tied to an agent version, with no provider or version recorded on it, have to be entered again with its provider and assistant before it is used, and refuses a LiveKit save that has only one of the key and secret. `false` keeps such a key working as before on a Save or Version Sync that keeps its destination, and when call logs are read with it; changing to another voice provider, assistant, LiveKit server or dispatch name needs the key entered again either way."
 
   [[part.section]]
   heading = "Deployment telemetry"
