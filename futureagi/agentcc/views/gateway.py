@@ -273,23 +273,33 @@ def _guardrail_rule_slot(
     guardrails: dict[str, Any], name: str, changes: dict[str, Any]
 ) -> tuple[str, list[dict[str, Any]], int]:
     checks = guardrails.get("checks")
-    rules = guardrails.get("rules", [])
-    field, rows = "rules", rules
     if isinstance(checks, list) and checks:
-        field, rows = "checks", checks
-    # Both list projections keep the last matching name, regardless of provider.
-    for i in reversed(range(len(rows))):
-        old = rows[i]
+        # Push runs only this list while it is non-empty and ignores rules[],
+        # so every provider's edit goes here. Like push, which keys rows by
+        # registry name, the last row that projects to the same check wins.
+        registry = _RULE_TO_REGISTRY.get(name, name)
+        for i in reversed(range(len(checks))):
+            entry = checks[i]
+            row_name = entry.get("name") if isinstance(entry, dict) else None
+            if not isinstance(row_name, str):
+                continue
+            if _RULE_TO_REGISTRY.get(row_name, row_name) == registry:
+                return "checks", checks, i
+        return "checks", checks, len(checks)
+    rules = guardrails.get("rules", [])
+    # The rules projection keeps the last matching name, regardless of provider.
+    for i in reversed(range(len(rules))):
+        old = rules[i]
         if isinstance(old, dict) and old.get("name") == name:
             if futureagi_check_config(name, old, rule=True) is not None:
-                return field, rows, i
-            # Checks merge; a rules update replaces, and a toggle keeps the row.
-            changes = {**old, **changes} if field == "checks" else changes or old
+                return "rules", rules, i
+            # A rules update replaces the row, and a toggle keeps it.
+            changes = changes or old
             break
     else:
-        i = len(rows)
+        i = len(rules)
     if futureagi_check_config(name, changes, rule=True) is not None:
-        return field, rows, i
+        return "rules", rules, i
     # Preserve the existing write path for other providers.
     index = next(
         (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
