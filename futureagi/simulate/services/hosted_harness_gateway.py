@@ -3040,14 +3040,32 @@ def _load_bundle_scenarios(manifest: dict, job: HostedHarnessJob) -> list[dict]:
     return results
 
 
+# The payload sections launch and authoring may change; they merge key by key.
+_LAUNCH_PAYLOAD_SECTIONS = ("source", "agent", "metadata")
+
+
 def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None:
     """Merge fields set during launch without writing back the rest of its snapshot."""
+    # Anything outside the merged sections would be silently dropped, so refuse it.
+    other = {
+        key
+        for key in set(job.payload) | set(payload)
+        if key not in _LAUNCH_PAYLOAD_SECTIONS
+        and payload.get(key) != job.payload.get(key)
+    }
+    if other:
+        raise RuntimeError(f"launch changed unmerged payload keys: {sorted(other)}")
     changes: dict[str, dict[str, Any]] = {}
-    for section in ("source", "agent", "metadata"):
+    for section in _LAUNCH_PAYLOAD_SECTIONS:
         before = job.payload.get(section) or {}
         after = payload.get(section) or {}
         if after is before:
             continue
+        removed = set(before) - set(after)
+        if removed:
+            raise RuntimeError(
+                f"launch removed payload {section} keys: {sorted(removed)}"
+            )
         edits = {
             key: value
             for key, value in after.items()

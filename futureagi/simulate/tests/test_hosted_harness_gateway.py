@@ -7625,6 +7625,27 @@ def test_launch_keeps_payload_edits_made_during_preparation(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("change", ["other-key", "removed-key"])
+def test_launch_payload_save_refuses_changes_it_cannot_merge(organization, change):
+    from simulate.services.hosted_harness_gateway import _save_launch_payload
+
+    payload = _payload()
+    payload["metadata"]["note"] = "kept"
+    job, _ = create_hosted_job(organization, payload, idempotency_key=f"merge-{change}")
+    edited = {**job.payload, "metadata": dict(job.payload["metadata"])}
+    if change == "other-key":
+        edited["name"] = "set by launch"
+    else:
+        del edited["metadata"]["note"]
+
+    with pytest.raises(RuntimeError, match="launch"):
+        _save_launch_payload(job, edited)
+
+    job.refresh_from_db()
+    assert job.payload["metadata"]["note"] == "kept"
+
+
+@pytest.mark.django_db
 def test_author_pins_its_source_without_replacing_newer_metadata(organization):
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="author-merge")
     _write_metadata(job.id, note="saved since the job was read")
