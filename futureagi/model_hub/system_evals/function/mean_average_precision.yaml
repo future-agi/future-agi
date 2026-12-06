@@ -14,7 +14,13 @@ config:
   output: score
   eval_type_id: CustomCodeEval
   config: {}
-  config_params_desc: {hypothesis: "Retrieved items (JSON array)", reference: "Ground-truth relevant items (JSON array)"}
+  function_params_schema:
+    k:
+      type: integer
+      default: null
+      nullable: true
+      minimum: 1
+  config_params_desc: {hypothesis: "Retrieved items (JSON array)", reference: "Ground-truth relevant items (JSON array)", k: "Optional cutoff K for AP@K: only the top K retrieved items count, divided by min(K, relevant items). Leave empty for the full retrieved list."}
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
@@ -30,6 +36,23 @@ config:
         ret = parse_items(kwargs.get("hypothesis", output))
         ref = parse_items(kwargs.get("reference", expected))
         if not ref: return {"score": 0.0, "reason": "Empty reference"}
+        k = kwargs.get("k")
+        try: k = int(k) if k is not None else None
+        except (TypeError, ValueError): k = None
+        if k is not None and k > 0:
+            gt = set(str(x) for x in ref)
+            top = ret[:k]
+            hits = 0
+            sp = 0.0
+            seen = set()
+            for rank, item in enumerate(top, 1):
+                key = str(item)
+                if key in gt and key not in seen:
+                    seen.add(key)
+                    hits += 1
+                    sp += hits/rank
+            ap = sp/min(k, len(gt))
+            return {"score": float(ap), "reason": f"MAP@{k}: {ap:.4f} ({hits} relevant in top {len(top)} of {len(ret)} retrieved)"}
         gt = set(str(x) for x in ref)
         hits = 0
         sp = 0.0
