@@ -203,6 +203,13 @@ function memoryStorage() {
 }
 
 beforeEach(() => {
+  // Preset windows are computed from "now" in both the test and the view; a
+  // fixed instant keeps the two from straddling a boundary on a slow runner.
+  // The instant is after the saved fixture windows and off the hour, so the
+  // rerun and rounding tests still tell old from current and raw from floored.
+  // Only Date is faked, so timers and waits keep running in real time.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-15T12:34:56.000Z"));
   setViewport(1440);
   vi.stubGlobal("localStorage", memoryStorage());
   mocks.enriched = false;
@@ -262,6 +269,7 @@ const postsTo = (url) =>
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("InsightsView", () => {
