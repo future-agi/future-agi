@@ -620,9 +620,9 @@ def _resolve_or_create_pt_ptv(
 
     pt = _resolve_prompt_template(pt_id, organization, workspace)
     _sync_template_variables_before_version_write(pt, var_names_dict)
-    pv = _resolve_prompt_version_for_template(pv_id, pt) if pv_id else None
+    resolved = _resolve_prompt_version_for_template(pv_id, pt) if pv_id else None
 
-    if pv is None:
+    if resolved is None:
         # Create new draft PTV under existing PT
         if user is not None:
             pt.collaborators.add(user)
@@ -637,6 +637,7 @@ def _resolve_or_create_pt_ptv(
         )
         return pt, pv
 
+    pv = resolved
     if pv.is_draft:
         # Update draft PTV in-place
         pv.prompt_config_snapshot = snapshot

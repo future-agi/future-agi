@@ -34,13 +34,13 @@ def sync_nodes_for_prompt_version(prompt_version, ptn_ids=None) -> None:
 
     # Find all nodes using this prompt version. Each node is locked and its
     # link re-checked in _sync_single_node, so this read takes no locks.
-    ptn_records = PromptTemplateNode.no_workspace_objects.filter(
+    ptn_query = PromptTemplateNode.no_workspace_objects.filter(
         prompt_version=prompt_version,
         deleted=False,
     )
     if ptn_ids is not None:
-        ptn_records = ptn_records.filter(pk__in=ptn_ids)
-    ptn_records = list(ptn_records)
+        ptn_query = ptn_query.filter(pk__in=ptn_ids)
+    ptn_records = list(ptn_query)
 
     if not ptn_records:
         logger.info(
@@ -142,7 +142,7 @@ def _sync_single_node(ptn, prompt_version_id) -> bool:
                 )
                 if prompt_version is not None and prompt_version.deleted:
                     prompt_version = None
-        if prompt_version is not None:
+        if prompt_version is not None and node is not None:
             version = node.graph_version
             graph = version.graph
 
@@ -152,7 +152,7 @@ def _sync_single_node(ptn, prompt_version_id) -> bool:
             # Sync dataset columns to match new exposed ports
             sync_dataset_columns(graph, version)
 
-    if prompt_version is None:
+    if prompt_version is None or node is None:
         logger.info(
             "node_sync_skipped",
             node_id=str(ptn.node_id),
