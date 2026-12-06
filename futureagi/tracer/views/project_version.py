@@ -121,9 +121,10 @@ def _soft_delete_project_version_tree(project_versions):
             .values_list("pk", flat=True)
         )
         traces = list(
-            Trace.no_workspace_objects.using("default").filter(
-                project_version_id__in=[version.id for version in project_versions]
-            )
+            Trace.no_workspace_objects.using("default")
+            .filter(project_version_id__in=[version.id for version in project_versions])
+            .only("id", "project_id", "session_id")
+            .order_by()
         )
         # Reuse retirement-before-eval-sweep ordering and the same transaction;
         # capture trace/session lineage before the source rows are tombstoned.

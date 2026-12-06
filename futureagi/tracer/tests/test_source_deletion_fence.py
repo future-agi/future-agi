@@ -15,10 +15,11 @@ import pytest
 from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 
+from tfc.temporal.eval_tasks.activities import _requeue_lost_entry_sync
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightRun, InsightUnit
-from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow
-from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+from tracer.models.observation_span import EvalEntryStatus, EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion, ProjectVersionWinner
 from tracer.models.trace import Trace
@@ -26,6 +27,7 @@ from tracer.models.trace_annotation import TraceAnnotation
 from tracer.models.trace_error_analysis import ErrorClusterTraces
 from tracer.models.trace_session import TraceSession
 from tracer.services import analysis_retention as retention
+from tracer.services import instant_eval_answers
 from tracer.services.eval_tasks import entries, reconciler
 from tracer.services.eval_tasks.running_task import InactiveTask
 from tracer.services.instant_eval_rows import RUN_MARKER
@@ -156,6 +158,20 @@ def blocked_query(pid):
     pytest.fail("second connection did not block on the expected fence")
 
 
+def assert_no_descendant_writes(pid, models):
+    # MVCC hides another transaction's writes. Relation locks reveal whether
+    # it has already attempted a descendant mutation before taking its fence.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT c.relname FROM pg_locks l "
+            "JOIN pg_class c ON c.oid = l.relation "
+            "WHERE l.pid = %s AND l.granted "
+            "AND l.mode = 'RowExclusiveLock' AND c.relname = ANY(%s)",
+            [pid, [model._meta.db_table for model in models]],
+        )
+        assert cursor.fetchall() == []
+
+
 @pytest.mark.parametrize("edge", ["trace", "version"])
 def test_delete_locks_project_before_changing_descendants(source, edge):
     ready, pid = Event(), []
@@ -170,6 +186,24 @@ def test_delete_locks_project_before_changing_descendants(source, edge):
             assert ready.wait(5)
             sql = blocked_query(pid[0])
             assert Project._meta.db_table in sql and "FOR NO KEY UPDATE" in sql
+            assert_no_descendant_writes(
+                pid[0],
+                (
+                    Trace,
+                    ObservationSpan,
+                    ProjectVersion,
+                    ProjectVersionWinner,
+                    EvalTask,
+                    EvalLogger,
+                    InstantEvalRun,
+                    InstantEvalRow,
+                    InstantEvalAnswer,
+                    InsightRun,
+                    InsightUnit,
+                    TraceAnnotation,
+                    ErrorClusterTraces,
+                ),
+            )
             for obj in (source.trace, source.span, source.version, source.task):
                 obj.refresh_from_db()
                 assert not obj.deleted
@@ -195,6 +229,9 @@ def test_applying_reconcile_finishes_before_retirement_and_is_swept(
             assert ready.wait(5)
             sql = blocked_query(pid[0])
             assert EvalTask._meta.db_table in sql and "UPDATE" in sql
+            assert_no_descendant_writes(
+                pid[0], (Trace, ObservationSpan, EvalLogger, TraceAnnotation)
+            )
             source.span.refresh_from_db()
             assert not source.span.deleted
             return root_response
@@ -254,6 +291,135 @@ def test_buffered_reconcile_cannot_write_after_retirement(
             result.result(timeout=10)
     source.reader.list_root_spans_by_trace_ids.assert_not_called()
     assert_retired(source)
+
+
+@pytest.mark.parametrize("edge", ["trace", "version"])
+def test_lost_worker_recovery_releases_entry_before_answer_copy(
+    source, monkeypatch, edge
+):
+    entry, _ = add_membership(source)
+    EvalLogger.no_workspace_objects.filter(pk=entry.pk).update(
+        status=EvalEntryStatus.RUNNING,
+        attempts=1,
+        updated_at=timezone.now(),
+    )
+    ready, entry_locked, permit_terminal, pid = Event(), Event(), Event(), []
+    terminal = entries.mark_terminal
+    sweep = trace_view.soft_delete_eval_results
+    record_answer = instant_eval_answers.record_answer
+    copy_failures = []
+
+    def copy_without_lock_failure(entry_id):
+        try:
+            return record_answer(entry_id)
+        except Exception as exc:
+            # The best-effort boundary swallows copy errors. Observe them here
+            # so a deadlock victim inside its savepoint cannot make this pass.
+            copy_failures.append(type(exc))
+            raise
+
+    copy = mock.Mock(side_effect=copy_without_lock_failure)
+    monkeypatch.setattr(instant_eval_answers, "record_answer", copy)
+
+    def terminal_while_entry_locked(*args, **kwargs):
+        # The real recovery activity already holds this entry FOR UPDATE.
+        entry_locked.set()
+        assert permit_terminal.wait(10)
+        return terminal(*args, **kwargs)
+
+    def sweep_after_run_retirement(results):
+        # The delete now holds the run/task locks until its outer commit.
+        # Let recovery finish while its entry is still locked. An immediate
+        # answer copy would wait on our run while this sweep waits on its entry.
+        source.run.refresh_from_db()
+        assert source.run.cancelled_at is not None
+        assert entry_locked.is_set()
+        permit_terminal.set()
+        return sweep(results)
+
+    monkeypatch.setattr(entries, "mark_terminal", terminal_while_entry_locked)
+    monkeypatch.setattr(
+        trace_view, "soft_delete_eval_results", sweep_after_run_retirement
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        recovery = pool.submit(
+            worker, lambda: _requeue_lost_entry_sync(str(entry.pk)), ready, pid
+        )
+        try:
+            assert ready.wait(5) and entry_locked.wait(5)
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '10s'")
+                delete_source(source, edge)
+        finally:
+            permit_terminal.set()
+        result = recovery.result(timeout=10)
+    assert result == {
+        "entry_id": str(entry.pk),
+        "status": str(EvalEntryStatus.ERRORED),
+    }
+    copy.assert_called_once_with(entry.pk)
+    assert copy_failures == []
+    assert_retired(source)
+
+
+@pytest.mark.parametrize("enclosing", [False, True])
+def test_answer_copy_is_immediate_only_without_an_enclosing_transaction(
+    monkeypatch, enclosing
+):
+    copy = mock.Mock()
+    monkeypatch.setattr(instant_eval_answers, "is_instant_task", lambda task_id: True)
+    monkeypatch.setattr(instant_eval_answers, "record_answer", copy)
+    if enclosing:
+        with transaction.atomic():
+            entries._record_instant_answer("entry", "task")
+            copy.assert_not_called()
+    else:
+        entries._record_instant_answer("entry", "task")
+    copy.assert_called_once_with("entry")
+
+
+@pytest.mark.parametrize("savepoint", [False, True])
+def test_rolled_back_answer_copy_is_discarded(monkeypatch, savepoint):
+    copy = mock.Mock()
+    monkeypatch.setattr(instant_eval_answers, "is_instant_task", lambda task_id: True)
+    monkeypatch.setattr(instant_eval_answers, "record_answer", copy)
+
+    def rollback():
+        with transaction.atomic():
+            entries._record_instant_answer("rolled-back", "task")
+            copy.assert_not_called()
+            raise ValueError("synthetic rollback")
+
+    if savepoint:
+        with transaction.atomic():
+            with pytest.raises(ValueError, match="synthetic rollback"):
+                rollback()
+            entries._record_instant_answer("committed", "task")
+            copy.assert_not_called()
+        copy.assert_called_once_with("committed")
+    else:
+        with pytest.raises(ValueError, match="synthetic rollback"):
+            rollback()
+        copy.assert_not_called()
+
+
+@pytest.mark.parametrize("enclosing", [False, True])
+def test_answer_copy_failure_remains_best_effort(monkeypatch, enclosing):
+    copy = mock.Mock(side_effect=RuntimeError("synthetic copy failure"))
+    monkeypatch.setattr(instant_eval_answers, "is_instant_task", lambda task_id: True)
+    monkeypatch.setattr(instant_eval_answers, "record_answer", copy)
+    if enclosing:
+        with transaction.atomic():
+            entries._record_instant_answer("entry", "task")
+            copy.assert_not_called()
+    else:
+        entries._record_instant_answer("entry", "task")
+    copy.assert_called_once_with("entry")
+    # A failed derived copy neither escapes commit nor poisons the connection.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+        assert cursor.fetchone() == (1,)
 
 
 def test_live_instant_reconcile_still_materializes(source):

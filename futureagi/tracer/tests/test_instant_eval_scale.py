@@ -1465,7 +1465,12 @@ def test_instant_sizing_applies_at_any_size(observe_project, yes_no):
 # ─── Answers as they land, stalled runs, model by day ────────────────────────
 @pytest.mark.django_db
 def test_an_answer_lands_in_the_answer_table_when_its_entry_finishes(
-    auth_client, observe_project, yes_no, fake_view, started
+    auth_client,
+    observe_project,
+    yes_no,
+    fake_view,
+    started,
+    django_capture_on_commit_callbacks,
 ):
     from tracer.models.instant_eval import InstantEvalAnswer
     from tracer.services.eval_tasks.entries import mark_terminal
@@ -1479,7 +1484,9 @@ def test_an_answer_lands_in_the_answer_table_when_its_entry_finishes(
     entry.status = EvalEntryStatus.RUNNING
     EvalLogger.objects.bulk_create([entry])
     assert not InstantEvalAnswer.objects.filter(task_id=task.id).exists()
-    assert mark_terminal(entry, EvalEntryStatus.COMPLETED, config_hash="h", epoch=None)
+    # pytest's wrapping transaction never commits; execute its commit callbacks.
+    with django_capture_on_commit_callbacks(execute=True):
+        assert mark_terminal(entry, EvalEntryStatus.COMPLETED, config_hash="h", epoch=None)
     answer = InstantEvalAnswer.objects.get(task_id=task.id)
     assert (answer.label, answer.confidence, answer.config_id) == ("No", 0.3, yes_no.id)
     assert answer.row.row_id == ids[0] and answer.time == answer.row.time
@@ -2840,7 +2847,9 @@ def test_the_summary_reads_with_a_legacy_browser_time_zone(
 
 
 @pytest.mark.django_db
-def test_a_landed_entry_of_another_eval_task_costs_no_instant_eval_sql(monkeypatch):
+def test_a_landed_entry_of_another_eval_task_costs_no_instant_eval_sql(
+    monkeypatch, django_capture_on_commit_callbacks
+):
     from tracer.services import instant_eval_answers
     from tracer.services.eval_tasks import entries
 
@@ -2850,7 +2859,9 @@ def test_a_landed_entry_of_another_eval_task_costs_no_instant_eval_sql(monkeypat
     entries._record_instant_answer("entry-1", "continuous-task")
     entries._record_instant_answer("entry-2", None)
     assert copied == []
-    entries._record_instant_answer("entry-3", "run")
+    with django_capture_on_commit_callbacks(execute=True):
+        entries._record_instant_answer("entry-3", "run")
+        assert copied == []
     assert copied == ["entry-3"]
 
 
