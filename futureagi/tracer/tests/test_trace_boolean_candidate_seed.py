@@ -11,6 +11,7 @@ from copy import deepcopy
 from datetime import timedelta
 
 import pytest
+from clickhouse_driver.errors import ServerException
 
 from tracer.selectors import trace_filter_reads as selector
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
@@ -256,6 +257,33 @@ def test_failed_probe_retains_boundary_and_disables_for_request(error):
         < expected_end
     )
     assert retry.calls[0][1].get("filter_before_id") is None
+
+
+def test_terminal_failure_is_the_required_read_not_the_recovered_probe():
+    class RequiredReadTimesOut(Transport):
+        def dispatch(self, query, params):
+            if self.probe_seen and "root_discovery_start_us" not in params:
+                raise ServerException("SELECT private_payload", code=159)
+            return super().dispatch(query, params)
+
+    transport = RequiredReadTimesOut(
+        probe_error=ServerException("SELECT private_payload", code=241)
+    )
+    failed = numeric.page(subject(), transport)
+
+    assert not failed.complete
+    assert [a.kind for a in failed.attempts] == ["seed", "root_time_discovery", "seed"]
+    # The optional probe's memory cap and the required seed's timeout are both
+    # read-budget failures; the history keeps both in the order they ran.
+    assert [a.error_code for a in failed.attempts] == [
+        None,
+        "read_budget_exceeded",
+        "read_budget_exceeded",
+    ]
+    assert [a.ch_code for a in failed.attempts] == [None, 241, 159]
+    assert failed.terminal_failure is failed.attempts[2]
+    assert failed.terminal_failure.failure_reason == "clickhouse_unavailable"
+    assert "private_payload" not in repr(failed)
 
 
 def test_failed_probe_never_recurs_after_later_empty_seeds():
