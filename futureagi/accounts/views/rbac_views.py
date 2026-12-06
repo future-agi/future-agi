@@ -1144,30 +1144,16 @@ class MemberRemoveAPIView(APIView):
             )
 
         with transaction.atomic():
-            # Last owner guard (B4 fix: race-safe with select_for_update)
-            if target_membership.level_or_legacy >= Level.OWNER:
-                owner_count = (
-                    OrganizationMembership.objects.select_for_update()
-                    .filter(
-                        organization=organization,
-                        is_active=True,
-                        level__gte=Level.OWNER,
-                    )
-                    .count()
-                )
-                # Also count legacy owners without level set
-                legacy_owner_count = (
-                    OrganizationMembership.objects.select_for_update()
-                    .filter(
-                        organization=organization,
-                        is_active=True,
-                        level__isnull=True,
-                        role="Owner",
-                    )
-                    .count()
-                )
-                if (owner_count + legacy_owner_count) <= 1:
-                    return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
+            # Last owner guard: the target's account and the legacy Owner
+            # accounts, then the Owner membership rows, locked; whether the
+            # target is an Owner is read under those locks.
+            from accounts.views.workspace_management import is_last_active_owner
+
+            target_account = User.objects.filter(id=user_id).first()
+            if target_account is not None and is_last_active_owner(
+                target_account, organization
+            ):
+                return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
 
             was_active = target_membership.is_active
             target_user = User.objects.filter(id=user_id).first()
