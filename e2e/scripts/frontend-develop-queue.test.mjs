@@ -48,7 +48,8 @@ test('only frontend quality, build, selection and verdict can run on a merge gro
     assert.equal(checkoutOf(name).with.ref, '${{ github.event.merge_group.head_sha }}');
   }
   // Every PR must report the aggregate, so relevance is decided in the job, not by a trigger filter.
-  assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened'] });
+  // ready_for_review starts the full run after a draft's run skipped the checks.
+  assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] });
   const queuePaths = [...filter.run.matchAll(/^\s*'([^']+)'\s*$/gm)].map(match => match[1]);
   assert.deepEqual(queuePaths, workflow.on.push.paths);
   assert.equal(landed.if, gateEvents);

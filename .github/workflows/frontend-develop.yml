@@ -7,15 +7,14 @@ on:
       - "frontend/**"
       - ".github/workflows/frontend-develop.yml"
   pull_request:
-    # The default activity types plus ready_for_review: a draft's runs skip
-    # the tests and the build, and marking it ready starts the full run.
-    types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
     # No paths filter: Frontend Develop Pass is meant to be a required check,
     # and a path-filtered workflow never reports it on a PR that does not touch
     # the frontend, which would leave that PR waiting forever. The changes job
     # applies the push path list to the PR's own diff instead.
-    types: [opened, synchronize, reopened]
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the tests and the build, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
   schedule:

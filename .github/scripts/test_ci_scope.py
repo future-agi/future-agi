@@ -1172,7 +1172,9 @@ class CandidateScope(unittest.TestCase):
                 == 0
             )
 
-        dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        span = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        # Job names only: drop YAML comments between the needs list and the condition.
+        dependencies = "\n".join(line.split("#", 1)[0] for line in span.splitlines())
         with self.subTest(case="required dependencies"):
             self.assertEqual(
                 set(re.findall(r"[a-z][a-z0-9-]*", dependencies)), set(required)
