@@ -10,6 +10,9 @@ Covers:
 
 """
 
+import threading
+import time
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -25,6 +28,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services import member_role_service
+from accounts.services.token_service import accept_pending_invites
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -4129,3 +4133,353 @@ class TestMemberRoleSubAdminRecheck:
         assert writes, sql
         assert pk_order in sql[invite_locks[0]], sql
         assert account_locks[0] < invite_locks[0] < membership_locks[0] < writes[0], sql
+
+
+# ===================================================================
+# Invite accept and the role update take the rows in the same order
+# ===================================================================
+
+THREAD_TIMEOUT_S = 30
+
+
+def _run_in_thread(target):
+    """Run ``target`` on its own DB connection and return its outcome."""
+    outcome = {}
+
+    def runner():
+        try:
+            outcome["value"] = target()
+        except Exception as exc:  # noqa: BLE001 - surfaced to the test thread
+            outcome["error"] = exc
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=runner)
+    thread.start()
+    return thread, outcome
+
+
+def _wait_for_a_lock_waiter():
+    """Poll until another session is blocked on a row lock."""
+    deadline = time.monotonic() + THREAD_TIMEOUT_S
+    with connection.cursor() as cursor:
+        while time.monotonic() < deadline:
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if cursor.fetchone()[0]:
+                return True
+            time.sleep(0.05)
+    return False
+
+
+def _accept_pauses_after_the_membership_write(locked, release):
+    """Pause ``OrganizationInvite.accept`` at its first workspace lookup: after
+    it has written the org membership row and before it saves the invite. A
+    role update started there finds the rows accept holds at that point, so
+    the test shows the lock order rather than a pause inside it."""
+    manager = Workspace._base_manager
+    real = manager.get
+
+    def get_and_hold(*args, **kwargs):
+        row = real(*args, **kwargs)
+        if not locked.is_set():
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+        return row
+
+    return patch.object(manager, "get", get_and_hold)
+
+
+def _invitee(organization, email):
+    """An org Viewer invited but not accepted yet: the org membership row is
+    there, turned off."""
+    target = _make_user(organization, email, "Viewer", Level.VIEWER)
+    OrganizationMembership._base_manager.filter(
+        user=target, organization=organization
+    ).update(is_active=False)
+    return target
+
+
+def _offer_invite(inviter, organization, workspace, target, level):
+    """A pending invite for ``target`` at ``level``, with Workspace Viewer
+    access to ``workspace``."""
+    return OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=target.email,
+        level=level,
+        workspace_access=[
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+        ],
+        invited_by=inviter,
+        status=InviteStatus.PENDING,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestInviteAcceptRaceWithRoleUpdate:
+    """A sign-in that accepts a pending invite and a role update by a
+    Workspace Admin below org Admin both lock the account row first, so the
+    update waits for the accept to commit instead of deadlocking with it."""
+
+    @pytest.mark.django_db(transaction=True)
+    def test_role_update_waits_for_the_sign_in_accept(
+        self, user, organization, workspace
+    ):
+        suffix = uuid.uuid4().hex[:8]
+        actor = _make_user(
+            organization, f"race-actor-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        target = _invitee(organization, f"race-target-{suffix}@futureagi.com")
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
+        locked = threading.Event()
+        release = threading.Event()
+
+        def sign_in_accept():
+            # Signing in accepts every pending invite of the account.
+            return accept_pending_invites(User.objects.get(pk=target.pk))
+
+        def role_update():
+            # The view sets the request's organization before the service runs.
+            set_workspace_context(organization=organization)
+            # The target's org level, sent unchanged, with a workspace level
+            # other than the invite's.
+            return member_role_service.update_member_role(
+                organization=organization,
+                actor=User.objects.get(pk=actor.pk),
+                target_user_id=target.id,
+                org_level=Level.VIEWER,
+                workspace_access=access,
+                workspace_access_provided=True,
+            )
+
+        updating = None
+        with _accept_pauses_after_the_membership_write(locked, release):
+            accepting, accept_outcome = _run_in_thread(sign_in_accept)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), accept_outcome
+                updating, update_outcome = _run_in_thread(role_update)
+                blocked = _wait_for_a_lock_waiter()
+                updating.join(0.5)
+                waited = updating.is_alive()
+            finally:
+                release.set()
+                accepting.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        assert blocked, "the role update never waited on the accept's account lock"
+        assert waited, update_outcome
+        assert not accepting.is_alive(), "the accept did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else.
+        assert "error" not in accept_outcome, accept_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        changes = update_outcome["value"]
+        assert changes["org_level"] == {"old": Level.VIEWER, "new": Level.VIEWER}
+        # The accept committed first and applied the invite; the role update,
+        # which waited, found no pending invite left to rewrite.
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+        ]
+        assert invite.accepted_by_id == target.id
+        org_row = OrganizationMembership._base_manager.get(
+            user=target, organization=organization
+        )
+        assert (org_row.is_active, org_row.deleted) == (True, False)
+        assert org_row.level == invite.level == Level.VIEWER
+        assert org_row.role == Level.to_org_string(Level.VIEWER)
+        # The role update ran after it, so its workspace level is the one kept.
+        ws_row = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert (ws_row.is_active, ws_row.deleted) == (True, False)
+        assert ws_row.level == Level.WORKSPACE_MEMBER
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestInviteAcceptLockOrder:
+    """``OrganizationInvite.accept`` locks the account row, then its own
+    invite row, before it writes the org membership, and applies the invite
+    as it reads it under that lock."""
+
+    def test_accept_locks_the_account_then_the_invite_before_the_membership(
+        self, user, organization, workspace
+    ):
+        target = _invitee(organization, "accept-order@futureagi.com")
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+
+        with CaptureQueriesContext(connection) as queries:
+            invite.accept(target)
+
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+        sql = [query["sql"] for query in queries.captured_queries]
+        account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
+        invite_locks = _own_row_locks(queries, OrganizationInvite, "FOR UPDATE")
+        writes = _row_writes(queries, OrganizationMembership)
+        assert account_locks, sql
+        assert invite_locks, sql
+        assert writes, sql
+        assert account_locks[0] < invite_locks[0] < writes[0], sql
+
+    def test_accept_applies_the_invite_level_read_under_the_lock(
+        self, user, organization, workspace
+    ):
+        target = _invitee(organization, "accept-reread@futureagi.com")
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        # A change to the invite commits after this object was loaded.
+        OrganizationInvite.objects.filter(pk=invite.pk).update(level=Level.MEMBER)
+        assert invite.level == Level.VIEWER
+
+        invite.accept(target)
+
+        org_row = OrganizationMembership._base_manager.get(
+            user=target, organization=organization
+        )
+        assert org_row.is_active is True
+        assert org_row.level == Level.MEMBER
+        assert org_row.role == Level.to_org_string(Level.MEMBER)
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.level == Level.MEMBER
+
+
+# ===================================================================
+# Membership removed or turned off after the checks, any actor
+# ===================================================================
+
+
+def _membership_changes_after_the_check(target, organization, **fields):
+    """Patch the last check ``update_member_role`` makes before its
+    transaction (it runs for every actor) so that, just after it passes,
+    ``target``'s org membership takes ``fields``: what the update sees when a
+    removal or deactivation of the target commits in between."""
+    real = member_role_service._check_sub_admin_level_change
+
+    def _check(**kwargs):
+        real(**kwargs)
+        OrganizationMembership._base_manager.filter(
+            user=target, organization=organization
+        ).update(**fields)
+
+    return patch(
+        "accounts.services.member_role_service._check_sub_admin_level_change",
+        side_effect=_check,
+    )
+
+
+def _writes_after(queries, position):
+    """Positions after ``position`` of the captured statements that write."""
+    return [
+        i
+        for i, query in enumerate(queries.captured_queries)
+        if i > position and query["sql"].startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRoleRemovalRecheck:
+    """For every actor, the target's org membership is read again under its
+    row lock: one removed, or turned off with no pending invite, after the
+    checks made before the transaction refuses the update before any write."""
+
+    @pytest.fixture(params=["ws_admin_member", "org_admin"])
+    def actor(self, request, organization, workspace):
+        if request.param == "org_admin":
+            return _make_user(
+                organization, "rmcheck-admin@futureagi.com", "Admin", Level.ADMIN
+            )
+        actor = _make_user(
+            organization, "rmcheck-wsadmin@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        return actor
+
+    @pytest.fixture
+    def target(self, organization, workspace):
+        """Org Viewer with a Workspace Viewer row in ``workspace``, no invite."""
+        target = _make_user(
+            organization, "rmcheck-target@futureagi.com", "Viewer", Level.VIEWER
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        return target
+
+    def _set_org_level(self, organization, workspace, actor, target):
+        # The target's org level, sent unchanged, with a workspace level the
+        # update would write.
+        return member_role_service.update_member_role(
+            organization=organization,
+            actor=actor,
+            target_user_id=target.id,
+            org_level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+            workspace_access_provided=True,
+        )
+
+    def _assert_refused_before_any_write(self, queries):
+        sql = [query["sql"] for query in queries.captured_queries]
+        account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
+        membership_locks = _own_row_locks(
+            queries, OrganizationMembership, "FOR NO KEY UPDATE"
+        )
+        assert account_locks, sql
+        assert membership_locks, sql
+        assert account_locks[0] < membership_locks[0], sql
+        # The change made before the transaction is the only write.
+        assert not _writes_after(queries, account_locks[0]), sql
+
+    def _assert_levels_unchanged(self, target, organization, workspace):
+        org_row = OrganizationMembership._base_manager.get(
+            user=target, organization=organization
+        )
+        assert org_row.level == Level.VIEWER
+        assert org_row.role == "Viewer"
+        ws_row = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert (ws_row.level, ws_row.is_active) == (Level.WORKSPACE_VIEWER, True)
+        return org_row
+
+    def test_membership_removed_after_the_check_is_refused(
+        self, organization, workspace, actor, target
+    ):
+        removed = _membership_changes_after_the_check(
+            target, organization, deleted=True, deleted_at=timezone.now()
+        )
+
+        with removed, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._set_org_level(organization, workspace, actor, target)
+
+        assert refused.value.code == "MEMBER_NOT_IN_ORG"
+        assert refused.value.status_code == status.HTTP_400_BAD_REQUEST
+        self._assert_refused_before_any_write(queries)
+        org_row = self._assert_levels_unchanged(target, organization, workspace)
+        assert org_row.deleted is True
+
+    def test_membership_turned_off_after_the_check_is_refused(
+        self, organization, workspace, actor, target
+    ):
+        turned_off = _membership_changes_after_the_check(
+            target, organization, is_active=False
+        )
+
+        with turned_off, CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._set_org_level(organization, workspace, actor, target)
+
+        assert refused.value.code == "MEMBER_DEACTIVATED_ROLE_UPDATE"
+        assert refused.value.status_code == status.HTTP_400_BAD_REQUEST
+        self._assert_refused_before_any_write(queries)
+        org_row = self._assert_levels_unchanged(target, organization, workspace)
+        assert (org_row.is_active, org_row.deleted) == (False, False)
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email__iexact=target.email
+        ).exists()
