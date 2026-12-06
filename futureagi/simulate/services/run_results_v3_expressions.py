@@ -51,7 +51,15 @@ class _ScoreTextInRange(Func):
 
     output_field = BooleanField()
 
-    def as_sql(self, compiler, connection, **extra_context):
+    def as_sql(
+        self,
+        compiler,
+        connection,
+        function=None,
+        template=None,
+        arg_joiner=None,
+        **extra_context,
+    ):
         text, params = compiler.compile(self.source_expressions[0])
         low, high = SCORE_MAGNITUDE_RANGE
         # CASE, so the numeric cast never sees text over the length bound.
