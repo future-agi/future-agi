@@ -55,7 +55,10 @@ function isAllowedStaticPlaceholderUrlMatch(text, matchStart, matchText) {
   }
   const before = matchStart > 0 ? text[matchStart - 1] : '';
   const after = text[matchStart + matchText.length] ?? '';
-  return (before === '"' || before === "'" || before === '`') && after === before;
+  if ((before === '"' || before === "'" || before === '`') && after === before) {
+    return true;
+  }
+  return before === ' ' && after === ')';
 }
 
 function containsCapabilityUrl(text, allowStaticPlaceholders = false) {

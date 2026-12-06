@@ -464,6 +464,44 @@ test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit J
     );
   }
 
+  // Parenthetical placeholder example inside static JS help copy (e.g. livekitUrl.js) is allowed,
+  // while any path/query extension inside parentheses is still rejected.
+  const assetParentheticalExample = baseCapture();
+  assetParentheticalExample.responses.push({
+    url: 'http://localhost:8100/assets/PlatformConnectFlow-abc123.js',
+    pathname: '/assets/PlatformConnectFlow-abc123.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText:
+      'const LIVEKIT_URL_ERROR = "LiveKit URL must start with wss:// or https:// (for example, wss://your-project.livekit.cloud).";',
+  });
+  auditBrowserT17Capture(assetParentheticalExample, {
+    label: 'asset-parenthetical-placeholder-ok',
+    executionId: 'exec-1',
+    sentinel,
+    allowAuthorizedTrialPath: true,
+  });
+
+  const assetParentheticalBypass = baseCapture();
+  assetParentheticalBypass.responses.push({
+    url: 'http://localhost:8100/assets/PlatformConnectFlow-abc123.js',
+    pathname: '/assets/PlatformConnectFlow-abc123.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText:
+      'const LIVEKIT_URL_ERROR = "LiveKit URL (for example, wss://your-project.livekit.cloud/listen?token=abc).";',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetParentheticalBypass, {
+        label: 'asset-parenthetical-placeholder-bypass',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
   // Comma-extended placeholder URL must not bypass exact placeholder matching.
   const assetPlaceholderBypass = baseCapture();
   assetPlaceholderBypass.responses.push({
