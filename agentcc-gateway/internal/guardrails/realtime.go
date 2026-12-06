@@ -185,12 +185,11 @@ func realtimeDigest(cfg *tenant.OrgConfig, keyID string) [32]byte {
 }
 
 // watchRevision records in bound the revision snap it was bound from, and
-// refuses the session (503 guardrail_unavailable, before any dial) if that
-// revision is already behind what the session would bind from now: a newer
-// snapshot is published (the request took snap earlier), or the store holds
-// a config not yet published (its build is under way or failed). Otherwise
-// the session would be dialled and then end on its first frame. A config
-// change that does not touch what the session binds from does not refuse it.
+// refuses the session before any dial (realtimeConfigUpdating) while the
+// org's config is between revisions: the published snapshot is behind the
+// store (a build is under way or failed), or the request took snap before a
+// newer snapshot that changes what the session binds was published.
+// Otherwise the session would be dialled and then end on its first frame.
 func (p *GuardrailPlugin) watchRevision(bound *RealtimePolicy, rc *models.RequestContext, snap *orgSnapshot) *models.APIError {
 	if snap == nil {
 		return nil
@@ -200,11 +199,26 @@ func (p *GuardrailPlugin) watchRevision(bound *RealtimePolicy, rc *models.Reques
 	if snap.hasConfig {
 		bound.slot = p.slotFor(snap.orgID)
 	}
-	if bound.Current() != nil || realtimeDigest(p.tenantStore.Get(snap.orgID), bound.keyID) != bound.boundRules {
-		return &models.APIError{Status: 503, Type: models.ErrTypeGuardrail,
-			Code: "guardrail_unavailable", Message: "org guardrail config is being updated; reconnect shortly"}
+	// With nothing published (no config, or a failed first build), snap was
+	// read from the store by this request and is compared with it instead.
+	published := p.publishedOrgSnapshot(snap.orgID)
+	if published == nil {
+		published = snap
+	}
+	if p.behindStore(published) || bound.Current() != nil {
+		return realtimeConfigUpdating()
 	}
 	return nil
+}
+
+// realtimeConfigUpdating refuses a realtime session before the dial while its
+// org's guardrail config is between revisions. Nothing has reached the
+// vendor, so it is retryable: it is not guardrail_unavailable, which the
+// error writer marks x-should-retry: false (a refusal after a completed
+// provider call must not replay it), and Retry-After asks for a short wait.
+func realtimeConfigUpdating() *models.APIError {
+	return &models.APIError{Status: 503, Type: models.ErrTypeGuardrail, Code: "guardrail_config_updating",
+		Message: "org guardrail config is being updated; reconnect shortly", RetryAfter: "1"}
 }
 
 // RealtimeText names the directions in which a realtime session carries text

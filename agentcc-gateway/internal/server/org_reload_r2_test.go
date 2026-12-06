@@ -164,8 +164,9 @@ func TestOrgReloadSpeechFiltersRefuseAfterPolicyChange(t *testing.T) {
 }
 
 // A speech session whose binding is already behind the org's guardrail
-// config (the new revision is not published yet) is refused with 503 before
-// the vendor is dialled, not after the dial on its first frame.
+// config (the new revision is not published yet) is refused with a
+// retryable 503 before the vendor is dialled or the client upgraded, not
+// after the dial on its first frame.
 func TestOrgReloadSpeechBindBehindTheConfigIsRefusedBeforeTheDial(t *testing.T) {
 	f := newSpeechFixture(t, "cartesia", "pre", "managed", "block", nil)
 	client, _, err := f.dial(t, "/cartesia/tts/websocket", nil)
@@ -191,8 +192,11 @@ func TestOrgReloadSpeechBindBehindTheConfigIsRefusedBeforeTheDial(t *testing.T) 
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if err == nil || resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), `"code":"guardrail_unavailable"`) {
+	if err == nil || resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), `"code":"guardrail_config_updating"`) {
 		t.Fatalf("binding behind the config was not refused before the dial: status=%d body=%s err=%v", resp.StatusCode, body, err)
+	}
+	if resp.Header.Get("Retry-After") == "" || resp.Header.Get("x-should-retry") == "false" {
+		t.Fatalf("refusal before the dial is not marked retryable: %v", resp.Header)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

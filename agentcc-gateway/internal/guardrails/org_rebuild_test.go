@@ -612,7 +612,7 @@ func TestOrgReloadRealtimeSessionRefusedAfterRevisionChange(t *testing.T) {
 	}
 	// Binding again on the same request would bind its own, outdated
 	// revision, so it is refused before any dial.
-	if rebound, err := p.BindRealtime(first, RealtimeTextBoth); err == nil || err.Status != 503 || err.Code != "guardrail_unavailable" {
+	if rebound, err := p.BindRealtime(first, RealtimeTextBoth); err == nil || err.Status != 503 || err.Code != "guardrail_config_updating" {
 		t.Fatalf("binding again on a request holding an outdated revision: %v %+v", rebound, err)
 	}
 
@@ -752,18 +752,17 @@ func TestOrgReloadRealtimeSessionFollowsOnlyWhatItBinds(t *testing.T) {
 	}
 }
 
-// A realtime session is refused before the dial (503) while the published
-// revision is behind the store in what the session would bind: after a
-// failed build of the new config, and in the window before a change is
-// published. A store change that does not touch what it binds does not
-// refuse it.
+// A realtime session is refused before the dial, with a retryable 503, while
+// the published revision is behind the store: after a failed build of the
+// new config, and in the window before any change is published. Once the
+// change is published, a session binds the new revision.
 func TestOrgReloadRealtimeBindRefusedWhilePublishedIsBehind(t *testing.T) {
 	refused := func(t *testing.T, p *GuardrailPlugin) {
 		t.Helper()
 		rc := reloadRequest()
 		defer rc.Release()
 		bound, err := p.BindRealtime(rc, RealtimeTextBoth)
-		if err == nil || err.Status != 503 || err.Code != "guardrail_unavailable" || bound != nil {
+		if err == nil || err.Status != 503 || err.Code != "guardrail_config_updating" || err.RetryAfter == "" || bound != nil {
 			t.Fatalf("session bound behind the store was not refused before the dial: %+v", err)
 		}
 	}
@@ -791,25 +790,25 @@ func TestOrgReloadRealtimeBindRefusedWhilePublishedIsBehind(t *testing.T) {
 		store.Set("org", reloadActionConfig("1", "warn"))
 		p := NewPlugin(nil, nil, f.build, nil, store)
 		done := fastRebuilds(p, 3, time.Hour)
+		// The background worker the refused binds start waits until the
+		// end, so only the change callback publishes here.
+		hold := make(chan struct{})
+		p.rebuildSleep = func(time.Duration) { <-hold }
 		if err := p.ReloadOrg("org"); err != nil {
 			t.Fatal(err)
 		}
 
-		// A change outside what the session binds is not a reason to refuse.
+		// Any change not yet published refuses new sessions, even one
+		// outside what they bind.
 		same := reloadActionConfig("1", "warn")
 		same.Providers = map[string]*tenant.ProviderConfig{"synthetic": {Enabled: true}}
 		store.Set("org", same)
-		rc := reloadRequest()
-		bound, err := p.BindRealtime(rc, RealtimeTextBoth)
-		rc.Release()
-		if err != nil || bound.Current() != nil {
-			t.Fatalf("an unrelated pending change refused the session: %+v", err)
-		}
-		waitRebuild(t, done)
-
+		refused(t, p)
 		store.Set("org", reloadActionConfig("2", "block"))
 		refused(t, p)
+
 		p.InvalidateDynamicCache("org")
+		close(hold)
 		waitRebuild(t, done)
 		next := reloadRequest()
 		defer next.Release()
