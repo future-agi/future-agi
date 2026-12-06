@@ -78,7 +78,9 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             prepare_key_policy_eval_ids(policy, before)
             if global_write:
                 # The active config holds the org-wide checks that ran.
-                prepare_global_policy_eval_ids(org.pk, policy, config.guardrails)
+                prepare_global_policy_eval_ids(
+                    org.pk, policy, config.guardrails, before=before
+                )
             if policy.checks != saved_checks:
                 policy.save(update_fields=["checks", "updated_at"])
             if global_write:

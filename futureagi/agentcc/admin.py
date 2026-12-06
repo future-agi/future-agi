@@ -78,6 +78,7 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
             "checks",
             "is_active",
             "priority",
+            "applied_keys",
             "runs_on_gateway",
             "deleted",
         ):
@@ -97,7 +98,7 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
                     organization_id=org_id, is_active=True, deleted=False
                 ).first()
                 running = config.guardrails if config else {}
-                prepare_global_policy_eval_ids(org_id, after, running)
+                prepare_global_policy_eval_ids(org_id, after, running, before=before)
         except MissingEvalId as exc:
             message = f"{exc.field}: {exc.default_detail}"
             self.add_error(None, ValidationError(message, code=exc.default_code))

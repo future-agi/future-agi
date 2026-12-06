@@ -1,3 +1,4 @@
+import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from typing import Any, NamedTuple, TypeVar
@@ -14,7 +15,7 @@ from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
 )
-from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
+from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
     default_cost_tracking_config,
@@ -277,13 +278,57 @@ def _key_policy_checks(policy: AgentccGuardrailPolicy | None) -> dict[str, _Eval
     return _policy_checks(policy, "")
 
 
+def _reached_keys(policy: AgentccGuardrailPolicy) -> set[str]:
+    """Gateway key IDs a key policy reaches, as _build_key_policies sends them."""
+    raw = policy.applied_keys if isinstance(policy.applied_keys, list) else []
+    key_ids: set[str] = set()
+    for raw_id in raw:
+        try:
+            key_ids.add(str(uuid.UUID(raw_id)))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    if not key_ids:
+        return set()
+    keys = AgentccAPIKey.no_workspace_objects.filter(
+        organization_id=policy.organization_id,
+        id__in=key_ids,
+        deleted=False,
+        status=AgentccAPIKey.ACTIVE,
+    )
+    return {key.gateway_key_id for key in keys if key.gateway_key_id}
+
+
 def prepare_key_policy_eval_ids(
     written: AgentccGuardrailPolicy, before: AgentccGuardrailPolicy | None
 ) -> None:
     """Validate ``written`` (rewritten in place) against the row as it ran."""
     if before is not None and before.organization_id != written.organization_id:
         before = None
-    prepare_guardrail_eval_ids(_key_policy_checks(before), _key_policy_checks(written))
+    previous = _key_policy_checks(before)
+    result = _key_policy_checks(written)
+    if result and previous:
+        reached = _reached_keys(before) if before is not None else set()
+        if _reached_keys(written) - reached:
+            # A check that ran only for other keys starts running for the new
+            # ones, so their enabled checks are turned on there. Removing keys
+            # stays allowed: the key set is not part of the identity.
+            previous = {
+                name: check._replace(enabled=False)
+                for name, check in previous.items()
+            }
+    prepare_guardrail_eval_ids(previous, result)
+
+
+def _runs_org_wide(
+    policy: AgentccGuardrailPolicy | None, organization_id: object
+) -> bool:
+    return (
+        policy is not None
+        and policy.organization_id == organization_id
+        and policy.scope == AgentccGuardrailPolicy.SCOPE_GLOBAL
+        and policy.is_active
+        and not policy.deleted
+    )
 
 
 def _global_policy_checks(
@@ -295,12 +340,7 @@ def _global_policy_checks(
         organization_id=organization_id, scope=global_, is_active=True, deleted=False
     ).exclude(pk=written.pk)
     policies = list(others.order_by("priority", "name"))
-    if (
-        written.organization_id == organization_id
-        and written.scope == global_
-        and written.is_active
-        and not written.deleted
-    ):
+    if _runs_org_wide(written, organization_id):
         # ``written`` may be unsaved, so the database places it: the name
         # collation is then the one sync's query orders by.
         ahead = Q(priority=written.priority, name__lt=written.name)
@@ -330,7 +370,10 @@ def _definition(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def prepare_global_policy_eval_ids(
-    organization_id: object, written: AgentccGuardrailPolicy, running: object
+    organization_id: object,
+    written: AgentccGuardrailPolicy,
+    running: object,
+    before: AgentccGuardrailPolicy | None = None,
 ) -> None:
     """Validate the org-wide winners after a write against what ran before it.
 
@@ -342,10 +385,19 @@ def prepare_global_policy_eval_ids(
     rows are rewritten in place. Other policies' rows are pushed as stored,
     and only one that would run is refused: turning on a disabled one is
     validated where it is turned on.
+
+    ``before`` is ``written`` as saved. The settings editor stores every row
+    it saves under its own policy, so a running row is also ``written``'s own
+    when it matches ``written``'s saved row of that name.
     """
     winners = _global_policy_checks(organization_id, written)
+    mine = str(written.pk)
+    saved: dict[str, _EvalCheck] = {}
+    if before is not None and _runs_org_wide(before, organization_id):
+        saved = _policy_checks(before, "")
+    running_checks = futureagi_checks(running)
     previous: dict[str, _EvalCheck] = {}
-    for name, old in futureagi_checks(running).items():
+    for name, old in running_checks.items():
         winner = winners.get(name)
         if winner is None:
             continue  # Removed: never refused.
@@ -353,18 +405,26 @@ def prepare_global_policy_eval_ids(
         # Gateway edits write rows without an owner, and the editor copies
         # other policies' rows under its own.
         same_owner = str(old.row.get("_policy")) == owner
+        if not same_owner and owner == mine and name in saved:
+            same_owner = _definition(old.row) == _definition(saved[name].row)
         if same_owner or _definition(old.row) == _definition(check.row):
             previous[name] = old
-    mine = str(written.pk)
     others = {
         name: check
         for name, (owner, check) in winners.items()
         if owner != mine and check.enabled
     }
     prepare_guardrail_eval_ids(previous, others, rewrite=False)
+    # A disabled row of ``written`` that takes over a running name only stops
+    # it, as another policy's disabled row would.
     prepare_guardrail_eval_ids(
         previous,
-        {name: check for name, (owner, check) in winners.items() if owner == mine},
+        {
+            name: check
+            for name, (owner, check) in winners.items()
+            if owner == mine
+            and (check.enabled or name not in running_checks or name in previous)
+        },
     )
 
 

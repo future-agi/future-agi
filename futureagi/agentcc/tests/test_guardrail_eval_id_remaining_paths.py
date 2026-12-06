@@ -422,6 +422,54 @@ def test_editor_copy_of_a_running_definition_is_the_same_check(
     )
 
 
+@pytest.mark.parametrize(
+    "copy,refused",
+    [
+        ({"enabled": True}, False),  # The editor's copy of the policy's row.
+        ({"enabled": False}, True),  # The editor switched it off: off to on.
+    ],
+)
+def test_policy_edits_its_running_check_after_an_editor_save(
+    auth_client: APIClient, organization: Organization, copy: dict, refused: bool
+) -> None:
+    # ``protect`` outranks the editor's policy, so its row runs after a sync.
+    policy = _policy(organization, "protect", [ON], priority=200)
+    _synced(organization)
+    with patch(ORG_PUSH, return_value=True):
+        copied = {**_active(organization).guardrails, "checks": {NAME: copy}}
+        response = auth_client.post(ORG, {"guardrails": copied}, format="json")
+    assert response.status_code == 200, response.json()
+    _write(
+        auth_client,
+        organization,
+        "patch",
+        f"{POLICIES}{policy.id}/",
+        {"checks": [{**ON, "action": "block"}]},
+        error_at="checks[0].config.eval_ids" if refused else None,
+    )
+
+
+def _disabled_takeover(organization: Organization) -> AgentccGuardrailPolicy:
+    """``alpha`` runs a selected check over ``beta``'s template-less off row."""
+    _policy(organization, "alpha", [SELECTED], priority=100)
+    shadow = _policy(organization, "beta", [OFF], priority=50)
+    _synced(organization)
+    assert _running(organization)[NAME]["enabled"] is True
+    return shadow
+
+
+@pytest.mark.parametrize(
+    "change", [{"priority": 200}, {"name": "zulu", "priority": 100}]
+)
+def test_own_disabled_row_may_take_over_a_running_check(
+    auth_client: APIClient, organization: Organization, change: dict
+) -> None:
+    # The running check is only switched off, which is always allowed.
+    shadow = _disabled_takeover(organization)
+    _write(auth_client, organization, "patch", f"{POLICIES}{shadow.id}/", change)
+    assert _running(organization)[NAME]["enabled"] is False
+
+
 @pytest.mark.parametrize("selected,refused", [(False, True), (True, False)])
 def test_applying_to_keys_creates_the_key_check(
     auth_client: APIClient, organization: Organization, selected: bool, refused: bool
@@ -471,6 +519,71 @@ def test_key_policy_compares_with_what_it_ran(
         change,
         error_at="checks[0].config.eval_ids" if refused else None,
     )
+
+
+def _key_policy(
+    organization: Organization, keys: list[AgentccAPIKey]
+) -> AgentccGuardrailPolicy:
+    return _policy(
+        organization,
+        "protect",
+        [ON],
+        scope="key",
+        applied_keys=[str(key.id) for key in keys],
+    )
+
+
+def _apply(
+    client: APIClient,
+    organization: Organization,
+    policy: AgentccGuardrailPolicy,
+    keys: list[AgentccAPIKey],
+    *,
+    refused: bool,
+) -> None:
+    _write(
+        client,
+        organization,
+        "post",
+        f"{POLICIES}{policy.id}/apply/",
+        {"key_ids": [str(key.id) for key in keys]},
+        error_at="checks[0].config.eval_ids" if refused else None,
+    )
+
+
+def test_key_policy_check_cannot_reach_another_key_without_template(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _synced(organization)
+    first, second = _key(organization), _key(organization)
+    policy = _key_policy(organization, [first])
+    # The check ran for ``first`` only: ``second`` would start running it.
+    _apply(auth_client, organization, policy, [first, second], refused=True)
+    _write(
+        auth_client,
+        organization,
+        "patch",
+        f"{POLICIES}{policy.id}/",
+        {"applied_keys": [str(second.id)]},
+        error_at="checks[0].config.eval_ids",
+    )
+    # The same keys, or fewer, keep or stop the running check.
+    _apply(auth_client, organization, policy, [first], refused=False)
+    policy.applied_keys = [str(first.id), str(second.id)]
+    policy.save(update_fields=["applied_keys"])
+    _apply(auth_client, organization, policy, [second], refused=False)
+
+
+def test_key_policy_that_reached_no_gateway_key_starts_running(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _synced(organization)
+    revoked = _key(organization)
+    revoked.status = AgentccAPIKey.REVOKED
+    revoked.save(update_fields=["status"])
+    # Push sends no revoked key, so the check ran for no key before.
+    policy = _key_policy(organization, [revoked])
+    _apply(auth_client, organization, policy, [_key(organization)], refused=True)
 
 
 # Org-config create with rules beside a checks list -------------------------
@@ -608,4 +721,22 @@ def test_admin_form_checks_which_definition_wins(
     winner = _shadowed(organization, ON)
     error = _form_error(_form(winner, **change))
     assert error == f"guardrail_policies.alpha.checks[0].config.eval_ids: {MESSAGE}"
+    # Form validation writes the refused values into the instance in memory.
+    winner.refresh_from_db()
     assert _form_error(_form(winner, description="unrelated")) is None
+
+
+def test_admin_form_refuses_reaching_another_key(organization: Organization) -> None:
+    first, second = _key(organization), _key(organization)
+    policy = _key_policy(organization, [first])
+    error = _form_error(_form(policy, applied_keys=[str(first.id), str(second.id)]))
+    assert error == f"checks[0].config.eval_ids: {MESSAGE}"
+    policy.refresh_from_db()
+    assert _form_error(_form(policy, applied_keys=[str(first.id)])) is None
+
+
+def test_admin_form_lets_an_own_disabled_row_take_over(
+    organization: Organization,
+) -> None:
+    shadow = _disabled_takeover(organization)
+    assert _form_error(_form(shadow, priority=200)) is None
