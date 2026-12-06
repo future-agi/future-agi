@@ -36,13 +36,13 @@ def get_chat_metrics_aggregation_query(
 
 
 def get_combined_call_executions_and_snapshots_query(
-    run_test_id, search_pattern=None, status_filter=None, page_size=10, offset=0
+    execution_ids, search_pattern=None, status_filter=None, page_size=10, offset=0
 ):
     """
     Get combined call executions and snapshots with pagination using SQL UNION.
 
     Args:
-        run_test_id: UUID of the run test
+        execution_ids: List of user-visible test execution UUIDs for this run test
         search_pattern: Optional search pattern for phone number or scenario name
         status_filter: Optional status filter
         page_size: Number of items per page
@@ -77,9 +77,8 @@ def get_combined_call_executions_and_snapshots_query(
             ce.scenario_id,
             ce.test_execution_id
         FROM simulate_call_execution ce
-        JOIN simulate_test_execution te ON ce.test_execution_id = te.id
         JOIN simulate_scenarios s ON ce.scenario_id = s.id
-        WHERE te.run_test_id = %s
+        WHERE ce.test_execution_id = ANY(%s::uuid[])
         {search_conditions}
         {status_conditions}
 
@@ -95,9 +94,8 @@ def get_combined_call_executions_and_snapshots_query(
             ce2.test_execution_id
         FROM simulate_call_execution_snapshot ces
         JOIN simulate_call_execution ce2 ON ces.call_execution_id = ce2.id
-        JOIN simulate_test_execution te2 ON ce2.test_execution_id = te2.id
         JOIN simulate_scenarios s2 ON ce2.scenario_id = s2.id
-        WHERE te2.run_test_id = %s
+        WHERE ce2.test_execution_id = ANY(%s::uuid[])
         AND ces.rerun_type = 'call_and_eval'
         {search_conditions.replace("ce.", "ce2.").replace("s.name", "s2.name")}
         {status_conditions.replace("ce.status", "ces.status")}
@@ -109,10 +107,10 @@ def get_combined_call_executions_and_snapshots_query(
 
     # Combine all parameters
     params = (
-        [str(run_test_id)]
+        [execution_ids]
         + search_params
         + status_params
-        + [str(run_test_id)]
+        + [execution_ids]
         + search_params
         + status_params
         + [page_size, offset]
@@ -122,13 +120,13 @@ def get_combined_call_executions_and_snapshots_query(
 
 
 def get_combined_call_executions_and_snapshots_count_query(
-    run_test_id, search_pattern=None, status_filter=None
+    execution_ids, search_pattern=None, status_filter=None
 ):
     """
     Get total count of combined call executions and snapshots.
 
     Args:
-        run_test_id: UUID of the run test
+        execution_ids: List of user-visible test execution UUIDs for this run test
         search_pattern: Optional search pattern for phone number or scenario name
         status_filter: Optional status filter
 
@@ -153,9 +151,8 @@ def get_combined_call_executions_and_snapshots_count_query(
     count_query = f"""
     SELECT COUNT(*) FROM (
         SELECT ce.id FROM simulate_call_execution ce
-        JOIN simulate_test_execution te ON ce.test_execution_id = te.id
         JOIN simulate_scenarios s ON ce.scenario_id = s.id
-        WHERE te.run_test_id = %s
+        WHERE ce.test_execution_id = ANY(%s::uuid[])
         {search_conditions}
         {status_conditions}
 
@@ -163,9 +160,8 @@ def get_combined_call_executions_and_snapshots_count_query(
 
         SELECT ces.id FROM simulate_call_execution_snapshot ces
         JOIN simulate_call_execution ce2 ON ces.call_execution_id = ce2.id
-        JOIN simulate_test_execution te2 ON ce2.test_execution_id = te2.id
         JOIN simulate_scenarios s2 ON ce2.scenario_id = s2.id
-        WHERE te2.run_test_id = %s
+        WHERE ce2.test_execution_id = ANY(%s::uuid[])
         AND ces.rerun_type = 'call_and_eval'
         {search_conditions.replace("ce.", "ce2.").replace("s.name", "s2.name")}
         {status_conditions.replace("ce.status", "ces.status")}
@@ -174,10 +170,10 @@ def get_combined_call_executions_and_snapshots_count_query(
 
     # Combine all parameters
     params = (
-        [str(run_test_id)]
+        [execution_ids]
         + search_params
         + status_params
-        + [str(run_test_id)]
+        + [execution_ids]
         + search_params
         + status_params
     )
