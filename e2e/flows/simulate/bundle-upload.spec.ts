@@ -24,9 +24,9 @@ const UI_READY = 60_000;
 // The mock does not execute ALK. These checks prove the real API/storage/gateway dispatch,
 // and use the real version writer as a UI fixture (as lib/environment-seed.ts does).
 // Real certification and completion remain a live-sandbox gate, not a mocked success.
-test('SIM-E2E-051: a locally built bundle is dispatched without authoring and its version shows upload provenance', {
+test('SIM-E2E-091: a locally built bundle is dispatched without authoring and its version shows upload provenance', {
   tag: ['@flow'], annotation: flowAnnotation({
-    id: 'SIM-E2E-051', area: 'simulate',
+    id: 'SIM-E2E-091', area: 'simulate',
     userGoal: 'A developer submits a local authoring archive and sees its version provenance',
     steps: ['upload source and authoring archive', 'create a bundle job',
       'wait for the job-scoped sandbox command', 'mark the build done and snapshot the upload through record_authoring for the UI',
@@ -79,9 +79,9 @@ test('SIM-E2E-051: a locally built bundle is dispatched without authoring and it
   }
 });
 
-test('SIM-E2E-052: a forged runtime certificate is stripped and certification is dispatched again', {
+test('SIM-E2E-092: a forged runtime certificate is stripped and certification is dispatched again', {
   tag: ['@flow'], annotation: flowAnnotation({
-    id: 'SIM-E2E-052', area: 'simulate',
+    id: 'SIM-E2E-092', area: 'simulate',
     userGoal: 'A developer cannot bypass sandbox certification by uploading a forged certificate',
     steps: ['upload an authoring archive with forged certificates', 'inspect its stored bytes',
       'submit the bundle and wait for its sandbox command'],
@@ -121,9 +121,9 @@ test('SIM-E2E-052: a forged runtime certificate is stripped and certification is
   }
 });
 
-test('SIM-E2E-053: a bundle from an unsupported generator version asks for a fresh build', {
+test('SIM-E2E-093: a bundle from an unsupported generator version asks for a fresh build', {
   tag: ['@flow'], annotation: flowAnnotation({
-    id: 'SIM-E2E-053', area: 'simulate',
+    id: 'SIM-E2E-093', area: 'simulate',
     userGoal: 'A developer gets an actionable mismatch instead of running an incompatible bundle',
     steps: ['upload source and an incompatible bundle', 'submit the bundle job'],
     backendChecks: ['API returns 409 bundle_version_mismatch with expected and got',
