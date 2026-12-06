@@ -396,7 +396,7 @@ describe("StopRunControl", () => {
     expect(onStopRequestedA).not.toHaveBeenCalled();
     expect(onStopRequestedB).not.toHaveBeenCalled();
 
-    // Also confirm stale onError from an earlier Run B request doesn't clobber Run C.
+    // Stale onError from Run B still surfaces the error toast while skipping local state updates on Run C.
     fireEvent.click(buttonForB);
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
     expect(callbacksByRun["ex-b"]).toBeDefined();
@@ -412,10 +412,41 @@ describe("StopRunControl", () => {
     );
 
     callbacksByRun["ex-b"].onError(new Error("boom"));
-    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Couldn't stop the run. Try again",
+      { variant: "error" },
+    );
     expect(
       await screen.findByRole("button", { name: "Stop simulation" }),
     ).toBeEnabled();
+  });
+
+  it("still shows the error toast when Stop fails after navigating away (unmount)", () => {
+    let capturedCallbacks = null;
+    cancelMutate.mockImplementationOnce((_id, opts) => {
+      capturedCallbacks = opts;
+    });
+
+    const { unmount } = renderControl({
+      executionId: "ex-unmount",
+      stoppable: true,
+      runStatus: LIVE_RUN_STATUS.RUNNING,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(capturedCallbacks).toBeDefined();
+
+    unmount();
+
+    const conflictError = Object.assign(new Error("Run already finished"), {
+      statusCode: 409,
+    });
+    capturedCallbacks.onError(conflictError);
+
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Run already finished", {
+      variant: "error",
+    });
   });
 
   it("preserves Run A cache invalidation via real useMutation hook-level onSuccess when Run B is submitted before Run A resolves", async () => {

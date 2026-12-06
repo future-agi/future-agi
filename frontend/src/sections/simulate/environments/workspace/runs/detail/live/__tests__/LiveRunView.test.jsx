@@ -599,4 +599,74 @@ describe("LiveRunView", () => {
     rerender(renderTree(doneSnapshot));
     expect(mockRefetch).toHaveBeenCalledTimes(2);
   });
+
+  it("shows a Finishing header chip and hides the red Stop run button once all trials are terminal", () => {
+    const allTrialsDoneSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        status: LIVE_RUN_STATUS.RUNNING,
+        counts: {
+          total: 4,
+          queued: 0,
+          running: 0,
+          grading: 0,
+          done: 4,
+          passed: 3,
+          failed: 1,
+          not_scored: 0,
+          interrupted: 0,
+          not_started: 0,
+        },
+      },
+    };
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(allTrialsDoneSnapshot),
+    });
+
+    const header = screen.getByTestId("live-run-header");
+    expect(within(header).getByText("Finishing")).toBeInTheDocument();
+    expect(within(header).queryByText("Running")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Stop simulation" }),
+    ).toBeNull();
+  });
+
+  it("uses warning/amber tone for the stalled header dot and warning/amber Paused chip when provider pause is active", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T10:16:00.000Z"));
+
+    const stalledSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      server_now: "2026-12-04T10:16:00.000Z",
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        last_event_at: "2026-12-04T10:15:40.000Z",
+      },
+    };
+
+    const { unmount } = renderLiveRunView({
+      liveRun: buildLiveRun(stalledSnapshot),
+    });
+
+    expect(screen.getByTestId("live-stalled-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("live-liveness-dot")).toHaveAttribute(
+      "data-liveness-tone",
+      "warning",
+    );
+    unmount();
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotPaused),
+    });
+
+    const header = screen.getByTestId("live-run-header");
+    expect(within(header).getByText("Paused")).toBeInTheDocument();
+    expect(within(header).queryByText("Running")).toBeNull();
+    expect(screen.getByTestId("live-liveness-dot")).toHaveAttribute(
+      "data-liveness-tone",
+      "warning",
+    );
+  });
 });

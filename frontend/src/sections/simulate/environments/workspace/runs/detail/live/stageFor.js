@@ -30,6 +30,9 @@ import {
  * @property {LiveTrialRowApi | null} [trial]
  * @property {LiveTrialEvidenceResponseApi | null} [evidence]
  * @property {boolean} [isLive]
+ * @property {boolean} [isLoading]
+ * @property {boolean} [isFetching]
+ * @property {string | null} [serverNow]
  * @property {boolean} [isFallback]
  * @property {string | null} [fallbackNote]
  */

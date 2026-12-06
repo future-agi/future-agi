@@ -307,6 +307,73 @@ function mergeLiveTrialTurns(evidence, extraTurns) {
   };
 }
 
+function hasTurnContentDivergence(freshTurns, cachedTurns) {
+  if (!Array.isArray(freshTurns) || !Array.isArray(cachedTurns)) {
+    return false;
+  }
+  const cachedByKey = new Map();
+  for (const turn of cachedTurns) {
+    cachedByKey.set(turnKeyFor(turn.scenario_key, turn.turn), turn);
+  }
+  for (const freshTurn of freshTurns) {
+    const cachedTurn = cachedByKey.get(
+      turnKeyFor(freshTurn.scenario_key, freshTurn.turn),
+    );
+    if (!cachedTurn) continue;
+    if (
+      freshTurn.role !== cachedTurn.role ||
+      freshTurn.text !== cachedTurn.text ||
+      (freshTurn.start_ms != null &&
+        cachedTurn.start_ms != null &&
+        freshTurn.start_ms !== cachedTurn.start_ms)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function shouldReplaceCachedTrialTurns({
+  freshEvidence,
+  currentEvidence,
+  snapshotTrial,
+  pollFallback,
+}) {
+  if (pollFallback) return true;
+  if (
+    freshEvidence?.started_at &&
+    currentEvidence?.started_at &&
+    freshEvidence.started_at !== currentEvidence.started_at
+  ) {
+    return true;
+  }
+  if (
+    freshEvidence?.attempt != null &&
+    currentEvidence?.attempt != null &&
+    freshEvidence.attempt !== currentEvidence.attempt
+  ) {
+    return true;
+  }
+  if (
+    snapshotTrial?.started_at &&
+    currentEvidence?.started_at &&
+    snapshotTrial.started_at !== currentEvidence.started_at
+  ) {
+    return true;
+  }
+  if (
+    typeof snapshotTrial?.turn_count === "number" &&
+    Array.isArray(currentEvidence?.turns) &&
+    snapshotTrial.turn_count < currentEvidence.turns.length
+  ) {
+    return true;
+  }
+  if (hasTurnContentDivergence(freshEvidence?.turns, currentEvidence?.turns)) {
+    return true;
+  }
+  return false;
+}
+
 function isSamePause(left, right) {
   if (left === right) return true;
   if (!left || !right) return false;
@@ -972,6 +1039,16 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     bufferedSocketEventsRef.current = [];
     baselineEstablishedRef.current = false;
     wasTerminalRef.current = false;
+    if (catchUpAbortRef.current) {
+      catchUpAbortRef.current.abort();
+      catchUpAbortRef.current = null;
+    }
+    catchUpInFlightRef.current = false;
+    catchUpQueuedRef.current = {
+      force: false,
+      refreshAuthoritative: false,
+      targetSeq: null,
+    };
   }
 
   const beginSnapshotRequest = useCallback(() => {
@@ -1057,6 +1134,47 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
       if (typeof reconciledSnapshot.cursor === "string") {
         cursorRef.current = reconciledSnapshot.cursor;
+      }
+
+      if (currentSnapshot && Array.isArray(currentSnapshot.trials)) {
+        const previousTrialsById = new Map(
+          currentSnapshot.trials.map((trial) => [
+            trial.call_execution_id,
+            trial,
+          ]),
+        );
+        for (const nextTrial of reconciledSnapshot.trials ?? EMPTY_TRIALS) {
+          const previousTrial = previousTrialsById.get(
+            nextTrial.call_execution_id,
+          );
+          if (!previousTrial || isTrialFinalized(nextTrial)) continue;
+          const startedAtChanged =
+            Boolean(previousTrial.started_at) &&
+            Boolean(nextTrial.started_at) &&
+            previousTrial.started_at !== nextTrial.started_at;
+          const turnCountDropped =
+            typeof previousTrial.turn_count === "number" &&
+            typeof nextTrial.turn_count === "number" &&
+            nextTrial.turn_count < previousTrial.turn_count;
+          if (startedAtChanged || turnCountDropped) {
+            bumpTrialRetryEpoch(
+              queryClient,
+              executionId,
+              nextTrial.call_execution_id,
+            );
+            const trialKey = liveTrialEvidenceKey(
+              executionId,
+              nextTrial.call_execution_id,
+            );
+            const cachedTrial = queryClient.getQueryData(trialKey);
+            if (cachedTrial && !cachedTrial.final) {
+              queryClient.setQueryData(trialKey, {
+                ...cachedTrial,
+                turns: [],
+              });
+            }
+          }
+        }
       }
 
       return { snapshot: reconciledSnapshot, accepted: true };
@@ -1384,7 +1502,13 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       refreshAuthoritative = false,
       targetSeq = null,
     } = {}) => {
-      if (!executionId || !activeStreamRef.current) return;
+      if (
+        !executionId ||
+        !activeStreamRef.current ||
+        previousExecutionIdRef.current !== executionId
+      ) {
+        return;
+      }
 
       if (catchUpInFlightRef.current) {
         catchUpQueuedRef.current.force =
@@ -1519,30 +1643,42 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
           logger.warn("Live run event catch-up failed", error);
         }
       } finally {
+        const isStaleCatchUp =
+          controller.signal.aborted ||
+          previousExecutionIdRef.current !== executionId;
         if (catchUpAbortRef.current === controller) {
           catchUpAbortRef.current = null;
         }
-        catchUpInFlightRef.current = false;
+        if (isStaleCatchUp) {
+          if (
+            previousExecutionIdRef.current === executionId &&
+            catchUpAbortRef.current === null
+          ) {
+            catchUpInFlightRef.current = false;
+          }
+        } else {
+          catchUpInFlightRef.current = false;
 
-        const queued = catchUpQueuedRef.current;
-        const needsFollowUp =
-          activeStreamRef.current &&
-          (queued.force ||
-            queued.refreshAuthoritative ||
-            (queued.targetSeq !== null &&
-              (lastSeqRef.current === null ||
-                queued.targetSeq > lastSeqRef.current)));
-        catchUpQueuedRef.current = {
-          force: false,
-          refreshAuthoritative: false,
-          targetSeq: null,
-        };
-        if (needsFollowUp) {
-          requestCatchUp({
-            force: queued.force,
-            refreshAuthoritative: queued.refreshAuthoritative,
-            targetSeq: queued.targetSeq,
-          });
+          const queued = catchUpQueuedRef.current;
+          const needsFollowUp =
+            activeStreamRef.current &&
+            (queued.force ||
+              queued.refreshAuthoritative ||
+              (queued.targetSeq !== null &&
+                (lastSeqRef.current === null ||
+                  queued.targetSeq > lastSeqRef.current)));
+          catchUpQueuedRef.current = {
+            force: false,
+            refreshAuthoritative: false,
+            targetSeq: null,
+          };
+          if (needsFollowUp) {
+            requestCatchUp({
+              force: queued.force,
+              refreshAuthoritative: queued.refreshAuthoritative,
+              targetSeq: queued.targetSeq,
+            });
+          }
         }
       }
     },
@@ -1680,6 +1816,12 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       unconfirmedWsEventsRef.current = [];
       bufferedSocketEventsRef.current = [];
       baselineEstablishedRef.current = false;
+      catchUpInFlightRef.current = false;
+      catchUpQueuedRef.current = {
+        force: false,
+        refreshAuthoritative: false,
+        targetSeq: null,
+      };
       if (catchUpAbortRef.current) {
         catchUpAbortRef.current.abort();
         catchUpAbortRef.current = null;
@@ -1721,6 +1863,8 @@ export function useLiveTrialEvidence(
   { enabled = true, pollFallback = false } = {},
 ) {
   const queryClient = useQueryClient();
+  const pollFallbackRef = useRef(pollFallback);
+  pollFallbackRef.current = pollFallback;
 
   const query = useQuery({
     queryKey: liveTrialEvidenceKey(executionId, callExecutionId),
@@ -1754,11 +1898,22 @@ export function useLiveTrialEvidence(
       if (freshEvidence.final) {
         return freshEvidence;
       }
+      const currentSnapshot = queryClient.getQueryData(liveRunKey(executionId));
+      const snapshotTrial =
+        currentSnapshot?.trials?.find(
+          (trial) => trial.call_execution_id === callExecutionId,
+        ) ?? null;
       if (
         currentEvidence &&
         !currentEvidence.final &&
         Array.isArray(currentEvidence.turns) &&
-        currentEvidence.turns.length > 0
+        currentEvidence.turns.length > 0 &&
+        !shouldReplaceCachedTrialTurns({
+          freshEvidence,
+          currentEvidence,
+          snapshotTrial,
+          pollFallback: pollFallbackRef.current,
+        })
       ) {
         return mergeLiveTrialTurns(freshEvidence, currentEvidence.turns);
       }

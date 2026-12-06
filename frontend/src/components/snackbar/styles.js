@@ -3,6 +3,7 @@ import { styled, alpha, keyframes } from "@mui/material/styles";
 
 // Shared duration constants (ms)
 export const SNACKBAR_AUTO_HIDE_MS = 6000;
+export const SNACKBAR_BOTTOM_RIGHT_CLASS = "fi-snackbar-bottom-right";
 const EXIT_TRANSITION_MS = 200;
 // CSS animation covers autoHide + exit transition so the bar reaches 0% as the toast disappears
 const TOTAL_ANIMATION_S = (SNACKBAR_AUTO_HIDE_MS + EXIT_TRANSITION_MS) / 1000;
@@ -29,19 +30,31 @@ export const StyledNotistack = styled(MaterialDesignContent)(({ theme }) => {
       boxShadow: isLight
         ? `0 4px 12px 0 ${alpha(theme.palette.common.black, 0.08)}`
         : `0 4px 12px 0 ${alpha(theme.palette.common.black, 0.32)}`,
+      boxSizing: "border-box",
+      flexWrap: "nowrap",
       padding: "12px 14px",
       paddingBottom: 16,
-      minWidth: 320,
-      maxWidth: 420,
+      minWidth: "min(300px, calc(100vw - 24px))",
+      maxWidth: "min(420px, calc(100vw - 24px))",
+      [theme.breakpoints.up("sm")]: {
+        minWidth: 300,
+        maxWidth: "min(420px, calc(100vw - 84px))",
+      },
       alignItems: "center",
       gap: 0,
     },
     "& #notistack-snackbar": {
       padding: 0,
+      minWidth: 0,
       flexGrow: 1,
       fontSize: "0.875rem",
       fontWeight: 500,
       lineHeight: 1.43,
+    },
+    "& #notistack-snackbar + div": {
+      marginRight: 0,
+      paddingLeft: 12,
+      flexShrink: 0,
     },
 
     // Colored bottom progress bar per variant

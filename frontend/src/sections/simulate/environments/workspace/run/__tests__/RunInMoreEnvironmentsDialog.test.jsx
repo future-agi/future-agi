@@ -366,10 +366,7 @@ describe("RunInMoreEnvironmentsDialog & RunSimulationMenu (LV-F13 / T19)", () =>
       "Billing Escalation Desk didn't start: Environment build is not ready to run.",
     );
 
-    expect(enqueueSnackbarMock).toHaveBeenCalledWith(
-      expect.stringContaining("Environment build is not ready to run."),
-      { variant: "warning" },
-    );
+    expect(enqueueSnackbarMock).not.toHaveBeenCalled();
     expect(navigateMock).toHaveBeenCalledWith(
       paths.dashboard.simulate.environments.execution(
         LIVE_VIEW_IDS.environmentId,

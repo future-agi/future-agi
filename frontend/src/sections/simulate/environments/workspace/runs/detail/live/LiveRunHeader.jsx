@@ -5,6 +5,7 @@ import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import StatusChip from "../../StatusChip";
 import StopRunControl from "../../StopRunControl";
 import LiveEpochBar from "./LiveEpochBar";
 import { LiveStopStatusChip } from "./LiveStopBanner";
@@ -204,7 +205,20 @@ export default function LiveRunHeader({
 
   const runIdentifier = run?.test_execution_id || executionId || "";
   const isRunning = run?.status === LIVE_RUN_STATUS.RUNNING;
-  const isStoppable = STOPPABLE_LIVE_RUN_STATUSES.has(run?.status);
+  const hasActiveStopStatus =
+    Boolean(run?.stop?.status) ||
+    run?.status === LIVE_RUN_STATUS.STOP_REQUESTED ||
+    run?.status === LIVE_RUN_STATUS.STOP_UNCONFIRMED ||
+    run?.status === LIVE_RUN_STATUS.CLEANUP_FAILED;
+  const allTrialsTerminal =
+    counts.total > 0 &&
+    counts.queued === 0 &&
+    counts.running === 0 &&
+    counts.grading === 0;
+  const isFinishing = isRunning && allTrialsTerminal && !hasActiveStopStatus;
+  const isHeaderPaused = isPaused && !hasActiveStopStatus && !isFinishing;
+  const isStoppable =
+    STOPPABLE_LIVE_RUN_STATUSES.has(run?.status) && !allTrialsTerminal;
 
   const handleCopyRunId = async () => {
     if (!runIdentifier) return;
@@ -257,9 +271,8 @@ export default function LiveRunHeader({
       </Box>
     ) : null;
 
-  const livenessDotColor = isStalled
-    ? "status.danger.solid"
-    : isPaused
+  const livenessDotColor =
+    isStalled || isHeaderPaused
       ? "status.warning.solid"
       : isRunning
         ? "status.success.solid"
@@ -311,17 +324,25 @@ export default function LiveRunHeader({
               <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
                 {LIVE_RUN_COPY.header.runTitle(run?.ordinal)}
               </Typography>
-              {run?.status && (
-                <LiveStopStatusChip
-                  runStatus={run.status}
-                  stop={run.stop}
-                  label={
-                    run.status === LIVE_RUN_STATUS.INTERRUPTED
-                      ? LIVE_RUN_COPY.header.interruptedChipLabel
-                      : undefined
-                  }
-                />
-              )}
+              {run?.status &&
+                (isHeaderPaused ? (
+                  <StatusChip
+                    status="paused"
+                    label={LIVE_RUN_COPY.header.pausedChipLabel}
+                  />
+                ) : (
+                  <LiveStopStatusChip
+                    runStatus={run.status}
+                    stop={run.stop}
+                    label={
+                      isFinishing
+                        ? LIVE_RUN_COPY.header.finishingChipLabel
+                        : run.status === LIVE_RUN_STATUS.INTERRUPTED
+                          ? LIVE_RUN_COPY.header.interruptedChipLabel
+                          : undefined
+                    }
+                  />
+                ))}
               {runIdentifier && (
                 <Tooltip title={LIVE_RUN_COPY.header.copyRunIdTooltip} arrow>
                   <IconButton
@@ -349,6 +370,13 @@ export default function LiveRunHeader({
                 <Box
                   aria-hidden="true"
                   data-testid="live-liveness-dot"
+                  data-liveness-tone={
+                    isStalled || isHeaderPaused
+                      ? "warning"
+                      : isRunning
+                        ? "success"
+                        : "neutral"
+                  }
                   sx={{
                     width: 6,
                     height: 6,

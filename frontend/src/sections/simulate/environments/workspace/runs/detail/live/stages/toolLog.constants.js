@@ -49,6 +49,7 @@ export const TOOL_LOG_COPY = Object.freeze({
     regionLabel: (toolName) => `${toolName} call details`,
   }),
   emptyState: Object.freeze({
+    loading: "Loading tool calls…",
     live: "Waiting for tool calls…",
     idle: "No tool calls recorded.",
     noErrors: "No errors",

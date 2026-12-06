@@ -1431,6 +1431,7 @@ export default function RunDialog({
                 disabled={!canSubmit}
                 data-testid="run-submit"
                 startIcon={<Iconify icon="solar:play-bold" width={16} />}
+                sx={{ transition: "none" }}
               >
                 {runLabel}
               </Button>
