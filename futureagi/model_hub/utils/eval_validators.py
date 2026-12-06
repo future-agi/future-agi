@@ -114,13 +114,20 @@ def validate_required_key_mapping(mapping: dict, required_keys: list[str]) -> li
     return [k for k in required_keys if k not in mapping or not mapping[k]]
 
 
+def _required_only(config: dict) -> list[str]:
+    """required_keys minus optional_keys: optional inputs may stay unmapped."""
+    required = config.get("required_keys") or config.get("requiredKeys") or []
+    optional = set(config.get("optional_keys") or config.get("optionalKeys") or [])
+    return [key for key in required if key not in optional]
+
+
 def get_required_mapping_keys_for_template(template) -> list[str]:
     """Return required input keys for single and composite eval bindings."""
     if getattr(template, "template_type", "single") != "composite":
         config = getattr(template, "config", None) or {}
         if not isinstance(config, dict):
             return []
-        return list(config.get("required_keys") or config.get("requiredKeys") or [])
+        return _required_only(config)
 
     from model_hub.models.evals_metric import CompositeEvalChild
 
@@ -135,7 +142,7 @@ def get_required_mapping_keys_for_template(template) -> list[str]:
         config = getattr(link.child, "config", None) or {}
         if not isinstance(config, dict):
             continue
-        for key in config.get("required_keys") or config.get("requiredKeys") or []:
+        for key in _required_only(config):
             if key not in seen:
                 seen.add(key)
                 keys.append(key)
