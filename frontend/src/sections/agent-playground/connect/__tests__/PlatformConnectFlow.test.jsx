@@ -367,6 +367,34 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
+  it("asks a phone agent for no tracing project and reserves none", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-8" } } });
+    renderFlow("phone");
+
+    expect(screen.queryByTestId("connect-tracing-project-line")).toBeNull();
+    expect(screen.queryByTestId("hosted-observability-row")).toBeNull();
+    type("Agent name", "Front desk");
+    type("System prompt", "You answer front desk calls.");
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "4155551234" },
+    });
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const body = mockPost.mock.calls[0][1];
+    expect(body).not.toHaveProperty("reserve_project");
+    expect(body).not.toHaveProperty("production_project_id");
+    expect(body).not.toHaveProperty("production_project_name");
+    expect(body).not.toHaveProperty("observability_enabled");
+  });
+
+  it("still asks a LiveKit agent for its tracing project", () => {
+    renderFlow("livekit");
+    expect(
+      screen.getByTestId("connect-tracing-project-line"),
+    ).toBeInTheDocument();
+  });
+
   it("holds a number the agent API won't save, and says why", () => {
     renderFlow("phone");
 

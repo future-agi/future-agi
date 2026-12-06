@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1454,
+  endpointCount: 1456,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -492,6 +492,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/clients/": {
+      get: {
+        operationId: "accounts_clients_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ClientLibrariesResponse",
+          },
           400: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
@@ -42458,6 +42490,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
               enum: ["train", "test"],
             },
           },
+          trials: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 20,
+              default: 1,
+            },
+          },
         },
         responses: {
           200: {
@@ -42484,6 +42525,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          422: {
+            $ref: "#/definitions/RunLimitRefusal",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -43747,6 +43791,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          422: {
+            $ref: "#/definitions/RunLimitRefusal",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -45687,6 +45734,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/run-policy/": {
+      get: {
+        operationId: "simulate_api_run-policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulationRunPolicy",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "simulate_api_run-policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SimulationRunPolicyWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulationRunPolicy",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/RunLimitRefusal",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/run-tests/": {
       get: {
         operationId: "simulate_api_run-tests_list",
@@ -46869,6 +46962,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/RunTestErrorResponse",
           },
+          422: {
+            $ref: "#/definitions/RunLimitRefusal",
+          },
           500: {
             $ref: "#/definitions/RunTestErrorResponse",
           },
@@ -47976,7 +48072,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ErrorResponse",
           },
           409: {
-            $ref: "#/definitions/ErrorResponse",
+            $ref: "#/definitions/RunLimitRefusal",
+          },
+          422: {
+            $ref: "#/definitions/RunLimitRefusal",
           },
           500: {
             $ref: "#/definitions/ErrorResponse",
@@ -64682,6 +64781,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        invalid: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        missing: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        credential_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
       },
     },
     AgentCodeChangesResponse: {
@@ -68654,6 +68777,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           maxItems: 200,
+        },
+        files: {
+          description:
+            "Credential files staged through secret-files/, by their refs.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/SecretReference",
+          },
+          maxItems: 10,
         },
       },
     },
@@ -73547,6 +73679,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        max_credits: {
+          title: "Max credits",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
+        },
         environment_values: {
           title: "Environment values",
           description:
@@ -74915,6 +75054,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ClientLibrariesResponse: {
+      required: ["window_days", "clients", "notice", "registry"],
+      type: "object",
+      properties: {
+        window_days: {
+          title: "Window days",
+          type: "integer",
+        },
+        clients: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientLibraryItem",
+          },
+        },
+        notice: {
+          $ref: "#/definitions/ClientNotice",
+        },
+        registry: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientRegistryEntry",
+          },
         },
       },
     },
@@ -83170,6 +83334,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        max_credits: {
+          title: "Max credits",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
+        },
       },
     },
     ExecutionStatusOnly: {
@@ -89362,6 +89533,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         consumption: {
           $ref: "#/definitions/HarnessConsumption",
         },
+        cost: {
+          $ref: "#/definitions/RunCostDetail",
+        },
         usage_limit: {
           title: "Usage limit",
           type: "object",
@@ -89930,6 +90104,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "effective_parallelism",
         "resource_profile",
         "snapshot",
+        "rejected",
+        "credential_files",
       ],
       type: "object",
       properties: {
@@ -89967,6 +90143,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         snapshot: {
           title: "Snapshot",
           type: "object",
+        },
+        rejected: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        credential_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        agent_definition_id: {
+          title: "Agent definition id",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -90406,6 +90601,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        max_credits: {
+          title: "Max credits",
+          description:
+            "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
+        },
       },
     },
     HarnessRunCreateResponse: {
@@ -90477,6 +90681,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        max_credits: {
+          title: "Max credits",
+          description:
+            "Resolved per-run credit limit at list rates; null when unlimited.",
+          type: "integer",
+          "x-nullable": true,
+        },
         versions: {
           $ref: "#/definitions/HarnessRunPinnedVersions",
         },
@@ -90500,6 +90711,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "runnable",
         "blocked_code",
         "held_back",
+        "cost",
       ],
       type: "object",
       properties: {
@@ -90556,6 +90768,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        cost: {
+          $ref: "#/definitions/HarnessRunCostEstimate",
         },
       },
     },
@@ -105946,6 +106161,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunLimitRefusal: {
+      required: ["error", "message"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+          default: false,
+        },
+        max_allowed: {
+          title: "Max allowed",
+          type: "integer",
+          "x-nullable": true,
+        },
+        current_usage: {
+          title: "Current usage",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     RunNewEvalsOnTestExecution: {
       required: ["eval_config_ids"],
       type: "object",
@@ -106346,6 +106592,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             format: "uuid",
           },
           readOnly: true,
+        },
+        max_credits: {
+          title: "Max credits",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
@@ -110133,6 +110385,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Snapshot at",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    SimulationRunPolicy: {
+      required: ["max_run_credits", "updated_at", "can_edit", "billing_active"],
+      type: "object",
+      properties: {
+        max_run_credits: {
+          title: "Max run credits",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        can_edit: {
+          title: "Can edit",
+          type: "boolean",
+        },
+        billing_active: {
+          title: "Billing active",
+          type: "boolean",
+        },
+      },
+    },
+    SimulationRunPolicyWrite: {
+      required: ["max_run_credits"],
+      type: "object",
+      properties: {
+        max_run_credits: {
+          title: "Max run credits",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -126212,6 +126504,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SecretReference: {
+      required: ["manager", "key", "purpose"],
+      type: "object",
+      properties: {
+        manager: {
+          title: "Manager",
+          type: "string",
+          enum: ["platform-vault", "platform-config"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        purpose: {
+          title: "Purpose",
+          type: "string",
+          enum: ["target_provider", "simulator_provider", "source_checkout"],
+        },
+      },
+    },
     AgentVersionToolChange: {
       type: "object",
       properties: {
@@ -126249,6 +126570,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         missing: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        invalid: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        files: {
           type: "array",
           items: {
             type: "string",
@@ -129467,6 +129802,245 @@ export const OPENAPI_CONTRACT = Object.freeze({
         feature_enabled: {
           title: "Feature enabled",
           type: "boolean",
+        },
+      },
+    },
+    ClientLibraryItem: {
+      required: [
+        "id",
+        "name",
+        "package",
+        "language",
+        "version",
+        "status",
+        "unsupported_from",
+        "removed_in",
+        "replacement",
+        "guide_url",
+        "last_seen_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "typescript", "go"],
+          "x-nullable": true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "current",
+            "maintained",
+            "deprecated",
+            "unsupported",
+            "removed",
+            "unidentified",
+          ],
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        replacement: {
+          $ref: "#/definitions/ClientReplacement",
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        last_seen_at: {
+          title: "Last seen at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    ClientNotice: {
+      required: [
+        "client_id",
+        "client_name",
+        "package",
+        "replacement",
+        "status",
+        "unsupported_from",
+        "removed_in",
+        "guide_url",
+        "import_notice",
+        "migration",
+        "rollback_pin",
+      ],
+      type: "object",
+      properties: {
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        client_name: {
+          title: "Client name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+        replacement: {
+          $ref: "#/definitions/ClientReplacement",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["deprecated", "unsupported", "removed"],
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        import_notice: {
+          title: "Import notice",
+          type: "string",
+          minLength: 1,
+        },
+        migration: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientMigrationRow",
+          },
+        },
+        rollback_pin: {
+          title: "Rollback pin",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    ClientRegistryEntry: {
+      required: [
+        "id",
+        "name",
+        "package",
+        "language",
+        "status",
+        "import_patterns",
+        "unsupported_from",
+        "removed_in",
+        "guide_url",
+        "replacement_id",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "typescript", "go"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "current",
+            "maintained",
+            "deprecated",
+            "unsupported",
+            "removed",
+          ],
+        },
+        import_patterns: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        replacement_id: {
+          title: "Replacement id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -143499,6 +144073,116 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunCostDetail: {
+      required: [
+        "credits",
+        "basis",
+        "state",
+        "max_credits",
+        "limit_reached_at",
+        "stopped_by",
+        "not_started",
+        "final_credits",
+        "cost_final_at",
+        "cost_adjusted_at",
+        "late_usage_credits",
+        "by_action",
+        "not_in_total",
+        "uncounted",
+      ],
+      type: "object",
+      properties: {
+        credits: {
+          title: "Credits",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        basis: {
+          title: "Basis",
+          type: "string",
+          enum: ["list_rate"],
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["running", "provisional", "final"],
+        },
+        max_credits: {
+          title: "Max credits",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        limit_reached_at: {
+          title: "Limit reached at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        stopped_by: {
+          title: "Stopped by",
+          type: "string",
+          enum: ["run_limit", "org_limit"],
+          "x-nullable": true,
+        },
+        not_started: {
+          title: "Not started",
+          type: "integer",
+          minimum: 0,
+        },
+        final_credits: {
+          title: "Final credits",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        cost_final_at: {
+          title: "Cost final at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        cost_adjusted_at: {
+          title: "Cost adjusted at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        late_usage_credits: {
+          title: "Late usage credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["billing_off", "pricing_unavailable"],
+          "x-nullable": true,
+        },
+        by_action: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunCostByAction",
+          },
+        },
+        not_in_total: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunCostNotInTotal",
+          },
+        },
+        uncounted: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["error_localizer", "eval_only_reruns"],
+          },
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessRefusal: {
       required: ["code", "message"],
       type: "object",
@@ -144550,6 +145234,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/HarnessBlockedScenario",
           },
+        },
+      },
+    },
+    HarnessRunCostEstimate: {
+      required: [
+        "available",
+        "reason",
+        "low",
+        "high",
+        "per_call_low",
+        "per_call_high",
+        "basis_runs",
+        "assumptions",
+        "max_allowed",
+      ],
+      type: "object",
+      properties: {
+        available: {
+          title: "Available",
+          type: "boolean",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["no_history", "no_price", "billing_off"],
+          "x-nullable": true,
+        },
+        low: {
+          title: "Low",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        high: {
+          title: "High",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        per_call_low: {
+          title: "Per call low",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        per_call_high: {
+          title: "Per call high",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        basis_runs: {
+          title: "Basis runs",
+          type: "integer",
+          minimum: 0,
+        },
+        assumptions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        max_allowed: {
+          title: "Max allowed",
+          type: "integer",
+          minimum: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -145905,35 +146657,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/HarnessScenarioTrialOutcome",
           },
-        },
-      },
-    },
-    SecretReference: {
-      required: ["manager", "key", "purpose"],
-      type: "object",
-      properties: {
-        manager: {
-          title: "Manager",
-          type: "string",
-          enum: ["platform-vault", "platform-config"],
-        },
-        key: {
-          title: "Key",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        version: {
-          title: "Version",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        purpose: {
-          title: "Purpose",
-          type: "string",
-          enum: ["target_provider", "simulator_provider", "source_checkout"],
         },
       },
     },
@@ -154455,6 +155178,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         regrade_available: {
           $ref: "#/definitions/RunRegradeAvailable",
+        },
+        cost: {
+          $ref: "#/definitions/RunCostSummary",
         },
       },
     },
@@ -171148,6 +171874,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClientReplacement: {
+      required: ["id", "name", "package"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ClientMigrationRow: {
+      required: ["label", "old", "new"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        old: {
+          title: "Old",
+          type: "string",
+          minLength: 1,
+        },
+        new: {
+          title: "New",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     ColumnValuesItem: {
       required: ["column_id", "column_name", "values"],
       type: "object",
@@ -179142,6 +179911,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunCostByAction: {
+      required: ["action", "quantity", "unit", "rate_credits", "credits"],
+      type: "object",
+      properties: {
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["simulation", "evaluations"],
+        },
+        quantity: {
+          title: "Quantity",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["tokens", "minutes"],
+          "x-nullable": true,
+        },
+        rate_credits: {
+          title: "Rate credits",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        credits: {
+          title: "Credits",
+          type: "number",
+          minimum: 0,
+        },
+      },
+    },
+    RunCostNotInTotal: {
+      required: ["item", "count"],
+      type: "object",
+      properties: {
+        item: {
+          title: "Item",
+          type: "string",
+          enum: ["not_started", "platform_failure"],
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     HarnessNudgeProblem: {
       required: ["item", "kind", "message", "in_your_unsaved_edits"],
       type: "object",
@@ -184746,6 +185565,94 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Computed at",
           type: "string",
           minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    RunCostSummary: {
+      required: [
+        "credits",
+        "basis",
+        "state",
+        "max_credits",
+        "limit_reached_at",
+        "stopped_by",
+        "not_started",
+        "final_credits",
+        "cost_final_at",
+        "cost_adjusted_at",
+        "late_usage_credits",
+      ],
+      type: "object",
+      properties: {
+        credits: {
+          title: "Credits",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        basis: {
+          title: "Basis",
+          type: "string",
+          enum: ["list_rate"],
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["running", "provisional", "final"],
+        },
+        max_credits: {
+          title: "Max credits",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        limit_reached_at: {
+          title: "Limit reached at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        stopped_by: {
+          title: "Stopped by",
+          type: "string",
+          enum: ["run_limit", "org_limit"],
+          "x-nullable": true,
+        },
+        not_started: {
+          title: "Not started",
+          type: "integer",
+          minimum: 0,
+        },
+        final_credits: {
+          title: "Final credits",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        cost_final_at: {
+          title: "Cost final at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        cost_adjusted_at: {
+          title: "Cost adjusted at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        late_usage_credits: {
+          title: "Late usage credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["billing_off", "pricing_unavailable"],
+          "x-nullable": true,
         },
       },
       "x-nullable": true,
