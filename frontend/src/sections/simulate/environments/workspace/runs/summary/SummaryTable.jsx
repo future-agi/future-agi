@@ -15,12 +15,14 @@ import CustomTooltip from "src/components/tooltip";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor } from "../runs.constants";
 import StatusChip from "../StatusChip";
+import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
 import LockedVersionSplitTag from "../../run/LockedVersionSplitTag";
 import { neutralCheckboxSx } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
+import { formatAgentVersionLabel } from "../agentVersionLabel";
 import { format } from "../detail/analytics/DashboardCharts";
 
 // The dashed cell a run with no value for a column shows.
@@ -126,11 +128,15 @@ function SummaryRow({
   const clickable = !!row.executionId;
   const open = () => clickable && onOpenRun?.(row);
 
-  // The run's own agent version (per-execution, real), then the environment
-  // and scenario versions it was pinned to. A run pinned to an environment
-  // version whose agent differs is tagged.
+  // The run's own agent version (with GitHub branch @ sha when present), then the
+  // environment and scenario versions it was pinned to. A run pinned to an
+  // environment version whose agent differs is tagged.
+  const agentDisplay = formatAgentVersionLabel(
+    row.pinnedAgentVersion,
+    row.agentVersion,
+  );
   const pairing = [
-    row.agentVersion && `agent ${row.agentVersion}`,
+    agentDisplay && `agent ${agentDisplay}`,
     row.environmentVersion?.label &&
       `environment ${row.environmentVersion.label}`,
   ]
@@ -250,6 +256,7 @@ function SummaryRow({
           ) : (
             DASH
           )}
+          <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
           <StopRunControl
             executionId={row.executionId}
             stoppable={row.stoppable}

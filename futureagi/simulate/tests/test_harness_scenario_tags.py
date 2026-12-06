@@ -13,6 +13,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from simulate.models import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.evidence_import import HarnessScenarioLabel
 from simulate.models.harness_scenario_tags import HarnessScenarioTags
 from simulate.services import harness_scenario_tags as tags_service
 from simulate.services.harness_scenarios import index_scenarios
@@ -47,6 +48,17 @@ def _client(user, environment):
 
 def _base(environment):
     return f"/simulate/api/harness-environments/{environment.id}/scenario-tags/"
+
+
+def _imported(environment, key, tags, suite="Imported calls"):
+    return HarnessScenarioLabel.no_workspace_objects.create(
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+        environment=environment,
+        scenario_key=key,
+        suite=suite,
+        tags=tags,
+    )
 
 
 class TestCleaning:
@@ -142,6 +154,66 @@ class TestService:
             ).values_list("id", "scenario_key", "number")
         )
         assert after == before
+
+
+class TestImportTags:
+    def test_an_import_tag_is_removed_by_setting_the_rest(self, environment):
+        key = _keys(environment)[0]
+        label = _imported(environment, key, ["imported", "vip"])
+
+        assert tags_service.set_tags(environment, key, ["vip"]) == ["vip"]
+
+        assert tags_service.tags_by_key(environment, [key]) == {key: ["vip"]}
+        label.refresh_from_db()
+        assert label.suite == "Imported calls"
+
+    def test_an_import_tag_is_removed_in_bulk(self, environment):
+        first, second = _keys(environment)
+        _imported(environment, first, ["imported", "vip"])
+        tags_service.set_tags(environment, second, ["imported"])
+
+        changed = tags_service.change_tags(
+            environment, [first, second], remove=["imported"]
+        )
+
+        assert changed == {first: ["vip"], second: []}
+        assert tags_service.tags_by_key(environment, [first, second]) == {
+            first: ["vip"]
+        }
+        assert tags_service.environment_tags(environment) == ["vip"]
+
+    def test_a_bulk_add_keeps_the_import_tags(self, environment):
+        key = _keys(environment)[0]
+        _imported(environment, key, ["imported"])
+
+        changed = tags_service.change_tags(environment, [key], add=["billing"])
+
+        assert changed == {key: ["imported", "billing"]}
+        assert tags_service.tags_by_key(environment, [key]) == {
+            key: ["imported", "billing"]
+        }
+
+    def test_import_tags_are_offered_to_pick_and_remove(self, environment):
+        _imported(environment, _keys(environment)[0], ["imported"])
+
+        assert tags_service.environment_tags(environment) == ["imported"]
+
+    def test_the_scenario_list_drops_an_import_tag_once_removed(
+        self, user, environment
+    ):
+        client = _client(user, environment)
+        key = _keys(environment)[0]
+        _imported(environment, key, ["imported", "vip"])
+        scenarios = f"/simulate/api/harness-jobs/{environment.id}/scenarios/"
+
+        saved = client.put(
+            f"{_base(environment)}scenarios/{key}/", {"tags": ["vip"]}, format="json"
+        )
+
+        assert saved.status_code == 200, saved.content
+        page = client.get(scenarios, {"group_by": ""}).json()
+        rows = {row["scenario_key"]: row["tags"] for row in page["results"]}
+        assert rows[key] == ["vip"]
 
 
 class TestApi:
@@ -400,3 +472,150 @@ class TestScale:
         ]
         assert reads
         assert all("scenario_key" in sql.split("WHERE")[-1] for sql in reads)
+
+
+class TestLabelTagParity:
+    def _label(self, environment, key, *, suite="", tags=()):
+        return HarnessScenarioLabel.objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            scenario_key=key,
+            suite=suite,
+            tags=list(tags),
+        )
+
+    def test_environment_tags_unions_label_and_user_tags(self, user, environment):
+        first, second = _keys(environment)
+        self._label(environment, first, suite="Refunds", tags=["imported", "billing"])
+        tags_service.set_tags(environment, second, ["custom", "billing"])
+
+        assert tags_service.environment_tags(environment) == [
+            "billing",
+            "custom",
+            "imported",
+        ]
+        listed = _client(user, environment).get(_base(environment))
+        assert listed.status_code == 200, listed.content
+        assert listed.json() == {"tags": ["billing", "custom", "imported"]}
+
+    def test_environment_tags_handles_empty_label_tags(self, environment):
+        first = _keys(environment)[0]
+        self._label(environment, first, suite="Refunds", tags=[])
+
+        assert tags_service.environment_tags(environment) == []
+
+    def test_set_tags_replaces_and_clears_label_tags_while_preserving_suite(
+        self, environment
+    ):
+        first = _keys(environment)[0]
+        label = self._label(
+            environment, first, suite="Refunds", tags=["imported", "billing"]
+        )
+
+        replaced = tags_service.set_tags(environment, first, ["alpha", "billing"])
+        assert replaced == ["alpha", "billing"]
+        assert tags_service.tags_by_key(environment, [first]) == {
+            first: ["alpha", "billing"]
+        }
+        assert tags_service.environment_tags(environment) == ["alpha", "billing"]
+
+        cleared = tags_service.set_tags(environment, first, [])
+        assert cleared == []
+        assert tags_service.tags_by_key(environment, [first]) == {}
+        assert tags_service.environment_tags(environment) == []
+
+        label.refresh_from_db()
+        assert label.suite == "Refunds"
+        assert label.tags == []
+
+    def test_change_tags_prunes_label_tags_and_returns_merged_tags(
+        self, user, environment
+    ):
+        first = _keys(environment)[0]
+        label = self._label(
+            environment, first, suite="Refunds", tags=["imported", "old"]
+        )
+        tags_service.set_tags(environment, first, ["custom"])
+        # Restore label tags to simulate an import label alongside a user tag row.
+        HarnessScenarioLabel.no_workspace_objects.filter(id=label.id).update(
+            tags=["imported", "old"]
+        )
+
+        response = _client(user, environment).post(
+            f"{_base(environment)}change/",
+            {
+                "scenario_keys": [first],
+                "add": ["regression"],
+                "remove": ["old"],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["scenarios"] == [
+            {"scenario_key": first, "tags": ["imported", "custom", "regression"]}
+        ]
+        assert body["tags"] == ["custom", "imported", "regression"]
+        assert tags_service.tags_by_key(environment, [first]) == {
+            first: ["imported", "custom", "regression"]
+        }
+        label.refresh_from_db()
+        assert label.suite == "Refunds"
+        assert label.tags == []
+
+    def test_change_tags_enforces_max_tags_across_label_and_user_tags(
+        self, environment
+    ):
+        first = _keys(environment)[0]
+        self._label(
+            environment,
+            first,
+            tags=[
+                f"imp-{index}" for index in range(tags_service.MAX_TAGS_PER_SCENARIO)
+            ],
+        )
+
+        with pytest.raises(HostedHarnessError) as refused:
+            tags_service.change_tags(environment, [first], add=["overflow"])
+
+        assert refused.value.code == "scenario_tags_invalid"
+
+    def test_change_tags_allows_removing_when_legacy_merged_tags_exceed_cap(
+        self, environment
+    ):
+        first = _keys(environment)[0]
+        self._label(
+            environment,
+            first,
+            tags=[f" imp-{index} " for index in range(15)],
+        )
+        tags_service.set_tags(
+            environment, first, [f"usr-{index}" for index in range(10)]
+        )
+        HarnessScenarioLabel.no_workspace_objects.filter(
+            environment=environment, scenario_key=first
+        ).update(tags=[f" imp-{index} " for index in range(15)])
+
+        assert "imp-0" in tags_service.environment_tags(environment)
+        updated = tags_service.change_tags(
+            environment, [first], remove=["imp-0", "usr-0"]
+        )
+        assert "imp-0" not in updated[first]
+        assert "usr-0" not in updated[first]
+        assert len(updated[first]) == 23
+
+    def test_tags_by_key_normalizes_stored_label_tags_to_match_environment_tags(
+        self, environment
+    ):
+        first = _keys(environment)[0]
+        self._label(
+            environment,
+            first,
+            tags=[" billing ", "", "   ", 42, "billing", "priority"],
+        )
+
+        assert tags_service.tags_by_key(environment, [first]) == {
+            first: ["billing", "priority"]
+        }
+        assert tags_service.environment_tags(environment) == ["billing", "priority"]

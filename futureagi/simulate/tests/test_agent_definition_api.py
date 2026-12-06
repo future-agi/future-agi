@@ -27,7 +27,7 @@ from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.agent_connect import found_check_required
 from simulate.services.agent_setup import stored_agent
-from simulate.services.agent_versions import sync_version
+from simulate.services.agent_versions import set_production, sync_version
 from simulate.services.provider_profile import (
     CONNECT_SDK_VERSION,
     PLATFORM_SDK_VERSION,
@@ -606,7 +606,7 @@ def _connect_vapi(auth_client, name, **overrides):
     )
 
 
-def _connect_livekit(auth_client, name):
+def _connect_livekit(auth_client, name, **overrides):
     return auth_client.post(
         CREATE_URL,
         {
@@ -624,12 +624,13 @@ def _connect_livekit(auth_client, name):
             "livekit_api_secret": "lk-secret-123456",
             "livekit_config_json": {},
             "livekit_max_concurrency": 5,
+            **overrides,
         },
         format="json",
     )
 
 
-def _connect_phone(auth_client, name):
+def _connect_phone(auth_client, name, **overrides):
     return auth_client.post(
         CREATE_URL,
         {
@@ -642,6 +643,7 @@ def _connect_phone(auth_client, name):
             "target_speaks_first": False,
             "description": "Answer the clinic line.",
             "contact_number": "+14155550100",
+            **overrides,
         },
         format="json",
     )
@@ -714,7 +716,9 @@ class TestConnectMakesACheckedVersion:
 
     def test_a_vapi_agent_builds_once_its_check_passes(self, auth_client):
         with patch(GET, return_value=provider_answer(200, VAPI)):
-            version = _created_version(_connect_vapi(auth_client, "Harbor build"))
+            version = _created_version(
+                _connect_vapi(auth_client, "Harbor build", reserve_project=True)
+            )
 
         assert _check_of(auth_client, version) == (False, "v1 is pending")
 
@@ -730,7 +734,9 @@ class TestConnectMakesACheckedVersion:
         with patch.object(
             agent_definition_views, "connect_document", return_value=None
         ):
-            version = _created_version(_connect_vapi(auth_client, "Harbor unread"))
+            version = _created_version(
+                _connect_vapi(auth_client, "Harbor unread", reserve_project=True)
+            )
 
         runtime = _runtime_of(version)
         assert runtime.source == {"provider": "vapi", "assistant_id": "asst-1"}
@@ -767,8 +773,24 @@ class TestConnectMakesACheckedVersion:
         row = ProviderCredentials.objects.get(agent_version=version)
         assert (row.provider_type, row.assistant_id) == ("retell", "asst-1")
 
+    def test_a_retell_text_agent_connects_as_retell_chat(self, auth_client):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client, "Retell text", agent_type="text", provider="retell"
+                )
+            )
+
+        runtime = _runtime_of(version)
+        assert runtime.agent_payload["connector"] == "retell_chat"
+        assert runtime.source == {"provider": "retell_chat", "assistant_id": "asst-1"}
+
     def test_a_livekit_agent_gets_a_livekit_version(self, auth_client):
-        version = _created_version(_connect_livekit(auth_client, "Front desk"))
+        version = _created_version(
+            _connect_livekit(auth_client, "Front desk", reserve_project=True)
+        )
 
         runtime = _runtime_of(version)
         assert runtime.trigger == Trigger.CONNECT
@@ -812,8 +834,311 @@ class TestConnectMakesACheckedVersion:
         assert version.status == AgentVersion.StatusChoices.ACTIVE
         assert _check_of(auth_client, version) == (True, "v1 is ready")
 
+    def test_a_livekit_agent_takes_its_prompt_as_system_prompt(self, auth_client):
+        version = _created_version(
+            _connect_livekit(
+                auth_client,
+                "Returns line",
+                description="",
+                system_prompt="You handle returns for the store.",
+            )
+        )
+
+        runtime = _runtime_of(version)
+        assert (
+            runtime.agent_payload["config"]["target_system_prompt"]
+            == "You handle returns for the store."
+        )
+        assert version.agent_definition.description == (
+            "You handle returns for the store."
+        )
+
+    def test_a_system_prompt_wins_over_a_description(self, auth_client):
+        version = _created_version(
+            _connect_livekit(
+                auth_client,
+                "Both fields",
+                description="Old words.",
+                system_prompt="New words.",
+            )
+        )
+
+        config = _runtime_of(version).agent_payload["config"]
+        assert config["target_system_prompt"] == "New words."
+        assert version.description == "New words."
+        assert version.agent_definition.description == "New words."
+
+    def test_a_vapi_agent_keeps_its_description_and_ignores_a_system_prompt(
+        self, auth_client
+    ):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client,
+                    "Harbor described",
+                    description="Book rooms.",
+                    system_prompt="Not this.",
+                )
+            )
+            again = _connect_vapi(
+                auth_client,
+                "Harbor described",
+                description="Book rooms.",
+                system_prompt="Nor this.",
+            )
+
+        agent = version.agent_definition
+        agent.refresh_from_db()
+        assert agent.description == "Book rooms."
+        assert version.description == "Book rooms."
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["message"] == "This agent is already connected"
+        assert agent.latest_version.id == version.id
+
+    def test_a_text_agent_keeps_its_description_and_ignores_a_system_prompt(
+        self, auth_client
+    ):
+        version = _created_version(
+            auth_client.post(
+                CREATE_URL,
+                {
+                    "agent_name": "Text described",
+                    "agent_type": "text",
+                    "commit_message": "Initial version",
+                    "inbound": True,
+                    "languages": ["en"],
+                    "description": "A text bot",
+                    "system_prompt": "Not this.",
+                },
+                format="json",
+            )
+        )
+
+        assert version.description == "A text bot"
+        assert version.agent_definition.description == "A text bot"
+
+    def test_a_phone_agent_takes_its_prompt_as_system_prompt(self, auth_client):
+        version = _created_version(
+            _connect_phone(
+                auth_client,
+                "Clinic prompt",
+                description="",
+                system_prompt="Book clinic visits.",
+            )
+        )
+
+        config = _runtime_of(version).agent_payload["config"]
+        assert config["target_system_prompt"] == "Book clinic visits."
+        assert version.agent_definition.description == "Book clinic visits."
+
+    @pytest.mark.parametrize("connect", [_connect_livekit, _connect_phone])
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"description": "", "system_prompt": ""},
+            {"description": "   ", "system_prompt": "   "},
+            {"description": "", "system_prompt": "x" * 65_537},
+            {"description": "x" * 65_537, "system_prompt": ""},
+        ],
+        ids=["blank", "spaces", "prompt-too-long", "description-too-long"],
+    )
+    def test_a_livekit_or_phone_connect_needs_a_prompt_within_the_limit(
+        self, auth_client, connect, fields
+    ):
+        name = f"Refused {uuid.uuid4().hex[:8]}"
+
+        response = connect(auth_client, name, **fields)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "system_prompt" in response.json()["details"]
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
+    def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt_as_a_new_version(
+        self, auth_client
+    ):
+        version = _created_version(
+            _connect_livekit(auth_client, "Front desk old", reserve_project=True)
+        )
+        _pass_check(version)
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=payload
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk old",
+            description="",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was saved as v2."
+            " Set it as production once its check passes to build with it"
+        )
+        agent.refresh_from_db()
+        assert agent.description == ""
+        assert agent.active_version.id == version.id
+        assert agent.active_version.description == ""
+        latest = agent.latest_version
+        assert latest.id != version.id
+        assert latest.status != AgentVersion.StatusChoices.ACTIVE
+        assert latest.description == "Greet callers by name."
+        assert latest.configuration_snapshot["description"] == "Greet callers by name."
+        assert (
+            _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
+            == "Greet callers by name."
+        )
+        assert (
+            AgentDefinition.no_workspace_objects.filter(
+                agent_name="Front desk old"
+            ).count()
+            == 1
+        )
+
+        other = _connect_livekit(
+            auth_client,
+            "Front desk old",
+            description="",
+            system_prompt="Different words.",
+        )
+
+        assert other.status_code == status.HTTP_200_OK, other.content
+        assert other.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        assert agent.versions.count() == 2
+
+        _pass_check(latest)
+        set_production(latest)
+        agent.refresh_from_db()
+        assert agent.active_version.id == latest.id
+        assert _check_of(auth_client, latest) == (True, "v2 is ready")
+
+    def test_reconnecting_an_agent_with_description_but_no_target_prompt_adds_v2(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk notes"))
+        _pass_check(version)
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            description="Operator notes, not a prompt"
+        )
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=payload
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk notes",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was saved as v2."
+            " Set it as production once its check passes to build with it"
+        )
+        agent.refresh_from_db()
+        latest = agent.latest_version
+        assert latest.id != version.id
+        assert (
+            _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
+            == "Greet callers by name."
+        )
+
+    def test_reconnecting_an_agent_with_a_prompt_keeps_it_and_says_so(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk kept"))
+
+        same = _connect_livekit(auth_client, "Front desk kept")
+        other = _connect_livekit(
+            auth_client, "Front desk kept", system_prompt="Different words."
+        )
+
+        assert same.status_code == status.HTTP_200_OK, same.content
+        assert same.json()["message"] == "This agent is already connected"
+        assert other.status_code == status.HTTP_200_OK, other.content
+        assert other.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        agent = version.agent_definition
+        agent.refresh_from_db()
+        assert agent.description == "Greet callers."
+        assert agent.latest_version.id == version.id
+
+    def test_reconnecting_a_code_sourced_livekit_agent_leaves_its_prompt_unchanged(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk code"))
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            source_kind=SourceKind.GITHUB,
+            source={"repository": "acme/agent", "ref": "main"},
+            agent_payload=payload,
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk code",
+            description="",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["agent"]["id"] == str(agent.id)
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        assert agent.versions.count() == 1
+
+    def test_connect_prompt_trims_whitespace_before_falling_back_to_description(self):
+        from simulate.serializers.requests.agent_definition import connect_prompt
+
+        attrs = {
+            "agent_type": "voice",
+            "provider": "livekit_bridge",
+            "system_prompt": "   ",
+            "description": "  Greet callers.  ",
+        }
+        assert connect_prompt(attrs) == "Greet callers."
+
     def test_a_phone_agent_gets_a_phone_version(self, auth_client):
-        version = _created_version(_connect_phone(auth_client, "Clinic line"))
+        version = _created_version(
+            _connect_phone(auth_client, "Clinic line", reserve_project=True)
+        )
 
         runtime = _runtime_of(version)
         assert runtime.trigger == Trigger.CONNECT

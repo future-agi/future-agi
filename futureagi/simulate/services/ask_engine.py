@@ -49,6 +49,7 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import Case, Count, Q, Value, When
 from django.utils import timezone
 
+from evaluations.engine.refusals import input_too_large_refusal
 from model_hub.views.utils.evals import run_eval_func
 from simulate.ee_boundary import (
     agent_criteria_read_context,
@@ -573,6 +574,7 @@ def save_question_template(
         user=user,
         organization=organization,
         workspace=_workspace(workspace_id),
+        make_default=True,
     )
     return template, version.version_number
 
@@ -1331,6 +1333,10 @@ _RATE_LIMITED = "The evaluator's rate limit was reached. Ask again in a little w
 
 
 def _failure(failed: Exception) -> dict[str, Any]:
+    if input_too_large_refusal(failed) is not None:
+        # The agent evaluator refused the input before any model call, as the
+        # ask's own size check would have: too large to grade, not a failure.
+        return {"state": RESULT.UNMEASURED, "cause": "too_large"}
     described = describe_jev_error(failed)
     if not described:
         logger.warning("simulate_ask_grading_failed", error_type=type(failed).__name__)

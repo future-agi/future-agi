@@ -22,7 +22,9 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
+    ProviderCredentials,
 )
+from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
@@ -35,18 +37,23 @@ from simulate.services.harness_agent_versions import (
     environment_policy,
     generated_value_names,
     lock_agent_production,
+    make_production,
     missing_required_names,
     next_version_number,
     promote_to_production,
     record_hand_move,
+    rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    stored_version_values,
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
     version_provider_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.voice_binding import MARKER, logical
+from tracer.models.observability_provider import ObservabilityProvider
 
 logger = structlog.get_logger(__name__)
 
@@ -63,7 +70,16 @@ KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
 KIND_CREDENTIALS = "credentials"
 KIND_MANUAL = "manual"
-KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL)
+KIND_MOVE = "move"
+KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_MOVE)
+
+_VOICE_HOSTED_PROVIDERS = frozenset(
+    {"vapi", "retell", "bland", "livekit", "livekit_bridge"}
+)
+_CHAT_HOSTED_PROVIDERS = frozenset({"retell_chat"})
+_HOSTED_MOVE_SOURCES = _VOICE_HOSTED_PROVIDERS | _CHAT_HOSTED_PROVIDERS
+_VOICE_MOVE_TARGETS = frozenset({"vapi", "retell", "livekit", "livekit_bridge"})
+_CHAT_MOVE_TARGETS = frozenset({"retell_chat"})
 
 
 @dataclass(frozen=True)
@@ -717,11 +733,36 @@ def _upload_digests(
         return None
 
 
+def _refuse_rejected_values(
+    parent: AgentVersion,
+    secret_values: Mapping[str, str],
+    remove_names: Iterable[str],
+) -> None:
+    if not secret_values:
+        return
+    removed = {str(name).upper() for name in remove_names}
+    values = {
+        name: value
+        for name, value in stored_version_values(parent.id).items()
+        if name.upper() not in removed
+    }
+    values.update(secret_values)
+    rejected = rejected_value_names(values, among=secret_values.keys())
+    if rejected:
+        raise HostedHarnessError(
+            "credentials_rejected",
+            "The provider rejected " + ", ".join(rejected),
+            status_code=422,
+            details={"invalid": rejected},
+        )
+
+
 def credentials_version(
     definition: AgentDefinition,
     *,
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
+    secret_files: Iterable[Any] = (),
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -735,11 +776,13 @@ def credentials_version(
         )
     parent = _parent(definition)
     values_made_by_environment(secret_values, generated_value_names(parent.id))
+    _refuse_rejected_values(parent, secret_values, remove_names)
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
         secret_values=dict(secret_values),
+        secret_files=list(secret_files),
         remove_names=list(remove_names),
         trigger=Trigger.CREDENTIALS,
         user=user,
@@ -849,6 +892,250 @@ def manual_version(
     )
 
 
+def move_version(
+    definition: AgentDefinition,
+    *,
+    provider: str,
+    assistant_id: str,
+    secret_values: Mapping[str, str] | None = None,
+    user: Any = None,
+) -> AgentVersion:
+    """Move a hosted platform agent to a new assistant ID or another live platform
+    of its own channel, saving a new active version while keeping the agent, its
+    prior versions, credentials and runs intact."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its connection from there",
+            status_code=409,
+        )
+    target_provider = str(provider or "").strip()
+    target_id = str(assistant_id or "").strip()
+    if not target_provider or not target_id:
+        raise HostedHarnessError(
+            "move_target_missing",
+            "Provider and target ID are required to move an agent",
+            status_code=400,
+        )
+    with transaction.atomic():
+        locked_def = AgentDefinition.no_workspace_objects.select_for_update().get(
+            pk=definition.pk
+        )
+        parent = _parent(locked_def)
+        parent_runtime = _runtime(parent)
+        if parent_runtime is not None and parent_runtime.source_kind in (
+            SourceKind.GITHUB,
+            SourceKind.ARCHIVE,
+            SourceKind.PHONE,
+        ):
+            raise HostedHarnessError(
+                "move_unsupported",
+                "Only a hosted platform agent can be moved to another platform or ID",
+                status_code=422,
+            )
+        parent_snapshot = (
+            parent.configuration_snapshot
+            if isinstance(parent.configuration_snapshot, dict)
+            else {}
+        )
+        parent_source = (
+            dict(parent_runtime.source or {}) if parent_runtime is not None else {}
+        )
+        current_provider = str(
+            parent_source.get("provider")
+            or (
+                "livekit"
+                if parent_runtime is not None
+                and parent_runtime.source_kind == SourceKind.LIVEKIT
+                else ""
+            )
+            or parent_snapshot.get("provider")
+            or locked_def.provider
+            or ""
+        ).strip()
+        if current_provider not in _HOSTED_MOVE_SOURCES:
+            raise HostedHarnessError(
+                "move_unsupported",
+                "Only a hosted platform agent can be moved to another platform or ID",
+                status_code=422,
+            )
+        is_chat = (
+            current_provider in _CHAT_HOSTED_PROVIDERS
+            or locked_def.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        )
+        allowed_targets = _CHAT_MOVE_TARGETS if is_chat else _VOICE_MOVE_TARGETS
+        if target_provider not in allowed_targets:
+            raise HostedHarnessError(
+                "move_channel_mismatch",
+                "An agent can only move to a platform of its own channel",
+                status_code=422,
+            )
+
+        target_connector = _CONNECTOR_ALIASES.get(target_provider, target_provider)
+        current_logical = logical(
+            _SYNC_PROVIDERS.get(current_provider, current_provider)
+        )
+        target_logical = logical(_SYNC_PROVIDERS.get(target_provider, target_provider))
+        same_platform = current_logical == target_logical
+
+        parent_row = ProviderCredentials.objects.filter(
+            agent_version_id=parent.id
+        ).first()
+        if current_logical == "livekit":
+            current_target = str(
+                parent_source.get("agent_name")
+                or getattr(parent_row, "agent_name", "")
+                or parent_snapshot.get("livekit_agent_name")
+                or locked_def.assistant_id
+                or ""
+            ).strip()
+            current_server = str(
+                getattr(parent_row, "server_url", "")
+                or parent_snapshot.get("livekit_url")
+                or ""
+            ).strip()
+        else:
+            current_target = str(
+                parent_source.get("assistant_id")
+                or getattr(parent_row, "assistant_id", "")
+                or parent_snapshot.get("assistant_id")
+                or locked_def.assistant_id
+                or ""
+            ).strip()
+            current_server = ""
+
+        cleaned_secrets = {
+            str(k): str(v) for k, v in (secret_values or {}).items() if str(v).strip()
+        }
+        values_made_by_environment(cleaned_secrets, generated_value_names(parent.id))
+
+        livekit_url = ""
+        if target_connector == "livekit":
+            livekit_url = cleaned_secrets.get("LIVEKIT_URL", "").strip()
+            if not livekit_url and same_platform:
+                livekit_url = current_server
+
+        if (
+            same_platform
+            and target_id == current_target
+            and not cleaned_secrets
+            and (target_connector != "livekit" or livekit_url == current_server)
+        ):
+            return parent
+
+        required_aliases = CONNECTOR_ALIASES.get(target_connector, ())
+        if not same_platform:
+            missing = [
+                alias for alias in required_aliases if not cleaned_secrets.get(alias)
+            ]
+            if missing:
+                raise HostedHarnessError(
+                    "credentials_need_reentry",
+                    (
+                        "Enter the LiveKit URL, API key and API secret to move to"
+                        " LiveKit."
+                        if target_connector == "livekit"
+                        else "Enter the API key for the new platform."
+                    ),
+                    status_code=422,
+                    details={"missing": missing},
+                )
+
+        source: dict[str, Any] = (
+            {"kind": "provider"} if target_connector != "livekit" else {}
+        )
+        agent_payload = connected_payload(
+            target_connector,
+            target=target_id,
+            inbound=locked_def.inbound,
+            speaks_first=locked_def.target_speaks_first,
+            prompt=parent.description or "",
+            livekit_url=livekit_url,
+        )
+
+        version = create_agent_version(
+            locked_def,
+            parent=parent,
+            env=None,
+            source=source,
+            agent_payload=agent_payload,
+            secret_values=cleaned_secrets or None,
+            trigger=Trigger.AGENT_PAYLOAD,
+            user=user,
+        )
+        new_assistant_col = "" if target_connector == "livekit" else target_id
+        def_update_fields = ["provider", "assistant_id", "api_key", "updated_at"]
+        if locked_def.observability_provider_id is not None:
+            obs_row = (
+                ObservabilityProvider.no_workspace_objects.select_for_update()
+                .filter(pk=locked_def.observability_provider_id, deleted=False)
+                .first()
+            )
+            if obs_row is not None:
+                if not same_platform:
+                    obs_row.enabled = False
+                    obs_row.poll_state = {}
+                    obs_row.last_fetched_at = None
+                    if target_logical in ("vapi", "retell"):
+                        obs_row.provider = target_logical
+                        obs_row.save(
+                            update_fields=[
+                                "enabled",
+                                "provider",
+                                "poll_state",
+                                "last_fetched_at",
+                                "updated_at",
+                            ]
+                        )
+                    else:
+                        obs_row.save(
+                            update_fields=[
+                                "enabled",
+                                "poll_state",
+                                "last_fetched_at",
+                                "updated_at",
+                            ]
+                        )
+                        locked_def.observability_provider = None
+                        def_update_fields.append("observability_provider")
+                elif target_id != current_target:
+                    obs_row.poll_state = {}
+                    obs_row.last_fetched_at = None
+                    obs_row.save(
+                        update_fields=["poll_state", "last_fetched_at", "updated_at"]
+                    )
+        locked_def.provider = target_provider
+        locked_def.assistant_id = new_assistant_col
+        # Clear legacy definition-level fallback key so it never follows a move.
+        locked_def.api_key = ""
+        locked_def.save(update_fields=def_update_fields)
+        version = AgentVersion.no_workspace_objects.get(pk=version.pk)
+        snapshot = dict(version.configuration_snapshot or {})
+        if MARKER not in snapshot:
+            snapshot["provider"] = target_provider
+            snapshot["assistant_id"] = new_assistant_col
+            if target_connector == "livekit":
+                snapshot["livekit_agent_name"] = target_id
+                if livekit_url:
+                    snapshot["livekit_url"] = livekit_url
+            else:
+                snapshot["livekit_agent_name"] = ""
+                snapshot["livekit_url"] = ""
+            version.configuration_snapshot = snapshot
+            version.save(update_fields=["configuration_snapshot", "updated_at"])
+        make_production(version)
+        version.refresh_from_db()
+        logger.info(
+            "agent_moved_destination",
+            agent_definition_id=str(locked_def.id),
+            version_id=str(version.id),
+            from_provider=current_provider,
+            to_provider=target_provider,
+            same_platform=same_platform,
+        )
+        return version
+
+
 def change_version(
     definition: AgentDefinition,
     *,
@@ -857,8 +1144,11 @@ def change_version(
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
+    secret_files: Iterable[Any] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
+    provider: str | None = None,
+    assistant_id: str | None = None,
 ) -> VersionChange:
     """One change of ``kind`` to the agent, through the version engine. ``created``
     is whether the call made a version: the same content again, a draft included,
@@ -879,11 +1169,20 @@ def change_version(
             definition,
             secret_values=secret_values or {},
             remove_names=remove_names,
+            secret_files=secret_files,
             user=user,
         )
     elif kind == KIND_MANUAL:
         version = manual_version(
             definition, prompt=prompt, settings=settings, user=user
+        )
+    elif kind == KIND_MOVE:
+        version = move_version(
+            definition,
+            provider=provider or "",
+            assistant_id=assistant_id or "",
+            secret_values=secret_values,
+            user=user,
         )
     else:
         raise HostedHarnessError(
@@ -1095,7 +1394,11 @@ def build_preflight(
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
     from simulate.services.harness_agent_versions import (
+        LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
+        credential_file_names,
+        names_without_values,
+        stored_rejections,
         values_to_warn_of,
         version_build_refusal,
         version_credential_names,
@@ -1152,13 +1455,16 @@ def build_preflight(
             repository=str(source.get("repository") or "").lower(),
             commit_sha=str(source.get("commit_sha") or "").lower(),
         ).exists()
+        pinned = bool(source.get("commit_sha"))
         check(
             "code",
-            stored or bool(source.get("commit_sha")),
+            stored or pinned,
             (
                 "the commit's code is stored"
                 if stored
                 else "the commit is pinned; its code is fetched on the first build"
+                if pinned
+                else "no commit is pinned; sync the agent to pin one"
             ),
         )
     elif runtime is not None and runtime.source_kind == SourceKind.ARCHIVE:
@@ -1172,15 +1478,32 @@ def build_preflight(
             "the upload is stored" if present else "the upload expired; upload again",
         )
     names = version_credential_names(runtime) if runtime is not None else []
+    # The build refuses a version whose names nothing can answer: say so here too.
+    unanswered = names_without_values(runtime)
     check(
         "credentials",
-        True,
+        not unanswered,
         (
-            "1 credential name comes from the version"
+            LEGACY_VERSION_REFUSAL
+            if unanswered
+            else "1 credential name comes from the version"
             if len(names) == 1
             else f"{len(names)} credential names come from the version"
         ),
     )
+    rejected = stored_rejections(runtime)
+    if rejected:
+        check(
+            "keys",
+            False,
+            "The provider rejected "
+            + ", ".join(rejected)
+            + (
+                ". Change it in the environment that manages this agent"
+                if environment_owned(definition.id)
+                else ". Paste new values to save a new version, then build from it"
+            ),
+        )
     missing = values_to_warn_of(runtime)
     if missing:
         checks.append(
@@ -1202,8 +1525,12 @@ def build_preflight(
             False,
             "check what we found about this agent first",
         )
+    files = credential_file_names(runtime.preflight_report if runtime else None)
     return {
         "ok": not any(one["status"] == "blocked" for one in checks),
         "version_id": str(version.id),
         "checks": checks,
+        "invalid": rejected,
+        "missing": missing,
+        "credential_files": [name for name in missing if name in files],
     }

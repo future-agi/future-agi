@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 import time
-import traceback
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -38,6 +37,7 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
@@ -385,8 +385,13 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise
             except (PermissionDenied, *INFRASTRUCTURE_ERRORS):
                 raise  # Authorization denials and database or cache failures are not bad tokens.
+            except AuthenticationFailed:
+                # A refused token already carries its message; decode_token logs it.
+                raise
             except Exception as e:
-                traceback.print_exc()
+                logger.warning(
+                    "auth_bearer_unexpected_error", error_type=type(e).__name__
+                )
                 raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
         # Fallback to API key authentication
@@ -452,6 +457,11 @@ class APIKeyAuthentication(BaseAuthentication):
 
             # Set workspace context after API key authentication
             self._set_workspace_context(request, user)
+            record_client_seen(
+                getattr(request, "workspace", None),
+                request.headers.get("User-Agent"),
+                api_key_type=org_api_key.type,
+            )
             return user, None
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
@@ -1300,7 +1310,21 @@ def decode_token(token: str, *, transport: str = "http"):
         if not token:
             raise AuthenticationFailed("empty token")
 
-        decrypted_token_obj = decrypt_message(token)
+        try:
+            decrypted_token_obj = decrypt_message(token)
+        except AuthenticationFailed as exc:
+            # One bounded event per bearer that cannot be read; only a fixed
+            # reason class is logged, never the token or the exception text.
+            logger.warning(
+                "auth_bearer_undecryptable",
+                reason={
+                    "Invalid token encryption": "invalid_encryption",
+                    "Malformed token data": "malformed_data",
+                    "Invalid token format": "invalid_format",
+                }.get(str(exc.detail), "unknown"),
+                transport=transport,
+            )
+            raise
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
         if not user_id:
@@ -1410,7 +1434,16 @@ def decode_token(token: str, *, transport: str = "http"):
         raise
     except (*INFRASTRUCTURE_ERRORS, SamlCredentialInvalid):
         raise
+    except AuthenticationFailed:
+        # Already a credential refusal with its own message; do not wrap it.
+        raise
     except Exception as e:
+        # An unexpected fault, not a bad token: record its type before refusing.
+        logger.warning(
+            "auth_bearer_unexpected_error",
+            error_type=type(e).__name__,
+            transport=transport,
+        )
         raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
     finally:

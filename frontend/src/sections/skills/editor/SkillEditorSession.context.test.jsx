@@ -7,7 +7,7 @@ import SkillEditorSession, { CONTEXT_EDITOR_LINES, contextEditorLayout } from '.
 vi.mock('src/api/skills/context-skill-inventory', () => ({ useLinkedSkillUpstream: () => ({}) }));
 
 const legacy = vi.hoisted(() => ({ save: vi.fn(), discard: vi.fn() }));
-vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), getSkillErrorCode: (error) => error.code }));
+vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), useSkillsLimits: () => ({ data: undefined }), getSkillErrorCode: (error) => error.code }));
 vi.mock('src/api/skills/testing', () => ({ useSkillV11Scope: () => ({ identity: 'org:workspace:user:context', enabled: true }), useSkillTestingOptions: () => ({ data: { assistEnabled: false } }) }));
 vi.mock('./SkillFileEditor', () => ({ default: ({ file, readOnly, onChange, minHeight }) => <textarea aria-label="Context file source" data-min-height={minHeight} value={file.content} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} /> }));
 vi.mock('./PublishDialog', () => ({ default: () => <p>Legacy publication must not mount</p> }));

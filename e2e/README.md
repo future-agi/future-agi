@@ -227,6 +227,15 @@ bin/e2e test
 The E2E overlay sets the collector and observation consumer image together through
 `E2E_FI_COLLECTOR_VERSION`, so both run the same observation protocol.
 
+**The Insights hub build flag.** The E2E frontend is built with `VITE_INSIGHTS_HUB=on`: the
+ordinary legs of `e2e-ci.yml` (`docker-bake.hcl` passes it through), the ordinary suite of
+`e2e-stack-profile.yml`, `bin/e2e build frontend` and `bin/e2e build standalone`. So the
+`flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the ordinary suite. `e2e-cache.yml`
+warms a separate `frontend-insights-hub` layer cache for these builds. The Skills cohorts (which
+set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and production builds
+keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
+Insights and Ask pages, so the existing Observe flows keep their URLs.
+
 **Which one to use when.**
 
 - _Frontend iteration_: author and debug specs in **attach mode** against your dev stack — hot
@@ -369,6 +378,14 @@ test(
   base `test` for exactly that reason.
 - **`probe`** — _test-scoped_ `StateProbe`, bound to the actor so API-lane reads carry the right
   org/workspace headers. Disposed automatically.
+- **The page sign-in `test`** (`lib/page-sign-in.ts`) — for a flow that signs in through the
+  sign-in page, as a customer does. The worker `actor` is provisioned the same way, with its
+  organization set up, but the browser starts signed out: no init script, cookies or saved storage
+  state. The flow calls `signInThroughPage(page, actor)`, which types the email and password on
+  `/auth/jwt/login` and waits until the app leaves `/auth/`. `harness/page-sign-in.spec.ts` pins it.
+  **Gap:** it gives one actor. A flow with a second user (the `lib/scope-actors.ts` shape) has no
+  page sign-in path for that user yet; until a helper for it exists, such a flow stays on the
+  fixture it uses now.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the
@@ -961,6 +978,14 @@ a CDC-sized budget to run out. Confirm by re-running the flow by itself
 (`bin/e2e test flows/evals/ --workers=1`); if it passes there, you are looking at local contention,
 not a product regression. That is a reason to run fewer workers locally, never a reason to add a
 retry.
+
+**Every sign-in fails with `LOGIN_IP_BLOCKED`.** After ten failed sign-ins from one address within an hour
+(`MAX_LOGIN_ATTEMPTS_PER_HOUR`), the next sign-in from it sets the cache key `blocked_ip_<ip>`, and
+the backend refuses sign-ins and sign-ups from that address for an hour. It stops the API
+logins in `provisionActor` too, so every flow fails at setup. On a long-lived stack the usual cause
+is running `harness/page-sign-in.spec.ts` over and over: its wrong-password test is one failed
+sign-in per run (see the comment beside it). Wait out the hour or start a fresh stack. CI is not
+affected: each run boots its own stack.
 
 **Everything is strange after a product change.** Inspect the failing service's
 logs and the source/image versions first. Keep retained fixtures, Kafka offsets
