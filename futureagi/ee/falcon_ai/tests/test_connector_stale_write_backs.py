@@ -13,13 +13,15 @@ compares against the row as stored now; a different authorization server
 means a new registration; listing without a workspace follows the same rule
 as reading one connector; an old workspace-admin role name stored on an
 organization membership grants nothing there; the admin form leaves the
-credentials out; and a connector holding a credential is called at its
-configured URL only.
+credentials and verification out and refuses a page loaded before another
+edit; a refresh is not saved over a newer sign-in; and a connector holding a
+credential is called at its configured URL only.
 
 Servers, tokens and codes here are synthetic; the network is replaced by a
 mock transport, and the edit is made from inside it, mid-call.
 """
 
+import json
 import socket
 import uuid
 from datetime import timedelta
@@ -28,7 +30,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from django.contrib import admin as django_admin
-from django.test import RequestFactory
+from django.contrib.admin.models import LogEntry
+from django.contrib.messages import get_messages
+from django.test import Client, RequestFactory
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -67,6 +72,8 @@ NEW_REFRESH = "synthetic-new-refresh"
 SERVER_TOOL = "synthetic_server_tool"
 STATE = "synthetic-state"
 NEWER_STATE = "synthetic-newer-state"
+NEWER_ACCESS = "synthetic-newer-access"
+NEWER_REFRESH = "synthetic-newer-refresh"
 CREDENTIAL_FORM_FIELDS = (
     "auth_header_value",
     "oauth_access_token",
@@ -297,8 +304,61 @@ def _repoint_and_back(connector):
     row.save(update_fields=[*fields, "updated_at"])
 
 
+def _newer_sign_in_same_registration(connector):
+    """Stores the tokens of a newer sign-in at the same server, with the same
+    client registration and metadata: only the tokens differ."""
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        oauth_access_token=oauth_client._encode_token(NEWER_ACCESS),
+        oauth_refresh_token=oauth_client._encode_token(NEWER_REFRESH),
+        oauth_token_expires_at=timezone.now() + timedelta(hours=1),
+        updated_at=timezone.now(),
+    )
+
+
+def _new_metadata_only(connector):
+    """Stores new metadata for the same authorization server; the client
+    registration and tokens stay as they were."""
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        oauth_server_metadata={
+            **METADATA,
+            "authorization_endpoint": "https://auth.example.com/authorize-v2",
+        },
+    )
+
+
 @pytest.mark.django_db
 class TestRefreshBoundToItsSignIn:
+    def test_a_refresh_answered_after_a_newer_sign_in_is_not_saved(
+        self, user, workspace, old_server
+    ):
+        connector = _connector(user, workspace)
+        old_server.connector, old_server.repoint_on = connector, TOKEN_URL
+        old_server.edit = _newer_sign_in_same_registration
+
+        with pytest.raises(models.ConnectorChanged):
+            oauth_client.refresh_access_token(connector)
+
+        row = _row(connector)
+        assert row.server_url == OLD_SERVER_URL
+        assert row.oauth_client_id == "synthetic-client"
+        assert _decoded(row.oauth_access_token) == NEWER_ACCESS
+        assert _decoded(row.oauth_refresh_token) == NEWER_REFRESH
+
+    def test_a_refresh_answered_after_new_metadata_alone_is_not_saved(
+        self, user, workspace, old_server
+    ):
+        connector = _connector(user, workspace)
+        old_server.connector, old_server.repoint_on = connector, TOKEN_URL
+        old_server.edit = _new_metadata_only
+
+        with pytest.raises(models.ConnectorChanged):
+            oauth_client.refresh_access_token(connector)
+
+        row = _row(connector)
+        assert row.oauth_client_id == "synthetic-client"
+        assert _decoded(row.oauth_access_token) == "synthetic-access"
+        assert _decoded(row.oauth_refresh_token) == "synthetic-refresh"
+
     def test_a_refresh_across_a_new_authorization_server_is_not_saved(
         self, user, workspace, old_server
     ):
@@ -660,53 +720,179 @@ class TestRepointResetsVerification:
         assert row.enabled_tool_names == [SERVER_TOOL]
 
 
+@pytest.fixture
+def staff_client(workspace):
+    """A Django client signed in to the admin as a staff superuser."""
+    staff = User.objects.create(
+        email=f"staff-{uuid.uuid4().hex[:8]}@futureagi.com",
+        name="Staff",
+        organization=workspace.organization,
+        is_active=True,
+        is_staff=True,
+        is_superuser=True,
+    )
+    client = Client()
+    client.force_login(staff)
+    return client
+
+
+def _change_url(connector):
+    return reverse("admin:falcon_ai_mcpconnector_change", args=[connector.pk])
+
+
+def _load_change_page(client, connector):
+    """Opens the admin change page and returns what its form would post: the
+    values (and the version) the page was loaded with."""
+    resp = client.get(_change_url(connector))
+    assert resp.status_code == 200
+    form = resp.context["adminform"].form
+    data = {"_save": "Save"}
+    for name in form.fields:
+        value = form[name].value()
+        if value is None or value is False:
+            continue
+        data[name] = "on" if value is True else value
+    return data
+
+
+def _messages(resp):
+    return [str(message) for message in get_messages(resp.wsgi_request)]
+
+
+CONNECTOR_PAGE_STALE = (
+    "This connector changed after the page was loaded. Reload and try again."
+)
+
+
+# Verification and tools, as a page showing a verified connector would post
+# them if they were still form fields.
+VERIFIED_POST = {
+    "is_verified": "on",
+    "discovered_tools": json.dumps([{"name": SERVER_TOOL}]),
+    "enabled_tool_names": json.dumps([SERVER_TOOL]),
+}
+
+
 @pytest.mark.django_db
 class TestAdminSave:
-    def _save(self, connector, changed, **values):
-        obj = _row(connector)
-        for field, value in values.items():
-            setattr(obj, field, value)
-        form = SimpleNamespace(changed_data=changed)
-        model_admin = MCPConnectorAdmin(MCPConnector, django_admin.site)
-        model_admin.save_model(SimpleNamespace(), obj, form, True)
-
-    def test_an_admin_repoint_clears_credentials_and_tools(self, user, workspace):
+    def test_an_admin_repoint_clears_credentials_and_tools(
+        self, staff_client, user, workspace
+    ):
         connector = _verified_connector(user, workspace)
+        data = _load_change_page(staff_client, connector)
+        data["server_url"] = NEW_SERVER_URL
 
-        self._save(connector, ["server_url"], server_url=NEW_SERVER_URL)
+        resp = staff_client.post(_change_url(connector), data)
 
+        assert resp.status_code == 302, resp.content
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).auth_header_value == ""
 
-    def test_an_admin_rename_keeps_credentials_and_tools(self, user, workspace):
+    def test_an_admin_rename_keeps_credentials_and_tools(
+        self, staff_client, user, workspace
+    ):
         connector = _verified_connector(user, workspace)
         before = _row(connector)
+        data = _load_change_page(staff_client, connector)
+        data["name"] = "Renamed connector"
 
-        self._save(connector, ["name"], name="Renamed connector")
+        resp = staff_client.post(_change_url(connector), data)
 
+        assert resp.status_code == 302, resp.content
+        assert CONNECTOR_PAGE_STALE not in _messages(resp)
         row = _row(connector)
         assert row.name == "Renamed connector"
+        assert row.server_url == OLD_SERVER_URL
         assert row.oauth_access_token == before.oauth_access_token
+        assert row.oauth_refresh_token == before.oauth_refresh_token
         assert row.auth_header_value == before.auth_header_value
         assert row.discovered_tools == [{"name": SERVER_TOOL}]
         assert row.is_verified is True
 
-    def test_a_rename_from_a_page_loaded_before_a_repoint_keeps_the_repoint(
-        self, user, workspace
+    def test_a_page_loaded_before_a_repoint_is_refused(
+        self, staff_client, user, workspace
     ):
         connector = _verified_connector(user, workspace)
-        stale = _row(connector)  # the admin page was loaded here
-        _repoint(connector)  # then the connector was repointed through the API
-        stale.name = "Renamed connector"
-        form = SimpleNamespace(changed_data=["name"])
-        model_admin = MCPConnectorAdmin(MCPConnector, django_admin.site)
+        data = _load_change_page(staff_client, connector)  # still shows A
+        _repoint(connector)  # then the connector is pointed at B
+        data["name"] = "Renamed connector"
 
-        model_admin.save_model(SimpleNamespace(), stale, form, True)
+        resp = staff_client.post(_change_url(connector), data)
 
+        assert resp.status_code == 200
+        assert "__all__" in resp.context["adminform"].form.errors
+        assert CONNECTOR_PAGE_STALE in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
-        assert _row(connector).name == "Renamed connector"
+        row = _row(connector)
+        assert row.name == "Synthetic connector"
+        assert row.auth_header_value == ""
 
-    def test_the_form_leaves_credentials_out(self, user):
+    def test_a_page_loaded_before_a_repoint_and_back_cannot_restore_trust(
+        self, staff_client, user, workspace
+    ):
+        connector = _verified_connector(user, workspace)
+        data = _load_change_page(staff_client, connector)  # verified, at A
+        _repoint_and_back(connector)  # A to B to A: everything cleared
+        data.update(VERIFIED_POST)
+
+        resp = staff_client.post(_change_url(connector), data)
+
+        assert resp.status_code == 200
+        assert CONNECTOR_PAGE_STALE in resp.content.decode()
+        row = _row(connector)
+        assert row.server_url == OLD_SERVER_URL
+        assert row.is_verified is False
+        assert row.discovered_tools == []
+        assert row.enabled_tool_names == []
+        assert row.last_discovery_at is None
+        assert row.oauth_access_token == ""
+        assert row.auth_header_value == ""
+
+    def test_verification_and_tools_cannot_be_set_from_a_fresh_page(
+        self, staff_client, user, workspace
+    ):
+        connector = _verified_connector(user, workspace)
+        _repoint_and_back(connector)
+        data = _load_change_page(staff_client, connector)
+        data["name"] = "Renamed connector"
+        data.update(VERIFIED_POST)
+
+        resp = staff_client.post(_change_url(connector), data)
+
+        assert resp.status_code == 302, resp.content
+        row = _row(connector)
+        assert row.name == "Renamed connector"
+        assert row.is_verified is False
+        assert row.discovered_tools == []
+        assert row.enabled_tool_names == []
+
+    def test_an_edit_landing_after_the_form_check_is_refused(
+        self, staff_client, user, workspace, monkeypatch
+    ):
+        connector = _verified_connector(user, workspace)
+        data = _load_change_page(staff_client, connector)
+        data["name"] = "Renamed connector"
+        real_save_form = MCPConnectorAdmin.save_form
+
+        def save_form_after_another_edit(model_admin, request, form, change):
+            # The repoint lands after the form was checked, before the save.
+            _repoint(connector)
+            return real_save_form(model_admin, request, form, change)
+
+        monkeypatch.setattr(
+            MCPConnectorAdmin, "save_form", save_form_after_another_edit
+        )
+
+        resp = staff_client.post(_change_url(connector), data)
+
+        assert resp.status_code == 302
+        assert resp["Location"] == _change_url(connector)
+        assert _messages(resp) == [CONNECTOR_PAGE_STALE]
+        _assert_row_keeps_the_repoint(connector)
+        assert _row(connector).name == "Synthetic connector"
+        assert not LogEntry.objects.filter(object_id=str(connector.pk)).exists()
+
+    def test_the_form_leaves_credentials_and_verification_out(self, user):
         model_admin = MCPConnectorAdmin(MCPConnector, django_admin.site)
         request = RequestFactory().get("/admin/")
         request.user = user
@@ -714,6 +900,8 @@ class TestAdminSave:
         form_fields = set(model_admin.get_form(request).base_fields)
 
         assert form_fields.isdisjoint(CREDENTIAL_FORM_FIELDS)
+        assert form_fields.isdisjoint(VERIFIED_POST)
+        assert "last_discovery_at" not in form_fields
         assert {"name", "server_url", "transport"} <= form_fields
 
 

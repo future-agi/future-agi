@@ -378,16 +378,19 @@ def refresh_access_token(connector) -> dict:
     """Refresh an expired access token using the refresh token.
 
     Returns the new token response dict. Raises ``ConnectorChanged``, saving
-    nothing, if the connector was pointed at another server while the request
-    ran.
+    nothing, if the connector was pointed at another server, or its sign-in
+    or refresh token was replaced, while the request ran.
     """
     loaded_target = (connector.server_url, connector.transport)
     # The sign-in this refresh belongs to: a new authorization server (a new
     # registration) or a repoint and back clears these, so tokens from the
-    # old one are never stored next to the new one.
+    # old one are never stored next to the new one. The refresh token is
+    # compared as stored (base64 text, the same for the same token), so a
+    # newer sign-in, or another refresh that rotated it, is not overwritten.
     loaded_sign_in = {
         "oauth_client_id": connector.oauth_client_id,
         "oauth_server_metadata": connector.oauth_server_metadata,
+        "oauth_refresh_token": connector.oauth_refresh_token,
     }
     token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
