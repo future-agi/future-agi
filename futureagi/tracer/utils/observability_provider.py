@@ -126,6 +126,7 @@ def fetch_observability_logs(
     activity_started = timezone.now()
     deadline = activity_started + RETELL_ACTIVITY_BUDGET
 
+    provider_ids: list[Any]
     if scheduled:
         if provider_id is not None:
             provider_ids = [
@@ -144,7 +145,7 @@ def fetch_observability_logs(
                 "created_at",
                 "poll_state__retell_started_at",
             )
-            provider_ids: list[Any] = []
+            provider_ids = []
             for pid, kind, watermark, created_at, started_at in rows.iterator():
                 provider_ids.append(pid)
                 if kind == ProviderChoices.RETELL:
