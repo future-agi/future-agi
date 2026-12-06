@@ -7,6 +7,7 @@ import {
   runAnalyticsKey,
   runResultsKey,
 } from "./runEvals";
+import { runCostDetailKey } from "./runCost";
 
 // The largest page the calls endpoint serves.
 const PAGE_SIZE = 500;
@@ -89,18 +90,23 @@ export function useRerunCallsInRun(executionId) {
 /**
  * Resumes an interrupted run: only the calls it did not finish run again, inside
  * that same run. Finished calls keep their results and are not charged again.
+ * Pass `{ maxCredits }` to raise a run's credit limit and continue.
+ * @param {string} executionId
+ * @param {{ suppressToast?: boolean }} [options]
  */
-export function useResumeRun(executionId) {
+export function useResumeRun(executionId, { suppressToast = false } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () =>
+    /** @param {{ maxCredits?: number } | undefined} [opts] */
+    mutationFn: (opts = undefined) =>
       axios.post(endpoints.testExecutions.rerunExecution(executionId), {
         rerun_type: "call_and_eval",
         unfinished_only: true,
+        ...(opts?.maxCredits != null ? { max_credits: opts.maxCredits } : {}),
       }),
     // A refusal arrives as `{ error, message }`, which the global handler skips.
     onError: (error) => {
-      if (error?.result) return;
+      if (suppressToast || error?.result) return;
       enqueueSnackbar(error?.message || "Couldn't resume this run", {
         variant: "error",
       });
@@ -112,6 +118,9 @@ export function useResumeRun(executionId) {
         queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) }),
         queryClient.invalidateQueries({
           queryKey: runAnalyticsKey(executionId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: runCostDetailKey(executionId),
         }),
         queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix }),
       ]),
