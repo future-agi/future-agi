@@ -698,14 +698,6 @@ class WorkspaceInviteAPIView(APIView):
                                 )
                                 rewrote_invite = True
                         if rewrote_invite:
-                            # A pending invite changed above now holds this
-                            # actor's choices, so it names them as the
-                            # inviter, whatever their rank.
-                            member_role_service.record_invite_editor(
-                                organization=organization,
-                                target_user=target_user,
-                                actor=user,
-                            )
                             # A raise makes accept links sent before it
                             # unusable; the invitee is sent a new one.
                             member_role_service.invalidate_invite_links_after_raise(
@@ -1525,13 +1517,6 @@ class UserRoleUpdateAPIView(APIView):
                                 actor=user,
                                 target_is_active=target_is_active,
                             )
-                        # A pending invite changed above names this actor as
-                        # the inviter.
-                        member_role_service.record_invite_editor(
-                            organization=organization,
-                            target_user=target_user,
-                            actor=user,
-                        )
                         # A raise makes accept links sent before it unusable;
                         # the invitee is sent a new one.
                         member_role_service.invalidate_invite_links_after_raise(
@@ -1633,9 +1618,8 @@ class UserRoleUpdateAPIView(APIView):
                 # take the new role together. A pending invite is changed only
                 # by an actor who could change it on the members role
                 # endpoint: below org Admin, one they could have sent; an org
-                # Admin, one ranked below them. It then names the actor as the
-                # inviter. The actor's rank is the one read above, which counts
-                # the legacy user fields.
+                # Admin, one ranked below them. The actor's rank is the one
+                # read above, which counts the legacy user fields.
                 with transaction.atomic():
                     # Lock order, as on every member-changing path and in
                     # OrganizationInvite.accept(): the account, its pending
@@ -1682,9 +1666,6 @@ class UserRoleUpdateAPIView(APIView):
                         level=workspace_level,
                         actor=user,
                         target_is_active=target_is_active,
-                    )
-                    member_role_service.record_invite_editor(
-                        organization=organization, target_user=target_user, actor=user
                     )
                     # A raise makes accept links sent before it unusable; the
                     # invitee is sent a new one.

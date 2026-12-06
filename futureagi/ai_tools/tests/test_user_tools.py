@@ -825,6 +825,7 @@ def test_a_pending_invite_raised_by_a_tool_resets_its_accept_links(
     invitee, invite, old_url = _pending_invitee_with_a_link(
         tool_context, auth_client, api_client, sent
     )
+    inviter_before = invite.invited_by_id
     workspace = tool_context.workspace
     if tool_name == "add_workspace_member":
         params = {
@@ -876,7 +877,8 @@ def test_a_pending_invite_raised_by_a_tool_resets_its_accept_links(
     # A raise: the link sent before no longer accepts, and one new link is
     # emailed, from the actor, once the change commits.
     assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
-    assert invite.invited_by_id == actor.user.id
+    # The invite keeps the original inviter.
+    assert invite.invited_by_id == inviter_before != actor.user.id
     assert len(sent) == 1
     recipients, link, inviter_name = sent[0]
     assert [address.lower() for address in recipients] == [invitee.email.lower()]
@@ -908,6 +910,7 @@ def test_a_tool_adding_a_pending_invitee_to_a_new_workspace_resets_its_accept_li
     invitee, invite, old_url = _pending_invitee_with_a_link(
         tool_context, auth_client, api_client, sent
     )
+    inviter_before = invite.invited_by_id
     second_workspace = Workspace.objects.create(
         name=f"second-{uuid.uuid4().hex[:6]}",
         organization=tool_context.organization,
@@ -960,7 +963,8 @@ def test_a_tool_adding_a_pending_invitee_to_a_new_workspace_resets_its_accept_li
         str(tool_context.workspace.id): [Level.WORKSPACE_VIEWER],
         str(second_workspace.id): [Level.WORKSPACE_MEMBER],
     }
-    assert invite.invited_by_id == actor.user.id
+    # The invite keeps the original inviter.
+    assert invite.invited_by_id == inviter_before != actor.user.id
 
     # The link sent before no longer accepts, and one new link is emailed,
     # from the actor, once the change commits.

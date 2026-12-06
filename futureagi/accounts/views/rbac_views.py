@@ -752,13 +752,6 @@ class InviteResendAPIView(APIView):
                 invite.level = new_org_level
                 invite.save(update_fields=["level"])
                 if invitee is not None:
-                    # The invite now holds this actor's choice, so it names
-                    # them as the inviter, as on the other role endpoints.
-                    member_role_service.record_invite_editor(
-                        organization=organization,
-                        target_user=invitee,
-                        actor=request.user,
-                    )
                     # A raise makes accept links sent before it unusable; the
                     # email below carries a link minted after it.
                     member_role_service.invalidate_invite_links_after_raise(

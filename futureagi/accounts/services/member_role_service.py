@@ -88,7 +88,7 @@ def update_member_role(
 
     changes: dict[str, Any] = {}
     # An organization level change and a single workspace level change both
-    # rewrite the target's pending invites (level, workspace access, inviter).
+    # rewrite the target's pending invites (level, workspace access).
     rewrites_invites = org_level is not None or (
         ws_level is not None and workspace_id is not None
     )
@@ -107,7 +107,7 @@ def update_member_role(
             lock_invites=rewrites_invites,
         )
         # Only the invites locked above are checked and rewritten; one created
-        # since keeps the level, access and inviter its creator wrote.
+        # since keeps the level and access its creator wrote.
         locked_invite_ids = list(checked_invite_levels)
 
         # Checked under the locks, before anything below is written.
@@ -164,16 +164,6 @@ def update_member_role(
                     ws_level,
                     invite_ids=locked_invite_ids,
                 )
-
-        if rewrites_invites and invitee is not None:
-            # A pending invite changed above now holds this actor's choices,
-            # so it names them as the inviter, whatever their rank.
-            record_invite_editor(
-                organization=organization,
-                target_user=invitee,
-                actor=actor,
-                invite_ids=locked_invite_ids,
-            )
 
         if invitee is not None:
             # A raise makes accept links sent before it unusable; the invitee
@@ -274,27 +264,6 @@ def _send_invite_email_on_commit(
     transaction.on_commit(send)
 
 
-def record_invite_editor(
-    *,
-    organization: Organization,
-    target_user: User,
-    actor: User,
-    invite_ids: list | None = None,
-) -> None:
-    """Name ``actor`` as the inviter on ``target_user``'s pending invites in
-    ``organization``, after a change that rewrote them. Call inside the
-    transaction that made the change. With ``invite_ids``, only those
-    invites (the ones the caller locked and rewrote) are changed."""
-    pending_invites = OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    )
-    if invite_ids is not None:
-        pending_invites = pending_invites.filter(pk__in=invite_ids)
-    pending_invites.update(invited_by=actor)
-
-
 def actor_may_rewrite_pending_invites(
     *, organization: Organization, actor: User, target_user: User
 ) -> bool:
@@ -392,10 +361,9 @@ def _check_workspace_scope(
     when ``_actor_may_replace_invite`` allows it.
 
     A ``ws_level`` edit without ``org_level`` skips the rank check of the org
-    level path, yet rewrites the target's pending invite and names the actor
-    as its inviter. Any actor, an org Admin included, must then rank above
-    each pending invite (an Owner may change any), as
-    ``actor_outranks_pending_invites`` reads it.
+    level path, yet rewrites the target's pending invite. Any actor, an org
+    Admin included, must then rank above each pending invite's level (an
+    Owner may change any), as ``actor_outranks_pending_invites`` reads it.
 
     Raises ``MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN")`` (403).
     """

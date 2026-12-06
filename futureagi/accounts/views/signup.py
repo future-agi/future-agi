@@ -1540,11 +1540,6 @@ def update_user(request):
                     target_user=user,
                     new_level=Level.from_string(new_role),
                 )
-                # A pending invite changed above names this actor as the
-                # inviter, as on the other role endpoints.
-                member_role_service.record_invite_editor(
-                    organization=current_org, target_user=user, actor=request.user
-                )
                 # A raise makes accept links sent before it unusable; the
                 # invitee is sent a new one.
                 member_role_service.invalidate_invite_links_after_raise(

@@ -39,7 +39,6 @@ from accounts.services.member_role_service import (
     pending_invite_grants,
     pending_workspace_invitee_rows,
     pending_workspace_invitees,
-    record_invite_editor,
     set_member_workspace_role,
 )
 from accounts.services.workspace_membership import (
@@ -402,13 +401,6 @@ class WorkspaceManagementView(APIView):
                             level=Level.get_default_ws_level(
                                 Level.from_string(str(role))
                             ),
-                            actor=user,
-                        )
-                        # The pending invite now holds this actor's choices, so
-                        # it names them as the inviter.
-                        record_invite_editor(
-                            organization=organization,
-                            target_user=invitee,
                             actor=user,
                         )
                         # A raise makes accept links sent before it unusable;
@@ -1210,13 +1202,6 @@ class WorkspaceMembershipView(APIView):
                             level=ws_level,
                             actor=user,
                         )
-                        # The pending invite now holds this actor's choices, so
-                        # it names them as the inviter, whatever their rank.
-                        record_invite_editor(
-                            organization=organization,
-                            target_user=target_user,
-                            actor=user,
-                        )
                         # A raise makes accept links sent before it unusable;
                         # the invitee is sent a new one.
                         invalidate_invite_links_after_raise(
@@ -1251,11 +1236,6 @@ class WorkspaceMembershipView(APIView):
                             membership=existing_membership,
                             role=ws_role,
                             level=ws_level,
-                        )
-                        record_invite_editor(
-                            organization=organization,
-                            target_user=target_user,
-                            actor=user,
                         )
                         invalidate_invite_links_after_raise(
                             organization=organization,

@@ -54,7 +54,6 @@ class InviteUsersTool(BaseTool):
             invalidate_invite_links_after_raise,
             pending_invite_grants,
             pending_workspace_invitee_rows,
-            record_invite_editor,
             set_member_workspace_role,
         )
         from accounts.services.organization_access import (
@@ -273,15 +272,12 @@ class InviteUsersTool(BaseTool):
 
                     # A raise makes accept links sent before it unusable; the
                     # invitee is sent a new one, from this inviter, on commit.
-                    if invalidate_invite_links_after_raise(
+                    invalidate_invite_links_after_raise(
                         organization=org,
                         target_user=target_user,
                         before=grants_before,
                         resend_from=inviter,
-                    ):
-                        record_invite_editor(
-                            organization=org, target_user=target_user, actor=inviter
-                        )
+                    )
 
                     results.append(
                         {

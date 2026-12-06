@@ -1803,6 +1803,87 @@ class TestOrgRoleUpdateWorkspaceAccess:
         assert invite.workspace_access == original_access
         assert invite.invited_by_id == actor.id
 
+    # The same refusal when the actor raises the target in a workspace they
+    # administer, and the pending invite, sent by someone else, also lists a
+    # workspace they do not administer: the whole request is refused and
+    # nothing is written, the invite (inviter included) and the seats alike.
+
+    def test_sub_admin_edit_refused_when_invite_lists_unmanaged_workspace(
+        self, user, organization, workspace, second_workspace
+    ):
+        # Actor: org Member, Workspace Admin in ``workspace`` (A) only.
+        actor = _make_user(
+            organization,
+            "wsinvite-subadmin-actor@futureagi.com",
+            "Member",
+            Level.MEMBER,
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        actor_client = _make_client(actor, workspace)
+
+        # Target: org Viewer, a Workspace Viewer in A and B.
+        target = _make_user(
+            organization,
+            "wsinvite-subadmin-target@futureagi.com",
+            "Viewer",
+            Level.VIEWER,
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        _add_ws_membership(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
+
+        # The pending invite, sent by the org Owner, at the target's org level,
+        # lists A and B.
+        invite_access = [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER},
+            {
+                "workspace_id": str(second_workspace.id),
+                "level": Level.WORKSPACE_VIEWER,
+            },
+        ]
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.VIEWER,
+            workspace_access=invite_access,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+
+        # The org level stays as it is; A, which the actor administers, goes
+        # from Workspace Viewer to Workspace Member.
+        resp = self._update_role(
+            actor_client,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+                ],
+            },
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+
+        # The invite: level, workspaces and inviter as they were.
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.VIEWER
+        assert invite.workspace_access == invite_access
+        assert invite.invited_by_id == user.id
+        # The target's org level and both seats as they were.
+        membership = OrganizationMembership.all_objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.VIEWER
+        for ws in (workspace, second_workspace):
+            seat = WorkspaceMembership._base_manager.get(user=target, workspace=ws)
+            assert seat.is_active is True
+            assert seat.deleted is False
+            assert seat.level == Level.WORKSPACE_VIEWER
+
     # Changing the org level is limited to org Admins and above, as on the
     # workspace role endpoint. A workspace admin who is only an org Member may
     # send the target's current org level unchanged (the tests above), but not
@@ -4867,9 +4948,8 @@ class TestReinviteRaceWithAdminRoleUpdate:
         # The re-invite committed first: the same invite, still pending, and
         # the membership written at Viewer, still waiting on the accept. The
         # role update then set the membership to Member and rewrote the
-        # invite it had locked, which was still pending. The rewritten invite
-        # holds the role update's choices, so it names that actor as the
-        # inviter; the membership row keeps the re-invite's inviter.
+        # invite it had locked, which was still pending. The invite and the
+        # membership row both keep the re-invite's inviter.
         assert (
             OrganizationInvite.objects.filter(
                 organization=organization, target_email__iexact=email
@@ -4878,7 +4958,7 @@ class TestReinviteRaceWithAdminRoleUpdate:
         )
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
-        assert invite.invited_by_id == actor.id
+        assert invite.invited_by_id == inviter.id
         assert invite.level == Level.MEMBER
         assert invite.workspace_access == access
         org_row = OrganizationMembership._base_manager.get(
@@ -5093,7 +5173,7 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
             assert self._seat(target, workspace).level == current_level
 
     @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
-    def test_org_admin_edit_of_ws_admin_invite_records_admin_as_inviter(
+    def test_org_admin_edit_of_ws_admin_invite_keeps_original_inviter(
         self, ws_admin, organization, workspace, second_workspace, form
     ):
         admin = _make_user(
@@ -5139,8 +5219,9 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         invite.refresh_from_db()
         assert invite.workspace_access == expected_access
-        # The invite now grants what the Admin chose, so it names the Admin.
-        assert invite.invited_by_id == admin.id
+        # The invite now grants what the Admin chose; the workspace admin who
+        # sent it is still named as the inviter.
+        assert invite.invited_by_id == ws_admin.id
 
     def test_ws_admin_cannot_edit_admin_invite_listing_unmanaged_workspace(
         self, user, ws_admin_client, organization, workspace, second_workspace
@@ -5215,8 +5296,8 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
         assert invite.invited_by_id == user.id
 
     @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
-    def test_ws_admin_edit_of_admin_invite_records_actor_as_inviter(
-        self, user, ws_admin, ws_admin_client, organization, workspace, form
+    def test_ws_admin_edit_of_admin_invite_keeps_original_inviter(
+        self, user, ws_admin_client, organization, workspace, form
     ):
         target, invite = self._pending_target(
             organization,
@@ -5247,7 +5328,7 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
         assert invite.workspace_access == [
             {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
         ]
-        assert invite.invited_by_id == ws_admin.id
+        assert invite.invited_by_id == user.id
 
     @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
     def test_ws_admin_edit_of_org_admin_invite_stays_within_actor_rank(
@@ -5292,7 +5373,7 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
         for entry in invite.workspace_access:
             assert entry["workspace_id"] == str(workspace.id)
             assert entry["level"] < actor_ws_level
-        assert invite.invited_by_id == ws_admin.id
+        assert invite.invited_by_id == org_admin.id
 
 
 # ===================================================================
@@ -5494,7 +5575,7 @@ class TestPendingInviteRaise:
 
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         invite.refresh_from_db()
-        assert invite.invited_by_id == user.id
+        assert invite.invited_by_id == ws_admin.id
         assert {
             "workspace_id": str(second_workspace.id),
             "level": Level.WORKSPACE_MEMBER,
@@ -5536,7 +5617,7 @@ class TestPendingInviteRaise:
 
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         invite.refresh_from_db()
-        assert invite.invited_by_id == user.id
+        assert invite.invited_by_id == org_admin.id
         assert invite.level == Level.OWNER
 
         invite.accept(invitee)
@@ -5567,7 +5648,7 @@ class TestPendingInviteRaise:
 
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         invite.refresh_from_db()
-        assert invite.invited_by_id == user.id
+        assert invite.invited_by_id == ws_admin.id
         assert invite.level == Level.ADMIN
 
         invite.accept(invitee)
@@ -5657,7 +5738,7 @@ class TestPendingInviteRaise:
             Level.VIEWER,
             [(workspace, Level.WORKSPACE_VIEWER)],
         )
-        # A role change after ``invite`` was loaded names another inviter.
+        # A re-invite after ``invite`` was loaded names another inviter.
         OrganizationInvite.objects.filter(pk=invite.pk).update(invited_by=user)
         assert invite.invited_by_id == ws_admin.id
 

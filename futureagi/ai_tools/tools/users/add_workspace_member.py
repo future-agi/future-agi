@@ -177,15 +177,12 @@ class AddWorkspaceMemberTool(BaseTool):
 
             # A raise makes accept links sent before it unusable; the invitee
             # is sent a new one, from this actor, once this commits.
-            if member_role_service.invalidate_invite_links_after_raise(
+            member_role_service.invalidate_invite_links_after_raise(
                 organization=org,
                 target_user=target_user,
                 before=grants_before,
                 resend_from=actor,
-            ):
-                member_role_service.record_invite_editor(
-                    organization=org, target_user=target_user, actor=actor
-                )
+            )
 
         info = key_value_block(
             [

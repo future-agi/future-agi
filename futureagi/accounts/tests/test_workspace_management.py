@@ -2431,7 +2431,7 @@ class TestWorkspaceMembershipAssignments:
                 original_access,
                 {"workspace_id": str(second_workspace.pk), "level": level},
             ]
-            # The change is recorded as the actor's.
+            # The invite still names the Owner who sent it.
             assert invite.invited_by_id == user.id
             seat = WorkspaceMembership.no_workspace_objects.get(
                 user=target, workspace=second_workspace
@@ -2465,7 +2465,7 @@ class TestWorkspaceMembershipAssignments:
         )
 
     @pytest.mark.parametrize("operation", ["invite", "add"])
-    def test_workspace_admin_change_of_an_invite_in_reach_records_the_actor(
+    def test_workspace_admin_change_of_an_invite_in_reach_keeps_the_inviter(
         self, user, auth_client, organization, workspace, monkeypatch, operation
     ):
         monkeypatch.setattr("accounts.views.rbac_views.send_invite_email", Mock())
@@ -2493,7 +2493,6 @@ class TestWorkspaceMembershipAssignments:
         )
         assert invite.invited_by_id == user.id
         client = self._admin_client(organization, workspace)
-        actor = User.objects.get(email="manager@example.com")
 
         response = self._assign(client, operation, email, "workspace_member", workspace)
 
@@ -2505,7 +2504,8 @@ class TestWorkspaceMembershipAssignments:
         assert invite.workspace_access == [
             {"workspace_id": str(workspace.pk), "level": Level.WORKSPACE_MEMBER}
         ]
-        assert invite.invited_by_id == actor.id
+        # The workspace admin's change leaves the Owner named as the inviter.
+        assert invite.invited_by_id == user.id
         seat = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
         assert not seat.is_active
         assert seat.level == Level.WORKSPACE_MEMBER
@@ -2565,7 +2565,6 @@ class TestWorkspaceMembershipAssignments:
 
         seats_before = seats()
         client = self._admin_client(organization, workspace, org_role="Admin")
-        actor = User.objects.get(email="manager@example.com")
 
         if operation == "role_update":
             response = client.post(
@@ -2585,15 +2584,15 @@ class TestWorkspaceMembershipAssignments:
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.level == invite_level
+        # Allowed or not, the invite still names the Owner who sent it.
+        assert invite.invited_by_id == user.id
         if allowed:
             assert response.status_code == (
                 status.HTTP_201_CREATED if operation == "add" else status.HTTP_200_OK
             )
-            assert invite.invited_by_id == actor.id
             return
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(response.json())
-        assert invite.invited_by_id == user.id
         assert invite.workspace_access == access_before
         assert seats() == seats_before
 
@@ -2845,9 +2844,10 @@ def _capture_credential_emails(monkeypatch):
 class TestPendingInviteRaiseFromInviteRoute:
     """An invitee created by POST /accounts/organization/invite/ has a
     generated password and has never signed in. A raise of their pending
-    invite on any route makes the accept links sent before it unusable and
-    names the actor as the inviter; a link minted after it still works. An
-    account that has signed in is never changed."""
+    invite on any route makes the accept links sent before it unusable; a
+    link minted after it still works. Inviting again through the invite route
+    names the actor as the inviter; every other route keeps the original
+    one. An account that has signed in is never changed."""
 
     @pytest.fixture(autouse=True)
     def _no_invite_email(self, monkeypatch):
@@ -2898,7 +2898,10 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
-        assert invite.invited_by_id == second_owner.id
+        # Inviting again names the new inviter; every other route keeps the
+        # original one.
+        expected_inviter = second_owner if route == "org_invite" else user
+        assert invite.invited_by_id == expected_inviter.id
 
         # A link minted after the raise, as a resend sends, still works.
         new_uid, new_token = _accept_link_parts(invitee)
@@ -2933,7 +2936,13 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert after.is_active
 
     def test_raise_of_a_pending_invite_to_an_account_signed_in_elsewhere(
-        self, auth_client, organization, workspace, second_workspace, second_owner
+        self,
+        user,
+        auth_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
     ):
         from django.contrib.auth.tokens import default_token_generator
         from django.utils import timezone
@@ -2971,7 +2980,7 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert default_token_generator.check_token(after, token)
         invite.refresh_from_db()
         assert invite.level == Level.MEMBER
-        assert invite.invited_by_id == second_owner.id
+        assert invite.invited_by_id == user.id
 
     def test_reset_skips_an_invitee_who_has_signed_in(
         self, auth_client, organization, workspace
@@ -3034,6 +3043,7 @@ class TestPendingInviteRaiseFromInviteRoute:
     @pytest.mark.parametrize("route", ["workspace_members", "workspace_invite"])
     def test_new_seat_for_a_reinvited_invitee_refuses_earlier_links(
         self,
+        user,
         auth_client,
         api_client,
         organization,
@@ -3074,7 +3084,7 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
-        assert invite.invited_by_id == second_owner.id
+        assert invite.invited_by_id == user.id
         assert {
             "workspace_id": str(second_workspace.pk),
             "level": Level.WORKSPACE_MEMBER,
@@ -3106,6 +3116,7 @@ class TestPendingInviteRaiseFromInviteRoute:
     @pytest.mark.parametrize("actor_role", ["Owner", "Admin"])
     def test_workspace_create_seat_for_a_reinvited_invitee_waits_for_accept(
         self,
+        user,
         auth_client,
         api_client,
         organization,
@@ -3170,7 +3181,7 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
-        assert invite.invited_by_id == actor.id
+        assert invite.invited_by_id == user.id
         assert {
             "workspace_id": str(created.pk),
             "level": Level.WORKSPACE_MEMBER,
@@ -3273,6 +3284,7 @@ class TestPendingInviteRaiseFromInviteRoute:
     @pytest.mark.parametrize("org_level", [Level.ADMIN, Level.OWNER])
     def test_workspace_create_by_owner_extends_an_admin_or_owner_invite(
         self,
+        user,
         auth_client,
         api_client,
         organization,
@@ -3332,7 +3344,7 @@ class TestPendingInviteRaiseFromInviteRoute:
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.level == org_level
-        assert invite.invited_by_id == second_owner.id
+        assert invite.invited_by_id == user.id
         assert {
             "workspace_id": str(created.pk),
             "level": Level.WORKSPACE_MEMBER,
@@ -3357,6 +3369,7 @@ class TestPendingInviteRaiseFromInviteRoute:
     )
     def test_workspace_create_with_an_org_role_leaves_the_invite_org_level(
         self,
+        user,
         auth_client,
         organization,
         workspace,
@@ -3423,7 +3436,7 @@ class TestPendingInviteRaiseFromInviteRoute:
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.level == Level.VIEWER
-        assert invite.invited_by_id == actor.id
+        assert invite.invited_by_id == user.id
         assert invite.workspace_access == [
             *access_before,
             {"workspace_id": str(created.pk), "level": ws_level},
@@ -3771,8 +3784,8 @@ class TestPendingInviteRaiseFromInviteRoute:
         assign_seat = workspace_views.assign_pending_workspace_seat
 
         def fail_for_second(**kwargs):
-            # The first invitee's seat, inviter and link reset are written
-            # before the second invitee's seat fails.
+            # The first invitee's seat and link reset are written before the
+            # second invitee's seat fails.
             if kwargs["org_membership"].user_id == second.pk:
                 raise RuntimeError("seat write failed")
             return assign_seat(**kwargs)
@@ -4080,7 +4093,8 @@ class TestPendingInviteRaiseFromInviteRoute:
             # accept, earlier links are refused and a new one is sent.
             assert not seats.get(user=invitee).is_active
             assert not default_token_generator.check_token(invitee_after, old_token)
-            assert invite.invited_by_id == actor.id
+            # The raise keeps the original inviter.
+            assert invite.invited_by_id == inviter_before
             assert [[a.lower() for a in r] for r, _ in sent] == [[invitee.email]]
         else:
             # The invitee is left as it was.
@@ -4407,7 +4421,7 @@ class TestPendingInviteRaiseFromInviteRoute:
 
     @pytest.mark.parametrize("route", ["workspace_members", "workspace_invite"])
     def test_workspace_admin_below_org_admin_adds_a_pending_invitee(
-        self, auth_client, organization, workspace, second_workspace, route
+        self, user, auth_client, organization, workspace, second_workspace, route
     ):
         from django.contrib.auth.tokens import default_token_generator
 
@@ -4452,7 +4466,7 @@ class TestPendingInviteRaiseFromInviteRoute:
         assert seat.level == Level.WORKSPACE_MEMBER
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
-        assert invite.invited_by_id == actor.id
+        assert invite.invited_by_id == user.id
         assert {
             "workspace_id": str(second_workspace.pk),
             "level": Level.WORKSPACE_MEMBER,
@@ -5435,7 +5449,7 @@ class TestUserRoleUpdateMembershipSync:
     @pytest.mark.parametrize(
         "actor_role", ["org_admin", "workspace_admin", "owner_without_membership_row"]
     )
-    def test_pending_invite_edit_records_actor_as_inviter(
+    def test_pending_invite_edit_keeps_the_original_inviter(
         self, user, organization, workspace, actor_role
     ):
         if actor_role == "org_admin":
@@ -5476,7 +5490,7 @@ class TestUserRoleUpdateMembershipSync:
         assert invite.workspace_access == [
             {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
         ]
-        assert invite.invited_by_id == actor.id
+        assert invite.invited_by_id == user.id
 
     def test_pending_invitee_promoted_to_admin_gets_every_workspace_on_invite(
         self, auth_client, user, organization, workspace, second_workspace
