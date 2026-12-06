@@ -41,7 +41,9 @@ function LimitRow({ id, label, help, labelsSelect = false, children }) {
       sx={{
         display: "grid",
         gridTemplateColumns: `minmax(0, 1fr) ${INPUT_WIDTH}px`,
-        alignItems: "start",
+        // The label's first line sits on the input's text line, whatever the
+        // input's height, with help under the label or an error under the input.
+        alignItems: "baseline",
         columnGap: 2,
         px: 1.5,
         py: 0.75,
@@ -49,8 +51,7 @@ function LimitRow({ id, label, help, labelsSelect = false, children }) {
         borderColor: "divider",
       }}
     >
-      {/* pt centres one line of label on the 32px input beside it. */}
-      <Box sx={{ minWidth: 0, pt: "7px" }}>
+      <Box sx={{ minWidth: 0 }}>
         <Typography
           id={`${id}-label`}
           component={labelsSelect ? "div" : "label"}
@@ -145,7 +146,7 @@ export default function ActorLimits({
           py: 0.75,
           minHeight: 36,
           textAlign: "left",
-          "&:hover": { bgcolor: "action.hover" },
+          "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
         }}
       >
         <Iconify
@@ -161,7 +162,7 @@ export default function ActorLimits({
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography
             component="div"
-            sx={{ typography: "s1_2", fontWeight: 500 }}
+            sx={{ typography: "s1_2", fontWeight: "fontWeightMedium" }}
           >
             {L.title}
           </Typography>
