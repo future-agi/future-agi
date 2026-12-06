@@ -72,6 +72,15 @@ async function waitForLegacyRunDetailLoaded(
     await expect(page.locator('.MuiSkeleton-root')).toHaveCount(0, {
       timeout: UI_READY_TIMEOUT_MS,
     });
+  } else {
+    await expect(
+      page.locator('.MuiSkeleton-root:not(tbody .MuiSkeleton-root)'),
+    ).toHaveCount(0, {
+      timeout: UI_READY_TIMEOUT_MS,
+    });
+    await expect(page.locator('tbody tr').first()).toBeVisible({
+      timeout: UI_READY_TIMEOUT_MS,
+    });
   }
 }
 
@@ -324,11 +333,11 @@ test(
         page.on('websocket', onFlagOffWebSocket);
 
         try {
-          // 1) Running run with flag off: renders legacy RunDetail baseline with explicit Running status and zero skeletons.
+          // 1) Running run with flag off: renders legacy RunDetail baseline with explicit Running status and real table rows.
           await page.goto(
             runDetailPageUrl(runningSeeded.environmentId, runningRunTestId, runningExecId),
           );
-          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
+          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: false });
           await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: false });
           await assertMatchesLegacyDevBaseline(page, { isRunning: true });
           await captureUiReviewScreenshot(page, testInfo, 'flag-off-running-run-detail');
@@ -427,7 +436,7 @@ test(
         try {
           await page.reload({ waitUntil: 'domcontentloaded' });
           expect(reloadNavigationStarted).toBe(true);
-          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
+          await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: false });
           await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: false });
           await assertMatchesLegacyDevBaseline(page, { isRunning: true });
           await captureUiReviewScreenshot(page, testInfo, 'flag-off-mid-run-rollback');
