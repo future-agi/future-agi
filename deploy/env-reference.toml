@@ -887,6 +887,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "While `HARNESS_ACTORS_ENABLED` is `true`, the default share of an environment's scenarios that include an actor, as `<min>-<max>`, each from 0 to 1 with min not above max; a request that names its own share wins. Any other value stops the backend at startup. Ignored while actors are off."
 
     [[part.section.row]]
+    keys = ["RL_ADMISSIONS_OPEN"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "The RL front door's switch for new work: `false` refuses new trainer sessions, first episodes and runs with a retryable 503, while sessions already running finish. Anything other than true or false stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["RL_MAX_LIVE_SANDBOXES"]
+    default = "`20`"
+    setups = ["S", "D", "H"]
+    text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
+
+    [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]

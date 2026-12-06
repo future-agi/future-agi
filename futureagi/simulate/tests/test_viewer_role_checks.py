@@ -93,6 +93,11 @@ VIEWER_REFUSALS = [
     ("post", f"{ENVIRONMENT}versions/agent/", "create an agent version"),
     ("post", f"{ENVIRONMENT}versions/lock/", "lock versions"),
     ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),
+    (
+        "post",
+        f"{ENVIRONMENT}versions/lock-split/choose/",
+        "move a task between train and test",
+    ),
     ("post", f"{ENVIRONMENT}nudges/{OTHER}/answer/", "answer a rebuild prompt"),
     ("post", f"{ENVIRONMENT}design-review/edits/", "change the environment's design"),
     (
