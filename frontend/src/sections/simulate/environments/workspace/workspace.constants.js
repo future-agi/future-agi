@@ -2,20 +2,17 @@
 // EnvironmentWorkspace.jsx and DerivedPanels.jsx. Strings live here rather than
 // inline so the shell, the build-page in-place swap and the tests share them.
 
-// The workspace tabs, in rail order (matching the designer). Overview is first
-// and is the default landing tab. Overview, World & tools and Contract are views
-// of the environment itself, so they carry no count badge; Scenarios, Evaluations and
-// Runs badge the length of their matching env-state slice. Settings is last.
-// The Overview tab id is "overview" (URL reads ?tab=overview), and its panel
+// The workspace views. Each has its own id, so a deep link (?tab=contract)
+// opens it. The rail shows WORKSPACE_TAB_GROUPS below, and a group with more
+// than one view lists them in a second row. Overview is the default landing
+// view. Scenarios, Evaluations,
+// Runs and Epochs badge the length of their matching env-state slice. The
+// Overview id is "overview" (URL reads ?tab=overview), and its panel
 // component/folder keep the OverviewPanel name.
 export const WORKSPACE_TABS = [
   { id: "overview", label: "Overview", icon: "solar:widget-5-linear" },
-  { id: "world", label: "World & tools", icon: "solar:globe-linear" },
-  {
-    id: "contract",
-    label: "Contract",
-    icon: "solar:document-text-linear",
-  },
+  { id: "world", label: "World & tools", icon: "solar:global-linear" },
+  { id: "contract", label: "Contract", icon: "solar:document-text-linear" },
   { id: "actors", label: "Actors", icon: "solar:users-group-rounded-linear" },
   { id: "composition", label: "Alignment", icon: "solar:routing-2-linear" },
   {
@@ -52,25 +49,69 @@ export const WORKSPACE_TABS = [
   },
 ];
 
-// Setup-gap areas map onto the tab that owns the underlying answer, so a
-// blocking gap surfaces as an amber dot on that tab. Only the areas the user
-// can resolve inside this workspace are routed; the designer's Sandbox/Tools
-// entries point at an Agents tab we do not render, so they are omitted.
+// The rail, kept short as features land. World holds what defines the
+// environment; Runs holds everything that ran against it. History stays a tab of
+// its own: it covers environment, agent and scenario versions, so it can't live
+// under the environment's version pin. Settings is a gear at the end of the
+// rail, not a group. A group shows while any of its views can, and opens on its
+// first visible view.
+export const WORKSPACE_TAB_GROUPS = [
+  { id: "overview", label: "Overview", children: ["overview"] },
+  {
+    id: "setup",
+    label: "World",
+    children: ["world", "contract", "actors", "composition"],
+  },
+  {
+    id: "scenarios",
+    label: "Scenarios",
+    children: ["scenarios"],
+    badge: "scenarios",
+  },
+  { id: "evals", label: "Evaluations", children: ["evals"], badge: "evals" },
+  {
+    id: "runs",
+    label: "Runs",
+    children: ["runs", "improvements"],
+    badge: "runs",
+  },
+  // Shown only when the environment has versioning switched on.
+  { id: "versions", label: "History", children: ["versions"] },
+];
+
+// Inside a group a view can read differently than its own name, so the second
+// row never repeats the group's: World → Tools & data, Runs → Simulations.
+export const WORKSPACE_SUB_TAB_LABEL = {
+  world: "Tools & data",
+  runs: "Simulations",
+};
+
 export const GAP_AREA_TO_TAB = {
   Contract: "contract",
   Grading: "evals",
+  Tools: "world",
 };
 
 // Header, overflow-menu and empty-state copy for the workspace shell.
 export const WORKSPACE_COPY = {
+  buildLock: {
+    building: "Available once the build finishes.",
+    stopped: "The build has to finish first. The strip at the top says how.",
+  },
   back: "All environments",
   designSaved:
     "Saved as v1. Nothing runs until you connect an agent and start a run.",
   designChatFrozen: "UI only: replying to the builder isn't wired yet",
   live: "Ready",
+  awaitingApprovalLabel: "Awaiting approval",
+  awaitingApprovalTooltip:
+    "The design is waiting for your approval. Nothing is built until you approve it.",
+  readingLabel: "Reading the agent",
+  readingTooltip:
+    "Reading the agent to plan its environment. Nothing is built yet.",
   buildingLabel: "Building",
   finalizingLabel: "Finalizing",
-  failedLabel: "Failed",
+  failedLabel: "Build stopped",
   liveTooltip:
     "Environment is ready to run. You can edit via the builder or inline.",
   buildingTooltip: "Environment is still being built…",
@@ -79,13 +120,14 @@ export const WORKSPACE_COPY = {
   finalizingTooltip: "Wrapping up the build…",
   cancellingLabel: "Cancelling",
   cancellingTooltip: "Stopping the build and cleaning up its sandbox.",
-  cancelledLabel: "Cancelled",
-  cancelledTooltip: "You cancelled this build.",
+  cancelledLabel: "Build stopped",
+  cancelledTooltip: "You stopped this build before it finished.",
   runningTooltip:
     "A simulation is running. Results land under Runs when it finishes.",
-  failedTooltip: "This environment failed to build.",
+  failedTooltip:
+    "The build stopped before it finished. Try again to finish it before running.",
   designTooltip:
-    "A designed environment has no agent of its own: use it with your agent or run ours.",
+    "A designed environment has no agent of its own. Connect your agent on the Overview to run it.",
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",
@@ -137,6 +179,7 @@ export const WORKSPACE_COPY = {
     delete: "You don't have permission to delete environments.",
     create: "You don't have permission to create environments.",
     cancel: "You don't have permission to cancel builds.",
+    retry: "You don't have permission to start builds.",
     approve: "You don't have permission to approve designs.",
     chat: "You don't have permission to send messages to the builder.",
     secrets: "You don't have permission to change secrets.",
@@ -145,6 +188,7 @@ export const WORKSPACE_COPY = {
     rebuild: "You don't have permission to answer rebuild prompts.",
     drafts: "You don't have permission to save or discard drafts.",
     scenarios: "You don't have permission to change scenarios.",
+    actors: "You don't have permission to change actors.",
     evals: "You don't have permission to change evaluations.",
     runEvals: "You don't have permission to run evaluations.",
   },
@@ -173,12 +217,6 @@ export const WORKSPACE_COPY = {
   },
   // Banner shown while the derivation is still in flight — the panels below are
   // loading and this explains why.
-  building: {
-    title: "Environment is still being built",
-    progress: (done, total) => `${done} of ${total} steps done.`,
-    deriving: "Scenarios and personas are still deriving.",
-    tail: "You can leave and come back. This page will fill in as each stage lands.",
-  },
   // The strip under the header: the environment / agent version pairing when
   // versioning is on, else the agent version under test; stated, not selected.
   versionBar: {
@@ -198,6 +236,7 @@ export const WORKSPACE_COPY = {
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",
+    beingBuilt: "being built",
     noAgent: "none",
     scenariosShared: (n) => `${n} scenario${n === 1 ? "" : "s"}`,
     // Either label can be missing: an environment with agent versions but no
@@ -257,6 +296,7 @@ export const VERSIONS_COPY = {
     credentials: "Credentials changed",
     provider_sync: "Synced from provider",
     fix: "Epoch",
+    release: "From a prebuilt release",
   },
   by: (name) => `by ${name}`,
   // Making a version the default; the move itself rebuilds nothing.
@@ -425,6 +465,8 @@ export const AGENT_VERSIONS_COPY = {
   },
   missing: (names) => `Missing: ${names.join(", ")}`,
   invalid: (names) => `Rejected by the provider: ${names.join(", ")}`,
+  unverified: (names) =>
+    `Couldn't verify ${names.join(", ")}: the provider answers the same whether or not the key is valid. Check the key and the base URL.`,
   checkError: (code) => `The check couldn't finish (${code}).`,
   // Why a version whose check passed is not this environment's default.
   activation: {
@@ -566,12 +608,11 @@ export const AGENT_VERSIONS_COPY = {
 };
 
 export const RUN_DIALOG_COPY = {
+  trialsLockedByBenchmark: "Locked by benchmark release",
   seed: "Seed (optional)",
-  seedLine: "Seed",
   seedNew: "New seed",
   edit: "Edit",
   done: "Done",
-  seedHelp: "The same seed draws the same personas and variations again",
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
@@ -588,6 +629,12 @@ export const RUN_DIALOG_COPY = {
       "These versions are being checked together. Run them once the check ends.",
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
+    run_limit_over_policy:
+      "Run limit exceeds the workspace maximum credits per run.",
+    run_limit_unpriced:
+      "No price is set for this simulation, so a credit limit cannot be enforced.",
+    run_limit_unavailable:
+      "Run credit limits are only available with cloud billing.",
   },
   acceptVersions: "Use these versions",
   rerunFallback:
@@ -600,12 +647,12 @@ export const RUN_DIALOG_COPY = {
       : `Runs all ${n} scenarios in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,
   emptySuite: (suite) => `${suite} has no scenarios to run.`,
-  noneInSuite: (suite) => `None of the selected scenarios are in ${suite}.`,
   selectedScenarios: (n) => `Runs ${n} selected scenario${n === 1 ? "" : "s"}.`,
-  membersLoading: "Loading the scenarios in this version…",
   membersError: "Couldn't load the scenarios in this version.",
-  notInSuite: (keys, suite) =>
-    `${keys.length} selected scenario${keys.length === 1 ? " isn't" : "s aren't"} in ${suite} and will be skipped: ${keys.join(", ")}`,
+  // Starts the pick again from every scenario of the picked version.
+  pickAll: "Select all scenarios",
+  tooManyLeftOut: (n) =>
+    `Over ${n} left out. Clear the list and tick the ones to run instead.`,
   trials: (n) => `${n} repeat${n === 1 ? "" : "s"} each.`,
   // The train or test split of the picked versions' lock.
   split: {
@@ -616,6 +663,12 @@ export const RUN_DIALOG_COPY = {
     line: (split, n, lockedVersion) =>
       `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
     empty: (split) => `The ${split} split has no scenarios to run.`,
+    loadError: (split) => `Couldn't load the scenarios in the ${split} split.`,
+    // Under the locked list: why it can't change, and the user's own picks it sets aside.
+    locked: (split, picks) =>
+      picks
+        ? `Only the ${split} split's scenarios run, so this list is locked and your ${picks} picked scenario${picks === 1 ? " isn't" : "s aren't"} used. Pick All scenarios to choose them again.`
+        : `Only the ${split} split's scenarios run, so this list is locked. Pick All scenarios to choose your own.`,
     rerunFallback:
       "That run's versions are unlocked now, so this run doesn't use its split.",
   },
@@ -635,11 +688,15 @@ export const RUN_DIALOG_COPY = {
   runAnyway: "Run anyway",
   // How many scenarios the run sends; held ones are never sent.
   runCount: (n) => `Run ${n} ${n === 1 ? "scenario" : "scenarios"}`,
-  willRun: (n, of) => `${n} of ${of} will run`,
-  heldBackTitle: (n) => `Held back · ${n}`,
-  heldReason: (text, n) => `${text} · ${n}`,
+  heldBackLabel: "Held back",
+  heldBackNote: "never sent, recorded as not run",
+  heldScenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  howToFix: "How to fix",
+  heldGrid: { scenarios: "Scenarios", saw: "What we saw", fix: "Fix" },
   heldUnlisted: (n) => `and ${n} more`,
-  showMore: (n) => `Show ${n} more`,
+  showAllNames: (n) => `Show all ${n}`,
+  showFewer: "Show fewer",
+  heldFallback: "Held back",
   // Held-back rows in our words: what the report words per scenario, or not at all.
   heldCodes: {
     pair_failed: "These versions failed their check together",
@@ -989,4 +1046,100 @@ export const AGENT_MOVE_COPY = {
   nowDefault: (next) => `${next} is now the default agent`,
   ended: (next, why) => `${next}: ${why}`,
   dismiss: "Dismiss",
+};
+
+export const BUILD_STOPPED_COPY = {
+  badge: "Build stopped",
+  sentence: {
+    worldCheck:
+      "A tool didn't answer truthfully, so the world wasn't finished.",
+    toolUntruthful: (tool) =>
+      `${tool} didn't answer truthfully, so the world wasn't finished.`,
+    world: "The world couldn't be written for every use case.",
+    scenarios: "Some use cases got no scenario that passed all three checks.",
+    checks: "Couldn't reach your agent.",
+    checksOther: "The release checks didn't finish.",
+    ours: "An issue occurred while building. Nothing you set up was lost.",
+    canceled: "You stopped the build before it finished.",
+  },
+  checkConnection: "Check the connection",
+  retry: {
+    start: (readsAgent) =>
+      readsAgent ? "Try again from the start" : "Try again from the world",
+    checks: "Try again from the checks",
+  },
+  retryTip: {
+    start: (readsAgent) =>
+      readsAgent
+        ? "Reads the agent and builds again."
+        : "Builds again from your approved design.",
+    checks:
+      "The world and scenarios are kept; the build starts again at the release checks.",
+  },
+  logTitle: (step, no, total) => `Build log · ${step} (step ${no} of ${total})`,
+  canceledLog: "Stopped by you.",
+  showDetails: "Show details",
+  hideDetails: "Hide details",
+  retryFailed: "Couldn't start the build again. Try again.",
+};
+
+export const TAB_UNAVAILABLE_COPY = {
+  runs: "Runs opens once this environment has a run. Showing the Overview.",
+  improvements:
+    "Epochs opens once an Epoch has run here. Showing the Overview.",
+  versions: "History is off for this environment. Showing the Overview.",
+  actors: "This environment has no actors to show. Showing the Overview.",
+};
+
+export const TAB_WAITING_COPY = {
+  now: (phase, tab) => `${phase}… ${tab} opens once it's written.`,
+  next: (tab, phase) => `${tab} opens after ${phase.toLowerCase()}.`,
+};
+
+export const STOPPED_NOTE_COPY = {
+  text: (step) => `Not written. The build stopped at ${step}.`,
+  tip: (reason) => `${reason} The strip at the top says what to do next.`,
+  why: "Why it stopped",
+};
+
+export const TAB_SKELETON_COPY = {
+  world: {
+    graph: "Capability graph",
+    graphSub: "Tools, flows, personas and guardrails as one picture",
+    tools: "Tools",
+  },
+  contract: {
+    rules: "Rules",
+    addRule: "Add rule",
+    useCases: "Use cases",
+    addUseCase: "Add use case",
+  },
+  actors: {
+    add: "Add actor",
+    title: "Actors",
+    everyRun: "In every run",
+    callerSide: "On the caller's side",
+    inWorld: "In the world",
+    connect: "How they connect",
+    connectSub: "Who can reach whom in a run",
+  },
+  scenarios: {
+    search: "Search scenarios by name, task or use case…",
+    filter: "Filter",
+    display: "Display",
+    add: "Add",
+    columns: {
+      pick: "",
+      no: "#",
+      scenario: "Scenario",
+      persona: "Persona",
+      situation: "Situation",
+    },
+  },
+  evals: {
+    suggested: "Suggested for this environment",
+    addAll: "Add all",
+    add: "Add",
+    added: "Added evaluations",
+  },
 };

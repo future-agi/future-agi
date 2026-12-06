@@ -21,18 +21,45 @@ export const ROW_HEIGHTS = {
 
 // Toolbar buttons are the theme's small secondary buttons; this only keeps a
 // label on one line and the button from shrinking.
+export const SCENARIO_TOOLBAR_COMPACT = "@container (max-width: 940px)";
+
 export const scenarioToolbarButtonSx = { whiteSpace: "nowrap", flexShrink: 0 };
 
+export const MAX_TAG_LENGTH = 64;
+
+export const SCENARIO_TAGS_COPY = {
+  tag: "Tag",
+  tagTip: "Add or remove a tag on the selected scenarios",
+  bulkTitle: (n) => `Tag ${n} scenario${n === 1 ? "" : "s"}`,
+  noNewVersion: "No new version",
+  undo: "Undo",
+  search: "Search tags",
+  add: "Add",
+  remove: "Remove",
+  newTag: "Type a new tag and press Enter",
+  none: "No tags yet",
+  unavailable: "Tags couldn't load",
+  added: (tag, n) => `Added ${tag} to ${n} scenario${n === 1 ? "" : "s"}`,
+  removed: (tag, n) => `Removed ${tag} from ${n} scenario${n === 1 ? "" : "s"}`,
+  failed: "Couldn't change the tags. Try again",
+  refused: "Those tags can't be saved",
+  tooLong: `A tag can be at most ${MAX_TAG_LENGTH} characters`,
+};
+
 export const SCENARIOS_COPY = {
-  searchPlaceholder: "Search scenarios by name, task or use case…",
+  searchPlaceholder: "Search scenarios…",
   addLabel: "Add scenarios",
   addShortLabel: "Add",
   editLabel: "Edit scenario",
   openRow: (name) => `Open ${name}`,
   removeLabel: "Remove from this environment",
+  editNamed: (name) => `Edit ${name || "scenario"}`,
+  removeNamed: (name) => `Remove ${name || "scenario"} from this environment`,
   // A composition's suite is a sealed release: each change is proved and saved as a new version.
-  compositionEditHint: "Change these scenarios in the chat; each change is saved as a new version of the suite.",
+  compositionEditHint:
+    "Change these scenarios in the chat; each change is saved as a new version of the suite.",
   removeArchived: "Archived scenarios don't run. Restore it to remove it.",
+  mustPassArchived: "Restore this scenario before changing must-pass.",
   deleteArchived: "Archived scenarios don't run. Restore them to delete them.",
   filterLabel: "Filter",
   filterTitle: "Filter by use case",
@@ -48,7 +75,21 @@ export const SCENARIOS_COPY = {
   emptyTitle: "No scenarios yet",
   emptyBody:
     "Scenarios are normally derived from your agent when the environment is built.",
-  critical: "Critical: a failure here is a release blocker",
+  critical: "Must-pass: a failure here blocks shipping",
+  mustPassColumn: "Must pass",
+  organise: "Organise",
+  editInChat: "Edit in chat",
+  briefTip: "What the caller is told to do",
+  batchSystem: "System",
+  batchBuilt: (who) => `${who} built the environment`,
+  batchChanged: (who) => `${who} changed the scenarios`,
+  batchWritten: "Written from the agent",
+  batchVersion: (label) => `scenarios ${label}`,
+  latest: "Latest",
+  allCanRun: (n) => `all ${n} can run`,
+  someCanRun: (ok, n) => `${ok} of ${n} can run`,
+  hideBatch: (n) => `Hide ${n}`,
+  showBatch: (n) => `Show ${n}`,
 };
 
 // A scenario's state on the versions in view. Active and Validated get no mark: Active is the
@@ -67,10 +108,14 @@ export const LIFECYCLE_COPY = {
   legacyHover:
     "Saved before checks were recorded, so nothing proved its checks can fail.",
   counts: ({
-    proved = 0,
     kept_as_written: kept = 0,
     not_proved: notProved = 0,
-  }) => `${proved} proved · ${kept} kept as written · ${notProved} not proved`,
+  }) => {
+    const parts = [];
+    if (kept > 0) parts.push(`${kept} kept as written`);
+    if (notProved > 0) parts.push(`${notProved} not proved`);
+    return parts.join(" · ");
+  },
   countsLegacy: (n) => ` · ${n} without a wrong-way example`,
   // Archived scenarios are left out of the list, so the count is also the way to them.
   countsArchived: (n) => `${n} archived`,
@@ -114,6 +159,7 @@ export const LIFECYCLE_COPY = {
     rowHint: "Being proved now. Its state updates when Validate finishes.",
     failed: (reason) =>
       `Validate didn't finish${reason ? `: ${reason.replace(/\.$/, "")}` : ""}. Nothing changed; scenarios keep their state.`,
+    unavailable: "Validation isn't available for this environment right now.",
     startFailed: "Couldn't start the validation. Try again.",
     tryAgain: "Try again",
   },
@@ -212,6 +258,50 @@ export const unsavedCheckboxProps = (row) =>
       }
     : {};
 
+export const SCENARIO_SOURCE_CHIP = {
+  authoring: "Derived",
+  derived: "Derived",
+  extend: "Extended",
+  chat: "Chat",
+  manual: "By hand",
+  nudge: "Rebuild",
+  rebuild: "Rebuild",
+  session: "Session",
+  call: "Call",
+  trace: "Trace",
+  transcript: "Transcript",
+  dataset: "Dataset",
+  epoch: "Epoch",
+  release: "Release",
+  backfill: "Backfill",
+};
+
+const newestOf = (versions) =>
+  versions.reduce(
+    (best, one) =>
+      !best || new Date(one.createdAt || 0) > new Date(best.createdAt || 0)
+        ? one
+        : best,
+    null,
+  );
+
+export const scenarioBatch = (suiteVersions) => {
+  const list = Array.isArray(suiteVersions) ? suiteVersions : [];
+  const version = list.find((one) => one.isDefault);
+  if (!version) return null;
+  return {
+    version,
+    latest: newestOf(list)?.id === version.id,
+    only: list.length === 1,
+  };
+};
+
+export const rowSourceLabel = (row, batch) => {
+  if (isUnsavedAddition(row)) return null;
+  const sourceKey = batch?.only ? batch.version?.origin : row?.batch?.source;
+  return (sourceKey && SCENARIO_SOURCE_CHIP[sourceKey]) || null;
+};
+
 // The three axes a reader scans scenarios by. The trace table on the run view
 // uses the same three, so a scenarios-tab "Persona" bucket matches the trace
 // table's "Persona" bucket after a run.
@@ -247,15 +337,24 @@ export const deriveUseCase = (row) => {
   }
   if (id.includes("-rule-")) {
     const short = title.split(/[.:]/)[0].slice(0, 42).trim();
-    return { id: `rule:${short.toLowerCase()}`, label: short || "Rule enforcement" };
+    return {
+      id: `rule:${short.toLowerCase()}`,
+      label: short || "Rule enforcement",
+    };
   }
   if (id.includes("-trap-")) {
     const table = title.split(":")[0].trim();
-    if (table) return { id: `trap:${table.toLowerCase()}`, label: `${humanize(table)} data` };
+    if (table)
+      return {
+        id: `trap:${table.toLowerCase()}`,
+        label: `${humanize(table)} data`,
+      };
     return { id: "trap:other", label: "Data traps" };
   }
-  if (id.includes("-adversarial-")) return { id: `adv:${title.toLowerCase()}`, label: title || "Adversarial" };
-  if (id.includes("-edge-")) return { id: `edge:${title.toLowerCase()}`, label: title || "Edge case" };
+  if (id.includes("-adversarial-"))
+    return { id: `adv:${title.toLowerCase()}`, label: title || "Adversarial" };
+  if (id.includes("-edge-"))
+    return { id: `edge:${title.toLowerCase()}`, label: title || "Edge case" };
   return { id: "other", label: "Other" };
 };
 
@@ -273,7 +372,10 @@ export const groupKeyOf = (row, mode, env) => {
     const subs = subTasksFor(row, env);
     const first = subs?.[0]?.label;
     if (!first) return { id: "subgoal:none", label: "No sub-goals" };
-    const slug = first.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const slug = first
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
     return { id: `subgoal:${slug}`, label: first };
   }
   return deriveUseCase(row);
@@ -283,7 +385,8 @@ export const groupScenarios = (rows, mode = "goal", env) => {
   const buckets = new Map();
   (rows || []).forEach((r) => {
     const key = groupKeyOf(r, mode, env);
-    if (!buckets.has(key.id)) buckets.set(key.id, { id: key.id, label: key.label, rows: [] });
+    if (!buckets.has(key.id))
+      buckets.set(key.id, { id: key.id, label: key.label, rows: [] });
     buckets.get(key.id).rows.push(r);
   });
   // Bigger groups first — the tail of one-off adversarial/edge titles shouldn't

@@ -50,6 +50,7 @@ from tracer.models.derived_metric import (
     MetricFencingError,
     MetricProjectRefresh,
     MetricRefreshAttempt,
+    MetricStateConflict,
 )
 from tracer.models.project import Project
 from tracer.services.derived_metrics.deletion_protocol import (
@@ -847,6 +848,34 @@ class _ScheduledRefreshWriter(RefreshWriter):
         return super().refresh(*args, **kwargs)
 
 
+def publication_workspace_id(project) -> UUID:
+    """The workspace a project's metrics are scoped to.
+
+    Legacy projects have no workspace. The save path authorizes their metrics
+    under the organization's default workspace (``service`` admission: a NULL
+    project workspace requires ``metric.workspace.is_default``), so the
+    scheduled pass must use that same workspace or the writer refuses every
+    pass as a scope mismatch. No single active default workspace fails closed.
+    """
+    if project.workspace_id is not None:
+        return UUID(str(project.workspace_id))
+    from accounts.models.workspace import Workspace
+
+    defaults = list(
+        Workspace.objects.filter(
+            organization_id=project.organization_id,
+            is_default=True,
+            is_active=True,
+            deleted=False,
+        ).values_list("id", flat=True)[:2]
+    )
+    if len(defaults) != 1:
+        raise MetricStateConflict(
+            "a workspace-less project needs one active default workspace"
+        )
+    return UUID(str(defaults[0]))
+
+
 def run_project_pass(lease: ProjectLease, purpose: str) -> None:
     """One bounded history page or one incremental/due-settle publication."""
     from clickhouse_driver import Client
@@ -865,12 +894,11 @@ def run_project_pass(lease: ProjectLease, purpose: str) -> None:
     state = MetricProjectRefresh.objects.select_related("project").get(
         project_id=lease.project_id
     )
-    # A NULL workspace reaches the writer, which fails closed ("refresh scope
-    # mismatch"). For legacy NULL-workspace projects that is a known bug: their
-    # metrics never publish. TH-10607 resolves the default workspace here.
+    # Legacy projects have no workspace: scope them to the organization's
+    # default workspace, as their metrics were authorized when saved.
     scope = Scope(
         state.project.organization_id,
-        state.project.workspace_id,  # type: ignore[arg-type]
+        publication_workspace_id(state.project),
         lease.project_id,
     )
     config = get_v2_config()

@@ -6,11 +6,12 @@ import hashlib
 import io
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import PurePath
 from typing import Any
 from uuid import uuid4
 
+from django.utils import timezone
 from minio.error import S3Error
 from temporalio.common import WorkflowIDConflictPolicy
 
@@ -133,6 +134,15 @@ def _get_private(key: str) -> bytes:
 
 
 def _schedule_staging_expiry(key: str) -> None:
+    _start_staging_expiry(key, key, IMPORT_REF_MAX_AGE_SECONDS + 60)
+
+
+def _schedule_staging_expiry_at(key: str, when: datetime) -> None:
+    wait = max((when - timezone.now()).total_seconds(), 0)
+    _start_staging_expiry(key, f"{key}:{when.isoformat()}", wait + 60)
+
+
+def _start_staging_expiry(key: str, identity: str, delay: float) -> None:
     from simulate.tasks.environment_source_imports import (
         expire_environment_source_import,
     )
@@ -141,10 +151,10 @@ def _schedule_staging_expiry(key: str) -> None:
         args=[key],
         task_id=(
             "environment-source-import-expiry-"
-            + hashlib.sha256(key.encode()).hexdigest()
+            + hashlib.sha256(identity.encode()).hexdigest()
         ),
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-        start_delay=timedelta(seconds=IMPORT_REF_MAX_AGE_SECONDS + 60),
+        start_delay=timedelta(seconds=delay),
         dispatch_timeout_seconds=30,
     )
 
@@ -416,6 +426,9 @@ def capture_documents(
     purposes = purposes or {}
     captured = []
     for document in staged:
+        # Audio is not parsed here: it is handed to the sandbox as uploaded.
+        if document.content_type.startswith("audio/"):
+            continue
         try:
             original = raw = read_private(document.object_key)
             if (

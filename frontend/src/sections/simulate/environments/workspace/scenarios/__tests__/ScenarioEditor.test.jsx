@@ -296,6 +296,15 @@ describe("ScenarioEditor test conditions", () => {
     ).toBeInTheDocument();
   });
 
+  it("says a fixed field is changed via the builder, not that it was proved", () => {
+    openEditor();
+    expect(
+      screen.getByText("Ask the builder on the left to change these."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Proved/)).toBeNull();
+    expect(screen.queryByText(/proved, not described/)).toBeNull();
+  });
+
   it("disables tools that run inside the agent", () => {
     openEditor();
     fireEvent.click(
@@ -634,7 +643,7 @@ describe("ScenarioEditor test conditions", () => {
 });
 
 describe("ScenarioEditor grading-only fields", () => {
-  it("groups only the fields the environment keeps for grading under one badge", () => {
+  it("shows Grading only badge on Directly editable and omits duplicate read-only brief/sub-goals textareas", () => {
     render(
       <ScenarioEditor
         open
@@ -647,11 +656,13 @@ describe("ScenarioEditor grading-only fields", () => {
       />,
     );
     expect(screen.getAllByText("Grading only")).toHaveLength(1);
-    const marked = screen.getByText("How it's marked");
-    const after = (field) =>
-      marked.compareDocumentPosition(screen.getByLabelText(field)) &
-      Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(after("Passes when")).toBeTruthy();
-    expect(after("Sub-goals")).toBeFalsy();
+    const directlyEditable = screen.getByText("Directly editable");
+    expect(
+      directlyEditable.compareDocumentPosition(
+        screen.getByLabelText("Passes when"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Sub-goals")).toBeNull();
+    expect(screen.queryByLabelText("What the caller wants")).toBeNull();
   });
 });

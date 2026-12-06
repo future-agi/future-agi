@@ -103,7 +103,7 @@ def run_row(organization, user, workspace, monkeypatch):
         model="turing_large",
     )
 
-    def run(evaluator, mapping="default"):
+    def run(evaluator, mapping="default", reason_column=False):
         if mapping == "default":
             mapping = {"response": str(input_column.id)}
         metric = UserEvalMetric.objects.create(
@@ -114,7 +114,7 @@ def run_row(organization, user, workspace, monkeypatch):
             workspace=workspace,
             organization=organization,
             model="turing_large",
-            config={"mapping": mapping, "config": {}},
+            config={"mapping": mapping, "config": {}, "reason_column": reason_column},
         )
         eval_column = Column.objects.create(
             dataset=dataset,
@@ -267,3 +267,159 @@ def test_scored_result_marks_the_api_call_successful(run_row, metering):
     assert log.status == APICallStatusChoices.SUCCESS.value
     assert metering.refunds == []
     assert metering.usage == [log.id]
+
+
+@pytest.mark.requires_ee
+def test_a_row_refused_for_two_models_emits_no_usage_event(
+    organization, user, workspace, monkeypatch
+):
+    """The binding's column names a Jev model, its run setting an ordinary one,
+    and the evaluator picks a model: the real build refuses it. The row is
+    stored as an error with nothing deducted, and no usage event goes out."""
+    from unittest.mock import patch
+
+    from ee.usage.models.usage import APICallLog
+    from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
+
+    monkeypatch.setattr(
+        eval_runner_module,
+        "log_and_deduct_cost_for_api_request",
+        log_and_deduct_cost_for_api_request,
+    )
+    monkeypatch.setattr(eval_runner_module, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        EvaluationRunner, "get_few_shot_examples", lambda self, *a, **kw: []
+    )
+    dataset = Dataset.objects.create(
+        name="refused-dataset",
+        organization=organization,
+        user=user,
+        source=DatasetSourceChoices.BUILD.value,
+        model_type=ModelTypes.GENERATIVE_LLM.value,
+        column_order=[],
+        column_config={},
+        workspace=workspace,
+    )
+    input_column = Column.objects.create(
+        dataset=dataset,
+        name="response",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=input_column,
+        value="Synthetic answer.",
+        status=CellStatus.PASS.value,
+    )
+    template = EvalTemplate.objects.create(
+        name="refused-judge",
+        owner=OwnerChoices.USER.value,
+        organization=organization,
+        workspace=workspace,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "custom_eval": True,
+            "required_keys": ["response"],
+            "optional_keys": [],
+            "output": "Pass/Fail",
+            "rule_prompt": "Is this response polite? {{response}}",
+        },
+        choices=[],
+    )
+    metric = UserEvalMetric.objects.create(
+        name="refused-eval",
+        dataset=dataset,
+        template=template,
+        user=user,
+        workspace=workspace,
+        organization=organization,
+        model="jev-latest",
+        config={
+            "mapping": {"response": str(input_column.id)},
+            "config": {},
+            "run_config": {"model": "gpt-4o"},
+        },
+    )
+    eval_column = Column.objects.create(
+        dataset=dataset,
+        name=metric.name,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+    )
+    with (
+        patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False),
+        patch("httpx.post") as post,
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        EvaluationRunner(
+            user_eval_metric_id=metric.id,
+            is_only_eval=True,
+            source="dataset_evaluation",
+            source_id=template.id,
+            source_configs={"dataset_id": str(dataset.id), "source": "dataset"},
+        ).run_evaluation_for_row(row.id)
+    post.assert_not_called()
+    emit.assert_not_called()
+    cell = Cell.objects.get(column=eval_column, row=row, deleted=False)
+    assert cell.status == CellStatus.ERROR.value
+    [log] = APICallLog.objects.filter(source="dataset_evaluation")
+    assert log.status == APICallStatusChoices.ERROR.value
+    assert float(log.deducted_cost) == 0
+
+
+class RefusingEvaluator:
+    """Refuses as the agent evaluator does when the input alone is too large."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def run(self, **kwargs):
+        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+        self.calls += 1
+        raise InputTooLargeNotSent()
+
+
+@pytest.mark.requires_ee
+def test_an_input_too_large_to_grade_is_not_charged(run_row, metering):
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    evaluator = RefusingEvaluator()
+
+    cell = run_row(evaluator)
+
+    assert evaluator.calls == 1
+    assert cell.status == CellStatus.ERROR.value
+    # The cell says why, not "try again".
+    assert json.loads(cell.value_infos)["reason"] == str(InputTooLargeNotSent())
+    [log] = metering.logs
+    log.refresh_from_db()
+    assert log.status == APICallStatusChoices.ERROR.value
+    assert log.deducted_cost == 0
+    assert metering.usage == []
+
+
+@pytest.mark.requires_ee
+def test_a_refusal_shows_its_own_reason_and_logs_a_warning(run_row, metering):
+    from structlog.testing import capture_logs
+
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    with capture_logs() as logs:
+        cell = run_row(RefusingEvaluator(), reason_column=True)
+
+    reason_cell = Cell.objects.get(
+        column__name="missing-result-eval-reason", row=cell.row, deleted=False
+    )
+    assert reason_cell.status == CellStatus.ERROR.value
+    assert reason_cell.value == str(InputTooLargeNotSent())
+    assert "rerun" not in reason_cell.value.lower()
+    row_errors = [e for e in logs if "evaluation of row" in e["event"]]
+    assert [(e["log_level"], e.get("error_code")) for e in row_errors] == [
+        ("warning", "input_too_large_not_sent")
+    ]

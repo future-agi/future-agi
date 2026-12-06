@@ -283,6 +283,60 @@ def test_replay_tombstone_removes_load(http, seeded, ch):
     assert result.data["result"]["skills"] == []
 
 
+def test_denied_via_leaves_page_detail_cohort_and_graph(
+    http, seeded, ch, workspace, monkeypatch
+):
+    seed_ch_spans(
+        [
+            seeded.span(
+                "load",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.load.via": "host.claude-code",
+                },
+                cost=1,
+                created_at=START + timedelta(minutes=2),
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    cohort = {
+        "projection": "cohort",
+        "filters": [skill("version_id", str(seeded.version.pk))],
+        "from": START.isoformat(),
+        "to": (START + timedelta(hours=1)).isoformat(),
+    }
+
+    def visible():
+        page = http(projection="page", trace_ids=[seeded.trace])
+        detail = http(projection="detail", trace_id=seeded.trace)
+        summary = http(**cohort)
+        # The skill-version graph caches its series: the denylist is part of
+        # that cache key, so the second read below is a miss, not a stale hit.
+        graph = http(
+            _url="/tracer/trace/get_graph_methods/", **graph_body(seeded, "traffic")
+        )
+        for response in (page, detail, summary, graph):
+            assert response.status_code == 200, response.data
+        return (
+            len(page.data["result"]["traces"][seeded.trace]["skills"]),
+            len(detail.data["result"]["skills"]),
+            summary.data["result"]["summary"]["traces"],
+            len(graph.data["result"]["series"]),
+        )
+
+    assert visible() == (1, 1, 1, 1)
+    monkeypatch.setattr(
+        settings, "SKILLS_LOAD_VIA_DENYLIST", {str(workspace.pk): ["host.claude-code"]}
+    )
+    assert visible() == (0, 0, 0, 0)
+    # Lifting the entry restores the stored rows at read time.
+    monkeypatch.setattr(settings, "SKILLS_LOAD_VIA_DENYLIST", {})
+    assert visible() == (1, 1, 1, 1)
+
+
 def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
     seed_ch_spans(
         [
@@ -420,6 +474,49 @@ def test_graph_cache_identity_is_tenant_project_query_and_metric_bound():
         assert skill_graph_cache_key(**{**args, field: changed}) != key
 
 
+def test_graph_cache_key_unchanged_without_denylist_and_bound_with_one(monkeypatch):
+    import hashlib
+    import json
+
+    from tracer.services.clickhouse.skill_graph import (
+        CACHE_NAMESPACE,
+        skill_graph_cache_key,
+    )
+
+    args = {
+        "project_id": "p",
+        "organization_id": "o",
+        "workspace_id": "w",
+        "filters": [],
+        "interval": "hour",
+        "metric_id": "cost",
+    }
+    pre_b7_identity = {
+        "project": "p",
+        "organization": "o",
+        "workspace": "w",
+        "filters": [],
+        "interval": "hour",
+        "metric": "cost",
+        "split_by": "skill_version",
+    }
+    pre_b7_key = (
+        CACHE_NAMESPACE
+        + ":"
+        + hashlib.sha256(
+            json.dumps(pre_b7_identity, sort_keys=True, default=str).encode()
+        ).hexdigest()
+    )
+    # An empty denylist keeps the pre-B7 key, so a rollout is not a cold cache.
+    monkeypatch.setattr(settings, "SKILLS_LOAD_VIA_DENYLIST", {})
+    assert skill_graph_cache_key(**args) == pre_b7_key
+    # Any entry retires the cached series.
+    monkeypatch.setattr(
+        settings, "SKILLS_LOAD_VIA_DENYLIST", {str(uuid4()): ["host.claude-code"]}
+    )
+    assert skill_graph_cache_key(**args) != pre_b7_key
+
+
 def test_detail_context_closure_is_available_not_loaded(
     http, seeded, ch, organization, workspace, hub_actor, publish_skill
 ):
@@ -470,6 +567,64 @@ def test_detail_context_closure_is_available_not_loaded(
         }
     ]
     assert detail["linked_not_loaded"] == [seeded.skill.name]
+
+
+def test_archived_context_and_linked_skill_stay_hidden(
+    http, seeded, ch, organization, workspace, hub_actor, publish_skill
+):
+    # Only a recorded skill load resolves archived rows. Contexts and linked
+    # skills that were never loaded keep the live-only catalogue.
+    from model_hub.models.skills_hub import HubSkill
+    from model_hub.services.skills_hub.versions import create_skill
+
+    context = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="archived-context-test",
+        description="Context fixture",
+        tags=[],
+    )
+    context_version = publish_skill(context).version
+    context.kind = "agent_context"
+    context.save(update_fields=["kind"])
+    trace = str(uuid4())
+    seed_ch_spans(
+        [
+            seeded.span(
+                "context",
+                trace_id=trace,
+                name="context.load",
+                parent_span_id="",
+                span_attributes={
+                    "fi.context.id": str(context.pk),
+                    "fi.context.version_id": str(context_version.pk),
+                    "fi.context.digest": context_version.digest,
+                    "fi.context.linked_skill_version_ids": [str(seeded.version.pk)],
+                },
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    HubSkill._base_manager.filter(pk=seeded.skill.pk).update(deleted=True)
+    response = http(projection="detail", trace_id=trace)
+    assert response.status_code == 200, response.data
+    detail = response.data["result"]
+    assert detail["contexts"] == [
+        {
+            "context_id": str(context.pk),
+            "name": context.name,
+            "version": context_version.number,
+        }
+    ]
+    assert detail["linked_not_loaded"] == []
+    assert detail["linked_version_differences"] == []
+    HubSkill._base_manager.filter(pk=context.pk).update(deleted=True)
+    response = http(projection="detail", trace_id=trace)
+    assert response.status_code == 200, response.data
+    detail = response.data["result"]
+    assert detail["contexts"] == [] and detail["linked_not_loaded"] == []
 
 
 def test_detail_distinguishes_another_loaded_version_and_stamped_root(
@@ -586,6 +741,117 @@ def test_mismatch_and_unknown_versions_never_become_verified(http, seeded, ch):
         "verified",
         "mismatch",
     }
+
+
+def test_archived_skill_load_keeps_its_name_and_digest_status(
+    http, seeded, ch, hub_actor
+):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    seed_ch_spans(
+        [
+            seeded.span(
+                "archived-mismatch",
+                name="skill.load",
+                span_attributes={**seeded.attrs, "fi.skill.digest": "wrong"},
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    response = http(projection="detail", trace_id=seeded.trace)
+    assert response.status_code == 200, response.data
+    skills = response.data["result"]["skills"]
+    assert {row["span_ids"][0]: row["digest_status"] for row in skills} == {
+        "load": "verified",
+        "archived-mismatch": "mismatch",
+    }
+    for row in skills:
+        assert row["name"] == seeded.skill.name
+        assert row["skill_id"] == str(seeded.skill.pk)
+        assert row["version_id"] == str(seeded.version.pk)
+        assert row["version"] == seeded.version.number
+    page = http(projection="page", trace_ids=[seeded.trace])
+    assert page.status_code == 200, page.data
+    page_skills = page.data["result"]["traces"][seeded.trace]["skills"]
+    by_span = {row["span_ids"][0]: row for row in skills}
+    assert {row["span_ids"][0]: row for row in page_skills} == by_span
+
+
+def test_cohort_catalogue_stays_live_only_for_archived_skills(http, seeded):
+    # Deliberately unchanged: cohort aggregates count live versions only, so an
+    # archived load is not a verified witness even though the trace view names it.
+    from model_hub.models.skills_hub import HubSkill
+
+    HubSkill._base_manager.filter(pk=seeded.skill.pk).update(deleted=True)
+    response = http(
+        projection="cohort",
+        filters=[skill("version_id", str(seeded.version.pk))],
+        **{"from": START.isoformat(), "to": (START + timedelta(hours=1)).isoformat()},
+    )
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["summary"]["traces"] == 0
+
+
+def test_other_workspace_skill_stays_unknown_even_when_archived(
+    http,
+    seeded,
+    ch,
+    organization,
+    workspace,
+    user,
+    hub_actor,
+    publish_skill,
+    hub_other_organization,
+    hub_other_org_workspace,
+):
+    from model_hub.models.skills_hub import HubSkill
+    from model_hub.services.skills_hub.versions import create_skill
+
+    foreign = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="foreign-skill",
+        description="A skill owned by another workspace",
+        tags=[],
+    )
+    foreign_version = publish_skill(foreign).version
+    other = Workspace.objects.create(
+        organization=organization, name="Other", created_by=user
+    )
+    trace = str(uuid4())
+    seed_ch_spans(
+        [
+            seeded.span(
+                "foreign-load",
+                trace_id=trace,
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.id": str(foreign.pk),
+                    "fi.skill.version_id": str(foreign_version.pk),
+                    "fi.skill.digest": foreign_version.digest,
+                },
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    placements = (
+        {"workspace": other},
+        {"workspace": hub_other_org_workspace, "organization": hub_other_organization},
+    )
+    for placement in placements:
+        HubSkill._base_manager.filter(pk=foreign.pk).update(**placement)
+        for archived in (False, True):
+            HubSkill._base_manager.filter(pk=foreign.pk).update(deleted=archived)
+            response = http(projection="detail", trace_id=trace)
+            assert response.status_code == 200, response.data
+            [row] = response.data["result"]["skills"]
+            assert row["name"] == "Unknown skill" and row["digest_status"] == "mismatch"
+            assert row["skill_id"] is row["version_id"] is row["version"] is None
 
 
 def test_page_cursor_preserves_requested_trace_set(http):
