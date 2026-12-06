@@ -267,7 +267,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "No workspace"
+                else None
             )
             user_email = self.tool_context.user.email
 

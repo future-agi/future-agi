@@ -27,10 +27,16 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
-from accounts.services.workspace_membership import create_workspace_membership
+from accounts.services.workspace_membership import (
+    ORGANIZATION_ROLE_VALUES,
+    UnknownWorkspaceRole,
+    create_workspace_membership,
+    workspace_role_and_level,
+)
 from accounts.utils import generate_password, resolve_org, resolve_org_role
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -697,6 +703,35 @@ class WorkspaceMembershipView(APIView):
         if not isinstance(users_data, list):
             return self._gm.bad_request("Users data must be a list")
 
+        # Every role is checked before any account or membership is written.
+        # Organization roles are for organization owners and admins only, up
+        # to their own level, as in the invite and role-update views.
+        for user_data in users_data:
+            requested_role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            try:
+                workspace_role_and_level(requested_role)
+            except UnknownWorkspaceRole as error:
+                return self._gm.bad_request(str(error))
+            if requested_role not in ORGANIZATION_ROLE_VALUES:
+                continue
+            if not has_org_permission:
+                logger.info(
+                    "workspace_member_add_refused_organization_role",
+                    workspace_id=str(workspace.id),
+                    user_id=str(user.id),
+                )
+                return self._gm.forbidden_response(
+                    "Only organization owners or admins can assign "
+                    "organization-level roles (owner, admin, member, "
+                    "member_view_only)"
+                )
+            if not can_invite_at_level(
+                Level.from_string(org_role), Level.from_string(requested_role)
+            ):
+                return self._gm.forbidden_response(
+                    get_error_message("INVITE_LEVEL_FORBIDDEN")
+                )
+
         # Define organization-level and workspace-level roles
         organization_level_roles = [
             OrganizationRoles.OWNER,
@@ -710,6 +745,9 @@ class WorkspaceMembershipView(APIView):
         for user_data in users_data:
             user_email = user_data.get("email", "").lower()
             user_role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            # The membership holds the workspace role; ``user_role`` is still
+            # the organization role for an account created below.
+            stored_role, stored_level = workspace_role_and_level(user_role)
 
             if not user_email:
                 errors.append({"email": user_email, "error": "Email is required"})
@@ -877,40 +915,36 @@ class WorkspaceMembershipView(APIView):
                 ).first()
 
                 if existing_membership:
-                    # Update role if different
-                    if existing_membership.role != user_role:
-                        existing_membership.role = user_role
+                    # Update role if different; the level is written with it
+                    role_changed = existing_membership.role != stored_role
+                    if role_changed or existing_membership.level != stored_level:
+                        existing_membership.role = stored_role
+                        existing_membership.level = stored_level
                         existing_membership.save()
-                        added_users.append(
-                            {
-                                "email": target_user.email,
-                                "name": target_user.name,
-                                "role": user_role,
-                                "action": "role_updated",
-                            }
-                        )
-                    else:
-                        added_users.append(
-                            {
-                                "email": target_user.email,
-                                "name": target_user.name,
-                                "role": user_role,
-                                "action": "already_member",
-                            }
-                        )
+                    added_users.append(
+                        {
+                            "email": target_user.email,
+                            "name": target_user.name,
+                            "role": stored_role,
+                            "action": (
+                                "role_updated" if role_changed else "already_member"
+                            ),
+                        }
+                    )
                 else:
                     # Add user to workspace
                     create_workspace_membership(
                         workspace=workspace,
                         user=target_user,
-                        role=user_role,
+                        role=stored_role,
+                        level=stored_level,
                         invited_by=user,
                     )
                     added_users.append(
                         {
                             "email": target_user.email,
                             "name": target_user.name,
-                            "role": user_role,
+                            "role": stored_role,
                             "action": "added",
                         }
                     )

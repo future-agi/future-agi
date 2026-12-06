@@ -14,8 +14,66 @@ import structlog
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles, RoleMapping
 
 logger = structlog.get_logger(__name__)
+
+# Every value the platform reads as a membership role (``Level.STRING_TO_LEVEL``):
+# the workspace roles, their older display labels, and the organization roles
+# that the create-workspace and invite paths store on a membership today.
+WORKSPACE_ROLE_VALUES = frozenset(Level.STRING_TO_LEVEL)
+
+# Organization roles a caller may name when adding a workspace member. They are
+# stored as the matching workspace role (``RoleMapping``), never as given.
+ORGANIZATION_ROLE_VALUES = frozenset(
+    role.value
+    for role in (
+        OrganizationRoles.OWNER,
+        OrganizationRoles.ADMIN,
+        OrganizationRoles.MEMBER,
+        OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+)
+
+
+class UnknownWorkspaceRole(ValueError):
+    """A workspace membership write named a role the platform does not read."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Unknown workspace role. Use one of: "
+            + ", ".join(role.value for role in OrganizationRoles)
+        )
+
+
+def require_workspace_role(role: object) -> str:
+    """Return ``role`` when it is one a membership may hold.
+
+    ``WorkspaceMembership.role`` is a ``CharField`` whose choices are not
+    checked on save, so every path that writes it calls this first. Raises
+    ``UnknownWorkspaceRole`` (a ``ValueError``) for anything else.
+    """
+    if not isinstance(role, str) or role not in WORKSPACE_ROLE_VALUES:
+        raise UnknownWorkspaceRole()
+    return role
+
+
+def workspace_role_and_level(role: object) -> tuple[str, int]:
+    """Return the role and level a workspace membership stores for ``role``.
+
+    An organization role is stored as its workspace role (Owner and Admin as
+    ``workspace_admin``, Member as ``workspace_member``, Viewer as
+    ``workspace_viewer``), so a membership never holds an organization level.
+    The level is always explicit, so ``level_or_legacy`` never falls back to
+    reading the role text. Raises ``UnknownWorkspaceRole`` like
+    ``require_workspace_role``.
+    """
+    stored = require_workspace_role(role)
+    if stored in ORGANIZATION_ROLE_VALUES:
+        mapped = RoleMapping.get_workspace_role(OrganizationRoles(stored))
+        stored = str(mapped.value)
+    return stored, Level.STRING_TO_LEVEL[stored]
 
 
 def resolve_org_membership(user, organization):
@@ -53,9 +111,6 @@ def ensure_org_membership(user, organization, *, invited_by=None):
     if user is None or organization is None:
         return None
 
-    from tfc.constants.levels import Level
-    from tfc.constants.roles import OrganizationRoles
-
     # The (user, organization) unique constraint (WHERE deleted=False) guarantees
     # at most one non-deleted row, so get_or_create resolves to exactly that row.
     # get_or_create also closes the race where two concurrent invite flows both
@@ -92,8 +147,10 @@ def create_workspace_membership(
     The single create path. Callers may pass ``organization_membership`` in
     ``extra`` to override resolution (rare); otherwise it is resolved from the
     workspace's organization. ``manager`` defaults to ``no_workspace_objects`` to
-    match the existing create sites.
+    match the existing create sites. An unknown ``role`` raises
+    ``UnknownWorkspaceRole`` before anything is written.
     """
+    require_workspace_role(role)
     manager = manager or WorkspaceMembership.no_workspace_objects
     # Resolve lazily: only query when the caller didn't already pass the FK.
     # ``setdefault`` would evaluate ``resolve_org_membership`` unconditionally
