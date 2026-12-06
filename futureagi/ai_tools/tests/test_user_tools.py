@@ -714,6 +714,39 @@ def test_an_invite_refuses_only_the_ambiguous_address(tool_context, exact_match)
     assert _org_membership_of(twin, tool_context.organization) is None
 
 
+def test_the_address_re_read_uses_the_locking_database_after_the_lock(
+    tool_context, mocker
+):
+    from django.db import connection, router, transaction
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.user import User
+    from ai_tools.tools.users.invite_users import _locked_account_for_address
+
+    account = _legacy_account(tool_context, "Member")
+    route_read = router.db_for_read
+
+    def users_read_elsewhere(model, **hints):
+        # A read routed by the router would fail on this unknown alias.
+        if model is User:
+            return "replica-probe"
+        return route_read(model, **hints)
+
+    mocker.patch.object(router, "db_for_read", users_read_elsewhere)
+    with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+        found = _locked_account_for_address(
+            account.email.upper(), tool_context.organization
+        )
+
+    assert found == account
+    user_reads = [q["sql"] for q in queries if 'FROM "accounts_user"' in q["sql"]]
+    assert len(user_reads) == 2, user_reads
+    locking, re_read = user_reads
+    assert "FOR NO KEY UPDATE" in locking
+    assert 'ORDER BY "accounts_user"."id" ASC' in locking
+    assert "FOR " not in re_read
+
+
 @pytest.mark.parametrize("existing", [False, True])
 def test_an_invite_refuses_an_address_with_a_new_match_after_locking(
     tool_context, mocker, existing
