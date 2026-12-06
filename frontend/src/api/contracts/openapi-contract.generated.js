@@ -97529,20 +97529,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
-        delete_all: {
-          title: "Delete all",
-          type: "boolean",
-          default: false,
-        },
         file_ids: {
-          type: "array",
-          items: {
-            type: "string",
-            format: "uuid",
-          },
-          default: [],
-        },
-        excluded_file_ids: {
           type: "array",
           items: {
             type: "string",
@@ -149031,6 +149018,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "status",
         "status_count",
         "total_rows",
+        "matching_file_ids",
       ],
       type: "object",
       properties: {
@@ -149057,6 +149045,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         total_rows: {
           title: "Total rows",
           type: "integer",
+        },
+        matching_file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
         },
       },
     },
