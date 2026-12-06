@@ -776,7 +776,8 @@ INTERACTIVE_READ_SETTING_SPECS = {
                 8 * 1024**2,
             ),
             ("EVAL_TASK_ROOT_JSON_PREFLIGHT_UNITS", 1024**2, 64 * 1024, 16 * 1024**2),
-            ("EVAL_TASK_USAGE_MAX_CHART_POINTS", 367, 1, 3_660),
+            # The longest custom range, 366 days and 1 hour, can touch 368 UTC days.
+            ("EVAL_TASK_USAGE_MAX_CHART_POINTS", 368, 1, 3_660),
             ("EVAL_TASK_USAGE_AGGREGATION_ROW_LIMIT", 5_000, 1, 100_000),
             ("EVAL_TASK_ERROR_GROUPS_LIMIT", 50, 1, 1_000),
             ("EVAL_TASK_WARNING_GROUPS_LIMIT", 20, 1, 1_000),

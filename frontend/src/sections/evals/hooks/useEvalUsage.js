@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { startOfDay, endOfDay, startOfMinute, subDays } from "date-fns";
+import { startOfDay, startOfMinute, subDays } from "date-fns";
 import axios, { endpoints } from "src/utils/axios";
 import {
   AGGREGATION_REQUEST_TIMEOUT_MS,
@@ -143,7 +143,7 @@ function useAggregationPolling(identity) {
 /**
  * Compute explicit start/end dates for date options that map to calendar
  * ranges (Today, Yesterday) or custom pickers, so the backend receives the
- * actual window rather than a coarse period string.
+ * actual window rather than a coarse period string. end_date is exclusive.
  */
 function getDateParams(dateOption, dateFilter) {
   if (dateOption === "Today") {
@@ -154,16 +154,17 @@ function getDateParams(dateOption, dateFilter) {
     };
   }
   if (dateOption === "Yesterday") {
-    const yesterday = subDays(new Date(), 1);
+    const today = startOfDay(new Date());
     return {
-      start_date: startOfDay(yesterday).toISOString(),
-      end_date: endOfDay(yesterday).toISOString(),
+      start_date: subDays(today, 1).toISOString(),
+      end_date: today.toISOString(),
     };
   }
+  // The date picker already sends a half-open [start, end) range.
   if (dateOption === "Custom" && dateFilter?.[0] && dateFilter?.[1]) {
     return {
       start_date: new Date(dateFilter[0]).toISOString(),
-      end_date: endOfDay(new Date(dateFilter[1])).toISOString(),
+      end_date: new Date(dateFilter[1]).toISOString(),
     };
   }
   return {};

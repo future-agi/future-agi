@@ -320,10 +320,10 @@ def read_eval_usage(
                 if project_id in readable
             )
             or ("00000000-0000-0000-0000-000000000000",),
+            # Half-open [start_date, end_date): a calendar-day pick ends at
+            # the next day's midnight, which is not part of the range.
             "start_date": _utc(start_date),
-            # The public contract treats end_date as inclusive. ClickHouse
-            # reads use a half-open range, so advance by one storage tick.
-            "end_date": _utc(end_date) + timedelta(microseconds=1),
+            "end_date": _utc(end_date),
             "bucket_minutes": bucket_minutes,
             "success_status": "success",
         }

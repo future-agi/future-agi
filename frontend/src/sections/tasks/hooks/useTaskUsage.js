@@ -37,20 +37,14 @@ const requestTaskUsage = (params, upstreamSignal) =>
  * every page change.
  */
 
-const buildParams = ({
-  evalTaskId,
-  period,
-  evalId,
-  dateRange,
-  endInclusive,
-}) => {
+// The date picker and presets already send a half-open [start, end) range and
+// the backend reads end_date as exclusive, so both bounds go out unchanged.
+const buildParams = ({ evalTaskId, period, evalId, dateRange }) => {
   const params = { eval_task_id: evalTaskId, period };
   if (evalId) params.eval_id = evalId;
   if (dateRange?.[0] && dateRange?.[1]) {
     params.start_date = new Date(dateRange[0]).toISOString();
-    const endDate = new Date(dateRange[1]);
-    if (endInclusive) endDate.setDate(endDate.getDate() + 1);
-    params.end_date = endDate.toISOString();
+    params.end_date = new Date(dateRange[1]).toISOString();
   }
   return params;
 };
@@ -60,12 +54,7 @@ const buildParams = ({
  */
 export function useTaskUsageChart(
   evalTaskId,
-  {
-    period = DEFAULT_USAGE_PERIOD,
-    evalId,
-    dateRange,
-    endInclusive = false,
-  } = {},
+  { period = DEFAULT_USAGE_PERIOD, evalId, dateRange } = {},
 ) {
   return useQuery({
     queryKey: [
@@ -76,18 +65,11 @@ export function useTaskUsageChart(
       evalId || null,
       dateRange?.[0] || null,
       dateRange?.[1] || null,
-      endInclusive,
     ],
     queryFn: async ({ signal }) => {
       const { data } = await requestTaskUsage(
         {
-          ...buildParams({
-            evalTaskId,
-            period,
-            evalId,
-            dateRange,
-            endInclusive,
-          }),
+          ...buildParams({ evalTaskId, period, evalId, dateRange }),
           // The chart hook ignores the paginated `logs` block; we still
           // need to send valid pagination params or the BE serializer
           // 400s. page is 1-indexed (DRF PageNumberPagination).
@@ -136,7 +118,6 @@ export function useTaskUsageLogs(
     period = DEFAULT_USAGE_PERIOD,
     evalId,
     dateRange,
-    endInclusive = false,
   } = {},
 ) {
   return useQuery({
@@ -148,20 +129,13 @@ export function useTaskUsageLogs(
       evalId || null,
       dateRange?.[0] || null,
       dateRange?.[1] || null,
-      endInclusive,
       page,
       pageSize,
     ],
     queryFn: async ({ signal }) => {
       const { data } = await requestTaskUsage(
         {
-          ...buildParams({
-            evalTaskId,
-            period,
-            evalId,
-            dateRange,
-            endInclusive,
-          }),
+          ...buildParams({ evalTaskId, period, evalId, dateRange }),
           page: page + 1,
           page_size: pageSize,
           include_summary: false,

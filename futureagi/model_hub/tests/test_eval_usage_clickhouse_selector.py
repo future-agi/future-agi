@@ -313,7 +313,7 @@ def test_eval_usage_heavy_12m_uses_three_full_window_statements(monkeypatch):
     start = end - timedelta(days=365)
     fake = _HeavyFullWindowClient(
         start=start,
-        end=end + timedelta(microseconds=1),
+        end=end,
         total_rows=12_000_000,
     )
     monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: fake)
@@ -344,7 +344,7 @@ def test_eval_usage_heavy_12m_uses_three_full_window_statements(monkeypatch):
     assert result.completeness == eval_usage.EvalUsageReadCompleteness.COMPLETE
     assert all(
         call_params["start_date"] == start
-        and call_params["end_date"] == end + timedelta(microseconds=1)
+        and call_params["end_date"] == end
         and "partition_start" not in call_params
         and "partition_end" not in call_params
         and "additional_table_filters" not in call_settings
@@ -355,6 +355,40 @@ def test_eval_usage_heavy_12m_uses_three_full_window_statements(monkeypatch):
         and call_settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024
         for _query, _params, _timeout, call_settings in fake.calls
     )
+
+
+@pytest.mark.unit
+def test_eval_usage_one_day_range_excludes_the_next_midnight(monkeypatch):
+    """A one-day pick is [day, next day): the end bound is exclusive, so a run
+    at exactly the next midnight belongs to the next day."""
+
+    fake = _FakeClient()
+    monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: fake)
+    start = datetime(2026, 8, 12, tzinfo=UTC)
+    end = start + timedelta(days=1)
+
+    read_eval_usage(
+        organization_id=str(uuid.uuid4()),
+        workspace_id=None,
+        project_ids=[str(uuid.uuid4())],
+        configured_project_ids=(),
+        template_id=str(uuid.uuid4()),
+        start_date=start,
+        end_date=end,
+        bucket_minutes=1440,
+        page=0,
+        page_size=25,
+    )
+
+    period_calls = [call for call in fake.calls if "AS total_runs" not in call[0]]
+    assert period_calls
+    for query, params, *_ in period_calls:
+        assert params["start_date"] == start
+        assert params["end_date"] == end
+        if "toStartOfInterval" in query:
+            assert "created_at < %(end_date)s" in query
+        else:
+            assert params["page_window_end"] == end
 
 
 @pytest.mark.unit
@@ -375,7 +409,7 @@ def test_eval_usage_page_n_uses_bounded_seek_without_offset(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=1,
         page_size=15,
@@ -407,7 +441,7 @@ def test_eval_usage_deep_page_seeks_to_small_time_leaf(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=1200,
         page_size=25,
@@ -452,7 +486,7 @@ def test_eval_usage_same_microsecond_deep_page_seeks_by_id(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=start,
+        end_date=end,
         bucket_minutes=60,
         page=1200,
         page_size=25,
@@ -485,7 +519,7 @@ def test_eval_usage_page_fills_exactly_across_seek_leaf_boundary(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=600,
         page_size=25,
@@ -545,7 +579,7 @@ def test_eval_usage_maps_one_exact_chart_aggregate(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=0,
         page_size=5,
@@ -590,7 +624,7 @@ def test_eval_usage_full_window_budget_failure_is_not_split_or_published(monkeyp
             configured_project_ids=(),
             template_id=str(uuid.uuid4()),
             start_date=start,
-            end_date=end - timedelta(microseconds=1),
+            end_date=end,
             bucket_minutes=1440,
             page=0,
             page_size=25,

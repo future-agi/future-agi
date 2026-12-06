@@ -126,6 +126,39 @@ class TestEvalTaskUsageQuerySerializer:
         assert not overlong.is_valid()
         assert "non_field_errors" in overlong.errors
 
+    @pytest.mark.parametrize(
+        "start_date,end_date",
+        [
+            # Leap-year full year, picked in UTC: exactly 366 days.
+            ("2028-01-01T00:00:00Z", "2029-01-01T00:00:00Z"),
+            # 366 local days in Los Angeles. The start is on daylight time and
+            # the end on standard time, so the span is 366 days and one hour.
+            ("2027-11-06T00:00:00-07:00", "2028-11-06T00:00:00-08:00"),
+        ],
+    )
+    def test_accepts_a_366_day_half_open_pick(self, start_date, end_date):
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
+    def test_rejects_a_367_day_pick(self):
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": "2028-01-01T00:00:00Z",
+                "end_date": "2029-01-02T00:00:00Z",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "non_field_errors" in serializer.errors
+
     def test_legacy_limit_alias_and_independent_aggregation_bounds(self):
         legacy = EvalTaskUsageQuerySerializer(
             data={"eval_task_id": str(uuid4()), "limit": 75}
@@ -297,6 +330,27 @@ def test_usage_chart_zero_fill_is_finite_and_preserves_aggregates():
     assert chart[0]["calls"] == 0
     assert chart[1]["calls"] == 3
     assert chart[1]["avg_score"] == 0.75
+
+
+def test_usage_chart_fits_the_longest_accepted_range():
+    # The serializer accepts up to 366 days and 1 hour. Starting after 23:00
+    # UTC, that range touches 368 UTC days, so the daily chart needs 368 points.
+    start = datetime(2027, 1, 1, 23, 30, tzinfo=UTC)
+    end = start + timedelta(days=366, hours=1)
+    serializer = EvalTaskUsageQuerySerializer(
+        data={
+            "eval_task_id": str(uuid4()),
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+    chart = _build_usage_chart([], start, end, timedelta(days=1))
+
+    assert len(chart) == 368
+    assert chart[0]["timestamp"] == datetime(2027, 1, 1, tzinfo=UTC).isoformat()
+    assert chart[-1]["timestamp"] == datetime(2028, 1, 3, tzinfo=UTC).isoformat()
 
 
 def test_usage_aggregations_consume_only_the_supplied_finite_rows():

@@ -104,6 +104,40 @@ describe("useEvalUsage date params", () => {
     expect(params.end_date).toBeTruthy();
   });
 
+  it("sends the picker's half-open Custom range unchanged", async () => {
+    // A one-day pick ends at the next midnight; that end is exclusive.
+    const wrapper = createQueryWrapper();
+    const dateFilter = ["2026-08-12T00:00:00.000Z", "2026-08-13T00:00:00.000Z"];
+    renderHook(() => useEvalUsageChart("t1", "1d", "Custom", dateFilter), {
+      wrapper,
+    });
+    renderHook(
+      () => useEvalUsageLogs("t1", { dateOption: "Custom", dateFilter }),
+      { wrapper },
+    );
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    for (const [, options] of mocks.get.mock.calls) {
+      expect(options.params).toMatchObject({
+        start_date: dateFilter[0],
+        end_date: dateFilter[1],
+      });
+    }
+  });
+
+  it("ends Yesterday at today's local midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 7, 13, 15, 30));
+    const wrapper = createQueryWrapper();
+    renderHook(() => useEvalUsageChart("t1", "1d", "Yesterday", null), {
+      wrapper,
+    });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+    expect(mocks.get.mock.calls[0][1].params).toMatchObject({
+      start_date: new Date(2026, 7, 12).toISOString(),
+      end_date: new Date(2026, 7, 13).toISOString(),
+    });
+  });
+
   it("uses refresh=true only for an explicit chart refresh", async () => {
     mocks.get.mockResolvedValue({ data: { result: exactResult() } });
     const wrapper = createQueryWrapper();
