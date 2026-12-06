@@ -37,7 +37,10 @@ import ssl
 import websocket
 import threading
 import io
-from tfc.utils.storage import OwnStorageAudioRefused, audio_bytes_from_url_or_base64
+from tfc.utils.storage import (  # noqa: E402
+    OwnStorageAudioRefused,
+    audio_bytes_from_url_or_base64,
+)
 from urllib.parse import urlencode
 
 # Matches the default ``min_duration_seconds`` of

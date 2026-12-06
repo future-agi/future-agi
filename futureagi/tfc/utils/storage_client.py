@@ -330,7 +330,7 @@ def _endpoint_settings() -> tuple[tuple[str, bool], ...]:
     try:
         from tfc.settings import settings as app_settings
     except ImportError:
-        app_settings = None
+        app_settings = None  # type: ignore[assignment]
     settings_minio_url: object = getattr(app_settings, "MINIO_URL", "")
     return (
         (os.getenv("MINIO_URL", _MINIO_URL_DEFAULT), False),
