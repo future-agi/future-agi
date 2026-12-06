@@ -81,7 +81,7 @@ func TestInsertConfirmedWithDeadLetterRow(t *testing.T) {
 			name = "unsent rest, concurrent"
 		}
 		t.Run(name, func(t *testing.T) {
-			w, ch, dl := newSlowCH(t, 10*time.Millisecond, map[int]bool{0: true})
+			w, ch, dl := newSlowCH(t, func(context.Context, int32) { time.Sleep(10 * time.Millisecond) }, map[int]bool{0: true})
 			w.SetMaxInsertBytes(10 << 10)
 			if concurrent {
 				w.SetMaxConcurrentInserts(2)
