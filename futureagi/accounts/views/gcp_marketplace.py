@@ -9,8 +9,10 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser
 
 from accounts.gcp_marketplace_utils import (
+    _unverified_audience,
     onboard_account,
     process_signup,
+    token_audiences,
     verify_marketplace_token,
 )
 from accounts.serializers.contracts import (
@@ -40,6 +42,19 @@ GCP_MARKETPLACE_TOKEN_FORM_PARAMS = [
     ),
 ]
 
+# Messages process_signup raises for the caller to read. Any other exception
+# text can carry tokens or addresses, so it gets fixed text.
+_SIGNUP_ERRORS = frozenset(
+    {
+        "Invalid or expired onboarding token",
+        "Disposable email addresses are not accepted",
+        "Marketplace account is not linked to an organization",
+        "This Marketplace subscription already has an account",
+        "An account with this email already exists",
+    }
+)
+_SIGNUP_FAILED = "Could not complete the marketplace sign-up."
+
 
 @swagger_auto_schema(
     method="post",
@@ -57,13 +72,18 @@ def gcp_marketplace_verify_token(request):
     Google posts the signed marketplace token here as form data and expects a
     redirect. Registered in Producer Portal, not called by our own frontend.
     """
+    account_id: str | None = None
     try:
         try:
             body = request.body.decode("utf-8")
             parsed = urllib.parse.parse_qs(body)
             token = parsed.get("x-gcp-marketplace-token", [None])[0]
         except Exception as parse_error:
-            return _gm.bad_request(f"Invalid form data: {str(parse_error)}")
+            logger.warning(
+                "gcp_marketplace_form_parse_failed",
+                error_type=type(parse_error).__name__,
+            )
+            return _gm.bad_request("Invalid form data.")
 
         if not token:
             return _gm.bad_request("Missing GCP Marketplace token")
@@ -73,8 +93,14 @@ def gcp_marketplace_verify_token(request):
         except Exception as token_error:
             # Signature, expiry and audience all land here, and an audience
             # mismatch fails every sign-up alike. The customer sees only
-            # "invalid".
-            logger.warning("gcp_marketplace_token_invalid", reason=str(token_error))
+            # "invalid". The aud claim is logged as its own field; the error
+            # text is not, since it can quote the token.
+            logger.warning(
+                "gcp_marketplace_token_invalid",
+                token_aud=_unverified_audience(token),
+                accepted=token_audiences(),
+                error_type=type(token_error).__name__,
+            )
             return _gm.bad_request("Invalid or expired GCP Marketplace token")
 
         onboarding_token, has_user = onboard_account(account_id, user_identity)
@@ -96,8 +122,13 @@ def gcp_marketplace_verify_token(request):
         return HttpResponseRedirect(redirect_url)
 
     except Exception as e:
-        logger.exception("gcp_marketplace_verify_token_failed")
-        return _gm.bad_request(f"Token verification failed: {str(e)}")
+        # No traceback: Procurement errors can carry the response body.
+        logger.error(
+            "gcp_marketplace_verify_token_failed",
+            account_id=account_id,
+            error_type=type(e).__name__,
+        )
+        return _gm.bad_request("Could not verify the marketplace registration.")
 
 
 @swagger_auto_schema(
@@ -133,7 +164,11 @@ def gcp_marketplace_signup(request):
             {"message": "Account created successfully", "user_email": user.email}
         )
     except ValueError as e:
-        return _gm.bad_request(str(e))
+        signup_error = str(e)
+        if signup_error in _SIGNUP_ERRORS:
+            return _gm.bad_request(signup_error)
+        logger.warning("gcp_marketplace_signup_failed", error_type=type(e).__name__)
+        return _gm.bad_request(_SIGNUP_FAILED)
     except Exception as e:
-        logger.exception("gcp_marketplace_signup_failed")
-        return _gm.bad_request(f"Signup failed: {str(e)}")
+        logger.error("gcp_marketplace_signup_failed", error_type=type(e).__name__)
+        return _gm.bad_request(_SIGNUP_FAILED)

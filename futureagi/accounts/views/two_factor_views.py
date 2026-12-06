@@ -65,6 +65,12 @@ logger = structlog.get_logger(__name__)
 # for the WebAuthn assertion, resolved via ``session_id`` from the client.
 WEBAUTHN_AUTH_CHALLENGE_KEY = "webauthn_auth_challenge:{}"
 
+# Messages create_totp_device raises for the caller to read. Any other
+# exception text gets fixed text.
+_TOTP_SETUP_ERRORS = frozenset(
+    {"A confirmed TOTP device already exists for this user."}
+)
+
 
 class TOTPRateThrottle(UserRateThrottle):
     scope = "totp"
@@ -137,7 +143,15 @@ class TOTPSetupView(APIView):
         try:
             device, provisioning_uri, secret = create_totp_device(request.user)
         except ValueError as e:
-            return self._gm.bad_request(str(e))
+            setup_error = str(e)
+            if setup_error in _TOTP_SETUP_ERRORS:
+                return self._gm.bad_request(setup_error)
+            logger.warning(
+                "totp_setup_failed",
+                user_id=str(request.user.id),
+                error_type=type(e).__name__,
+            )
+            return self._gm.bad_request("Could not complete the two-factor step.")
         qr_code = generate_qr_code_base64(provisioning_uri)
 
         return Response(
@@ -379,7 +393,11 @@ class TwoFactorVerifyPasskeyView(APIView):
             )
             verify_authentication(credential_response, expected_challenge, user=user)
         except Exception as e:
-            logger.exception("passkey_2fa_verification_failed", error=str(e))
+            logger.warning(
+                "passkey_2fa_verification_failed",
+                user_id=str(user.id),
+                error_type=type(e).__name__,
+            )
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
