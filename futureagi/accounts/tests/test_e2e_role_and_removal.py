@@ -18,6 +18,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services import member_role_service
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import set_workspace_context
 from tfc.permissions.utils import get_effective_workspace_level
@@ -1805,3 +1806,470 @@ class TestOrgRoleUpdateWorkspaceAccess:
         )
         assert membership.level == Level.VIEWER
         assert membership.is_active is False
+
+
+# ===================================================================
+# Workspace level ceiling on the org member role route
+# ===================================================================
+
+
+def _deny_custom_roles(monkeypatch):
+    """Deny the custom roles entitlement, leaving other features as they are."""
+    import tfc.ee_gating as ee_gating
+
+    allowed_check = ee_gating.check_ee_feature
+    custom_roles = ee_gating.EEFeature.CUSTOM_ROLES.value
+
+    def check_ee_feature(feature, *args, **kwargs):
+        if ee_gating._feature_name(feature) == custom_roles:
+            raise ee_gating.FeatureUnavailable(feature)
+        return allowed_check(feature, *args, **kwargs)
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", check_ee_feature)
+
+
+@pytest.fixture(params=["on", "off"])
+def custom_roles_mode(request, monkeypatch):
+    """Run with the custom roles entitlement allowed ("on", the default for
+    accounts tests) and denied ("off").
+
+    ``update_member_role`` does not read the entitlement itself (only the
+    view does), so the service tests run the same code in both modes; the
+    "off" run shows the ceiling holds without relying on it."""
+    if request.param == "off":
+        _deny_custom_roles(monkeypatch)
+    return request.param
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRoleWorkspaceLevelCeiling:
+    """Below org Admin, every workspace level the org member role route writes
+    (the ws_level pair and each workspace_access entry, on the membership or
+    a pending invite) must be below Workspace Admin and not above the actor's
+    own level in that workspace, whether the custom roles entitlement is on
+    or off. Org Admin and above are not capped."""
+
+    @pytest.fixture
+    def second_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="WS Ceiling Second",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+    def _ws_admin_org_member(self, organization, workspace, email):
+        actor = _make_user(organization, email, "Member", Level.MEMBER)
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        return actor
+
+    def _org_viewer_ws_viewer(self, organization, workspace, email):
+        user = _make_user(organization, email, "Viewer", Level.VIEWER)
+        _add_ws_membership(user, workspace, organization, Level.WORKSPACE_VIEWER)
+        return user
+
+    def _ws_rows(self, target, organization):
+        return sorted(
+            (str(m.workspace_id), m.level, m.is_active)
+            for m in WorkspaceMembership._base_manager.filter(
+                user=target, workspace__organization=organization
+            )
+        )
+
+    def _post_ws_level(self, client, target, workspace, ws_level):
+        return client.post(
+            ORG_ROLE_URL,
+            {
+                "user_id": str(target.id),
+                "ws_level": ws_level,
+                "workspace_id": str(workspace.id),
+            },
+            format="json",
+        )
+
+    def _set_ws_level(self, organization, actor, target, workspace, ws_level):
+        return member_role_service.update_member_role(
+            organization=organization,
+            actor=actor,
+            target_user_id=target.id,
+            ws_level=ws_level,
+            workspace_id=workspace.id,
+        )
+
+    def _set_workspace_access(self, organization, actor, target, entries):
+        # The target's current org level, sent unchanged, as the workspace
+        # access edit does.
+        return member_role_service.update_member_role(
+            organization=organization,
+            actor=actor,
+            target_user_id=target.id,
+            org_level=Level.VIEWER,
+            workspace_access=entries,
+            workspace_access_provided=True,
+        )
+
+    def _org_level(self, target, organization):
+        return OrganizationMembership.all_objects.get(
+            user=target, organization=organization
+        ).level
+
+    def test_ws_admin_member_cannot_grant_ws_admin_over_http(
+        self, organization, workspace
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, "wsceil-http-actor@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, "wsceil-http-target@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        resp = self._post_ws_level(
+            _make_client(actor, workspace), target, workspace, Level.WORKSPACE_ADMIN
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+        assert self._ws_rows(target, organization) == before
+        ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_mem.level == Level.WORKSPACE_VIEWER
+
+    def test_route_closed_over_http_with_custom_roles_off(
+        self, organization, workspace, monkeypatch
+    ):
+        # Route-closed check only: with the entitlement off the view refuses
+        # the request before the service runs, so this does not exercise the
+        # ceiling. The service tests below are the proof for that mode.
+        _deny_custom_roles(monkeypatch)
+        actor = self._ws_admin_org_member(
+            organization, workspace, "wsceil-closed-actor@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, "wsceil-closed-target@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        resp = self._post_ws_level(
+            _make_client(actor, workspace), target, workspace, Level.WORKSPACE_ADMIN
+        )
+
+        assert resp.status_code == status.HTTP_402_PAYMENT_REQUIRED, resp.json()
+        assert self._ws_rows(target, organization) == before
+
+    def test_ws_admin_member_cannot_grant_ws_admin(
+        self, organization, workspace, custom_roles_mode
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-svc-actor-{custom_roles_mode}@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-svc-target-{custom_roles_mode}@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_ws_level(
+                organization, actor, target, workspace, Level.WORKSPACE_ADMIN
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        assert self._ws_rows(target, organization) == before
+
+    def test_actor_cannot_grant_above_own_ws_level(
+        self, organization, workspace, custom_roles_mode
+    ):
+        # Actor's own level in the workspace is Workspace Viewer.
+        actor = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-own-actor-{custom_roles_mode}@x.com"
+        )
+        assert (
+            get_effective_workspace_level(
+                actor, workspace.id, organization=organization
+            )
+            == Level.WORKSPACE_VIEWER
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-own-target-{custom_roles_mode}@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_ws_level(
+                organization, actor, target, workspace, Level.WORKSPACE_MEMBER
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        assert self._ws_rows(target, organization) == before
+
+    def test_ws_admin_member_can_grant_below_ws_admin_over_http(
+        self, organization, workspace
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, "wsceil-ok-http-actor@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, "wsceil-ok-http-target@x.com"
+        )
+
+        resp = self._post_ws_level(
+            _make_client(actor, workspace), target, workspace, Level.WORKSPACE_MEMBER
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        assert resp.json()["result"]["changes"]["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_mem.level == Level.WORKSPACE_MEMBER
+
+    def test_ws_admin_member_can_grant_below_ws_admin(
+        self, organization, workspace, custom_roles_mode
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-ok-actor-{custom_roles_mode}@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-ok-target-{custom_roles_mode}@x.com"
+        )
+
+        changes = self._set_ws_level(
+            organization, actor, target, workspace, Level.WORKSPACE_MEMBER
+        )
+
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_mem.level == Level.WORKSPACE_MEMBER
+
+    def test_org_admin_can_grant_ws_admin_over_http(self, organization, workspace):
+        org_admin = _make_user(
+            organization, "wsceil-admin-http-actor@x.com", "Admin", Level.ADMIN
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, "wsceil-admin-http-target@x.com"
+        )
+
+        resp = self._post_ws_level(
+            _make_client(org_admin, workspace),
+            target,
+            workspace,
+            Level.WORKSPACE_ADMIN,
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_mem.level == Level.WORKSPACE_ADMIN
+
+    def test_org_admin_can_grant_ws_admin(
+        self, organization, workspace, custom_roles_mode
+    ):
+        org_admin = _make_user(
+            organization,
+            f"wsceil-admin-actor-{custom_roles_mode}@x.com",
+            "Admin",
+            Level.ADMIN,
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-admin-target-{custom_roles_mode}@x.com"
+        )
+
+        changes = self._set_ws_level(
+            organization, org_admin, target, workspace, Level.WORKSPACE_ADMIN
+        )
+
+        assert changes["ws_level"]["new"] == Level.WORKSPACE_ADMIN
+        ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_mem.level == Level.WORKSPACE_ADMIN
+
+    # The same ceiling on the workspace_access list: the actor sends the
+    # target's current org level unchanged plus workspace entries.
+
+    def test_ws_admin_member_cannot_grant_ws_admin_via_access_over_http(
+        self, organization, workspace
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, "wsceil-acc-http-actor@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, "wsceil-acc-http-target@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        resp = _make_client(actor, workspace).post(
+            ORG_ROLE_URL,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_ADMIN,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+        assert self._ws_rows(target, organization) == before
+        assert self._org_level(target, organization) == Level.VIEWER
+
+    def test_ws_admin_member_cannot_grant_ws_admin_via_access(
+        self, organization, workspace, custom_roles_mode
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-acc-actor-{custom_roles_mode}@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-acc-target-{custom_roles_mode}@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_workspace_access(
+                organization,
+                actor,
+                target,
+                [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN}],
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        assert self._ws_rows(target, organization) == before
+
+    def test_access_entry_for_unadministered_workspace_is_refused(
+        self, organization, workspace, second_workspace, custom_roles_mode
+    ):
+        # The actor has no seat in second_workspace. The entry has no level,
+        # so the default level for the org level is the one checked.
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-acc2-actor-{custom_roles_mode}@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-acc2-target-{custom_roles_mode}@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_workspace_access(
+                organization,
+                actor,
+                target,
+                [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                    {"workspace_id": str(second_workspace.id)},
+                ],
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        assert self._ws_rows(target, organization) == before
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace=second_workspace
+        ).exists()
+
+    def test_ws_admin_member_cannot_grant_ws_admin_on_pending_invite(
+        self, user, organization, workspace, custom_roles_mode
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-inv-actor-{custom_roles_mode}@x.com"
+        )
+        # Target: invited, not accepted yet.
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-inv-target-{custom_roles_mode}@x.com"
+        )
+        OrganizationMembership.objects.filter(
+            user=target, organization=organization
+        ).update(is_active=False)
+        invite_access = [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+        ]
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.VIEWER,
+            workspace_access=invite_access,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_workspace_access(
+                organization,
+                actor,
+                target,
+                [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN}],
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.VIEWER
+        assert invite.workspace_access == invite_access
+        assert self._ws_rows(target, organization) == before
+
+    def test_ws_admin_member_can_grant_below_ws_admin_via_access(
+        self, organization, workspace, custom_roles_mode
+    ):
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-acc-ok-actor-{custom_roles_mode}@x.com"
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-acc-ok-target-{custom_roles_mode}@x.com"
+        )
+
+        self._set_workspace_access(
+            organization,
+            actor,
+            target,
+            [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}],
+        )
+
+        ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert ws_mem.level == Level.WORKSPACE_MEMBER
+        assert ws_mem.is_active is True
+
+    def test_org_admin_can_grant_ws_admin_via_access(
+        self, organization, workspace, second_workspace, custom_roles_mode
+    ):
+        org_admin = _make_user(
+            organization,
+            f"wsceil-acc-admin-actor-{custom_roles_mode}@x.com",
+            "Admin",
+            Level.ADMIN,
+        )
+        target = self._org_viewer_ws_viewer(
+            organization,
+            workspace,
+            f"wsceil-acc-admin-target-{custom_roles_mode}@x.com",
+        )
+
+        self._set_workspace_access(
+            organization,
+            org_admin,
+            target,
+            [
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN},
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_ADMIN,
+                },
+            ],
+        )
+
+        for ws in (workspace, second_workspace):
+            ws_mem = WorkspaceMembership._base_manager.get(user=target, workspace=ws)
+            assert ws_mem.level == Level.WORKSPACE_ADMIN
+            assert ws_mem.is_active is True

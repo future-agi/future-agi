@@ -13,7 +13,11 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
-from tfc.permissions.utils import can_invite_at_level, get_org_membership
+from tfc.permissions.utils import (
+    can_invite_at_level,
+    get_effective_workspace_level,
+    get_org_membership,
+)
 
 
 class MemberRoleUpdateError(Exception):
@@ -64,6 +68,16 @@ def update_member_role(
     _validate_workspace_access_in_org(workspace_access, organization)
     if ws_level is not None and workspace_id is not None:
         _validate_workspace_in_org(workspace_id, organization)
+    _enforce_ws_level_ceiling(
+        organization=organization,
+        actor=actor,
+        grants=_requested_ws_grants(
+            org_level=org_level,
+            ws_level=ws_level,
+            workspace_id=workspace_id,
+            workspace_access=workspace_access,
+        ),
+    )
 
     changes: dict[str, Any] = {}
 
@@ -156,6 +170,69 @@ def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -
         raise MemberRoleUpdateError("WS_NOT_IN_ORG")
 
 
+def _default_ws_level(new_level: int) -> int:
+    """The workspace level a ``workspace_access`` entry without one gets."""
+    if new_level >= Level.MEMBER:
+        return Level.WORKSPACE_MEMBER
+    return Level.WORKSPACE_VIEWER
+
+
+def _requested_ws_grants(
+    *,
+    org_level: Optional[int],
+    ws_level: Optional[int],
+    workspace_id: Optional[UUID],
+    workspace_access: Optional[list[dict]],
+) -> list[tuple[Any, int]]:
+    """Every (workspace id, level) pair this request may write, on the active
+    membership or onto a pending invite: the direct ``ws_level`` pair, and
+    each ``workspace_access`` entry (applied only with an ``org_level``), with
+    the default level for an entry that has none."""
+    grants: list[tuple[Any, int]] = []
+    if ws_level is not None and workspace_id is not None:
+        grants.append((workspace_id, ws_level))
+    if org_level is not None:
+        default_level = _default_ws_level(org_level)
+        for entry in workspace_access or []:
+            if entry.get("workspace_id"):
+                grants.append(
+                    (entry["workspace_id"], entry.get("level", default_level))
+                )
+    return grants
+
+
+def _enforce_ws_level_ceiling(
+    *,
+    organization: Organization,
+    actor: User,
+    grants: list[tuple[Any, int]],
+) -> None:
+    """Cap the workspace levels an actor below org Admin may grant.
+
+    Below org Admin each level must be below Workspace Admin and not above the
+    actor's own level in that workspace (the actor must have one there),
+    whatever the custom roles entitlement says; otherwise
+    ROLE_ASSIGN_FORBIDDEN (403) before any write. Org Admin and above are not
+    capped here.
+    """
+    if not grants:
+        return
+    actor_membership = get_org_membership(actor, organization=organization)
+    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    if actor_level >= Level.ADMIN:
+        return
+    for grant_ws_id, grant_level in grants:
+        actor_ws_level = get_effective_workspace_level(
+            actor, grant_ws_id, organization=organization
+        )
+        if (
+            actor_ws_level is None
+            or grant_level >= Level.WORKSPACE_ADMIN
+            or grant_level > actor_ws_level
+        ):
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+
 def _invite_workspace_access(
     *,
     organization: Organization,
@@ -181,9 +258,7 @@ def _invite_workspace_access(
         ]
     if not workspace_access_provided:
         return None
-    default_ws_level = (
-        Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
-    )
+    default_ws_level = _default_ws_level(new_level)
     return [
         {
             "workspace_id": str(entry["workspace_id"]),
@@ -418,9 +493,7 @@ def _apply_workspace_access(
     also_keep_ws_id: Optional[UUID],
     changes: dict[str, Any],
 ) -> None:
-    default_ws_level = (
-        Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
-    )
+    default_ws_level = _default_ws_level(new_level)
     for ws_entry in workspace_access:
         ws_id = ws_entry.get("workspace_id")
         ws_level = ws_entry.get("level", default_ws_level)
