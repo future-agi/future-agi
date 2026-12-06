@@ -240,7 +240,7 @@ logger = structlog.get_logger(__name__)
 # can quote a value from the request.
 OTEL_SPAN_PAYLOAD_UNREADABLE = "The span payload could not be read."
 
-SPAN_LIST_WALL_DEADLINE_MS =settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+SPAN_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # A cursor page stops acquiring rows here and publishes the rows found so far

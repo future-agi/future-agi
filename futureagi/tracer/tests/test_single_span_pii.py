@@ -17,6 +17,9 @@ from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.utils import create_otel_span as otel_span_module
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
     SpanFieldValueError,
@@ -31,6 +34,7 @@ BULK_INGEST = "/tracer/observation-span/bulk_create/"
 # The key behind the keyed id tokens is derived with this purpose and the project.
 ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 EMAIL = "jane.doe@example.com"
+EMAIL_2 = "john.roe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
 # The endpoint's fixed answer to a payload conversion refuses.
 PAYLOAD_UNREADABLE = "The span payload could not be read."
@@ -1163,3 +1167,68 @@ def test_a_nested_content_key_is_a_token_only_when_redacting(
     stored = expected if redaction else sent
     assert span.span_attributes["app.payload"] == stored
     assert span.eval_attributes["app.payload"] == stored
+
+
+# --- The end user ---------------------------------------------------------------
+
+
+def _with_end_user(project, user_id, metadata=None):
+    """A span naming an end user by *user_id*, with *metadata*."""
+    data = _span(project)
+    data["attributes"]["user.id"] = user_id
+    if metadata is not None:
+        data["attributes"]["user.metadata"] = metadata
+    return data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
+    organization, user, workspace, engines, redaction
+):
+    """Where they are stored: the span's attributes, and the end user row written
+    to the analytics store, whose id is derived from the stored user id. The id
+    gets a keyed token, so one end user keeps one id."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _with_end_user(project, f"user-{EMAIL}", {"contact": EMAIL})
+
+    with mock.patch.object(
+        otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
+    ) as curated:
+        span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    user_id = f"user-{_id_token(project, EMAIL)}" if redaction else f"user-{EMAIL}"
+    metadata = {"contact": TOKEN if redaction else EMAIL}
+    assert span.span_attributes["user.id"] == user_id
+    assert span.span_attributes["user.metadata"] == metadata
+    assert span.eval_attributes["user.id"] == user_id
+    row = curated.call_args.kwargs
+    assert row["user_id"] == user_id
+    assert row["metadata"] == metadata
+    end_user_id = deterministic_end_user_id(
+        project.id, str(organization.id), user_id, None
+    )
+    assert row["end_user_id"] == end_user_id
+    assert str(span.end_user_id) == str(end_user_id)
+
+
+@pytest.mark.django_db
+def test_end_users_stay_one_per_user_when_redacting(
+    organization, user, workspace, engines
+):
+    """The users list groups spans by the end user id, and its filter matches the
+    stored user id: the same user keeps one id and one token across requests, and
+    two users keep two."""
+    project = _project(organization, workspace, redaction=True)
+    args = _args(organization, user, workspace)
+
+    first = create_single_otel_span(_with_end_user(project, EMAIL), *args)
+    again = create_single_otel_span(_with_end_user(project, EMAIL), *args)
+    other = create_single_otel_span(_with_end_user(project, EMAIL_2), *args)
+
+    assert first.end_user_id is not None
+    assert first.end_user_id == again.end_user_id
+    assert first.end_user_id != other.end_user_id
+    assert first.span_attributes["user.id"] == _id_token(project, EMAIL)
+    assert other.span_attributes["user.id"] == _id_token(project, EMAIL_2)

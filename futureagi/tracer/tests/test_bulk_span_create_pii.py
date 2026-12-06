@@ -1338,3 +1338,39 @@ def test_a_nested_content_key_is_redacted_only_when_redacting(
     expected = {"app.payload": json.dumps(stored) if encoded else stored}
     assert span.span_attributes == expected
     assert span.eval_attributes == expected
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_metadata_and_end_user_attributes_are_redacted_only_when_redacting(
+    auth_client, project, trace, redaction
+):
+    """As the OTLP paths store them: the metadata attributes whole, and the end
+    user's id with the keyed token those paths give it."""
+    _redaction(project, redaction)
+    attributes = {
+        "metadata": {"contact": EMAIL},
+        "user.metadata": json.dumps({"contact": EMAIL}),
+        "user.id": f"user-{EMAIL}",
+        "llm.model_name": "gpt-4o",
+    }
+    sent = {
+        **_span(project, trace, "bulk-pii-user"),
+        "span_attributes": attributes,
+        "eval_attributes": dict(attributes),
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-user")
+    if redaction:
+        expected = {
+            "metadata": {"contact": EMAIL_TOKEN},
+            "user.metadata": json.dumps({"contact": EMAIL_TOKEN}),
+            "user.id": f"user-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}",
+            "llm.model_name": "gpt-4o",
+        }
+    else:
+        expected = attributes
+    assert span.span_attributes == expected
+    assert span.eval_attributes == expected

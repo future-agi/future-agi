@@ -714,6 +714,10 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
 # Attributes that hold only a phone number. The analyser may not recognise a
 # bare number, so any non-empty string is stored as the token.
 _PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
+# Attributes conversion stores as a span's or an end user's metadata. They hold
+# whatever the sender puts there, so their whole value is scrubbed, as the
+# metadata columns are.
+_METADATA_KEYS = frozenset({"metadata", "user.metadata"})
 
 
 def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
@@ -788,8 +792,9 @@ def _scrub_nested(
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
-    """*attributes* with the values of content keys scrubbed, at the top level
-    and nested in the value of any other key (``_scrub_nested``)."""
+    """*attributes* with the values of content keys and of ``_METADATA_KEYS``
+    scrubbed, and content keys nested in the value of any other key
+    (``_scrub_nested``)."""
     scrubbed = {}
     for key, value in attributes.items():
         if (
@@ -799,7 +804,7 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
-        elif _is_content_key(key):
+        elif _is_content_key(key) or str(key).lower() in _METADATA_KEYS:
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
             scrubbed[key] = _scrub_nested(str(key), value, strict, cache, 0)

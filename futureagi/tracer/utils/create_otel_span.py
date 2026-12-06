@@ -174,21 +174,31 @@ def _scrub_event_values(view: dict) -> None:
 _OTEL_SPAN_CONTENT_FIELDS = ("name", "status_message", "metadata")
 
 
-def _scrub_span_fields(span: dict, view: dict) -> None:
+def _scrub_span_fields(span: dict) -> None:
     """Scrub the span's name, status message and metadata whole, as bulk create
-    scrubs those columns. The metadata attribute, which conversion stores as the
-    metadata column when the span has none, is scrubbed whole too: it is not a
-    content key of the batch scrubber."""
+    scrubs those columns. The batch scrubber scrubs the metadata attribute, which
+    conversion stores as the metadata column when the span has none, whole too."""
     for field in _OTEL_SPAN_CONTENT_FIELDS:
         if span.get(field) is not None:
             span[field] = _scrub_whole(field, span[field])
-    attributes = view["attributes"]
-    if not isinstance(attributes, dict):
-        return
-    metadata = attributes.get(SpanAttributes.METADATA)
-    if metadata is not None:
-        scrubbed = _scrub_whole("metadata", metadata)
-        view["attributes"] = {**attributes, SpanAttributes.METADATA: scrubbed}
+
+
+def scrub_otel_span_fields(spans: list, pii_settings: dict[str, bool]) -> None:
+    """For batch OTLP ingestion, after ``scrub_pii_in_span_batch``: for each span
+    whose project redacts by *pii_settings*, in place, as the single-span path
+    and bulk create do, scrub the name, status message and metadata whole, every
+    other value of each event (``_scrub_event``) and each link's attributes."""
+    for span in spans:
+        if not isinstance(span, dict):
+            continue
+        name = _project_name(span)
+        if name is None or not pii_settings.get(name, False):
+            continue
+        _scrub_span_fields(span)
+        events: object = span.get("events")
+        if isinstance(events, list):
+            span["events"] = [_scrub_event(entry) for entry in events]
+        _scrub_link_attributes(span)
 
 
 def _scrub_link(link: object) -> object:
@@ -270,10 +280,11 @@ def scrub_pii_in_otel_spans(
     adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``)
     and every other value of each span event, as bulk create does: conversion
     stores the events as sent unless a producer profile applies. The span's name,
-    status message and metadata, and the metadata attribute, are scrubbed whole,
-    as bulk create scrubs those columns, and each link's attributes get the
-    content-key rule. The fields conversion fills from the ids and from other
-    attributes are scrubbed after it (``_scrub_converted_span``).
+    status message and metadata are scrubbed whole, as bulk create scrubs those
+    columns (the batch scrubber scrubs the metadata attributes whole), and each
+    link's attributes get the content-key rule. The fields conversion fills from
+    the ids, the end user's ids and other attributes are scrubbed after it
+    (``scrub_converted_otel_span``).
     Raises ``SpanFieldValueError``, before anything is scrubbed, when the status
     of a span of such a project is not one of its choices, ``PIIScrubError`` when
     such a span cannot be scrubbed, and ``ValueError`` when its resource
@@ -298,7 +309,7 @@ def scrub_pii_in_otel_spans(
         if pii_settings.get(view["project_name"], False):
             _scrub_adapter_content(view)
             _scrub_event_values(view)
-            _scrub_span_fields(span, view)
+            _scrub_span_fields(span)
             _scrub_link_attributes(span)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
@@ -337,8 +348,10 @@ def scrub_pii_in_otel_spans(
 #   model, provider,               | scrubbed whole (semconv_source has no fixed
 #   operation_name, semconv_source,| set of values)
 #   name                           |
-#   span_attributes                | scrubbed: values of content keys (batch rule)
-#                                  | and of adapter keys (as the OTLP path)
+#   span_attributes                | scrubbed: values of content keys, also nested,
+#                                  | and of the metadata keys (batch rule), of
+#                                  | adapter keys, and the end user's ids with
+#                                  | keyed tokens (as the OTLP paths)
 #   resource_attributes            | scrubbed: values of content keys (batch rule)
 #   eval_attributes                | scrubbed: as span_attributes (reads fall back
 #                                  | to it when span_attributes is empty)
@@ -579,14 +592,40 @@ def _scrub_row_field(
         if field == "span_events":
             return [_scrub_event(entry) for entry in view[key]]
         if field == "span_attributes":
-            # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``).
-            return _scrub_adapter_keys(view[key])
+            # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
+            # and the end user's ids, as the OTLP paths scrub them.
+            return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
         # The legacy copy of the attributes, which reads fall back to: the same
-        # content-key and adapter-key rules as span_attributes.
-        return _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
+        # rules as span_attributes.
+        scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
+        return _scrub_end_user_ids(scrubbed, sign)
     return _scrub_whole(field, value)
+
+
+# Attributes conversion reads an end user's ids from. Each detected value becomes
+# a keyed token, as in a span id: one end user keeps one id, and different end
+# users keep different ones.
+_END_USER_ID_ATTRIBUTES = (SpanAttributes.USER_ID, SpanAttributes.USER_ID_HASH)
+
+
+def _scrub_end_user_id(key: str, value: object, sign: Callable[[str], str]) -> object:
+    """*value*, an end user id sent under *key*, with each detected value swapped
+    for a keyed token (``_scrub_id``). A value nothing was found in is kept as
+    it is, with its type."""
+    scrubbed = _scrub_id(key, value, sign)
+    return value if scrubbed == str(value) else scrubbed
+
+
+def _scrub_end_user_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
+    """*attributes* with the end user's id attributes scrubbed
+    (``_scrub_end_user_id``); the dict is not edited."""
+    scrubbed = dict(attributes)
+    for key in _END_USER_ID_ATTRIBUTES:
+        if scrubbed.get(key) is not None:
+            scrubbed[key] = _scrub_end_user_id(key, scrubbed[key], sign)
+    return scrubbed
 
 
 def project_pii_redaction_enabled(project) -> bool:
@@ -692,36 +731,70 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
 
 
 # Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``)
-# and ``scrub_pii_in_otel_spans`` does not reach: conversion takes the ids from
+# and the scrub before conversion does not reach: conversion takes the ids from
 # the span and the others from attributes that are not content keys, which bulk
 # create keeps in span_attributes too.
-_CONVERTED_SPAN_FIELDS = (
-    "id",
-    "parent_span_id",
+_CONVERTED_ID_FIELDS = ("id", "parent_span_id")
+_CONVERTED_TEXT_FIELDS = (
     "model",
     "provider",
     "operation_name",
     "model_parameters",
     "tags",
 )
+# The end user's fields conversion fills from ``_END_USER_ID_ATTRIBUTES``.
+_END_USER_ID_FIELDS = (
+    ("user_id", SpanAttributes.USER_ID),
+    ("user_id_hash", SpanAttributes.USER_ID_HASH),
+)
 
 
-def _scrub_converted_span(row: dict) -> None:
-    """Scrub, in place, ``_CONVERTED_SPAN_FIELDS`` of a converted span of a
-    redacting project by bulk create's rule. The ids get the keyed tokens of the
-    span's project that bulk create gives them, so a child still names its
-    parent, whichever path stored either; the other fields are scrubbed whole.
+def _scrub_converted_end_user(parsed: dict, sign: Callable[[str], str]) -> None:
+    """Scrub the end user's ids where conversion stored them: in the span's
+    attributes (and their legacy copy) and in the end user it built, whose id is
+    derived from its ``user_id``. Its metadata was scrubbed before conversion
+    (``user.metadata``)."""
+    row = parsed["observation_span"]
+    attributes = row.get("span_attributes")
+    if isinstance(attributes, dict):
+        scrubbed = _scrub_end_user_ids(attributes, sign)
+        legacy = row.get("eval_attributes")
+        row["span_attributes"] = scrubbed
+        if legacy is attributes:
+            row["eval_attributes"] = scrubbed
+        elif isinstance(legacy, dict):
+            row["eval_attributes"] = _scrub_end_user_ids(legacy, sign)
+    end_user = parsed.get("end_user")
+    if not isinstance(end_user, dict):
+        return
+    for field, key in _END_USER_ID_FIELDS:
+        if end_user.get(field) is not None:
+            end_user[field] = _scrub_end_user_id(key, end_user[field], sign)
+
+
+def scrub_converted_otel_span(parsed: dict, *, ids: bool = True) -> None:
+    """Scrub, in place, what conversion of a span of a redacting project filled
+    from values the scrub before it does not reach, by bulk create's rule:
+    ``_CONVERTED_TEXT_FIELDS`` whole, and with *ids* ``_CONVERTED_ID_FIELDS`` with
+    the keyed tokens of the span's project that bulk create gives them, so a
+    child still names its parent, whichever path stored either. The end user's
+    ids get keyed tokens of the same project (``_scrub_converted_end_user``).
+    *parsed* is the converter's result. Batch ingestion passes ``ids=False``: its
+    ids are the hex of the request's id bytes.
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then not store the span. No error carries a value.
     """
     require_engines()
+    row = parsed["observation_span"]
     sign = _id_signer(row["project"].pk)
+    fields = (*_CONVERTED_ID_FIELDS, *_CONVERTED_TEXT_FIELDS)
     try:
-        for field in _CONVERTED_SPAN_FIELDS:
+        for field in fields if ids else _CONVERTED_TEXT_FIELDS:
             value: object = row.get(field)
             if value is not None:
                 row[field] = _scrub_row_field(field, value, {}, sign)
+        _scrub_converted_end_user(parsed, sign)
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
@@ -729,6 +802,18 @@ def _scrub_converted_span(row: dict) -> None:
         raise PIIScrubError(
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
+
+
+def scrub_converted_otel_spans(
+    spans: list, parsed: list, pii_settings: dict[str, bool]
+) -> None:
+    """For batch OTLP ingestion: ``scrub_converted_otel_span`` without ids for
+    each converted span in *parsed*, in the order of *spans*, whose project
+    redacts by *pii_settings*."""
+    for span, result in zip(spans, parsed, strict=True):
+        name = _project_name(span) if isinstance(span, dict) else None
+        if name is not None and pii_settings.get(name, False):
+            scrub_converted_otel_span(result, ids=False)
 
 
 def _trace_by_id(trace_id) -> Trace | None:
@@ -769,8 +854,8 @@ def create_single_otel_span(
         data, organization_id, user_id, workspace_id
     )
     if redacting:
-        # Before the trace or the span is written.
-        _scrub_converted_span(parsed_data["observation_span"])
+        # Before the trace, the span or the end user is written.
+        scrub_converted_otel_span(parsed_data)
 
     _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
 

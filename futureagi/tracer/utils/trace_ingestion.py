@@ -28,6 +28,10 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
+from tracer.utils.create_otel_span import (
+    scrub_converted_otel_spans,
+    scrub_otel_span_fields,
+)
 from tracer.utils.otel import bulk_convert_otel_spans_to_observation_spans
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
@@ -1044,17 +1048,24 @@ def bulk_create_observation_span_task(
                     if isinstance(name, int | float):
                         name = s["project_name"] = str(name)
                     pii_projects.add((name, s.get("project_type")))
+            pii_settings: dict[str, bool] = {}
             if pii_projects:
                 pii_settings = get_pii_settings_for_projects(
                     pii_projects, str(organization_id), workspace_id
                 )
                 scrub_pii_in_span_batch(otel_data_list, pii_settings)
+                # The name, status message and metadata, as bulk create and the
+                # single-span path scrub them.
+                scrub_otel_span_fields(otel_data_list, pii_settings)
 
             parsed_data_list = bulk_convert_otel_spans_to_observation_spans(
                 otel_data_list, organization_id, user_id, workspace_id
             )
             if not parsed_data_list:
                 return
+            # The fields conversion fills from other attributes, and the end
+            # user's ids, before the end user's id is derived from them.
+            scrub_converted_otel_spans(otel_data_list, parsed_data_list, pii_settings)
 
             # 2. Fetch or create all related objects in bulk. Traces still get a PG
             # row (trace_writer re-reads it). EndUser / TraceSession do NOT — the
