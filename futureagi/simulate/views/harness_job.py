@@ -161,13 +161,19 @@ class HarnessJobViewSet(viewsets.ViewSet):
         from simulate.services.hosted_harness import HostedHarnessError
 
         organization, workspace = request_scope(request)
-        if organization is None:
-            return Response({"detail": "Organization not found"}, status=404)
         uploaded = request.validated_data["file"]
         limit = getattr(settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024)
-        if uploaded.size > limit:
-            return Response({"error": "bundle_too_large"}, status=422)
         try:
+            if organization is None:
+                raise HostedHarnessError(
+                    "organization_not_found", "Organization not found", status_code=404
+                )
+            if uploaded.size > limit:
+                raise HostedHarnessError(
+                    "bundle_too_large",
+                    "The bundle is too large to upload",
+                    status_code=422,
+                )
             result = store_uploaded_bundle(
                 organization.id,
                 getattr(workspace, "id", None),
