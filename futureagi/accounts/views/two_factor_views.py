@@ -10,8 +10,9 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
+from accounts.models.auth_token import AUTH_ORIGIN_PASSWORD_2FA
 from accounts.models.user import User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import NotFromInviteLink, RequiresIndependentAuth
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -124,7 +125,7 @@ class TwoFactorStatusView(APIView):
 class TOTPSetupView(APIView):
     """POST /accounts/2fa/totp/setup/ - Begin TOTP setup."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, NotFromInviteLink]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -152,7 +153,7 @@ class TOTPSetupView(APIView):
 class TOTPConfirmView(APIView):
     """POST /accounts/2fa/totp/confirm/ - Confirm TOTP with code."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, NotFromInviteLink]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -180,7 +181,7 @@ class TOTPConfirmView(APIView):
 class TOTPDisableView(APIView):
     """DELETE /accounts/2fa/totp/ - Disable TOTP."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, NotFromInviteLink]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -238,9 +239,10 @@ class TwoFactorVerifyTOTPView(APIView):
         if not verify_totp_code(user, code):
             return self._gm.bad_request("Invalid code. Please try again.")
 
-        # Consume challenge and issue tokens
+        # Consume challenge and issue tokens. The challenge comes only from
+        # the login view's password check: password, then second factor.
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        tokens = issue_tokens(user, auth_origin=AUTH_ORIGIN_PASSWORD_2FA)
 
         return Response(tokens)
 
@@ -277,7 +279,7 @@ class TwoFactorVerifyRecoveryView(APIView):
             return self._gm.bad_request("Invalid or already used recovery code.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        tokens = issue_tokens(user, auth_origin=AUTH_ORIGIN_PASSWORD_2FA)
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
@@ -383,7 +385,7 @@ class TwoFactorVerifyPasskeyView(APIView):
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        tokens = issue_tokens(user, auth_origin=AUTH_ORIGIN_PASSWORD_2FA)
 
         return Response(tokens)
 
@@ -407,7 +409,7 @@ class RecoveryCodesView(APIView):
 class RecoveryCodesRegenerateView(APIView):
     """POST /accounts/2fa/recovery-codes/regenerate/ - Generate new codes."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, NotFromInviteLink]
     _gm = GeneralMethods()
 
     @validated_request(

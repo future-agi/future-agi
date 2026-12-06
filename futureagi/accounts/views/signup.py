@@ -36,6 +36,7 @@ from accounts.authentication import (
 )
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
+    AUTH_ORIGIN_INVITE_LINK,
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
@@ -70,9 +71,13 @@ from accounts.services.two_factor_challenge import (
     invalidate_challenges,
 )
 from accounts.utils import (
+    INVITED_TO_ORGANIZATION_KEY,
     WorkEmailRequired,
     build_password_reset_link,
+    created_for_invite,
     first_signup,
+    invite_accept_token_matches,
+    invite_bound_organization_id,
     refresh_pending_invite_expiration,
 )
 from accounts.views.workspace_management import (
@@ -1065,23 +1070,127 @@ def reset_password_confirm(request, uidb64, token):
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
-def _activate_memberships(user):
-    """Activate org & workspace memberships for *user* (fallback when invite is
-    missing or expired)."""
+def _rows_written_by(user, invite):
+    """The rows the expired-invite fallback (``_activate_memberships``) may
+    turn on for the link of ``invite``: ``(organization row, workspace row
+    ids)``, or None when there is none to fall back on.
+
+    Only rows ``invite`` itself wrote before its accept, never rows a
+    superseded or cancelled invite left. Only an invite sent by an org Admin
+    or Owner (``sent_by_org_admin`` True, or none stored: sent before it was
+    recorded) may have written rows before its accept: the legacy dual
+    write, inactive, at the invite's own level and in its own workspaces.
+    ``sent_by_org_admin`` True does not by itself mean it wrote any:
+    ``persist_pending_org_invite`` stamps it on an org Admin's invite
+    whether or not its caller wrote rows (the assistant's invite writes
+    none). An invite that wrote none usually finds no row here at its level,
+    and then nothing is turned on. An invite sent below org Admin wrote
+    none. No row records which invite wrote it, so a row counts as this
+    invite's only when it is at this invite's level, and a workspace row
+    only in a workspace on this invite, at the level the invite offers
+    there. The fallback is for the account's legacy
+    organization's invite only; an account created for an invite has no home
+    organization and no rows before it accepts. A soft-deleted row (one a
+    cancel or a removal of a never-activated account dropped) is never one.
+    """
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import WorkspaceMembership
 
-    OrganizationMembership.all_objects.filter(
+    if invite is None or invite.sent_by_org_admin is False:
+        return None
+    if user.organization_id is None or user.organization_id != invite.organization_id:
+        return None
+    org_row = OrganizationMembership.all_objects.filter(
         user=user,
-        organization=user.organization,
+        organization_id=invite.organization_id,
         is_active=False,
-    ).update(is_active=True)
+        deleted=False,
+    ).first()
+    if org_row is None or org_row.level_or_legacy != invite.level:
+        return None
+    offered = {
+        str(entry["workspace_id"]): entry.get("level", Level.WORKSPACE_VIEWER)
+        for entry in invite.workspace_access or []
+        if entry.get("workspace_id")
+    }
+    workspace_row_ids = [
+        row.id
+        for row in WorkspaceMembership._base_manager.filter(
+            user=user,
+            workspace__organization_id=invite.organization_id,
+            is_active=False,
+            deleted=False,
+        )
+        if str(row.workspace_id) in offered
+        and row.level_or_legacy == offered[str(row.workspace_id)]
+    ]
+    return org_row, workspace_row_ids
 
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user,
-        workspace__organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
+
+def _activate_memberships(user, invite):
+    """Turn on the rows ``invite`` wrote (``_rows_written_by``), the
+    fallback when the invite of the link being used has expired: those rows
+    only, at that invite's level, never another kept row."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    written = _rows_written_by(user, invite)
+    if written is None:
+        return
+    org_row, workspace_row_ids = written
+    OrganizationMembership.all_objects.filter(pk=org_row.pk).update(is_active=True)
+    WorkspaceMembership._base_manager.filter(id__in=workspace_row_ids).update(
+        is_active=True
+    )
+
+
+SIGN_IN_TO_ACCEPT_CODE = "sign_in_required"
+
+
+def _sign_in_to_accept():
+    """The answer an active account's invite link gets: nothing recorded,
+    the link not spent. The client signs in and sends the link's token under
+    that session."""
+    return _gm.custom_error_response(
+        status.HTTP_403_FORBIDDEN,
+        "Sign in to accept this invitation.",
+        code=SIGN_IN_TO_ACCEPT_CODE,
+    )
+
+
+def _link_organization(user):
+    """The organization a legacy account's invite link answers for: its
+    legacy ``User.organization``, or None.
+
+    Never another organization. An account created for an invite has none;
+    its link answers only for the invite it was minted for
+    (``_invite_for_link``).
+    """
+    if user.organization_id is not None:
+        return user.organization
+    return None
+
+
+def _invite_for_link(user, token):
+    """The live pending invite a link of an account created for an invite was
+    minted for, or None.
+
+    The token is bound to one invite, its id and its organization
+    (``invite_accept_token_matches``). A link built for one organization's
+    invite never answers for another organization's, and an expired invite
+    answers for nothing.
+    """
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    invites = OrganizationInvite.objects.filter(
+        target_email__iexact=user.email, status=InviteStatus.PENDING
+    ).select_related("organization")
+    for invite in invites:
+        if invite.is_expired:
+            continue
+        if invite_accept_token_matches(user, invite, token):
+            return invite
+    return None
 
 
 @swagger_auto_schema(
@@ -1111,12 +1220,31 @@ def accept_invitation_mail(request, uidb64, token):
            frontend can render a "Set Password" page.
     POST — set the user's password, activate the account, accept the invite,
            and return JWT tokens for auto-login.
+
+    An account that is active already has a password, and may have a second
+    sign-in step: for it the link records nothing. GET and POST both answer
+    403 ``sign_in_required`` and leave the link usable; after a normal sign-in
+    the client sends the link's token to ``InviteAcceptWithTokenAPIView``.
     """
     try:
         uid = force_str(urlsafe_base64_decode(uidb64))
         user = User.objects.select_related("organization").get(pk=uid)
 
-        if not default_token_generator.check_token(user, token):
+        # An account created for an invite: the link answers only for the
+        # live invite its token was minted for, in that invite's
+        # organization. An active account may hold such a link too
+        # (``build_invite_accept_link``). Any other: the account's token, for
+        # its legacy organization.
+        bound_to_invite = created_for_invite(user)
+        link_invite = None
+        if bound_to_invite or user.is_active:
+            link_invite = _invite_for_link(user, token)
+        if bound_to_invite:
+            if link_invite is None:
+                return _gm.bad_request("Invitation link is invalid or has expired.")
+        elif link_invite is None and not default_token_generator.check_token(
+            user, token
+        ):
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
         # A deactivated account stays inactive. Its link gets the same answer
@@ -1127,19 +1255,52 @@ def accept_invitation_mail(request, uidb64, token):
         # ------------------------------------------------------------------
         # Check if invite was cancelled - OrganizationInvite must be pending
         # ------------------------------------------------------------------
-        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.organization_invite import (
+            READMIT_REFUSED_MESSAGE,
+            InviteReadmitRefused,
+            InviteStatus,
+            OrganizationInvite,
+        )
 
-        org = user.organization
+        # The link answers for the account's legacy organization or, for an
+        # account created for an invite, the organization of the invite the
+        # link was minted for, never another.
+        if link_invite is not None:
+            org = link_invite.organization
+        else:
+            org = _link_organization(user)
         if not org:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        invite_exists = OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            organization=org,
-            status=InviteStatus.PENDING,
-        ).exists()
+        def pending_invite():
+            invites = OrganizationInvite.objects.filter(
+                target_email__iexact=user.email,
+                organization=org,
+                status=InviteStatus.PENDING,
+            )
+            if link_invite is not None:
+                invites = invites.filter(pk=link_invite.pk)
+            return invites.first()
 
-        if not invite_exists:
+        def link_valid(account, invite):
+            if link_invite is not None:
+                return invite is not None and invite_accept_token_matches(
+                    account, invite, token
+                )
+            return default_token_generator.check_token(account, token)
+
+        def nothing_to_accept(invite, account):
+            # No invite, or an expired one with none of its own rows to fall
+            # back on (``_rows_written_by``): the link activates nothing.
+            # Only an account the link activates falls back on rows; an
+            # active one needs a live invite.
+            if invite is None:
+                return True
+            if not invite.is_expired:
+                return False
+            return account.is_active or _rows_written_by(account, invite) is None
+
+        if nothing_to_accept(pending_invite(), user):
             return _gm.bad_request("This invitation has been cancelled or expired.")
 
         # ------------------------------------------------------------------
@@ -1162,8 +1323,15 @@ def accept_invitation_mail(request, uidb64, token):
                 # Token decryption failed - ignore and continue (treat as unauthenticated)
                 pass
 
-        org = user.organization
         org_name = org.display_name if org.display_name else org.name
+
+        # An account that is active already has a password, and may have a
+        # second sign-in step. Its link records nothing, on GET or POST, and
+        # is not spent: the client signs in through the login view and then
+        # sends the link's token under that session
+        # (``InviteAcceptWithTokenAPIView``).
+        if user.is_active:
+            return _sign_in_to_accept()
 
         # ------------------------------------------------------------------
         # GET — validate only (do NOT call user.save(); that invalidates the
@@ -1197,38 +1365,69 @@ def accept_invitation_mail(request, uidb64, token):
             return _gm.bad_request("\n".join(e.messages))
 
         with transaction.atomic():
-            # Re-read the account under a lock so a deactivation, or another
-            # accept of this link, since the checks above is seen here. Every
-            # refusal comes before anything is written.
+            # Re-read the account under a lock so a deactivation, an
+            # activation, or another accept of this link, since the checks
+            # above is seen here. Every refusal comes before anything is
+            # written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            link_still_valid = default_token_generator.check_token(user, token)
-            if user.is_deactivated or not link_still_valid:
+            invite = pending_invite()
+            if user.is_active:
+                return _sign_in_to_accept()
+            if user.is_deactivated or not link_valid(user, invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
+            # Cancelled or expired since the checks above, with nothing to
+            # fall back on: refused, and the account stays inactive.
+            if nothing_to_accept(invite, user):
+                return _gm.bad_request("This invitation has been cancelled or expired.")
+            # Read before the save below stamps the account as activated. An
+            # account active before this link may be a member removed here:
+            # the invite must still be one its sender may bring them back
+            # with, checked before anything else is written. A refusal leaves
+            # the invite as it is; for one that had no stored answer it writes
+            # that answer (decided once, then stamped), and cancels the invite
+            # when a row waiting on it is one nothing shows was ever a
+            # member's; that row stays.
+            first_activation = not user.ever_activated
+            if (
+                not first_activation
+                and not invite.is_expired
+                and invite.readmit_refused(user)
+            ):
+                return _gm.bad_request(READMIT_REFUSED_MESSAGE)
 
             user.password = make_password(new_password)
             user.is_active = True
             user.save()  # this consumes the token
+            # Whoever opened this link set the password, so signing in
+            # accepts only this organization's invites from now on
+            # (``sign_in_accepts_invite_of``). An account created for an
+            # invite keeps the organization that created it.
+            if invite_bound_organization_id(user) is None:
+                user.update_config(**{INVITED_TO_ORGANIZATION_KEY: str(org.id)})
 
             # Accept the invite — activates OrganizationMembership and
-            # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    # accept() re-reads the invite under its lock. Only one
-                    # still pending has expired; a cancel or another accept
-                    # committed meanwhile keeps its status and grants nothing.
-                    if invite.status == InviteStatus.PENDING:
-                        invite.status = InviteStatus.EXPIRED
-                        invite.save(update_fields=["status"])
-                        _activate_memberships(user)
-            else:
-                _activate_memberships(user)
+            # WorkspaceMembership records created during dual-write. An
+            # expired one falls back to the rows already here, only for an
+            # account this link activates for the first time: for one active
+            # before, an inactive row here may be a removed member's.
+            try:
+                invite.accept(user, first_activation=first_activation)
+            except InviteReadmitRefused:
+                # The check above changed its answer meanwhile: no membership
+                # is turned back on, and nothing more is written to the
+                # invite (pending, or cancelled by the decision).
+                return _gm.bad_request(READMIT_REFUSED_MESSAGE)
+            except ValueError:
+                # accept() re-reads the invite. Only one still pending has
+                # expired; a cancel or another accept committed meanwhile
+                # keeps its status and grants nothing. The fallback turns on
+                # this invite's own rows first, never another kept row; the
+                # invite then leaves Pending (``leave_pending``), and every
+                # row here stays as it is.
+                if invite.status == InviteStatus.PENDING:
+                    if first_activation:
+                        _activate_memberships(user, invite)
+                    invite.leave_pending(InviteStatus.EXPIRED)
 
         # Set selected org so the auth layer picks it up on first request.
         user.update_config(
@@ -1237,6 +1436,9 @@ def accept_invitation_mail(request, uidb64, token):
         )
 
         # Generate JWT tokens (same pattern as CustomTokenObtainPairView).
+        # Both carry the invite-link origin: whoever opened the link set this
+        # password, so the session never counts as a normal sign-in
+        # (``InviteAcceptWithTokenAPIView``).
         AuthToken.objects.filter(
             user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
         ).update(is_active=False)
@@ -1246,6 +1448,7 @@ def accept_invitation_mail(request, uidb64, token):
             auth_type=AuthTokenType.REFRESH.value,
             last_used_at=timezone.now(),
             is_active=True,
+            auth_origin=AUTH_ORIGIN_INVITE_LINK,
         )
         refresh_encrypted = generate_encrypted_message(
             {"user_id": str(user.id), "id": str(refresh_obj.id)}
@@ -1261,6 +1464,7 @@ def accept_invitation_mail(request, uidb64, token):
             auth_type=AuthTokenType.ACCESS.value,
             last_used_at=timezone.now(),
             is_active=True,
+            auth_origin=AUTH_ORIGIN_INVITE_LINK,
         )
         access_encrypted = generate_encrypted_message(
             {"user_id": str(user.id), "id": str(access_obj.id)}
@@ -1346,7 +1550,9 @@ def resend_invitation_emails(request):
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
                 # endpoints (#2437).
-                refresh_pending_invite_expiration(organization, user.email)
+                refresh_pending_invite_expiration(
+                    organization, user.email, resent_by=request.user
+                )
 
                 # Generate a token
                 token = default_token_generator.make_token(user)

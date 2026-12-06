@@ -845,8 +845,9 @@ class TestInviteLifecycle:
 class TestReinviteAfterRemoval:
     """Verify invite flow works for previously-removed members."""
 
-    def test_reinvite_reactivates_membership(self, owner_client, org, default_ws):
-        """Inviting a removed member reactivates their membership."""
+    def test_reinvite_waits_for_the_accept(self, owner_client, org, default_ws):
+        """Inviting a removed member writes the new level on the kept row but
+        leaves it inactive; the member's accept turns it on."""
         # Create and remove member
         member = _make_user(
             org, "comeback@acme.com", OrganizationRoles.MEMBER, Level.MEMBER, default_ws
@@ -867,7 +868,16 @@ class TestReinviteAfterRemoval:
         resp = _invite_user(owner_client, ["comeback@acme.com"], Level.ADMIN)
         assert resp.status_code == status.HTTP_200_OK
 
-        # Membership should be reactivated with new level
+        # The new level is written; the membership waits for the accept
+        mem.refresh_from_db()
+        assert mem.is_active is False
+        assert mem.level == Level.ADMIN
+
+        OrganizationInvite.objects.get(
+            organization=org,
+            target_email="comeback@acme.com",
+            status=InviteStatus.PENDING,
+        ).accept(member)
         mem.refresh_from_db()
         assert mem.is_active is True
         assert mem.level == Level.ADMIN
@@ -875,7 +885,8 @@ class TestReinviteAfterRemoval:
     def test_reinvite_with_workspace_access(
         self, owner_client, org, default_ws, second_ws
     ):
-        """Reinviting with workspace_access restores workspace memberships."""
+        """Reinviting with workspace_access writes the workspace memberships,
+        inactive until the member accepts."""
         member = _make_user(
             org, "wsback@acme.com", OrganizationRoles.MEMBER, Level.MEMBER, default_ws
         )
@@ -898,11 +909,19 @@ class TestReinviteAfterRemoval:
         )
         assert resp.status_code == status.HTTP_200_OK
 
-        # Workspace membership should exist
+        # Workspace membership exists, off until the accept
         ws_mem = WorkspaceMembership.no_workspace_objects.filter(
-            user=member, workspace=second_ws, is_active=True
+            user=member, workspace=second_ws
         )
         assert ws_mem.exists()
+        assert not ws_mem.filter(is_active=True).exists()
+
+        OrganizationInvite.objects.get(
+            organization=org,
+            target_email="wsback@acme.com",
+            status=InviteStatus.PENDING,
+        ).accept(member)
+        assert ws_mem.filter(is_active=True).exists()
 
 
 # =====================================================================
@@ -1692,11 +1711,12 @@ def test_reactivate_refuses_a_membership_still_waiting_on_its_invite(owner_clien
 
 
 @pytest.mark.django_db
-def test_removing_a_member_closes_their_pending_invite_and_reinvite_restores_them(
+def test_removing_a_member_closes_their_pending_invite_and_reinvite_waits(
     owner_client, org
 ):
-    """A member whose original invite was never marked accepted is still
-    brought back by a re-invite after removal."""
+    """Removing a member cancels an invite still open for them. An Owner's
+    re-invite afterwards leaves the kept row inactive and the new invite
+    pending until the member accepts it; the accept turns it on."""
     member = _make_user(
         org, "joined@example.com", OrganizationRoles.MEMBER, Level.MEMBER
     )
@@ -1721,7 +1741,19 @@ def test_removing_a_member_closes_their_pending_invite_and_reinvite_restores_the
     membership = OrganizationMembership.all_objects.get(
         user=member, organization=org, deleted=False
     )
+    assert membership.is_active is False
+    pending = OrganizationInvite.objects.get(
+        organization=org,
+        target_email="joined@example.com",
+        status=InviteStatus.PENDING,
+    )
+    assert pending.accepted_by is None
+
+    pending.accept(member)
+    membership.refresh_from_db()
+    pending.refresh_from_db()
     assert membership.is_active is True
+    assert pending.status == InviteStatus.ACCEPTED
 
 
 def _invite_other_org_user(owner_client, email, default_ws):
@@ -1778,8 +1810,9 @@ def _reactivate_member(owner_client, user):
 def test_removing_an_invitee_who_has_not_joined_cancels_the_invite(
     owner_client, org, default_ws
 ):
-    """Removing someone who never accepted works like cancelling their invite,
-    and inviting them again waits for their accept."""
+    """Removing someone who never accepted works like cancelling their invite:
+    the invite is cancelled and their rows are kept, inactive, never
+    soft-deleted. Inviting them again waits for their accept."""
     email = "removed-invitee@other.example"
     invitee = _invite_other_org_user(owner_client, email, default_ws)
 
@@ -1793,12 +1826,12 @@ def test_removing_an_invitee_who_has_not_joined_cancels_the_invite(
     membership = OrganizationMembership._base_manager.get(
         user=invitee, organization=org
     )
-    assert membership.deleted is True
+    assert membership.deleted is False
     assert membership.is_active is False
     workspace_membership = WorkspaceMembership._base_manager.get(
         user=invitee, workspace=default_ws
     )
-    assert workspace_membership.deleted is True
+    assert workspace_membership.deleted is False
     assert workspace_membership.is_active is False
 
     resp = _invite_user(
@@ -1814,31 +1847,34 @@ def test_removing_an_invitee_who_has_not_joined_cancels_the_invite(
 
 
 @pytest.mark.django_db
-def test_reactivate_after_removing_an_invitee_who_has_not_joined_is_refused(
+def test_reactivate_by_an_owner_turns_on_the_kept_row_of_a_removed_invitee(
     owner_client, org, default_ws
 ):
-    """A removed invitee who never accepted cannot be reactivated."""
+    """The row of a removed invitee who never accepted is kept. Reactivate by
+    an organization Owner is the one way to turn it on without an accept."""
     email = "removed-reactivate@other.example"
     invitee = _invite_other_org_user(owner_client, email, default_ws)
     assert _remove_member(owner_client, invitee).status_code == status.HTTP_200_OK
-
-    resp = _reactivate_member(owner_client, invitee)
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
     assert not OrganizationMembership.all_objects.filter(
         user=invitee, organization=org, is_active=True
     ).exists()
-    assert not WorkspaceMembership._base_manager.filter(
-        user=invitee, workspace__organization=org, is_active=True
-    ).exists()
+
+    resp = _reactivate_member(owner_client, invitee)
+
+    assert resp.status_code == status.HTTP_200_OK
+    membership = OrganizationMembership._base_manager.get(
+        user=invitee, organization=org
+    )
+    assert (membership.is_active, membership.deleted) == (True, False)
 
 
 @pytest.mark.django_db
-def test_reactivate_after_a_cancelled_invite_is_refused_and_reinvite_waits(
+def test_a_cancel_keeps_the_row_and_a_reinvite_waits_for_the_accept(
     owner_client, org, default_ws
 ):
-    """A cancelled invite's membership cannot be reactivated, and a new
-    invite still waits for the user's accept."""
+    """An Owner's cancel keeps the invitee's row, inactive. A new invite
+    still waits for the user's accept, and Reactivate is refused while it
+    is pending."""
     email = "cancelled-reactivate@other.example"
     invitee = _invite_other_org_user(owner_client, email, default_ws)
     invite = OrganizationInvite.objects.get(organization=org, target_email=email)
@@ -1849,14 +1885,10 @@ def test_reactivate_after_a_cancelled_invite_is_refused_and_reinvite_waits(
     )
     assert resp.status_code == status.HTTP_200_OK
 
-    resp = _reactivate_member(owner_client, invitee)
-
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
     membership = OrganizationMembership._base_manager.get(
         user=invitee, organization=org
     )
-    assert membership.is_active is False
-    assert membership.deleted is True
+    assert (membership.is_active, membership.deleted) == (False, False)
     assert not WorkspaceMembership._base_manager.filter(
         user=invitee, workspace__organization=org, is_active=True
     ).exists()
@@ -1871,6 +1903,11 @@ def test_reactivate_after_a_cancelled_invite_is_refused_and_reinvite_waits(
     )
     assert resp.status_code == status.HTTP_200_OK
     _assert_waiting_on_new_invite(invitee, org, default_ws, email)
+
+    resp = _reactivate_member(owner_client, invitee)
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    membership.refresh_from_db()
+    assert membership.is_active is False
 
 
 @pytest.mark.django_db

@@ -1103,6 +1103,9 @@ err_dict = {
     "REACTIVATE_LEVEL_FORBIDDEN": [
         "You cannot reactivate a user at or above your own level."
     ],
+    "REACTIVATE_ORG_ADMIN_REQUIRED": [
+        "Only an organization admin can reactivate a membership."
+    ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
     "WS_ADMIN_REQUIRED": ["Workspace admin or organization admin access required."],
     "WS_ROLE_MODIFY_ORG_ADMIN": [

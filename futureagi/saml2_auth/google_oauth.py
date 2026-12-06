@@ -112,8 +112,8 @@ def verify_google_id_token(id_token, client_id, access_token):
     claims = _decode_claims(id_token, key, client_id)
     _check_access_token_hash(claims, access_token)
     # Accounts are matched by email, so only an address Google has verified
-    # may sign in or create one.
-    verified = claims.get("email_verified")
-    if str(verified).lower() != "true":
+    # may sign in or create one. Google sends the claim as a JSON boolean;
+    # nothing else, the string "true" included, counts as verified.
+    if claims.get("email_verified") is not True:
         raise jwt.InvalidTokenError("Google email is not verified")
     return claims

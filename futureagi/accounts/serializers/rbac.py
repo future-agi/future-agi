@@ -120,6 +120,15 @@ class InviteCancelSerializer(serializers.Serializer):
     invite_id = serializers.UUIDField()
 
 
+class InviteAcceptWithTokenSerializer(serializers.Serializer):
+    """POST /accounts/organization/invite/accept/
+
+    ``token``: the token of the invite link emailed to the signed-in
+    account's address (the last part of the link)."""
+
+    token = serializers.CharField(max_length=255)
+
+
 class RBACMessageResultSerializer(serializers.Serializer):
     message = serializers.CharField()
 

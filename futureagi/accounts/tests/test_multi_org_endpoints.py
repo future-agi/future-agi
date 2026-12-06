@@ -453,13 +453,18 @@ def _pending_invite_into_new_org(user):
         workspace_access=[
             {"workspace_id": str(other_ws.id), "level": Level.WORKSPACE_MEMBER}
         ],
+        # The inactive rows above are the ones an org Admin's invite writes.
+        sent_by_org_admin=True,
     )
     return other, other_ws, membership, invite
 
 
 @pytest.mark.django_db
-def test_open_session_org_list_accepts_pending_invite(multi_user):
-    """An already-open session accepts a pending invite when it loads orgs.
+def test_open_session_org_list_leaves_a_pending_invite_pending(multi_user):
+    """An already-open session loading its orgs is not the accept: it shows
+    no mailbox (``sign_in_proves_mailbox``). The invite stays pending, its
+    rows inactive and its org unlisted, until the mailed link is used.
+    (Before, loading the orgs accepted the invite.)
 
     GuestGuard sends that user away from the login page, so they never
     post /accounts/token/ again. GET /accounts/organizations/ is the
@@ -477,32 +482,36 @@ def test_open_session_org_list_accepts_pending_invite(multi_user):
     )
     assert response.status_code == status.HTTP_200_OK
     result = response.json().get("result", response.json())
-    assert str(other.id) in {org["id"] for org in result["organizations"]}
+    assert str(other.id) not in {org["id"] for org in result["organizations"]}
 
     membership.refresh_from_db()
     invite.refresh_from_db()
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=multi_user, workspace=other_ws
     )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
 
 
 @pytest.mark.django_db
-def test_org_list_from_a_non_session_caller_leaves_the_invite_pending(
-    auth_client, multi_user
-):
-    """Only the person's own signed-in session accepts an invite."""
+def test_org_list_from_a_non_session_caller_runs_no_accept(auth_client, user, mocker):
+    """Only the person's own signed-in session runs the sign-in accept. A
+    caller forced in, with no session token (an API key, the assistant),
+    never reaches it, so the caller's own pending invite stays pending
+    whatever the accept would decide."""
     from accounts.models.organization_invite import InviteStatus
+    from accounts.services import token_service
 
-    other, _, membership, invite = _pending_invite_into_new_org(multi_user)
+    other, _, membership, invite = _pending_invite_into_new_org(user)
+    accept = mocker.spy(token_service, "accept_pending_invites")
 
     response = auth_client.get("/accounts/organizations/")
     assert response.status_code == status.HTTP_200_OK
     result = response.json().get("result", response.json())
     assert str(other.id) not in {org["id"] for org in result["organizations"]}
 
+    assert accept.call_count == 0
     membership.refresh_from_db()
     invite.refresh_from_db()
     assert membership.is_active is False

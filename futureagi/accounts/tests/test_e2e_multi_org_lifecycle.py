@@ -783,13 +783,24 @@ class TestLifecycleOwnerInvitesChain:
         member_mem.refresh_from_db()
         assert member_mem.is_active is False
 
-        # Step 5: Owner re-invites Member
+        # Step 5: Owner re-invites Member. The kept row stays inactive and
+        # the invite pending until the member accepts it.
         resp5 = auth_client.post(
             "/accounts/organization/invite/",
             {"emails": ["member_chain@futureagi.com"], "org_level": Level.MEMBER},
             format="json",
         )
         assert resp5.status_code == status.HTTP_200_OK
+        member_mem.refresh_from_db()
+        assert member_mem.is_active is False
+        pending = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="member_chain@futureagi.com",
+            status=InviteStatus.PENDING,
+        )
+
+        # Step 6: the member's accept restores them
+        pending.accept(member_u)
         member_mem.refresh_from_db()
         assert member_mem.is_active is True
 
@@ -967,22 +978,22 @@ class TestLifecycleInviteCancelReinvite:
         )
         assert resp1.status_code == status.HTTP_200_OK
 
-        # Find the invite (for new/inactive users, invite persists)
-        invite_qs = OrganizationInvite.objects.filter(
+        # The invite of a new address is pending.
+        invite = OrganizationInvite.objects.get(
             organization=organization,
             target_email="cancel_me@example.com",
             status=InviteStatus.PENDING,
         )
-        if invite_qs.exists():
-            invite = invite_qs.first()
 
-            # Step 2: Cancel
-            resp2 = auth_client.delete(
-                "/accounts/organization/invite/cancel/",
-                {"invite_id": str(invite.id)},
-                format="json",
-            )
-            assert resp2.status_code == status.HTTP_200_OK
+        # Step 2: Cancel
+        resp2 = auth_client.delete(
+            "/accounts/organization/invite/cancel/",
+            {"invite_id": str(invite.id)},
+            format="json",
+        )
+        assert resp2.status_code == status.HTTP_200_OK
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.CANCELLED
 
         # Step 3: Re-invite with different level
         resp3 = auth_client.post(
@@ -992,18 +1003,20 @@ class TestLifecycleInviteCancelReinvite:
         )
         assert resp3.status_code == status.HTTP_200_OK
 
-        # Verify new level applied and membership reactivated
-        target_user = User.objects.filter(email="cancel_me@example.com").first()
-        if target_user:
-            mem = OrganizationMembership.all_objects.filter(
-                user=target_user, organization=organization, deleted=False
-            ).first()
-            if mem:
-                assert mem.level == Level.ADMIN
-                assert mem.is_active is True, (
-                    "Re-invited user's membership must be active so they can "
-                    "log in without hitting requires_org_setup"
-                )
+        # The new level is applied; the membership waits for the accept.
+        target_user = User.objects.get(email="cancel_me@example.com")
+        mem = OrganizationMembership.all_objects.get(
+            user=target_user, organization=organization, deleted=False
+        )
+        assert mem.level == Level.ADMIN
+        assert mem.is_active is False, (
+            "A re-invite never turns a membership on; the user's accept does"
+        )
+        assert OrganizationInvite.objects.filter(
+            organization=organization,
+            target_email="cancel_me@example.com",
+            status=InviteStatus.PENDING,
+        ).exists()
 
 
 @pytest.mark.django_db
@@ -1065,8 +1078,8 @@ class TestLifecycleRemovalRecovery:
         assert new_mem is not None
         assert new_mem.organization.name == "Admin Recovery Org"
 
-        # Owner re-invites admin to original org.
-        # With multi-org support, this succeeds and reactivates the old membership.
+        # Owner re-invites admin to original org. With multi-org support,
+        # this succeeds, and the old membership waits for the admin's accept.
         set_workspace_context(organization=organization, workspace=workspace)
         resp2 = auth_client.post(
             "/accounts/organization/invite/",
@@ -1074,8 +1087,16 @@ class TestLifecycleRemovalRecovery:
             format="json",
         )
         assert resp2.status_code == status.HTTP_200_OK
+        assert not OrganizationMembership.no_workspace_objects.filter(
+            user=admin, organization=organization, is_active=True
+        ).exists()
 
-        # Admin now has active memberships in both orgs (recovery + original)
+        # After the accept, admin has active memberships in both orgs
+        OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="admin_recovery@futureagi.com",
+            status=InviteStatus.PENDING,
+        ).accept(admin)
         active_mems = OrganizationMembership.no_workspace_objects.filter(
             user=admin, is_active=True
         )

@@ -185,7 +185,13 @@ def _pending_invites(organization, workspace, viewer_org_level=0):
         organization=organization, status=InviteStatus.PENDING
     )
     invites = list(qs)
-    invite_links = build_invite_links([inv.target_email for inv in invites])
+    # A link activates the invited account, so only organization Admin+ see
+    # one. A workspace admin's list then reads the same for every invite.
+    invite_links = {}
+    if viewer_org_level >= Level.ADMIN:
+        invite_links = build_invite_links(
+            [inv.target_email for inv in invites], organization
+        )
     results = []
     for inv in invites:
         ws_match = None

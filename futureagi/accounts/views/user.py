@@ -25,6 +25,7 @@ from accounts.authentication import (
 )
 from accounts.models import User
 from accounts.models.auth_token import (
+    AUTH_ORIGIN_PASSWORD,
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     AuthToken,
     AuthTokenType,
@@ -267,9 +268,33 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             )
             from accounts.services.token_service import accept_pending_invites
 
-            # Signing in is the accept. Run it before the membership check so
-            # a user whose only membership is a pending invite gets into it.
+            # A password sign-in shows no mailbox, so it passes no verified
+            # address and accepts nothing (``sign_in_proves_mailbox``): a
+            # pending invite stays pending until its mailed link is used.
             accept_pending_invites(user)
+
+            # The token of the mailed invite link the client kept for this
+            # sign-in, if any: accepted under this sign-in, a full one, as
+            # the account has no second factor enrolled, before the
+            # organization the session opens in is decided, so a person with
+            # no organization yet lands in the one they accept. The same
+            # checks as InviteAcceptWithTokenAPIView; a refusal never fails
+            # the sign-in, and the token is never logged.
+            joined_invite = None
+            invite_token = validated_data.get("invite_token") or ""
+            if invite_token:
+                from accounts.views.rbac_views import accept_invite_with_token
+
+                try:
+                    joined_invite = accept_invite_with_token(
+                        user, invite_token, origin=AUTH_ORIGIN_PASSWORD
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "login_invite_accept_failed",
+                        user_id=str(user.id),
+                        error_class=type(exc).__name__,
+                    )
 
             _first_active_membership = (
                 _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
@@ -283,12 +308,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
             ).update(is_active=False)
 
-            # Create new refresh token
+            # Create new refresh token. The session started here by password,
+            # on an account with no second factor enrolled.
             refresh_token = AuthToken.objects.create(
                 user=user,
                 auth_type=AuthTokenType.REFRESH.value,
                 last_used_at=timezone.now(),
                 is_active=True,
+                auth_origin=AUTH_ORIGIN_PASSWORD,
             )
             refresh_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user.id), "id": str(refresh_token.id)}
@@ -305,6 +332,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 auth_type=AuthTokenType.ACCESS.value,
                 last_used_at=timezone.now(),
                 is_active=True,
+                auth_origin=AUTH_ORIGIN_PASSWORD,
             )
             access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user.id), "id": str(access_token.id)}
@@ -354,6 +382,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 },
                 status=status.HTTP_200_OK,
             )
+            if joined_invite is not None:
+                # The client tells the person which organization they joined.
+                joined_org = joined_invite.organization
+                response.data["org_name"] = joined_org.display_name or joined_org.name
 
             try:
                 new_org = _login_org.is_new
@@ -544,12 +576,15 @@ class CustomTokenRefreshView(APIView):
                 if not user or not user.is_active:
                     return self._gm.bad_request("User is inactive or not found.")
 
-                # Create new access token
+                # Create new access token. It carries its refresh token's
+                # origin unchanged, so a refresh never turns an invite-link
+                # session into a login one, nor drops the origin.
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
                     last_used_at=timezone.now(),
                     is_active=True,
+                    auth_origin=refresh_token_obj.auth_origin,
                 )
             new_access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user.id), "id": str(new_access_token.id)}

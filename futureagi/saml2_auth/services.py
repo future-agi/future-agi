@@ -133,6 +133,27 @@ def resolve_assertion_user(identity: dict[str, list[str]], name_id: str | None) 
     return users[0]
 
 
+def accept_invites_for_saml_sign_in(
+    user: User, identity: dict[str, list[str]], organization: Organization
+) -> None:
+    """After a SAML sign-in through the identity provider an admin of
+    ``organization`` configured: when its signed assertion names the address
+    in an ``email`` attribute, the sign-in shows that mailbox, and accepts
+    the pending invites of ``organization`` only to that same address when
+    it is the account's (``accept_pending_invites``,
+    ``sign_in_proves_mailbox``). That provider speaks for its own
+    organization, so another organization's invite stays pending until
+    accepted through its own link. A subject (NameID) alone asserts no
+    address, and accepts nothing. Used here, never stored."""
+    from accounts.services.token_service import accept_pending_invites
+
+    values = identity.get("email", []) if identity else []
+    asserted = values[0] if values else None
+    if not isinstance(asserted, str) or not asserted.strip():
+        return
+    accept_pending_invites(user, idp_verified_email=asserted, organization=organization)
+
+
 def require_active_membership(
     user: User, organization: Organization
 ) -> OrganizationMembership:

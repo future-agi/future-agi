@@ -816,19 +816,15 @@ class TestLoginAfterOrgRemovalAndReinvite:
         assert data.get("requires_org_setup") is not True
 
 
-@pytest.mark.django_db
-def test_login_accepts_pending_invite_from_another_org(api_client, user, organization):
-    """Logging in accepts a pending invite the user has not joined yet.
-
-    The invite email tells an existing user to sign in. Login calls
-    invite.accept for that pending invite, so the membership becomes active
-    when the user signs in.
-    """
+def _pending_invite_from_another_org(user):
+    """A pending org Admin invite to another organization for ``user``, with
+    the inactive rows its dual write leaves. Returns (membership, workspace
+    membership, invite)."""
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
-    other = Organization.objects.create(name="Inviting Org")
+    other = Organization.objects.create(name="Waiting Org")
     other_ws = Workspace.objects.create(
-        name="Inviting Default",
+        name="Waiting Default",
         organization=other,
         is_default=True,
         is_active=True,
@@ -841,7 +837,7 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
         level=Level.MEMBER,
         is_active=False,
     )
-    WorkspaceMembership.no_workspace_objects.create(
+    workspace_membership = WorkspaceMembership.no_workspace_objects.create(
         user=user,
         workspace=other_ws,
         role=OrganizationRoles.WORKSPACE_MEMBER,
@@ -854,24 +850,35 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
         status=InviteStatus.PENDING,
         level=Level.MEMBER,
         workspace_access=[
-            {
-                "workspace_id": str(other_ws.id),
-                "level": Level.WORKSPACE_MEMBER,
-            }
+            {"workspace_id": str(other_ws.id), "level": Level.WORKSPACE_MEMBER}
         ],
+        sent_by_org_admin=True,
     )
+    return membership, workspace_membership, invite
+
+
+@pytest.mark.django_db
+def test_password_login_leaves_a_pending_invite_from_another_org_pending(
+    api_client, user, organization
+):
+    """A password sign-in shows no mailbox (``sign_in_proves_mailbox``), so
+    it is not the accept: the invite stays pending and its rows inactive,
+    and the home membership is untouched. (Before, this login accepted the
+    invite.)"""
+    from accounts.models.organization_invite import InviteStatus
+
+    membership, workspace_membership, invite = _pending_invite_from_another_org(user)
 
     resp = _login(api_client, user.email)
-    assert resp.status_code == status.HTTP_200_OK
 
+    assert resp.status_code == status.HTTP_200_OK
     membership.refresh_from_db()
+    workspace_membership.refresh_from_db()
     invite.refresh_from_db()
-    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-        user=user, workspace=other_ws
-    )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+    assert invite.accepted_by_id is None
     home = OrganizationMembership.no_workspace_objects.get(
         user=user, organization=organization
     )
@@ -879,10 +886,237 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
 
 
 @pytest.mark.django_db
-def test_login_with_only_a_pending_invite_signs_into_that_org(
+def test_org_list_leaves_the_invite_pending(api_client, user, mocker):
+    """Loading the organization list in a signed-in session runs the sign-in
+    accept, and passes no verified address to it: no accept."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services import token_service
+
+    membership, _, invite = _pending_invite_from_another_org(user)
+    access = _login(api_client, user.email).json()["access"]
+    accept = mocker.spy(token_service, "accept_pending_invites")
+
+    resp = api_client.get("/accounts/organizations/", **_auth_header(access))
+
+    assert resp.status_code == status.HTTP_200_OK
+    # The org list reached the accept, so the answer below is its answer.
+    assert accept.call_count == 1
+    assert accept.call_args.kwargs.get("idp_verified_email") is None
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+
+@pytest.mark.django_db
+def test_an_idp_verified_matching_address_accepts_and_activates(user):
+    """An identity provider's verified address equal to the invite's, any
+    case, is the accept: the rows turn on and the invite records the
+    account."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services.token_service import accept_pending_invites
+
+    membership, workspace_membership, invite = _pending_invite_from_another_org(user)
+
+    accept_pending_invites(user, idp_verified_email=f" {user.email.upper()} ")
+
+    membership.refresh_from_db()
+    workspace_membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
+    assert invite.accepted_by_id == user.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("asserted", [None, "", "someone.else@example.com"])
+def test_no_or_another_idp_address_leaves_the_invite_pending(user, asserted):
+    """No assertion, or a verified address that is not the invite's, is no
+    accept."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services.token_service import accept_pending_invites
+
+    membership, _, invite = _pending_invite_from_another_org(user)
+
+    accept_pending_invites(user, idp_verified_email=asserted)
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+
+@pytest.mark.django_db
+def test_sign_in_proves_mailbox_needs_a_matching_idp_address(user):
+    """The one switch: True only for an asserted address equal, ignoring
+    case and spaces, to both the invite's and the account's."""
+    from accounts.utils import sign_in_proves_mailbox
+
+    _, _, invite = _pending_invite_from_another_org(user)
+
+    assert sign_in_proves_mailbox(user, invite) is False
+    assert sign_in_proves_mailbox(user, invite, idp_verified_email=None) is False
+    assert sign_in_proves_mailbox(
+        user, invite, idp_verified_email=f" {user.email.upper()} "
+    )
+    assert not sign_in_proves_mailbox(
+        user, invite, idp_verified_email="someone.else@example.com"
+    )
+
+
+@pytest.mark.django_db
+def test_an_idp_address_must_also_be_the_accounts(user):
+    """An asserted address equal to the invite's but not to the account's
+    shows nothing about this account: no proof, and no accept."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services.token_service import accept_pending_invites
+    from accounts.utils import sign_in_proves_mailbox
+
+    membership, _, invite = _pending_invite_from_another_org(user)
+    invite.target_email = "the.invited.address@example.com"
+    invite.save(update_fields=["target_email"])
+
+    assert not sign_in_proves_mailbox(
+        user, invite, idp_verified_email="the.invited.address@example.com"
+    )
+    accept_pending_invites(user, idp_verified_email="the.invited.address@example.com")
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+
+# Local parts with a letter that looks like, or folds to, an ASCII one, and
+# that ASCII local part: Python lowers the Kelvin sign to "k", and a
+# database's case folding may take the dotless i to "I" and the long s to "S".
+LOOKALIKES = {
+    "kelvin_sign": ("Kelly", "kelly"),
+    "dotless_i": ("jım", "jim"),
+    "long_s": ("ſam", "sam"),
+}
+
+
+@pytest.mark.parametrize("case", list(LOOKALIKES))
+def test_a_lookalike_letter_never_makes_the_same_address(case):
+    """An address with a non-ASCII letter is the same only as written, never
+    the ASCII address it resembles, in any case. Two ASCII addresses are
+    the same ignoring the case of A-Z. (Before, the Kelvin sign was lowered
+    to an ASCII "k" and matched.)"""
+    from accounts.utils import _same_address
+
+    lookalike, ascii_local = LOOKALIKES[case]
+    odd = f"{lookalike}@example.com"
+    plain = f"{ascii_local}@example.com"
+
+    assert not _same_address(odd, plain)
+    assert not _same_address(plain, odd)
+    assert not _same_address(odd, plain.upper())
+    assert _same_address(f" {odd} ", odd)
+    assert _same_address(plain.upper(), f" {plain} ")
+
+
+def test_a_non_ascii_address_is_compared_exactly():
+    """A non-ASCII address is never matched ignoring case."""
+    from accounts.utils import _same_address
+
+    assert not _same_address("Émile@example.com", "émile@example.com")
+    assert _same_address("émile@example.com", " émile@example.com ")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", list(LOOKALIKES))
+def test_a_lookalike_account_accepts_no_invite_to_the_ascii_address(
+    api_client, user, case, mocker, monkeypatch
+):
+    """An account whose address has a lookalike letter, and a pending invite
+    to the ASCII address it resembles, someone else's: the invite stays
+    pending, its row off, through a sign-in, the organization list, a
+    provider asserting the account's own address, and even a sign-in taken
+    as proof of the mailbox, as the invite lookup never pairs the two
+    addresses."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services import token_service
+    from accounts.services.token_service import accept_pending_invites, issue_tokens
+    from accounts.utils import pending_invites_for_address
+
+    lookalike, ascii_local = LOOKALIKES[case]
+    User.objects.filter(pk=user.pk).update(email=f"{lookalike}@futureagi.com")
+    user.refresh_from_db()
+    membership, _, invite = _pending_invite_from_another_org(user)
+    invite.target_email = f"{ascii_local}@futureagi.com"
+    invite.save(update_fields=["target_email"])
+
+    def assert_pending():
+        membership.refresh_from_db()
+        invite.refresh_from_db()
+        assert membership.is_active is False
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id is None
+
+    # A sign-in (the accept every sign-in runs), then the organization list.
+    access = issue_tokens(user)["access"]
+    assert_pending()
+    accept = mocker.spy(token_service, "accept_pending_invites")
+    resp = api_client.get("/accounts/organizations/", **_auth_header(access))
+    assert resp.status_code == status.HTTP_200_OK
+    assert accept.call_count == 1
+    assert_pending()
+
+    # A provider asserts the account's own address.
+    accept_pending_invites(user, idp_verified_email=user.email)
+    assert_pending()
+
+    # Even a sign-in taken as proof of the mailbox: the lookup itself never
+    # offers the ASCII address's invite to this account.
+    monkeypatch.setattr(
+        "accounts.utils.sign_in_proves_mailbox", lambda *args, **kwargs: True
+    )
+    assert pending_invites_for_address(user.email) == []
+    accept_pending_invites(user, idp_verified_email=user.email)
+    assert_pending()
+
+
+@pytest.mark.django_db
+def test_two_invites_of_one_organization_in_other_cases_accept_neither(user):
+    """One organization's two pending invites to the account's address, each
+    in another case, and none as the account writes it: which one the
+    address answers is not known, so a sign-in that shows the mailbox
+    accepts neither. (Before, it accepted one of them.)"""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.services.token_service import accept_pending_invites
+
+    membership, _, invite = _pending_invite_from_another_org(user)
+    local, domain = user.email.split("@")
+    invite.target_email = f"{local.upper()}@{domain}"
+    invite.save(update_fields=["target_email"])
+    second = OrganizationInvite.objects.create(
+        organization=invite.organization,
+        target_email=f"{local.title()}@{domain}",
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        sent_by_org_admin=True,
+    )
+
+    accept_pending_invites(user, idp_verified_email=user.email)
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    second.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+    assert second.status == InviteStatus.PENDING
+
+
+@pytest.mark.django_db
+def test_password_login_with_only_a_pending_invite_needs_org_setup(
     api_client, user, organization
 ):
-    """A user whose only membership is a pending invite gets into that org."""
+    """A user whose only membership is a pending invite is not let into that
+    org by a password sign-in: the answer asks for org setup, and the invite
+    stays pending until its mailed link is used. (Before, this login
+    accepted the invite and signed into that org.)"""
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     OrganizationMembership.no_workspace_objects.filter(
@@ -901,18 +1135,18 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
         target_email=user.email,
         status=InviteStatus.PENDING,
         level=Level.MEMBER,
+        # The inactive row above is the one an org Admin's invite writes.
+        sent_by_org_admin=True,
     )
 
     resp = _login(api_client, user.email)
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.json().get("requires_org_setup") is not True
+    assert resp.json().get("requires_org_setup") is True
 
     membership.refresh_from_db()
     invite.refresh_from_db()
-    assert membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
-    user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") == str(other.id)
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
 
 
 # ---------------------------------------------------------------------------

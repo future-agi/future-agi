@@ -10,7 +10,10 @@ import requests
 import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.tokens import default_token_generator
+from django.contrib.auth.tokens import (
+    PasswordResetTokenGenerator,
+    default_token_generator,
+)
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
@@ -597,10 +600,14 @@ def persist_pending_org_invite(
     Keyed on (organization, target_email, status=PENDING) to match the
     unique_pending_invite_per_org_email constraint. org_role may be None for
     workspace-only invites (falls back to Level.VIEWER).
+
+    The sender's rank here as it is now, at send time, is stored with the
+    sender (``sent_by_org_admin``).
     """
     org_level = Level.from_string(org_role) if org_role else Level.VIEWER
     ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
-    OrganizationInvite.objects.update_or_create(
+    sender_level = invited_by.get_membership_level(organization) if invited_by else None
+    invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
@@ -610,11 +617,17 @@ def persist_pending_org_invite(
                 {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
             ],
             "invited_by": invited_by,
+            "sent_by_org_admin": (
+                sender_level is not None and sender_level >= Level.ADMIN
+            ),
         },
     )
+    if not created:
+        # A re-invite: the link it sends must be one the accept view takes.
+        invite.refresh_expiration()
 
 
-def refresh_pending_invite_expiration(organization, email):
+def refresh_pending_invite_expiration(organization, email, resent_by=None):
     """Reset the expiry of the matching PENDING OrganizationInvite for this
     email, if one exists (#2437).
 
@@ -623,49 +636,297 @@ def refresh_pending_invite_expiration(organization, email):
     checked (e.g. the members list), even though a fresh email went out.
     A no-op when there's no matching invite row — not every legacy invitee
     has one, and that's fine; resending still just re-sends their email.
+
+    ``resent_by`` is the account resending it: an invite an org Admin
+    resends is stored as theirs (``OrganizationInvite.stamp_resent_by``).
+    Below org Admin an invite with no stored rank, or one stored False whose
+    accept would be a readmit, is left exactly as it is, its expiry included
+    (``OrganizationInvite.resend_refused``).
     """
     invite = OrganizationInvite.objects.filter(
         organization=organization,
         target_email__iexact=email,
         status=InviteStatus.PENDING,
     ).first()
-    if invite:
+    if invite and not invite.resend_refused(resent_by):
+        invite.stamp_resent_by(resent_by)
         invite.refresh_expiration()
 
 
-def build_invite_accept_link(user):
+class _InviteAcceptTokenGenerator(PasswordResetTokenGenerator):
+    """Accept-link tokens for an account created for an invite.
+
+    Each token is bound to one invite, its id and its organization, as well
+    as to the account, so a link answers for that invite only and never for
+    another organization's.
+    """
+
+    key_salt = "accounts.utils.InviteAcceptTokenGenerator"
+
+    def __init__(self, invite):
+        super().__init__()
+        self._invite = invite
+
+    def _make_hash_value(self, user, timestamp):
+        base = super()._make_hash_value(user, timestamp)
+        return f"{base}{self._invite.pk}{self._invite.organization_id}"
+
+
+def make_invite_accept_token(user, invite):
+    """``user``'s accept token for ``invite``, bound to that invite."""
+    return _InviteAcceptTokenGenerator(invite).make_token(user)
+
+
+def invite_accept_token_matches(user, invite, token):
+    """Whether ``token`` is ``user``'s accept token for ``invite``."""
+    return _InviteAcceptTokenGenerator(invite).check_token(user, token)
+
+
+def build_invite_accept_link(user, invite=None):
     """Build the accept-invite link for an inactive invited user.
 
     Same URL that goes out in invite_user.html — OSS deployments surface it in
     the API so an admin can share it manually when SMTP isn't configured.
+
+    An account created for an invite gets a link bound to ``invite``, which
+    must be a live invite of the organization the link is for; the accept
+    view takes that link for that invite only. So does an active account
+    given ``invite``: its link records nothing and carries the token the
+    accept needs under a normal sign-in. Any other account keeps the link
+    its legacy organization answers for.
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    if created_for_invite(user) or (user.is_active and invite is not None):
+        if invite is None:
+            raise ValueError("An invite-created account's link needs its invite.")
+        token = make_invite_accept_token(user, invite)
+    else:
+        token = default_token_generator.make_token(user)
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
-def build_invite_links(emails):
-    """Map lowercased email -> accept-invite link, OSS only.
+def live_pending_invite(organization, email):
+    """The pending invite of ``organization`` for ``email`` that has not
+    expired, or None."""
+    invite = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=email,
+        status=InviteStatus.PENDING,
+    ).first()
+    if invite is None or invite.is_expired:
+        return None
+    return invite
+
+
+# ``User.config`` key naming the organization whose invite created an account
+# that has no home organization (``User.organization`` empty) yet. An
+# account first activated through an invite link of an organization is given
+# that organization here too, when it has none yet. Nothing removes it:
+# setting ``User.organization`` later (creating an organization) leaves it.
+INVITED_TO_ORGANIZATION_KEY = "invitedToOrganizationId"
+
+
+def created_for_invite(user):
+    """Whether this account was created for an invite and has no home
+    organization (``User.organization``) yet."""
+    if user.organization_id is not None:
+        return False
+    return bool((user.config or {}).get(INVITED_TO_ORGANIZATION_KEY))
+
+
+def invite_link_organization_id(user):
+    """The organization an inactive account's accept link answers for first,
+    as a string, or None.
+
+    That is its legacy ``User.organization``, or for an account created for
+    an invite, which has none, the organization whose invite created it.
+    """
+    if user.organization_id is not None:
+        return str(user.organization_id)
+    value = (user.config or {}).get(INVITED_TO_ORGANIZATION_KEY)
+    return str(value) if value else None
+
+
+def invite_bound_organization_id(user):
+    """The organization recorded in ``INVITED_TO_ORGANIZATION_KEY``, as a
+    string, or None: the one whose invite created the account, or whose
+    invite link first activated it. ``User.organization`` plays no part."""
+    value = (user.config or {}).get(INVITED_TO_ORGANIZATION_KEY)
+    return str(value) if value else None
+
+
+def _same_address(first, second):
+    """Whether two addresses are the same, surrounding spaces aside: equal
+    as written, or, when both are ASCII, equal ignoring the case of A-Z.
+    An address with any other character is compared exactly, so a lookalike
+    letter (the Kelvin sign, a dotless i, a long s) never equals the ASCII
+    one it resembles."""
+    first = (first or "").strip()
+    second = (second or "").strip()
+    if first == second:
+        return True
+    return first.isascii() and second.isascii() and first.lower() == second.lower()
+
+
+def pending_invites_for_address(address, *, organization=None):
+    """The pending invites to ``address``, at most one per organization, or
+    only ``organization``'s when given.
+
+    In each organization: the invite to exactly this address; with none, the
+    one invite whose address is the same ignoring the case of A-Z, both
+    addresses being ASCII (``_same_address``). An organization with more
+    than one such invite and none exact gets none, as which one the address
+    answers is not known. The database's case-insensitive match only narrows
+    the rows read; a wider case folding never makes two addresses the same.
+    """
+    address = (address or "").strip()
+    if not address:
+        return []
+    invites = OrganizationInvite.objects.filter(
+        target_email__iexact=address,
+        status=InviteStatus.PENDING,
+    )
+    if organization is not None:
+        invites = invites.filter(organization=organization)
+    by_organization = {}
+    for invite in invites:
+        by_organization.setdefault(invite.organization_id, []).append(invite)
+    found = []
+    for candidates in by_organization.values():
+        exact = [i for i in candidates if (i.target_email or "").strip() == address]
+        if exact:
+            if len(exact) == 1:
+                found.append(exact[0])
+            continue
+        same = [i for i in candidates if _same_address(i.target_email, address)]
+        if len(same) == 1:
+            found.append(same[0])
+    return found
+
+
+def sign_in_proves_mailbox(user, invite, *, idp_verified_email=None):
+    """Whether this sign-in by ``user`` shows that its holder holds the
+    address ``invite`` was sent to, so that the sign-in may count as the
+    accept (``accept_pending_invites``).
+
+    Only an identity provider's assertion, for this request, that the
+    address is verified does: ``idp_verified_email``, which the caller
+    passes only when the provider says so (Google's ``email_verified``,
+    GitHub's primary verified address, or the email attribute of the SAML
+    provider an organization admin configured, for that organization's
+    invites only). A Microsoft sign-in passes none: no claim it carries
+    shows the mailbox itself. The address is never stored. It must equal
+    the invite's address and the account's (``_same_address``).
+
+    A password, a second factor, a passkey or an open session loading its
+    organizations pass none and never count: no field records that an
+    account's address was verified, and a password may have been set by
+    whoever held an invite link. Such an invite stays pending until the
+    link mailed to the address is used (``InviteAcceptWithTokenAPIView``, or
+    the link accept for an account not active yet).
+    """
+    if not idp_verified_email:
+        return False
+    return _same_address(idp_verified_email, invite.target_email) and _same_address(
+        idp_verified_email, user.email
+    )
+
+
+def sign_in_accepts_invite_of(user, organization_id):
+    """Whether a sign-in that shows the mailbox (``sign_in_proves_mailbox``)
+    accepts ``user``'s pending invites of this organization
+    (``accept_pending_invites``).
+
+    Every organization's, for an account with no organization recorded
+    (``invite_bound_organization_id``): one that set its own password. For
+    an account created for an invite, or first activated through an invite
+    link, only that organization's: its password may have been set through
+    that organization's link by someone who does not hold the address.
+    Creating an organization, which sets ``User.organization``, does not
+    change this.
+    """
+    bound_to = invite_bound_organization_id(user)
+    if bound_to is None:
+        return True
+    return bound_to == str(organization_id)
+
+
+def accept_link_may_be_emailed(user, organization):
+    """Whether an account's accept link may be emailed to its address for an
+    invite of ``organization``: an inactive account's, or any active one's
+    while one is live, as a password sign-in accepts nothing
+    (``sign_in_proves_mailbox``). For an active account the link is bound
+    to that invite and records nothing: it sends the user to sign in, and
+    the accept needs its token under that session
+    (``InviteAcceptWithTokenAPIView``).
+
+    For its legacy organization's invites only. For an account created for an
+    invite, for any organization with a live invite for the address: the link
+    is bound to that invite (``build_invite_accept_link``) and goes to the
+    address itself, so it activates the account into that organization only.
+    No link is minted for an expired invite.
+    """
+    if user.is_active:
+        return live_pending_invite(organization, user.email) is not None
+    if user.organization_id is not None:
+        return user.organization_id == organization.id
+    if not created_for_invite(user):
+        return False
+    return live_pending_invite(organization, user.email) is not None
+
+
+def build_invite_links(emails, organization):
+    """Map lowercased email -> accept-invite link for invites of
+    ``organization``, OSS only.
 
     Shared by invite creation and both member lists so they cannot disagree
-    about who gets a link.
+    about who gets a link. The link activates the account itself, so it is
+    built only for an account whose link answers for this organization first
+    (``invite_link_organization_id``): an account another organization
+    created, or a signup still waiting for its activation, keeps its link to
+    itself.
+
+    No link is built for an expired invite here. An account created for an
+    invite gets one only while this organization has a live invite for it,
+    and that link is bound to the invite, so it activates the account into
+    this organization only.
     """
+    from django.db.models import Q
+
     from tfc.ee_gating import is_oss
 
-    if not emails or not is_oss():
+    if not emails or organization is None or not is_oss():
         return {}
 
+    created_here = {f"config__{INVITED_TO_ORGANIZATION_KEY}": str(organization.id)}
     lowered = {email.lower() for email in emails}
-    return {
-        user.email.lower(): build_invite_accept_link(user)
-        for user in User.objects.annotate(email_lower=Lower("email")).filter(
-            # A deactivated account gets no link; it comes back only through
-            # Reactivate.
-            ~User.ever_activated_q(),
-            email_lower__in=lowered,
-            is_active=False,
-        )
-    }
+    invites = OrganizationInvite.objects.annotate(
+        email_lower=Lower("target_email")
+    ).filter(
+        organization=organization,
+        email_lower__in=lowered,
+        status=InviteStatus.PENDING,
+    )
+    pending = {invite.email_lower: invite for invite in invites}
+    links = {}
+    for user in User.objects.annotate(email_lower=Lower("email")).filter(
+        # A deactivated account gets no link; it comes back only through
+        # Reactivate.
+        ~User.ever_activated_q(),
+        Q(organization=organization) | Q(organization__isnull=True, **created_here),
+        email_lower__in=lowered,
+        is_active=False,
+    ):
+        invite = pending.get(user.email_lower)
+        if invite is not None and invite.is_expired:
+            continue
+        if created_for_invite(user):
+            if invite is None:
+                continue
+            links[user.email_lower] = build_invite_accept_link(user, invite)
+        else:
+            links[user.email_lower] = build_invite_accept_link(user)
+    return links
 
 
 def build_password_reset_link(uidb64, token):
@@ -684,7 +945,17 @@ def send_invite_email(email, organization, inviter):
         org_name = organization.display_name or organization.name
 
         existing = User.objects.filter(email__iexact=email).first()
-        if existing and existing.is_active:
+        if (
+            existing
+            and existing.is_active
+            and not accept_link_may_be_emailed(existing, organization)
+        ):
+            # An active account with no live invite here (an active member
+            # whose access changed) is told it was invited. One with a live
+            # invite here gets the link bound to it (below) instead, as a
+            # password sign-in accepts nothing (``sign_in_proves_mailbox``):
+            # the link carries the token the accept needs under a normal
+            # sign-in.
             template = "existing_user_invite.html"
             extra_context = {}
         elif existing and existing.is_deactivated:
@@ -694,10 +965,20 @@ def send_invite_email(email, organization, inviter):
                 "invite_email_skipped_deactivated_account", user_id=str(existing.id)
             )
             return
+        elif existing and not accept_link_may_be_emailed(existing, organization):
+            # An inactive account another organization created: its
+            # activation link stays with that organization. The address is
+            # told it was invited, with no link.
+            template = "existing_user_invite.html"
+            extra_context = {}
         elif existing:
-            # Inactive user — send invite with activation token
+            # Inactive user — send invite with activation token. An account
+            # created for an invite, active or not, gets a link bound to this
+            # organization's live invite (``accept_link_may_be_emailed``
+            # found one).
             template = "invite_user.html"
-            extra_context = {"invite_link": build_invite_accept_link(existing)}
+            invite = live_pending_invite(organization, email)
+            extra_context = {"invite_link": build_invite_accept_link(existing, invite)}
         else:
             # No user record yet; email will be sent once the user signs up.
             logger.info("invite_email_skipped_no_user", email=email)

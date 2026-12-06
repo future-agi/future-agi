@@ -232,8 +232,11 @@ class TestLoginWith2FA:
 
 
 @pytest.mark.django_db
-def test_totp_completion_accepts_pending_invite_from_another_org(user):
-    """2FA completion must accept a pending invite, not only password login.
+def test_totp_completion_leaves_a_pending_invite_from_another_org_pending(user):
+    """2FA completion is a password sign-in finished with a second factor:
+    it shows no mailbox (``sign_in_proves_mailbox``), so it is not the
+    accept. The invite stays pending and its rows inactive. (Before, this
+    completion accepted the invite.)
 
     A user with TOTP never reaches the password-login accept loop. The
     session is issued by issue_tokens after /accounts/2fa/verify/totp/.
@@ -276,6 +279,8 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
         workspace_access=[
             {"workspace_id": str(other_ws.id), "level": Level.WORKSPACE_MEMBER}
         ],
+        # The inactive rows above are the ones an org Admin's invite writes.
+        sent_by_org_admin=True,
     )
 
     client = APIClient()
@@ -305,6 +310,6 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING

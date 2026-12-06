@@ -24,6 +24,7 @@ from accounts.views.organization_views import (
     OrganizationUpdateAPIView,
 )
 from accounts.views.rbac_views import (
+    InviteAcceptWithTokenAPIView,
     InviteCancelAPIView,
     InviteCreateAPIView,
     InviteResendAPIView,
@@ -223,6 +224,11 @@ rbac_urls = [
         "organization/invite/cancel/",
         InviteCancelAPIView.as_view(),
         name="rbac_invite_cancel",
+    ),
+    path(
+        "organization/invite/accept/",
+        InviteAcceptWithTokenAPIView.as_view(),
+        name="rbac_invite_accept_with_token",
     ),
     path(
         "organization/members/",

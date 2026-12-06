@@ -20,6 +20,10 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useParams } from "src/routes/hooks";
 import { useAuthContext } from "src/auth/hooks";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import {
+  isSignInRequired,
+  storePendingInviteAccept,
+} from "src/auth/pending-invite-accept";
 import RightSectionAuth from "./RightSectionAuth";
 
 export default function InviteAcceptedPage() {
@@ -51,6 +55,13 @@ export default function InviteAcceptedPage() {
         }
       } catch (error) {
         if (!cancelled) {
+          // An account that is active already has a password: it accepts
+          // under a normal sign-in, so no password form is shown.
+          if (isSignInRequired(error)) {
+            storePendingInviteAccept(uuid, token);
+            navigate(paths.auth.jwt.login, { replace: true });
+            return;
+          }
           // Check if this is a "wrong user" error
           if (error?.code === "authenticated_user_mismatch") {
             setTokenStatus("wrong_user");
@@ -70,7 +81,7 @@ export default function InviteAcceptedPage() {
     return () => {
       cancelled = true;
     };
-  }, [uuid, token]);
+  }, [uuid, token, navigate]);
 
   const defaultValues = {
     newPassword: "",
