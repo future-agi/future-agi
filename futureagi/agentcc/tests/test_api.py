@@ -26,6 +26,7 @@ from agentcc.models import (
     AgentccRequestLog,
 )
 from agentcc.services import analytics as analytics_service
+from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
 
@@ -1670,8 +1671,23 @@ class TestRequestLogAdvancedFilters:
         data = response.json()
         assert data["count"] == 1
 
-    @pytest.mark.parametrize("value", ["5xx", "429,5xx", "99", "600", "429,,500", ""])
-    def test_invalid_status_code_list(self, auth_client, sample_logs, value):
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "5xx",
+            "429,5xx",
+            "99",
+            "600",
+            "429,,500",
+            "",
+            "4290",
+            "429abc",
+            "200;DROP",
+            "200 OR 1=1",
+            "429,",
+        ],
+    )
+    def test_invalid_status_code_list(self, auth_client: APIClient, value: str) -> None:
         response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "status_code" in response.json()["details"]
@@ -1693,14 +1709,51 @@ class TestRequestLogAdvancedFilters:
         "path", ["search/", "sessions/", "sessions/sess-A/", "export/", "{log_id}/"]
     )
     def test_invalid_status_code_on_filtered_actions(
-        self, auth_client, sample_logs, path
-    ):
+        self, auth_client: APIClient, sample_logs: list[AgentccRequestLog], path: str
+    ) -> None:
         path = path.format(log_id=sample_logs[0].pk)
         response = auth_client.get(
             f"/agentcc/request-logs/{path}", {"status_code": "429,5xx", "q": "req-"}
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "status_code" in response.json()["details"]
+        assert response.json()["details"] == {
+            "status_code": ["Enter comma-separated HTTP status codes from 100 to 599."]
+        }
+        assert b"429,5xx" not in response.content
+
+    @pytest.mark.parametrize(
+        ("action", "path", "params"),
+        [
+            ("search", "search/", {"q": "req-", "ordering": "-latency_ms"}),
+            (
+                "sessions",
+                "sessions/",
+                {"user_id": "user-1", "ordering": "-request_count"},
+            ),
+            ("session_detail", "sessions/sess-A/", {"ordering": "-started_at"}),
+            ("export", "export/", {"export_format": "json", "ordering": "-started_at"}),
+            ("retrieve", "{log_id}/", {"request_id": "req-002"}),
+        ],
+    )
+    def test_status_code_preserves_action_query_params(
+        self,
+        auth_client: APIClient,
+        sample_logs: list[AgentccRequestLog],
+        action: str,
+        path: str,
+        params: dict[str, str],
+    ) -> None:
+        path = path.format(log_id=sample_logs[1].pk)
+        query = {"status_code": "429,500", **params}
+        response = auth_client.get(f"/agentcc/request-logs/{path}", query)
+        assert response.status_code == status.HTTP_200_OK
+
+        # DRF can accept extra keys that a client generated from the schema rejects.
+        view_action = getattr(AgentccRequestLogViewSet, action)
+        schema = getattr(view_action, "_swagger_auto_schema", {})
+        query_serializer = schema.get("get", schema).get("query_serializer")
+        if query_serializer is not None:
+            assert query.keys() <= query_serializer().fields.keys()
 
     def test_filter_by_status_code_range(self, auth_client, sample_logs):
         response = auth_client.get(

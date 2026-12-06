@@ -1,4 +1,5 @@
 from collections import defaultdict
+from typing import cast
 
 import structlog
 from django.contrib.postgres.aggregates import ArrayAgg
@@ -14,7 +15,7 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import StreamingHttpResponse
+from django.http import QueryDict, StreamingHttpResponse
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -106,6 +107,16 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     serializer_class = AgentccRequestLogSerializer
     queryset = AgentccRequestLog.no_workspace_objects.all()
     _gm = GeneralMethods()
+    _status_codes: list[int] | None = None
+
+    @staticmethod
+    def _validated_status_codes(params: QueryDict) -> list[int] | None:
+        # This filter is shared, but each action has other query parameters.
+        if "status_code" not in params:
+            return None
+        serializer = GatewayRequestLogStatusQuerySerializer(data=params)
+        serializer.is_valid(raise_exception=True)
+        return cast(list[int], serializer.validated_data["status_code"])
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -158,10 +169,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
 
-        if "status_code" in params:
-            queryset = queryset.filter(
-                status_code__in=self.request.validated_query_data["status_code"]
-            )
+        if self._status_codes is not None:
+            queryset = queryset.filter(status_code__in=self._status_codes)
 
         min_status_code = _parse_int(params.get("min_status_code"))
         if min_status_code is not None:
@@ -266,6 +275,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         auto_schema=ExplicitQueryAutoSchema,
     )
     def list(self, request, *args, **kwargs):
+        self._status_codes = request.validated_query_data.get("status_code")
         try:
             queryset = self.get_queryset()
             page = self.paginate_queryset(queryset)
@@ -278,8 +288,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_list_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     def retrieve(self, request, *args, **kwargs):
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             instance = self.get_object()
             return self._gm.success_response(
@@ -289,10 +299,10 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_retrieve_error", error=str(e))
             return self._gm.not_found("Request log not found")
 
-    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(detail=False, methods=["get"])
     def search(self, request):
         """Full-text search across model, provider, error_message, request_id."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             q = request.query_params.get("q", "").strip()
             if not q or len(q) < 2:
@@ -343,10 +353,10 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_metadata_values_error", error=str(e))
             return self._gm.bad_request("Could not load filter options")
 
-    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(detail=False, methods=["get"])
     def sessions(self, request):
         """Aggregate request logs by session_id."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset().exclude(
                 Q(session_id="") | Q(session_id__isnull=True)
@@ -396,7 +406,6 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_sessions_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(
         detail=False,
         methods=["get"],
@@ -404,6 +413,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     )
     def session_detail(self, request, session_id=None):
         """Get all logs for a specific session."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset().filter(session_id=session_id)
             if not queryset.exists():
@@ -419,10 +429,10 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_session_detail_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(detail=False, methods=["get"])
     def export(self, request):
         """Export filtered request logs as CSV or JSON."""
+        self._status_codes = self._validated_status_codes(request.query_params)
         try:
             queryset = self.get_queryset()
             count = queryset.count()
