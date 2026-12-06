@@ -7632,7 +7632,14 @@ def test_launch_payload_save_refuses_changes_it_cannot_merge(organization, chang
     payload = _payload()
     payload["metadata"]["note"] = "kept"
     job, _ = create_hosted_job(organization, payload, idempotency_key=f"merge-{change}")
-    edited = {**job.payload, "metadata": dict(job.payload["metadata"])}
+    original_name = job.payload.get("name")
+    original_commit = job.payload["source"].get("commit_sha")
+    edited = {
+        **job.payload,
+        "metadata": dict(job.payload["metadata"]),
+        # A mergeable edit beside the refused one: it must not land either.
+        "source": {**job.payload["source"], "commit_sha": "d" * 40},
+    }
     if change == "other-key":
         edited["name"] = "set by launch"
     else:
@@ -7643,6 +7650,8 @@ def test_launch_payload_save_refuses_changes_it_cannot_merge(organization, chang
 
     job.refresh_from_db()
     assert job.payload["metadata"]["note"] == "kept"
+    assert job.payload["source"].get("commit_sha") == original_commit
+    assert job.payload.get("name") == original_name
 
 
 @pytest.mark.django_db
