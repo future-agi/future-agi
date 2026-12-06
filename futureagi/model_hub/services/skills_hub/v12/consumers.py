@@ -1036,9 +1036,24 @@ def _observation(
     delivered_instances = {row.instance_id for row in delivered}
     active_instances = {row.instance_id for row in active}
     delivered_sessions = {row.session_id for row in delivered if row.session_id}
-    closed_sessions = {
-        row.session_id for row in rows if row.stage == "closed" and row.session_id
-    } - {row.session_id for row in active if row.session_id}
+    # Closure is retained session state, not a windowed delivery fact: a close
+    # older than the reporting window still accounts for its thread, unless the
+    # same session reported anything after it.
+    retained = HubSkillContextReceipt.objects.filter(
+        binding_id=binding.pk, expires_at__gt=now
+    )
+    closed_sessions = set(
+        retained.filter(stage="closed", session_id__isnull=False)
+        .exclude(
+            Exists(
+                retained.filter(
+                    session_id=OuterRef("session_id"),
+                    sequence__gt=OuterRef("sequence"),
+                ).exclude(stage="closed")
+            )
+        )
+        .values_list("session_id", flat=True)
+    )
     # Expiry is loss of resumability, not evidence that the application closed.
     unobserved_sessions = binding.hub_skill_sessions.exclude(
         pk__in=delivered_sessions | closed_sessions

@@ -281,6 +281,47 @@ def test_http_authoring_rejects_unknown_fields_leaf_ids_and_stale_discard(
     assert started["revision"] > receipt["revision"]
 
 
+def test_incomplete_draft_save_stays_readable_with_diagnostics(admin):
+    receipt = post(
+        admin,
+        BASE,
+        {"name": "incomplete", "description": "Purpose", "tags": [], "files": None},
+        201,
+    )
+    root = f"{BASE}{receipt['context_id']}/draft/"
+    original = result(admin.get(root))
+    assert original["revision"] == 1 and original["digest"] is not None
+    body = {
+        "revision": 1,
+        "base_version": None,
+        "description": "Support instructions",
+        "note": "",
+        "files": [{"path": "AGENTS.md", "content": ""}],
+    }
+    saved = result(admin.put(root, body, format="json"))
+    assert saved["revision"] == 2 and saved["digest"] is None
+    assert saved["files"] == body["files"]
+    assert "root_missing" in {item["code"] for item in saved["checks"]["items"]}
+    assert saved["checks"]["summary"]["errors"] >= 1
+    reread = result(admin.get(root))
+    assert reread["revision"] == 2 and reread["digest"] is None
+    assert reread["files"] == body["files"]
+    assert reread["checks"] == saved["checks"]
+    fixed = result(
+        admin.put(
+            root,
+            {
+                **body,
+                "revision": 2,
+                "files": [{"path": "AGENTS.md", "content": "Reviewed instructions"}],
+            },
+            format="json",
+        )
+    )
+    assert fixed["revision"] == 3 and fixed["digest"] is not None
+    assert "root_missing" not in {item["code"] for item in fixed["checks"]["items"]}
+
+
 def test_campaign_collection_is_mounted_but_execution_stays_disabled(admin, settings):
     settings.SKILLS_CONTEXT_CAMPAIGNS_ENABLED = False
     assert result(admin.get(BASE + "capabilities/")) == {"campaigns_enabled": False}
