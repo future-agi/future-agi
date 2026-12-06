@@ -1064,18 +1064,28 @@ async def test_protocol_agent_version_and_environment_run_reads(
         agent = await sync_to_async(AgentDefinition.objects.get)(pk=agent_id)
         assert agent.description == "Updated configuration"
 
-        changed = await client.call_tool(
-            "change_agent_version",
-            {"agent_id": agent_id, "kind": "manual", "prompt": prompt},
-        )
-        assert not changed.isError, changed
-        assert changed.structuredContent["created"] is True
-        assert changed.structuredContent["version"]["description"] == prompt
-        version_id = changed.structuredContent["version"]["id"]
-        again = await client.call_tool(
-            "change_agent_version",
-            {"agent_id": agent_id, "kind": "manual", "prompt": prompt},
-        )
+        # Creating a version starts its check through Temporal, which the CI job
+        # running this module does not provide; patch the start, as the other
+        # Temporal paths here are patched. Unpatched, the start fails, the
+        # version is marked check_not_started and the repeated change is no
+        # longer up to date.
+        with patch(
+            "simulate.services.harness_agent_versions._schedule_preflight"
+        ) as scheduled:
+            changed = await client.call_tool(
+                "change_agent_version",
+                {"agent_id": agent_id, "kind": "manual", "prompt": prompt},
+            )
+            assert not changed.isError, changed
+            assert changed.structuredContent["created"] is True
+            assert changed.structuredContent["version"]["description"] == prompt
+            version_id = changed.structuredContent["version"]["id"]
+            again = await client.call_tool(
+                "change_agent_version",
+                {"agent_id": agent_id, "kind": "manual", "prompt": prompt},
+            )
+        # Once for the new version, once more when the repeat reuses it.
+        assert scheduled.call_count == 2
         assert not again.isError, again
         assert again.structuredContent["up_to_date"] is True
         assert again.structuredContent["version"]["id"] == version_id
