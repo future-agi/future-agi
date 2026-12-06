@@ -237,6 +237,30 @@ class InviteCreateAPIView(APIView):
                 )
                 return gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+        # Setting or changing the org level of an invite that is already
+        # pending needs org Admin or above, as on resend and on the members
+        # role endpoint. Below org Admin the level sent and the level that
+        # would be written (Viewer, set above) must both equal the pending
+        # invite's level. Checked for every address before any write.
+        if actor_level < Level.ADMIN:
+            pending_levels = (
+                OrganizationInvite.objects.annotate(email_lower=Lower("target_email"))
+                .filter(
+                    organization=organization,
+                    email_lower__in=emails,
+                    status=InviteStatus.PENDING,
+                )
+                .values_list("level", flat=True)
+            )
+            for pending_level in pending_levels:
+                if (
+                    pending_level != data["org_level"]
+                    or pending_level != target_org_level
+                ):
+                    return gm.forbidden_response(
+                        get_error_message("INVITE_LEVEL_FORBIDDEN")
+                    )
+
         created_invites = []
         already_members = []
 
@@ -284,21 +308,50 @@ class InviteCreateAPIView(APIView):
                 with transaction.atomic():
                     # Read before the upsert below: an invite already pending
                     # here means this call re-sends it, not a return.
-                    awaiting_accept = OrganizationInvite.objects.filter(
+                    pending_here = OrganizationInvite.objects.filter(
                         organization=organization,
                         target_email=email,
                         status=InviteStatus.PENDING,
-                    ).exists()
-                    invite, created = OrganizationInvite.objects.update_or_create(
-                        organization=organization,
-                        target_email=email,
-                        status=InviteStatus.PENDING,
-                        defaults={
-                            "level": target_org_level,
-                            "workspace_access": workspace_access,
-                            "invited_by": user,
-                        },
                     )
+                    if actor_level < Level.ADMIN:
+                        # Checked again under a row lock: an org Admin may have
+                        # created or changed this pending invite since the
+                        # check above. Such an address is skipped and not
+                        # listed as invited.
+                        locked = pending_here.select_for_update()
+                        locked_levels = list(locked.values_list("level", flat=True))
+                        if any(
+                            level != data["org_level"] or level != target_org_level
+                            for level in locked_levels
+                        ):
+                            logger.info("invite_skipped_pending_level_changed")
+                            continue
+                        awaiting_accept = bool(locked_levels)
+                    else:
+                        awaiting_accept = pending_here.exists()
+                    if actor_level < Level.ADMIN and not awaiting_accept:
+                        # Nothing pending to rewrite: insert only, so an invite
+                        # an org Admin adds meanwhile fails the unique
+                        # constraint instead of being overwritten.
+                        invite = OrganizationInvite.objects.create(
+                            organization=organization,
+                            target_email=email,
+                            status=InviteStatus.PENDING,
+                            level=target_org_level,
+                            workspace_access=workspace_access,
+                            invited_by=user,
+                        )
+                    else:
+                        invite, _ = OrganizationInvite.objects.update_or_create(
+                            organization=organization,
+                            target_email=email,
+                            status=InviteStatus.PENDING,
+                            defaults={
+                                "level": target_org_level,
+                                "workspace_access": workspace_access,
+                                "invited_by": user,
+                            },
+                        )
                     invite_id = invite.id
 
                     self._dual_write_legacy(
@@ -557,8 +610,12 @@ class InviteResendAPIView(APIView):
                 return gm.forbidden_response(
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
                 )
-            invite.level = new_org_level
-            invite.save(update_fields=["level"])
+            # Written only when it changes, which only an org Admin or above may
+            # do: a resend at the current level leaves the stored level alone,
+            # so it cannot put back a level read before an Admin changed it.
+            if new_org_level != invite.level:
+                invite.level = new_org_level
+                invite.save(update_fields=["level"])
 
         invite.refresh_expiration()
 

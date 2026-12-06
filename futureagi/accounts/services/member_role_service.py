@@ -4,6 +4,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -107,6 +108,19 @@ def _has_pending_invite(organization: Organization, target_user_id: UUID) -> boo
         target_email__iexact=target_user.email,
         status=InviteStatus.PENDING,
     ).exists()
+
+
+def _pending_invites(organization: Organization, target_user_id: UUID) -> QuerySet:
+    """The target's pending invites here. For a user who has not accepted yet,
+    the invite level is the one applied on accept."""
+    target_user = User.objects.filter(id=target_user_id).first()
+    if not target_user:
+        return OrganizationInvite.objects.none()
+    return OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
 
 
 def _validate_workspace_access_in_org(
@@ -221,18 +235,45 @@ def _apply_org_level_change(
     workspace_id: Optional[UUID],
     changes: dict[str, Any],
 ) -> None:
-    old_level = target_membership.level_or_legacy
-
     actor_membership = get_org_membership(actor)
     actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    below_admin = actor_level < Level.ADMIN
+
+    # Invite id -> level for the pending invites checked below (below Admin).
+    checked_invite_levels: dict[UUID, int] = {}
+    if below_admin:
+        # Below org Admin the levels checked below are also the ones written
+        # back, so the membership row and the pending invites are locked first,
+        # in the order the writes below take them. A level another request
+        # (an invite or a resend) sets meanwhile then waits for this request
+        # and is not overwritten with the level checked here.
+        OrganizationMembership.objects.select_for_update(no_key=True).filter(
+            pk=target_membership.pk
+        ).first()
+        pending = _pending_invites(organization, target_user_id)
+        checked_invite_levels = dict(
+            pending.select_for_update().values_list("id", "level")
+        )
+
+    # Read the current level only now, after update_member_role has locked the
+    # account row, so the check below sees a role update that finished while
+    # this request waited for that lock rather than the level read before it.
+    target_membership.refresh_from_db(fields=["level", "role"])
+    old_level = target_membership.level_or_legacy
+
     # Changing an organization level needs org Admin or above, as on the
     # workspace role endpoint and the invite endpoint. A workspace admin who
     # is below org Admin may still send the target's current org level
     # unchanged (to edit workspace access), but may not change it: the
     # effective workspace level is max(org level, workspace level), so a new
     # org level also changes the target's level in workspaces the actor does
-    # not administer.
-    if new_level != old_level and actor_level < Level.ADMIN:
+    # not administer. For a user with a pending invite the invite level is
+    # the one applied on accept, and it is rewritten below, so it must match
+    # too.
+    if below_admin and (
+        new_level != old_level
+        or any(level != new_level for level in checked_invite_levels.values())
+    ):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
     if not can_invite_at_level(actor_level, new_level):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
@@ -276,6 +317,10 @@ def _apply_org_level_change(
             target_email__iexact=target_user.email,
             status=InviteStatus.PENDING,
         )
+        if below_admin:
+            # Only the invites checked and locked above; one created since then
+            # keeps the level and access its creator wrote.
+            pending_invites = pending_invites.filter(id__in=list(checked_invite_levels))
         # Also persist the authoritative workspace_access: OrganizationInvite.accept()
         # grants memberships from invite.workspace_access, so a stale value would
         # re-grant the workspaces this update just revoked once the invite is

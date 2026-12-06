@@ -940,6 +940,178 @@ class TestInviteLifecycle:
         invite.refresh_from_db()
         assert invite.level == Level.MEMBER
 
+    def test_resend_workspace_admin_member_cannot_lower_org_level(
+        self, user, organization, workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "resend-wsadmin3@futureagi.com"
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email="resend-lvl4@example.com",
+            level=Level.MEMBER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        ws_admin_client = _make_client(ws_admin, workspace)
+        try:
+            resp = ws_admin_client.post(
+                RESEND_URL,
+                {"invite_id": str(invite.id), "org_level": Level.VIEWER},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+            assert get_error_message("INVITE_LEVEL_SET_FORBIDDEN") in str(resp.json())
+        finally:
+            ws_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
+        assert invite.status == InviteStatus.PENDING
+
+    # Inviting an address that already has a pending invite rewrites that
+    # invite, so the same rule applies: only org Admins and above may change
+    # its org level.
+
+    def test_reinvite_workspace_admin_member_cannot_change_pending_invite_level(
+        self, user, organization, workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "reinvite-wsadmin1@futureagi.com"
+        )
+        email = "reinvite-lvl1@example.com"
+        invite = self._pending_viewer_invite(organization, workspace, user, email)
+        ws_admin_client = _make_client(ws_admin, workspace)
+        try:
+            resp = ws_admin_client.post(
+                INVITE_URL,
+                _invite_payload(email, Level.MEMBER, workspace),
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+            assert get_error_message("INVITE_LEVEL_FORBIDDEN") in str(resp.json())
+        finally:
+            ws_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+        assert invite.status == InviteStatus.PENDING
+        assert (
+            OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email=email,
+                status=InviteStatus.PENDING,
+            ).count()
+            == 1
+        )
+        # Nothing written for the address.
+        assert not User.objects.filter(email=email).exists()
+
+    # Below org Admin a new invite is written at Viewer whatever level is sent,
+    # so a pending Member invite would be lowered to Viewer even when Member is
+    # sent. Both are refused.
+    @pytest.mark.parametrize("sent_level", [Level.VIEWER, Level.MEMBER])
+    def test_reinvite_workspace_admin_member_cannot_lower_pending_member_invite(
+        self, user, organization, workspace, sent_level
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "reinvite-wsadmin3@futureagi.com"
+        )
+        email = "reinvite-lvl3@example.com"
+        access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=email,
+            level=Level.MEMBER,
+            workspace_access=access,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        ws_admin_client = _make_client(ws_admin, workspace)
+        try:
+            resp = ws_admin_client.post(
+                INVITE_URL,
+                _invite_payload(email, sent_level, workspace),
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+            assert get_error_message("INVITE_LEVEL_FORBIDDEN") in str(resp.json())
+        finally:
+            ws_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
+        assert invite.workspace_access == access
+        assert invite.invited_by == user
+        assert invite.status == InviteStatus.PENDING
+        assert (
+            OrganizationInvite.objects.filter(
+                organization=organization, target_email=email
+            ).count()
+            == 1
+        )
+        assert not User.objects.filter(email=email).exists()
+
+    def test_reinvite_workspace_admin_member_same_viewer_level_allowed(
+        self, user, organization, workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "reinvite-wsadmin4@futureagi.com"
+        )
+        email = "reinvite-lvl4@example.com"
+        invite = self._pending_viewer_invite(organization, workspace, user, email)
+        ws_admin_client = _make_client(ws_admin, workspace)
+        try:
+            resp = ws_admin_client.post(
+                INVITE_URL,
+                _invite_payload(email, Level.VIEWER, workspace),
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+            result = resp.json().get("result", resp.json())
+            assert email in result["invited"]
+        finally:
+            ws_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+        assert invite.status == InviteStatus.PENDING
+        assert invite.invited_by == ws_admin
+        assert (
+            OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email=email,
+                status=InviteStatus.PENDING,
+            ).count()
+            == 1
+        )
+
+    def test_reinvite_org_admin_can_change_pending_invite_level(
+        self, user, organization, workspace
+    ):
+        org_admin = _make_user_with_role(
+            organization, "reinvite-orgadmin@futureagi.com", "Admin", Level.ADMIN
+        )
+        email = "reinvite-lvl2@example.com"
+        invite = self._pending_viewer_invite(organization, workspace, user, email)
+        org_admin_client = _make_client(org_admin, workspace)
+        try:
+            resp = org_admin_client.post(
+                INVITE_URL,
+                _invite_payload(email, Level.MEMBER, workspace),
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+        finally:
+            org_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
+        assert invite.status == InviteStatus.PENDING
+
     def test_cancel_invite_deletes_from_db(self, auth_client, workspace, organization):
         """Cancelling an invite hard-deletes it from the database."""
         invite = self._create_invite(auth_client, workspace, "cancel1@example.com")

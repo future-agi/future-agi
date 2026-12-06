@@ -1704,3 +1704,104 @@ class TestOrgRoleUpdateWorkspaceAccess:
             "old": Level.VIEWER,
             "new": Level.MEMBER,
         }
+
+    def _workspace_admin_org_member(self, organization, workspace, email):
+        actor = _make_user(organization, email, "Member", Level.MEMBER)
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        return actor
+
+    def test_workspace_admin_member_cannot_change_org_level_with_workspace_payload(
+        self, organization, workspace, second_workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "orglvl-actor-wsadmin2@futureagi.com"
+        )
+        ws_admin_client = _make_client(ws_admin, workspace)
+        target = self._org_viewer_in_two_workspaces(
+            organization,
+            workspace,
+            second_workspace,
+            "orglvl-target-viewer3@futureagi.com",
+        )
+
+        resp = self._update_role(
+            ws_admin_client,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.MEMBER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_MEMBER,
+                    }
+                ],
+                "ws_level": Level.WORKSPACE_MEMBER,
+                "workspace_id": str(workspace.id),
+            },
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+
+        # Nothing written: org level, account role and both workspace rows
+        # are as before.
+        membership = OrganizationMembership.objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.VIEWER
+        target.refresh_from_db()
+        assert target.organization_role == "Viewer"
+        for ws in (workspace, second_workspace):
+            ws_mem = WorkspaceMembership.all_objects.get(user=target, workspace=ws)
+            assert ws_mem.is_active is True
+            assert ws_mem.level == Level.WORKSPACE_VIEWER
+
+    # A user who has not accepted yet gets the invite's level on accept, and
+    # the role update rewrites that invite. Sending the membership's current
+    # level must not let an actor below org Admin change the invite's level.
+
+    def test_workspace_admin_member_cannot_change_pending_invite_level(
+        self, user, organization, workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "orglvl-actor-wsadmin3@futureagi.com"
+        )
+        ws_admin_client = _make_client(ws_admin, workspace)
+
+        # Target: invited, not accepted yet. Membership row at Viewer, the
+        # pending invite offers Member.
+        target = _make_user(
+            organization, "orglvl-target-pending@futureagi.com", "Viewer", Level.VIEWER
+        )
+        OrganizationMembership.objects.filter(
+            user=target, organization=organization
+        ).update(is_active=False)
+        invite_access = [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ]
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.MEMBER,
+            workspace_access=invite_access,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+
+        resp = self._update_role(
+            ws_admin_client,
+            {"user_id": str(target.id), "org_level": Level.VIEWER},
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.MEMBER
+        assert invite.workspace_access == invite_access
+        membership = OrganizationMembership.all_objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.VIEWER
+        assert membership.is_active is False
