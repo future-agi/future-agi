@@ -537,3 +537,31 @@ def test_live_transition_records_alert_event_once(
     assert event.after["status"] == "escalating"
     assert event.source_key == f"escalation:{cluster.pk}:1"
     assert _matches(rule, event)
+
+
+def test_evaluation_reads_and_writes_run_under_transaction_limits(
+    legacy_issue, monkeypatch, settings
+):
+    from contextlib import contextmanager
+
+    from tracer.services import feed_escalation
+
+    settings.ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS = 4_000
+    settings.ERROR_FEED_ESCALATION_READ_TIMEOUT_MS = 9_000
+    settings.ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS = 750
+    applied = []
+    real = feed_escalation.local_limits
+
+    @contextmanager
+    def recording(*, statement_ms, lock_ms, using="default"):
+        applied.append((statement_ms, lock_ms))
+        with real(statement_ms=statement_ms, lock_ms=lock_ms, using=using):
+            yield
+
+    monkeypatch.setattr(feed_escalation, "local_limits", recording)
+    cluster, scan = legacy_issue
+    add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+
+    assert tick(cluster) in {"evaluated", "error"}
+    # The occurrence count read, then the locked write.
+    assert applied == [(9_000, 750), (4_000, 750)]

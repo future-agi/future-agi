@@ -1016,6 +1016,17 @@ INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 ERROR_FEED_ESCALATION_MODE = (
     os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
 )
+# Per-transaction PostgreSQL limits on the escalation evaluator and sweep, in
+# milliseconds (0 = none). A bad value falls back to the default.
+ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000
+)
+ERROR_FEED_ESCALATION_READ_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 20_000
+)
+ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000
+)
 ERROR_FEED_ESCALATION_WORKSPACE_IDS = tuple(
     value.strip()
     for value in os.getenv("ERROR_FEED_ESCALATION_WORKSPACE_IDS", "").split(",")

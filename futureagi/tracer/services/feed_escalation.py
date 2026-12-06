@@ -1,6 +1,7 @@
 """Durable issue evaluator shared by publication wakes and the five-minute sweep."""
 
 import copy
+from contextlib import contextmanager
 from datetime import timedelta
 from time import monotonic
 from uuid import UUID
@@ -15,6 +16,7 @@ from django.utils import timezone
 from temporalio import activity
 
 from tfc.temporal.drop_in import temporal_activity
+from tfc.utils.db_limits import local_limits
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
 from tracer.services.feed_escalation_inputs import (
@@ -60,6 +62,21 @@ def _eligible():
     if "*" not in workspaces and (mode == "enabled" or workspaces):
         qs = qs.filter(project__workspace_id__in=workspaces)
     return qs
+
+
+@contextmanager
+def _bounded_transaction(*, read: bool = False):
+    """A transaction whose statements and lock waits are bounded, so a slow
+    query or a held row lock fails this issue with a DatabaseError instead of
+    holding a worker thread. Reads get a longer statement budget."""
+    statement_ms = (
+        getattr(settings, "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 20_000)
+        if read
+        else getattr(settings, "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000)
+    )
+    lock_ms = getattr(settings, "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000)
+    with transaction.atomic(), local_limits(statement_ms=statement_ms, lock_ms=lock_ms):
+        yield
 
 
 def _input_revision(cluster):
@@ -156,7 +173,7 @@ def evaluate_issue(cluster_id, *, now=None):
         != policy.revision
         and boundary <= settled_boundary(policy_saved_at)
     ):
-        with transaction.atomic():
+        with _bounded_transaction():
             locked_policy = lock_policy(workspace_id)
             cluster, _grouping = _locked_issue(cluster_id, workspace_id)
             if (
@@ -223,7 +240,10 @@ def evaluate_issue(cluster_id, *, now=None):
         status, progress = ("reopened" if status == "reopened" else "for_review"), {}
     error = None
     try:
-        counts = count_occurrences(snapshot, boundary, now=now)
+        # Mostly PostgreSQL aggregates; a session-target eval issue also reads
+        # ClickHouse once, with this read transaction open.
+        with _bounded_transaction(read=True):
+            counts = count_occurrences(snapshot, boundary, now=now)
         decision = evaluate(
             status=status,
             origin="system",  # _eligible() admits only automatic ownership.
@@ -241,7 +261,7 @@ def evaluate_issue(cluster_id, *, now=None):
             error=error,
         )
 
-    with transaction.atomic():
+    with _bounded_transaction():
         locked_policy = lock_policy(workspace_id)
         cluster, grouping = _locked_issue(cluster_id, workspace_id)
         if cluster is None:
@@ -483,12 +503,13 @@ def sweep_feed_escalations(workspace_id: str | None = None):
     if budget <= 0:
         return result
     while monotonic() - started < budget:
-        ids = list(
-            _due_issues(now, workspace_id)
-            .exclude(pk__in=attempted)
-            .order_by("escalation_next_evaluation_at", "id")
-            .values_list("id", flat=True)[:500]
-        )
+        with _bounded_transaction(read=True):
+            ids = list(
+                _due_issues(now, workspace_id)
+                .exclude(pk__in=attempted)
+                .order_by("escalation_next_evaluation_at", "id")
+                .values_list("id", flat=True)[:500]
+            )
         if not ids:
             return result
         for cluster_id in ids:
