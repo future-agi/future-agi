@@ -17,6 +17,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.api]
 ORG = "/agentcc/org-configs/"
 UPDATE = "/agentcc/gateways/default/update-guardrail/"
 TOGGLE = "/agentcc/gateways/default/toggle-guardrail/"
+CONFIG = "/agentcc/gateways/default/update-config/"
 ORG_PUSH = "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
 NAME = "futureagi-eval"
 MESSAGE = (
@@ -530,3 +531,50 @@ def test_gateway_edit_writes_into_a_checks_list(
     wire = _transform_guardrails(active.guardrails)["checks"][NAME]
     assert wire["enabled"] is True
     assert wire["config"]["eval_ids"] == ["7"]
+
+
+@pytest.mark.parametrize("seeded", [None, False])
+def test_update_config_requires_selection_on_create_or_enable(
+    auth_client: APIClient, organization: Organization, seeded: bool | None
+) -> None:
+    old = {} if seeded is None else {NAME: {"enabled": seeded, "config": {}}}
+    _seed(organization, {"checks": {"sibling": {"enabled": False}, **old}})
+    _post(
+        auth_client,
+        organization,
+        CONFIG,
+        {"guardrails": {"checks": {NAME: {"enabled": True}}}},
+        error_at=f"guardrails.checks.{NAME}.config.eval_ids",
+    )
+
+
+def test_update_config_keeps_running_check_and_accepts_a_selection(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _seed(organization, {"checks": {NAME: {"enabled": True}}, "fail_open": False})
+    _post(auth_client, organization, CONFIG, {"guardrails": {"fail_open": True}})
+    selected = {"enabled": True, "config": {"provider": "futureagi", "eval_ids": ["7"]}}
+    patch_body = {"guardrails": {"checks": {"custom": selected}}}
+    with patch("agentcc.views.gateway.push_org_config", return_value=True):
+        response = auth_client.post(CONFIG, patch_body, format="json")
+    assert response.status_code == 200, response.json()
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    wire = _transform_guardrails(active.guardrails)["checks"]
+    assert wire[NAME]["enabled"] is True
+    assert wire["custom"]["config"]["eval_ids"] == ["7"]
+
+
+def test_update_config_validates_inline_key_policies(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _seed(organization, {"checks": {"sibling": {"enabled": False}}})
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    _post(
+        auth_client,
+        organization,
+        CONFIG,
+        {"guardrails": {"key_policies": [_inline("inline", on)]}},
+        error_at="guardrails.key_policies[0].checks.custom.config.eval_ids",
+    )

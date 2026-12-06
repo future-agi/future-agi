@@ -1,3 +1,4 @@
+import copy
 import datetime
 import os
 import re
@@ -66,6 +67,7 @@ from agentcc.serializers.org_config import (
     futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
+    prepare_inline_policy_eval_ids,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -257,9 +259,12 @@ def _validate_guardrail_edit(
 ) -> Callable[[AgentccOrgConfig], None]:
     def checked(cfg: AgentccOrgConfig) -> None:
         # The updater runs under the active version's lock and edits in place.
-        previous = futureagi_checks(cfg.guardrails)
+        previous = copy.deepcopy(cfg.guardrails)
         updater(cfg)
-        prepare_guardrail_eval_ids(previous, futureagi_checks(cfg.guardrails))
+        prepare_guardrail_eval_ids(
+            futureagi_checks(previous), futureagi_checks(cfg.guardrails)
+        )
+        prepare_inline_policy_eval_ids(previous, cfg.guardrails)
 
     return checked
 
@@ -756,7 +761,8 @@ class AgentccGatewayViewSet(ViewSet):
                         result[k] = v
                 return result
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # One deadline for every lookup this update makes, and the
                 # lookup slots of this organization and the user who saves.
                 lookups = Lookups(org, request.user)
@@ -802,6 +808,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("update_config_error", error=str(e))
             return self._gm.bad_request(str(e))
