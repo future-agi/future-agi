@@ -181,3 +181,41 @@ def test_an_eval_that_takes_no_call_context_is_added_as_sent(
     assert "data_injection" not in (
         _bound(environment, "plain").config.get("run_config") or {}
     )
+
+
+@pytest.mark.django_db
+def test_a_decision_model_eval_added_with_call_context_stores_none(
+    env_client, environment, workspace
+):
+    template = _template(
+        "jev_check", ["output"], tags=(), eval_type="agent", model="jev-latest"
+    )
+
+    response = _add(
+        env_client,
+        environment,
+        workspace,
+        template,
+        name="jev",
+        config={"run_config": {"data_injection": {"call_context": True}}},
+    )
+
+    assert response.status_code == 201, response.content
+    assert "call_context" not in str(_bound(environment, "jev").config)
+
+
+@pytest.mark.django_db
+def test_a_code_eval_added_with_call_context_keeps_it(
+    env_client, environment, workspace
+):
+    template = _template("code_check", ["output"], tags=(), eval_type="code")
+    sent = {"run_config": {"data_injection": {"call_context": True}}}
+
+    response = _add(
+        env_client, environment, workspace, template, name="code", config=sent
+    )
+
+    assert response.status_code == 201, response.content
+    assert _bound(environment, "code").config["run_config"]["data_injection"] == {
+        "call_context": True
+    }

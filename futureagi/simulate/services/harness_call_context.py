@@ -11,8 +11,9 @@ from common.utils.data_injection import (
     HostedCallContext,
     effective_data_injection,
     is_enabled,
-    takes_call_context,
 )
+from evaluations.decision_models import has_decision_prefix, is_decision_model
+from model_hub.utils.jev_templates import binding_model
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.services.call_evidence import conversation_turns
 from simulate.services.harness_workers import WORKERS_KEY
@@ -221,6 +222,25 @@ def _workers(metadata: Mapping[str, Any]) -> dict[str, Any]:
     if events:
         found["events"] = [_clipped(dict(one)) for one in events[:MAX_TOOL_CALLS]]
     return found
+
+
+def runs_on_decision_model(
+    template: Any, binding_config: Mapping[str, Any] | None, model: str | None = None
+) -> bool:
+    """Whether an eval bound with ``binding_config`` runs on a decision model (Jev and the like), which reject any
+    context beyond the eval's own variables."""
+    chosen = binding_model(template, model=model, runtime_config=binding_config)
+    return is_decision_model(chosen) or has_decision_prefix(chosen)
+
+
+def takes_call_context(
+    template: Any, binding_config: Mapping[str, Any] | None, model: str | None = None
+) -> bool:
+    """Whether an eval reads the hosted call context: an agent eval not run on a decision model, the evals the
+    picker offers call context to. Any other eval that turns call context on gets the plain call block, as on dev."""
+    if getattr(template, "eval_type", None) != "agent":
+        return False
+    return not runs_on_decision_model(template, binding_config, model)
 
 
 def call_context_for(

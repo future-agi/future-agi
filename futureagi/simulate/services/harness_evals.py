@@ -16,7 +16,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 
-from common.utils.data_injection import effective_data_injection, takes_call_context
+from common.utils.data_injection import effective_data_injection
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
@@ -630,20 +630,53 @@ def _chose_data_injection(config: dict[str, Any]) -> bool:
     )
 
 
+def _without_call_context(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with no ``call_context`` flag in either place a binding can carry one."""
+    stripped = dict(config)
+    if isinstance(stripped.get("data_injection"), dict):
+        stripped["data_injection"] = {
+            k: v
+            for k, v in stripped["data_injection"].items()
+            if k not in ("call_context", "callContext")
+        }
+    run_config = stripped.get("run_config")
+    if isinstance(run_config, dict) and isinstance(
+        run_config.get("data_injection"), dict
+    ):
+        stripped["run_config"] = {
+            **run_config,
+            "data_injection": {
+                k: v
+                for k, v in run_config["data_injection"].items()
+                if k not in ("call_context", "callContext")
+            },
+        }
+    return stripped
+
+
 def with_hosted_call_context(
     run_test_id: uuid.UUID | str,
     config: dict[str, Any] | None,
     template: EvalTemplate,
     model: str | None = None,
 ) -> dict[str, Any] | None:
-    """A new binding's config: call context on by default for an eval that reads it on a harness run, unless the
-    request chose its data injection itself."""
-    if (
-        not isinstance(config, dict)
-        or _chose_data_injection(config)
-        or not takes_call_context(template, config, model)
-        or not is_harness_run_test(run_test_id)
-    ):
+    """A new binding's config on a harness run: call context on by default for an eval that reads it, unless the
+    request chose its data injection itself. An eval on a decision model never keeps a call_context flag (it
+    cannot run with one); any other eval keeps what the request sent. Other run tests are left as they were."""
+    from simulate.services.harness_call_context import (
+        runs_on_decision_model,
+        takes_call_context,
+    )
+
+    if not isinstance(config, dict) or not is_harness_run_test(run_test_id):
+        return config
+    if not takes_call_context(template, config, model):
+        if getattr(template, "eval_type", None) == "agent" and runs_on_decision_model(
+            template, config, model
+        ):
+            return _without_call_context(config)
+        return config
+    if _chose_data_injection(config):
         return config
     return _with_call_context(config, template.config)
 
@@ -667,6 +700,8 @@ def bind_eval_config(
     config_id = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test.id}:{template.id}")
     existing = SimulateEvalConfig.all_objects.filter(id=config_id).first()
     # Both callers bind evals that grade hosted calls, so each call's scenario context is on.
+    from simulate.services.harness_call_context import takes_call_context
+
     bound_config = (
         _with_call_context(template.config, template.config)
         if takes_call_context(template, template.config, _bound_model(template))

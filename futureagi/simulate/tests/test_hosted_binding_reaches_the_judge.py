@@ -22,7 +22,10 @@ from evaluations.engine import instance
 from model_hub.utils.eval_input_validation import validate_eval_inputs
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.services import harness_evals
-from simulate.services.harness_call_context import call_context_for
+from simulate.services.harness_call_context import (
+    call_context_for,
+    takes_call_context,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -218,6 +221,35 @@ def test_a_decision_model_agent_eval_is_bound_as_on_dev(path, model_on):
     _jev_accepts(template, binding)
 
 
+ON_IN_RUN_CONFIG = {"run_config": {"data_injection": {"call_context": True}}}
+
+
+@pytest.mark.parametrize("path", ["eval_group", "run_test"])
+@pytest.mark.parametrize(
+    "sent",
+    [ON_IN_RUN_CONFIG, {"data_injection": {"call_context": True}}],
+    ids=["run_config", "top_level"],
+)
+def test_a_decision_model_eval_saved_with_call_context_keeps_none(path, sent):
+    template = _template(JEV_TEMPLATE_CONFIG, model=JEV)
+    with patch.object(harness_evals, "is_harness_run_test", return_value=True):
+        binding = harness_evals.with_hosted_call_context("run-1", sent, template, None)
+
+    assert "call_context" not in str(binding)
+    _jev_accepts(template, binding)
+
+
+@pytest.mark.parametrize("eval_type", ["code", "llm"])
+def test_any_other_eval_saved_with_call_context_keeps_it_as_on_dev(eval_type):
+    template = _template(NOT_AGENT[eval_type], eval_type=eval_type)
+    with patch.object(harness_evals, "is_harness_run_test", return_value=True):
+        binding = harness_evals.with_hosted_call_context(
+            "run-1", ON_IN_RUN_CONFIG, template, None
+        )
+
+    assert binding == ON_IN_RUN_CONFIG
+
+
 NOT_AGENT = {
     "llm": {
         "eval_type_id": "CustomPromptEvaluator",
@@ -290,6 +322,20 @@ def test_the_gate_is_off_for_an_eval_whose_runtime_takes_no_call_context(
     template.config = {**template.config, "data_injection": {"call_context": True}}
 
     assert call_context_for(NATIVE_CALL, binding, template) is None
+
+
+@pytest.mark.parametrize(
+    "attribute, config_model, takes",
+    [("turing_large", "jev-1.14.0", False), ("jev-1.14.0", "turing_large", True)],
+)
+def test_the_model_is_picked_as_the_engine_picks_it(attribute, config_model, takes):
+    # The template's config model comes before its model attribute, as in binding_model and create_eval_instance.
+    template = _template({**TEMPLATE_CONFIG, "model": config_model}, model=attribute)
+
+    assert takes_call_context(template, {}, None) is takes
+    assert (
+        call_context_for(NATIVE_CALL, ON_IN_RUN_CONFIG, template) is not None
+    ) is takes
 
 
 def test_an_agent_eval_bound_onto_a_decision_model_gets_no_call_context():

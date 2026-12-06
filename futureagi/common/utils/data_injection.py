@@ -67,28 +67,6 @@ def effective_data_injection(
     return (template_config or {}).get("data_injection") or {}
 
 
-def takes_call_context(
-    template: Any, binding_config: Mapping[str, Any] | None, model: str | None = None
-) -> bool:
-    """Whether an eval reads `call_context` at all: an agent eval not run on a decision model, the evals the picker
-    offers call context to. Code, LLM-judge and decision-model evals never get one, whatever their config says."""
-    from evaluations.decision_models import has_decision_prefix, is_decision_model
-
-    if getattr(template, "eval_type", None) != "agent":
-        return False
-    binding_config = binding_config or {}
-    run_config = binding_config.get("run_config")
-    # The model the eval runs on, picked in the order `create_eval_instance` picks it.
-    chosen = (
-        (run_config.get("model") if isinstance(run_config, Mapping) else None)
-        or binding_config.get("model")
-        or model
-        or getattr(template, "model", None)
-        or (getattr(template, "config", None) or {}).get("model")
-    )
-    return not (is_decision_model(chosen) or has_decision_prefix(chosen))
-
-
 class HostedCallContext(dict):
     """The `call_context` the server builds for a hosted harness call. JSON from a request, a dataset row, a span
     or the SDK is a plain dict and never one of these, whatever keys it carries."""
