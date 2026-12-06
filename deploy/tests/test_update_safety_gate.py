@@ -1278,7 +1278,9 @@ class LoaderChildTests(unittest.TestCase):
               "ACTIVATION_PRIVATE_KEY": "parent-activation-key", "ACTIVATION_SIGNING_SERVICE_URL": "https://signer.example",
               "FUTURE_AGI_LICENSE_URL": "https://license.example", "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
               "FUTUREAGI_CLOUD_GATEWAY_URL": "https://gateway.example", "AGENTCC_INTERNAL_URL": "http://gateway.internal",
-              "AGENTCC_INTERNAL_API_KEY": "parent-internal-key", "UNRELATED_SETTING": "kept"}
+              "AGENTCC_INTERNAL_API_KEY": "parent-internal-key", "AGENTCC_GATEWAY_INTERNAL_URL": "http://gw.internal",
+              "AGENTCC_GATEWAY_URL": "https://gw.example", "AGENTCC_API_KEY": "parent-gateway-key",
+              "AGENTCC_HARNESS_API_KEY": "parent-harness-key", "UNRELATED_SETTING": "kept"}
     OK = {"real_django_loader": True, "installed": ["falcon_ai"], "linted": [PATH], "migrations": [],
           "requirements": [], "deferred_ee": []}
 
@@ -1295,9 +1297,9 @@ class LoaderChildTests(unittest.TestCase):
         for env in (ee, oss):
             with self.subTest(key=env["EE_LICENSE_KEY"]):
                 # Only the gate's own fixed values remain; no parent value survives.
-                self.assertEqual(sorted(k for k in env if re.search("LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_INTERNAL", k, re.I)),
-                                 ["AGENTCC_INTERNAL_URL", "EE_LICENSE_KEY", "FUTUREAGI_CLOUD_GATEWAY_URL",
-                                  "FUTURE_AGI_LICENSE_URL"])
+                self.assertEqual(sorted(k for k in env if re.search("LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_", k, re.I)),
+                                 ["AGENTCC_GATEWAY_INTERNAL_URL", "AGENTCC_GATEWAY_URL", "AGENTCC_INTERNAL_URL",
+                                  "EE_LICENSE_KEY", "FUTUREAGI_CLOUD_GATEWAY_URL", "FUTURE_AGI_LICENSE_URL"])
                 self.assertEqual([k for k, v in self.PARENT.items() if env.get(k) == v], ["UNRELATED_SETTING"])
                 self.assertEqual(env["UNRELATED_SETTING"], "kept")
                 self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "tfc.settings.settings")
@@ -1311,7 +1313,7 @@ class LoaderChildTests(unittest.TestCase):
         for inventory in ("ee", "oss"):
             env = self.env(inventory)
             for name in ("FUTURE_AGI_LICENSE_URL", "FUTURE_AGI_TELEMETRY_URL", "FUTUREAGI_CLOUD_GATEWAY_URL",
-                         "AGENTCC_INTERNAL_URL"):
+                         "AGENTCC_GATEWAY_INTERNAL_URL", "AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL"):
                 parts = urlsplit(env[name])
                 with self.subTest(inventory=inventory, name=name):
                     self.assertEqual((parts.scheme, parts.hostname, parts.port), ("http", "127.0.0.1", 9))

@@ -16,7 +16,6 @@ import sys
 import tempfile
 import unittest
 
-import pytest
 from django.db import migrations, models
 from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
@@ -1689,7 +1688,9 @@ gate.django_gate(root,[],gate.document(root/"deploy/update/migration-apps.json")
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
 
 
-@pytest.mark.requires_ee
+@unittest.skipUnless(
+    (ROOT / "futureagi/ee/falcon_ai").is_dir(), "needs the enterprise ee/ package"
+)
 class TestProductionEERegistry(unittest.TestCase):
     """The EE loader pass in the gate's own locked env (uv sync --no-dev)."""
 
@@ -1765,7 +1766,9 @@ assert not getattr(settings, "CLOUD_DEPLOYMENT", ""), "cloud deployment"
 from ee.licensing.activation_client import get_activation_url
 from ee.licensing.heartbeat import get_heartbeat_url
 from tfc.deployment_telemetry.config import get_telemetry_url
-for url in (get_activation_url(), get_heartbeat_url(), get_telemetry_url()):
+from agentcc.services.gateway_client import resolve_gateway_internal_url
+for url in (get_activation_url(), get_heartbeat_url(), get_telemetry_url(),
+            resolve_gateway_internal_url(), settings.FUTUREAGI_CLOUD_GATEWAY_URL):
     parts = urlsplit(url)
     assert (parts.hostname, parts.port) == ("127.0.0.1", 9), url
     try:
@@ -1782,6 +1785,9 @@ print("no egress")
             "EE_LICENSE_KEY": "parent-license",
             "FUTURE_AGI_LICENSE_URL": "https://license.example",
             "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
+            "FUTUREAGI_CLOUD_GATEWAY_URL": "https://gateway.example",
+            "AGENTCC_GATEWAY_INTERNAL_URL": "http://gw.internal",
+            "AGENTCC_GATEWAY_URL": "https://gw.example",
         }
         with patch.dict(os.environ, parent):
             env = gate.gate_env("ee")

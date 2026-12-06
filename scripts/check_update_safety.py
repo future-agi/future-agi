@@ -1137,19 +1137,20 @@ def check_registry_models(apps, registry, mapping, inventory="oss"):
 
 
 # Production OSS settings for loader children (tfc.settings.test deliberately enables EE).
-# License, telemetry, cloud-gateway and internal-gateway URLs point at a closed
-# loopback port, so none of them can be reached from a child.
+# License, telemetry, cloud-gateway and gateway URLs point at a closed loopback
+# port, so none of them can be reached from a child.
 GATE_ENV = {"DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
             "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
             "FUTURE_AGI_TELEMETRY_DISABLED": "true", "FUTURE_AGI_LICENSE_URL": "http://127.0.0.1:9",
             "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9", "FUTUREAGI_CLOUD_GATEWAY_URL": "http://127.0.0.1:9",
-            "AGENTCC_INTERNAL_URL": "http://127.0.0.1:9"}
+            "AGENTCC_GATEWAY_INTERNAL_URL": "http://127.0.0.1:9", "AGENTCC_INTERNAL_URL": "http://127.0.0.1:9",
+            "AGENTCC_GATEWAY_URL": "http://127.0.0.1:9"}
 # A fixed literal that only switches EE apps on (ee_loader.ee_feature_enabled). It is
 # never read from the environment or a secret, and validates as no license.
 EE_GATE_LICENSE = "update-safety-gate-not-a-license"
-# Parent license, cloud, activation and internal-gateway settings (URLs and keys)
-# never reach a child, in either inventory.
-LICENSE_OR_CLOUD = re.compile(r"LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_INTERNAL", re.I)
+# Parent license, cloud, activation and gateway (AGENTCC_*) settings, URLs and
+# keys alike, never reach a child, in either inventory.
+LICENSE_OR_CLOUD = re.compile(r"LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_", re.I)
 CHILD_KEYS = {"real_django_loader", "installed", "linted", "migrations", "requirements", "deferred_ee"}
 EE_CALIBRATION_BUDGET = 180  # seconds, all tags together: the EE report must fit the 15-minute job.
 
