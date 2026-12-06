@@ -68,15 +68,28 @@ func (b *RequestBudget) reserveKey(n int) bool {
 	return true
 }
 
+// PhoneMatcher selects the phone recognizer (see recognize.PhoneMatcher).
+type PhoneMatcher = recognize.PhoneMatcher
+
+// The phone recognizers. PhoneSuperset is the default and the zero value;
+// PhoneParity runs only when the operator selects it.
+const (
+	PhoneSuperset = recognize.PhoneSuperset
+	PhoneParity   = recognize.PhoneParity
+)
+
 // Cache holds ScanText results for one project while request capacity allows.
 // Misses are always scanned. Never share a Cache across projects or requests. A
 // Cache is not safe for concurrent use. A nil *Cache scans without caching
-// and applies only the per-value limits.
+// and applies only the per-value limits. A Cache keeps one phone recognizer
+// for its lifetime, as its cached results depend on it; a nil or zero Cache
+// uses PhoneSuperset.
 type Cache struct {
 	results  map[scanCacheKey]string
 	capped   map[string]struct{} // deterministic ValueLimit in either scan mode
 	request  *RequestBudget
 	budget   *recognize.FindingBudget
+	phone    PhoneMatcher
 	byBudget int
 	byCap    int
 }
@@ -88,11 +101,20 @@ func NewCache() *Cache {
 
 // NewCacheWithBudget takes one project's share. Reuse the returned Cache for
 // all resource groups of that project. A nil budget gives it the full cap.
+// It uses PhoneSuperset.
 func NewCacheWithBudget(b *RequestBudget) *Cache {
 	if b == nil {
 		b = new(RequestBudget)
 	}
 	return &Cache{request: b, budget: b.Project()}
+}
+
+// NewCacheWithPhoneMatcher is NewCacheWithBudget with the given phone
+// recognizer. The receiver passes the process's FI_PII_PHONE_MATCHER choice.
+func NewCacheWithPhoneMatcher(b *RequestBudget, phone PhoneMatcher) *Cache {
+	c := NewCacheWithBudget(b)
+	c.phone = phone
+	return c
 }
 
 // Done returns this project's unspent reserve to the request's shared pool.
@@ -134,6 +156,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 		return text, nil
 	}
 	var budget *recognize.FindingBudget
+	var phone PhoneMatcher
 	key := scanCacheKey{text: text, strict: strict}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
@@ -147,8 +170,9 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 			*c = *NewCache() // initialize a zero-value Cache
 		}
 		budget = c.budget
+		phone = c.phone
 	}
-	out, cacheable, limit := scanTextOnce(text, strict, budget)
+	out, cacheable, limit := scanTextOnce(text, strict, budget, phone)
 	if c != nil {
 		switch limit {
 		case recognize.RequestLimit:
@@ -181,7 +205,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 
 // scanTextOnce reports whether the result belongs in the mode-specific cache.
 // ScanText handles the mode-independent per-value limit separately.
-func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (out string, cacheable bool, limit recognize.Limit) {
+func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget, phone PhoneMatcher) (out string, cacheable bool, limit recognize.Limit) {
 	if scanTooLong(text) {
 		return UnscannableValue, true, recognize.WithinLimits
 	}
@@ -204,7 +228,7 @@ func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (ou
 	if scanRedact != nil {
 		return scanRedact(text), true, recognize.WithinLimits
 	}
-	out, limit = budget.Redact(text)
+	out, limit = budget.RedactWith(text, phone)
 	return out, limit == recognize.WithinLimits, limit
 }
 

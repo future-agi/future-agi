@@ -36,6 +36,12 @@ func BenchmarkRecognizers(b *testing.B) {
 			return collectPhones(text, nil, admit)
 		}, map[string]string{EntityPhone: "(212) 555-0123"})
 	})
+	// The parity matcher, which runs only when the operator selects it.
+	b.Run("collectPhonesParity", func(b *testing.B) {
+		benchmarkCollector(b, text, func(text string, admit func() bool) ([]Finding, bool) {
+			return collectPhonesParity(text, nil, admit)
+		}, map[string]string{EntityPhone: "(212) 555-0123"})
+	})
 
 	// Keep the inspection benchmarks for isolated per-recognizer comparisons.
 	w := wrap(text) // shared by the analyzer; not part of each recognizer's cost
@@ -45,6 +51,7 @@ func BenchmarkRecognizers(b *testing.B) {
 	}{
 		{"email", w, findEmails},
 		{"phone", text, findPhones},
+		{"phone-parity", text, findPhonesParity},
 		{"ip", w, findIPs},
 		{"card", w, findCreditCards},
 		{"ssn", w, findSSNs},

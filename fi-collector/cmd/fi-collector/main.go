@@ -14,7 +14,7 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
-//     FI_PII_SCRUB, ...)
+//     FI_PII_SCRUB, FI_PII_PHONE_MATCHER, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -43,6 +43,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
@@ -508,14 +509,20 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	return c.Trajectory.RequireDormant()
 }
 
-// piiScrubConfig reads the authenticated project's scrub mode. Enforce is
-// the default; a mistyped setting is an error and never turns redaction off.
+// piiScrubConfig reads the authenticated project's scrub mode and the phone
+// recognizer. Enforce and the superset matcher are the defaults; a mistyped
+// setting is an error and never turns redaction off or selects the matcher
+// that masks less.
 func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
 	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
 	if err != nil {
 		return server.PIIScrubConfig{}, err
 	}
-	return server.PIIScrubConfig{Mode: mode}, nil
+	phone, err := server.ParsePIIPhoneMatcher(getenv("FI_PII_PHONE_MATCHER"))
+	if err != nil {
+		return server.PIIScrubConfig{}, err
+	}
+	return server.PIIScrubConfig{Mode: mode, PhoneMatcher: phone}, nil
 }
 
 // startupPIIScrubOption logs the effective mode and wires it into the server.
@@ -531,8 +538,13 @@ func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, e
 	case cfg.Mode == server.PIIScrubOff:
 		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
 			"pii_scrub", cfg.Mode.String())
+	case cfg.PhoneMatcher == piiscrub.PhoneParity:
+		// Parity follows the Python scrubber, so a number its metadata or
+		// rules reject stays unmasked. Make the choice visible.
+		log.Warn("PII scrub phone matcher is parity (FI_PII_PHONE_MATCHER=parity): phone numbers the Python scrubber would not mask are stored as sent",
+			"pii_scrub", cfg.Mode.String(), "pii_phone_matcher", cfg.PhoneMatcher.String())
 	default:
-		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
+		log.Info("PII scrub", "pii_scrub", cfg.Mode.String(), "pii_phone_matcher", cfg.PhoneMatcher.String())
 	}
 	return server.WithPIIScrub(cfg), nil
 }

@@ -7,6 +7,11 @@
 // UTF-8 byte offsets. Every known difference from the Python engine is listed
 // in ../DIVERGENCES.md.
 //
+// There are two phone recognizers (see PhoneMatcher). The default,
+// PhoneSuperset, masks a region-free superset of phone shapes. PhoneParity
+// ports python-phonenumbers' matcher onto github.com/nyaruka/phonenumbers and
+// runs only when an operator selects it.
+//
 // Python's regex engine backtracks and has lookarounds and Unicode-aware \b,
 // \w and \d; Go's regexp has none of these. Each pattern is therefore
 // rewritten so that it consumes exactly one rune of context before and after
@@ -48,9 +53,15 @@ type Finding struct {
 // Analyze returns the entities found in text, de-duplicated the way the
 // analyzer de-duplicates them. The order is highest score first, then by
 // start, then longest first, then by entity name. This inspection API has no
-// refusal result; ingest uses FindingBudget.Redact, not Analyze.
+// refusal result; ingest uses FindingBudget.Redact, not Analyze. It uses the
+// default phone recognizer.
 func Analyze(text string) []Finding {
-	return removeDuplicates(findCandidates(text))
+	return AnalyzeWith(text, PhoneSuperset)
+}
+
+// AnalyzeWith is Analyze with the given phone recognizer.
+func AnalyzeWith(text string, phone PhoneMatcher) []Finding {
+	return removeDuplicates(findCandidates(text, phone))
 }
 
 const maxValueFindings = 10_000
@@ -178,11 +189,16 @@ func (b *FindingBudget) admit(work int) Limit {
 
 // Redact analyzes valid, length-checked text. Refusal discards the entire
 // partial result, even in best-effort mode. The exact-limit case succeeds if
-// there is no further candidate.
+// there is no further candidate. It uses the default phone recognizer.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
+	return b.RedactWith(text, PhoneSuperset)
+}
+
+// RedactWith is Redact with the given phone recognizer.
+func (b *FindingBudget) RedactWith(text string, phone PhoneMatcher) (string, Limit) {
 	work := 0
 	var reason Limit
-	found, ok := collectCandidates(text, func() bool {
+	found, ok := collectCandidatesWith(text, phone, func() bool {
 		reason = b.admit(work)
 		if reason != WithinLimits {
 			return false
@@ -196,7 +212,7 @@ func (b *FindingBudget) Redact(text string) (string, Limit) {
 	return Anonymize(text, removeDuplicates(found)), WithinLimits
 }
 
-func findCandidates(text string) []Finding {
+func findCandidates(text string, phone PhoneMatcher) []Finding {
 	if text == "" {
 		return nil
 	}
@@ -209,13 +225,18 @@ func findCandidates(text string) []Finding {
 	found = findIBANs(w, found)
 	found = findCrypto(text, found)
 	found = findAPIKeys(w, found)
-	return findPhones(text, found)
+	return phone.find(text, found)
 }
 
-// collectCandidates is the streaming ingest path. Unlike Analyze, it must
+// collectCandidates is collectCandidatesWith for the default phone recognizer.
+func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+	return collectCandidatesWith(text, PhoneSuperset, admit)
+}
+
+// collectCandidatesWith is the streaming ingest path. Unlike Analyze, it must
 // be able to stop *before* checking a candidate or growing a result slice.
 // Use the same patterns, validators, match order and body offsets as Analyze.
-func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+func collectCandidatesWith(text string, phone PhoneMatcher, admit func() bool) ([]Finding, bool) {
 	if text == "" {
 		return nil, true
 	}
@@ -341,7 +362,7 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 	if strings.ContainsAny(text, "-_") && !pattern(apiKeyRE, EntityAPIKey, func(string) float64 { return apiKeyScore }) {
 		return nil, false
 	}
-	return collectPhones(text, out, admit)
+	return phone.collect(text, out, admit)
 }
 
 // collectPhones streams the union of qualifying windows. At each digit group
