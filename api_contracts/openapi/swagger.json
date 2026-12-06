@@ -11327,7 +11327,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/GatewayMutationResponse"
+                            "$ref": "#/definitions/GatewayMCPServerUpdateResponse"
                         }
                     },
                     "400": {
@@ -11376,7 +11376,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/GatewayMCPServerUpdateResponse"
+                            "$ref": "#/definitions/GatewayMutationResponse"
                         }
                     },
                     "400": {
