@@ -192,6 +192,20 @@ test('a collector that completes and exits just before the liveness probe is sto
   assert.ok(!result.records.some(row => row.event === 'collector_stale'));
 });
 
+test('a completed checkpoint from another token on the re-read stays stale', async t => {
+  const dir = await directory(t);
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify({ token: 'owned', pid: 99999999, since: timestamp }));
+  await writeFile(path.join(dir, 'collector.json'), JSON.stringify({ token: 'owned', completed: false,
+    records: [{ timestamp, redis: { rejected_connections: 3 } }], dropped: 0 }));
+  const result = await stopDiagnostics(dir, 'failure', { isAlive: () => {
+    writeFileSync(path.join(dir, 'collector.json'), JSON.stringify({ token: 'other', completed: true, records: [{ wrong: true }] }));
+    return false;
+  } });
+  assert.equal(result.collectorStatus, 'collector_stale');
+  assert.equal(result.records[0].redis.rejected_connections, 3);
+  assert.ok(!result.records.some(row => row.wrong));
+});
+
 test('a recycled live PID has a bounded wait and mismatched checkpoints are ignored', async t => {
   const dir = await directory(t);
   await writeFile(path.join(dir, 'state.json'), JSON.stringify({ token: 'owned', pid: process.pid, since: timestamp }));

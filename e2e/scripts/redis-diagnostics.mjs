@@ -278,8 +278,8 @@ export async function stopDiagnostics(outputDir, suiteOutcome, deps = {}) {
         // The collector writes its final checkpoint and exits on its own; that
         // can land between the read above and this probe. When the probe found
         // no such process, its last atomic write is already visible, so one
-        // re-read decides stopped vs stale. (A missing PID in state.json is
-        // not a probe and still reports stale, as before.)
+        // re-read decides stopped vs stale. (With no PID in state.json nothing
+        // is probed, so for that case the re-read is best effort.)
         const final = await readJson(path.join(outputDir, 'collector.json'));
         if (final?.token === state.token) snapshot = final;
         status = snapshot?.completed ? 'stopped' : 'collector_stale';
