@@ -386,13 +386,20 @@ class TestSearchAndDelete:
         assert kwargs["table_name"] == KB_TABLE_NAME
         assert kwargs["input_cols"] == [KB_INDEX_COL_NAME]
 
-    def test_get_subset_kb_id_delegates_with_index_col_type(self, indexer):
+    def test_get_subset_kb_id_delegates_with_index_col_type(self, indexer, mocker):
+        mocker.patch(
+            "model_hub.utils.workspace_scope.knowledge_base_visible",
+            return_value=True,
+        )
         indexer._test_embedding_manager.get_relevant_chunks.return_value = "kb-subset"
 
-        assert indexer.get_subset_kb_id("query", "kb-1") == "kb-subset"
+        result = indexer.get_subset_kb_id("query", "kb-1", organization_id="org-1")
+
+        assert result == "kb-subset"
         kwargs = indexer._test_embedding_manager.get_relevant_chunks.call_args.kwargs
         assert kwargs["eval_id"] == "kb-1"
         assert kwargs["table_name"] == KB_TABLE_NAME
+        assert kwargs["filter_by"] == {"organization_id": "org-1"}
 
     def test_get_data_subset_passes_top_k_and_threshold(self, indexer):
         indexer.get_data_subset_kb_id(["a", "b"], "kb-1", top_k=7)

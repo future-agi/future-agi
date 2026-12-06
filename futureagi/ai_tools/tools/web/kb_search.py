@@ -7,7 +7,6 @@ vector database internally.
 """
 
 from typing import Optional
-from uuid import UUID
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -23,21 +22,13 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
     """Return whether the caller's organization and workspace can see the KB.
 
     Uses the same workspace visibility rule as the knowledge base views. A
-    context without a workspace is limited to the caller's organization.
+    context without a workspace sees what the organization's default
+    workspace sees: knowledge bases with no workspace or in a default
+    workspace, never those of another workspace.
     """
-    from model_hub.models.develop_dataset import KnowledgeBaseFile
-    from model_hub.utils.workspace_scope import workspace_filter
+    from model_hub.utils.workspace_scope import knowledge_base_visible
 
-    try:
-        kb_uuid = UUID(str(kb_id))
-    except (TypeError, ValueError):
-        return False
-
-    return KnowledgeBaseFile.no_workspace_objects.filter(
-        workspace_filter(context.workspace),
-        id=kb_uuid,
-        organization_id=context.organization_id,
-    ).exists()
+    return knowledge_base_visible(kb_id, context.organization_id, context.workspace)
 
 
 class KBSearchInput(PydanticBaseModel):
