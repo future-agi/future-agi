@@ -510,7 +510,10 @@ class LiveCallListenerTokenView(APIView):
         # outside /accounts/), not of the legacy User.organization FK.
         organization = getattr(request, "organization", None)
         if organization is None:
-            return self.gm.forbidden_response("No organization for this request.")
+            refused: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
+            return refused
         denial = voice_sim_gate_response(organization)
         if denial is not None:
             return denial
@@ -608,7 +611,10 @@ class ValidateLiveKitCredentialsView(APIView):
         # The plan of the organization authentication resolved, as above.
         organization = getattr(request, "organization", None)
         if organization is None:
-            return self.gm.forbidden_response("No organization for this request.")
+            refused: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
+            return refused
         denial = voice_sim_gate_response(organization)
         if denial is not None:
             return denial

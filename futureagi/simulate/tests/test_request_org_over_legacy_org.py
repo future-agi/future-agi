@@ -73,9 +73,7 @@ class TestVoicePlanFollowsTheRequestOrganization:
 
         assert _checked_plans(signed_in(u, org_b, ws_b)) == [org_b.id, org_b.id]
 
-    def test_a_user_removed_from_the_fk_organization_is_never_checked_there(
-        self, orgs
-    ):
+    def test_a_user_removed_from_the_fk_organization_is_never_checked_there(self, orgs):
         org_a, ws_a, org_b, ws_b = orgs
         u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
 
