@@ -217,7 +217,9 @@ test(
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
         speed: 0.25,
-        preTerminalDelaySeconds: 180,
+        preTerminalDelaySeconds: 120,
+        trialActiveDelaySeconds: 120,
+        trialActiveDelayRef: 1,
         name: 'Flag-Off Running Env',
       });
       const faultSeeded = seedLiveViewEnvironment({
@@ -234,7 +236,9 @@ test(
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
         speed: 0.25,
-        preTerminalDelaySeconds: 180,
+        preTerminalDelaySeconds: 120,
+        trialActiveDelaySeconds: 120,
+        trialActiveDelayRef: 1,
         name: 'Flag-Off Rollback Env',
       });
       const completedEnvId = completedSeeded.environmentId;
