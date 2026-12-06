@@ -23,6 +23,7 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
 
 logger = structlog.get_logger(__name__)
 
@@ -161,6 +162,45 @@ def source_for_key(key: str, modality: str) -> str | None:
     return _sources_for(modality).get(key)
 
 
+# Every source the grader fills from a call recording or its URL, from the
+# grader's own constants. An eval whose mapping reads one has nothing to grade
+# on an environment that keeps no recordings.
+_RECORDING_SOURCES = RECORDING_KEYS | frozenset(RECORDING_URL_FIELDS)
+
+
+def recordings_kept(artifact_level: str | None) -> bool:
+    """Whether an environment at this artifact level keeps call recordings.
+
+    Read from the ingestion tables so the two can never disagree about which
+    levels admit a recording. An unknown or legacy level, an empty one and
+    ``None`` count as kept: those jobs keep the offer they always had.
+    """
+    # Imported here: the ingestion module is above this one in the import graph.
+    from simulate.services.hosted_harness_ingestion import (
+        _ALLOWED_ARTIFACTS,
+        _RECORDING_ARTIFACT_KINDS,
+    )
+
+    allowed = _ALLOWED_ARTIFACTS.get(str(artifact_level or ""))
+    if allowed is None:
+        return True
+    return not set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS)
+
+
+def reads_recording(mapping: Any) -> bool:
+    """Whether any input in this mapping is filled from a call recording.
+
+    The grader also accepts ``call.``-prefixed spellings of these, so the
+    prefix is ignored.
+    """
+    if not isinstance(mapping, dict):
+        return False
+    return any(
+        str(source or "").removeprefix("call.") in _RECORDING_SOURCES
+        for source in mapping.values()
+    )
+
+
 def _required_keys(template: EvalTemplate) -> list[str]:
     config = template.config or {}
     keys = config.get("required_keys")
@@ -222,6 +262,27 @@ def is_harness_run_test(run_test_id) -> bool:
     return HostedHarnessJob.no_workspace_objects.filter(
         run_test_id=run_test_id
     ).exists()
+
+
+def harness_artifact_level(run_test_id) -> str | None:
+    """The artifact level a recording eval of this run test is checked against.
+
+    For the run-test page's routes, which know the run test but not the
+    environment. Every harness job on it is asked and a level that keeps no
+    recordings wins, so a recording eval is refused if any of them would have
+    nothing to grade. ``None`` when no harness job owns the run test, which
+    ``recordings_kept`` reads as kept.
+    """
+    levels = list(
+        HostedHarnessJob.no_workspace_objects.filter(run_test_id=run_test_id)
+        .order_by("artifact_level")
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    for level in levels:
+        if not recordings_kept(level):
+            return level
+    return levels[0] if levels else None
 
 
 def harness_run_test_ids(run_test_ids) -> set:
@@ -385,7 +446,7 @@ def _resolve_named_template(
 
 
 def offered_templates(
-    organization, workspace, modality: str
+    organization, workspace, modality: str, *, artifact_level: str | None = None
 ) -> list[tuple[EvalTemplate, dict[str, str]]]:
     """Every eval this environment may be graded by, with its resolved inputs.
 
@@ -393,7 +454,8 @@ def offered_templates(
     255-character column a bound row stores it in; listed in the catalog
     (built-in) or this organisation's own (custom); carries a relevant tag
     for the agent kind; is not a draft and not deleted (both in the
-    queryset); and every input it asks for can be filled for this kind.
+    queryset); every input it asks for can be filled for this kind; and, when
+    ``artifact_level`` keeps no recordings, none of those inputs is a recording.
 
     A name shared by more than one visible template — a tenant's own custom
     eval reusing a catalog eval's name, which nothing prevents — is listed
@@ -405,6 +467,7 @@ def offered_templates(
     order is a property of this function.
     """
     offerable = offerable_eval_names()
+    keeps_recordings = recordings_kept(artifact_level)
     candidates_by_name: dict[str, list[EvalTemplate]] = {}
     for template in _visible_templates(organization, workspace):
         name = str(template.name or "")
@@ -430,6 +493,14 @@ def offered_templates(
                 modality=modality,
             )
             continue
+        if not keeps_recordings and reads_recording(mapping):
+            logger.info(
+                "harness_eval_needs_recording",
+                template=name,
+                modality=modality,
+                artifact_level=artifact_level,
+            )
+            continue
         pairs.append((template, mapping))
     # Sorted here rather than trusting the query's own order: grouping by
     # name above no longer asks for a particular query order, so the sort
@@ -438,11 +509,15 @@ def offered_templates(
     return pairs
 
 
-def offered_names(organization, workspace, modality: str) -> set[str]:
+def offered_names(
+    organization, workspace, modality: str, *, artifact_level: str | None = None
+) -> set[str]:
     """Just the names offered for one kind, for gating a name someone sends back."""
     return {
         str(template.name or "")
-        for template, _mapping in offered_templates(organization, workspace, modality)
+        for template, _mapping in offered_templates(
+            organization, workspace, modality, artifact_level=artifact_level
+        )
     }
 
 
@@ -516,11 +591,15 @@ def eval_entry(
     }
 
 
-def offered_evals(organization, workspace, modality: str) -> list[dict[str, Any]]:
+def offered_evals(
+    organization, workspace, modality: str, *, artifact_level: str | None = None
+) -> list[dict[str, Any]]:
     """The catalogue for one agent kind, as entries, sorted by name."""
     return [
         eval_entry(template, mapping, modality)
-        for template, mapping in offered_templates(organization, workspace, modality)
+        for template, mapping in offered_templates(
+            organization, workspace, modality, artifact_level=artifact_level
+        )
     ]
 
 
@@ -549,8 +628,17 @@ def _briefing_entry(entry: dict[str, Any]) -> dict[str, Any]:
     return {field: entry[field] for field in _BRIEFING_FIELDS}
 
 
-def briefing_evals(organization, workspace, modality: str = "") -> list[dict[str, Any]]:
+def briefing_evals(
+    organization,
+    workspace,
+    modality: str = "",
+    *,
+    artifact_level: str | None = None,
+) -> list[dict[str, Any]]:
     """What goes into the job's briefing under ``metadata.available_evals``.
+
+    ``artifact_level`` leaves out the evals that need a recording when the
+    environment keeps none.
 
     Before a contract exists the agent kind is unknown, so the union of both
     lists travels and a name both lists offer is marked ``modality: "any"``,
@@ -561,11 +649,15 @@ def briefing_evals(organization, workspace, modality: str = "") -> list[dict[str
     if modality in ("voice", "text"):
         return [
             _briefing_entry(entry)
-            for entry in offered_evals(organization, workspace, modality)
+            for entry in offered_evals(
+                organization, workspace, modality, artifact_level=artifact_level
+            )
         ]
     by_name: dict[str, dict[str, Any]] = {}
     for kind_modality in ("voice", "text"):
-        for entry in offered_evals(organization, workspace, kind_modality):
+        for entry in offered_evals(
+            organization, workspace, kind_modality, artifact_level=artifact_level
+        ):
             name = str(entry["name"])
             if name in by_name:
                 by_name[name] = {**by_name[name], "modality": "any"}
@@ -599,6 +691,17 @@ class EvalSelectionRefused(Exception):
 
 class EvalSelectionFull(EvalSelectionRefused):
     """The run already binds as many evals as it is allowed to."""
+
+
+def require_recording_if_mapped(
+    name: str, mapping: Any, artifact_level: str | None
+) -> None:
+    if reads_recording(mapping) and not recordings_kept(artifact_level):
+        raise EvalSelectionRefused(
+            name,
+            "needs the call recording, which this environment's artifact "
+            f"level ({artifact_level}) does not keep",
+        )
 
 
 # Agent templates name no model and the default cannot read audio. Overridable per deployment.
@@ -693,9 +796,17 @@ def _tenant_known_names(organization, workspace, names: set[str]) -> set[str]:
 
 
 def eligible_selections(
-    run_test: RunTest, chosen: list[str], modality: str
+    run_test: RunTest,
+    chosen: list[str],
+    modality: str,
+    *,
+    artifact_level: str | None = None,
 ) -> list[tuple[str, EvalTemplate, dict[str, str]]]:
     """The guest's chosen eval names this run can bind, each with its template and mapping.
+
+    A pick that reads a recording is dropped with a warning when
+    ``artifact_level`` keeps none; the briefing union above stays ungated so
+    that drop is logged as what it is rather than as a stale name.
 
     Raises only on a name this tenant never could have been offered. A name
     that was offered at launch but has since gone stale — a template
@@ -786,15 +897,29 @@ def eligible_selections(
                 modality=modality,
             )
             continue
+        if not recordings_kept(artifact_level) and reads_recording(mapping):
+            logger.warning(
+                "harness_eval_selection_needs_recording",
+                run_test_id=str(run_test.id),
+                template=name,
+                artifact_level=artifact_level,
+            )
+            continue
         survivors.append((name, template, mapping))
     return survivors
 
 
 def create_selected_eval_configs(
-    run_test: RunTest, chosen: list[str], modality: str
+    run_test: RunTest,
+    chosen: list[str],
+    modality: str,
+    *,
+    artifact_level: str | None = None,
 ) -> list[SimulateEvalConfig]:
     """Bind the guest's chosen eval names to this run, at most ``MOST_SELECTED_EVALS``."""
-    survivors = eligible_selections(run_test, chosen, modality)
+    survivors = eligible_selections(
+        run_test, chosen, modality, artifact_level=artifact_level
+    )
     kept = survivors[:MOST_SELECTED_EVALS]
     dropped = survivors[MOST_SELECTED_EVALS:]
     if dropped:
@@ -845,7 +970,9 @@ def bound_eval_names(run_test: RunTest) -> set[str]:
     return names
 
 
-def addable_evals(run_test: RunTest, modality: str) -> list[dict[str, Any]]:
+def addable_evals(
+    run_test: RunTest, modality: str, *, artifact_level: str | None = None
+) -> list[dict[str, Any]]:
     """The catalogue a person may still add to this run.
 
     The same offer the sandbox was given, minus **every** eval already bound —
@@ -856,13 +983,22 @@ def addable_evals(run_test: RunTest, modality: str) -> list[dict[str, Any]]:
     bound = bound_eval_names(run_test)
     return [
         entry
-        for entry in offered_evals(run_test.organization, run_test.workspace, modality)
+        for entry in offered_evals(
+            run_test.organization,
+            run_test.workspace,
+            modality,
+            artifact_level=artifact_level,
+        )
         if str(entry["name"]) not in bound
     ]
 
 
 def add_selected_eval(
-    run_test: RunTest, name: str, modality: str
+    run_test: RunTest,
+    name: str,
+    modality: str,
+    *,
+    artifact_level: str | None = None,
 ) -> SimulateEvalConfig:
     """Bind one more eval to a run, refusing with the reason it cannot be bound.
 
@@ -911,6 +1047,7 @@ def add_selected_eval(
         raise EvalSelectionRefused(
             wanted, f"needs {needed}, which a {modality} run does not produce"
         )
+    require_recording_if_mapped(wanted, mapping, artifact_level)
     # The cap is read and then written, so two clicks arriving together would
     # both see room and both bind. The run row is the thing they contend for,
     # so it is the thing to hold.

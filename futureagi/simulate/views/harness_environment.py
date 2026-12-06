@@ -3198,7 +3198,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if refusal is not None:
             return refusal
         return Response(
-            {"evaluations": addable_evals(job.run_test, eval_modality(job))}
+            {
+                "evaluations": addable_evals(
+                    job.run_test,
+                    eval_modality(job),
+                    artifact_level=job.artifact_level,
+                )
+            }
         )
 
     @viewer_denied("add evaluations")
@@ -3233,6 +3239,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_modality(job),
                 required=request.validated_data.get("required"),
                 pass_threshold=request.validated_data.get("pass_threshold"),
+                artifact_level=job.artifact_level,
             )
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
@@ -3308,6 +3315,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             EvalSelectionRefused,
             add_selected_eval,
             regrade_mapping,
+            require_recording_if_mapped,
         )
         from simulate.services.harness_run_evals import queue_eval_for_finished_calls
 
@@ -3356,9 +3364,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         try:
             with transaction.atomic():
                 eval_config = _bound_by_name(job.run_test, wanted) or add_selected_eval(
-                    job.run_test, wanted, modality
+                    job.run_test,
+                    wanted,
+                    modality,
+                    artifact_level=job.artifact_level,
                 )
-                if regrade_mapping(eval_config) is None:
+                mapping = regrade_mapping(eval_config)
+                if mapping is None:
                     # The bind above can return a row with an empty mapping
                     # -- a harness result column, or a person's eval with no
                     # inputs. A harness suite eval can still be graded, by
@@ -3375,6 +3387,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+                require_recording_if_mapped(wanted, mapping, job.artifact_level)
                 counts = queue_eval_for_finished_calls(execution, eval_config)
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
@@ -3425,7 +3438,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         the run's status were put back.
         """
         from simulate.models import TestExecution
-        from simulate.services.harness_evals import is_harness_run_test
+        from simulate.services.harness_evals import (
+            EvalSelectionRefused,
+            is_harness_run_test,
+        )
         from simulate.services.run_regrade import (
             RegradeAlreadyRunning,
             RegradeDispatchFailed,
@@ -3496,6 +3512,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_config_ids,
                 harness_run=harness_run,
                 enable_tool_evaluation=enable_tool_evaluation,
+                artifact_level=job.artifact_level,
             )
         except RegradeEvalNotFound:
             # An eval removed between the check above and the service's own.
@@ -3505,7 +3522,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
-        except RegradeRefused as refused:
+        except (RegradeRefused, EvalSelectionRefused) as refused:
             return Response(
                 build_error_envelope(
                     str(refused), status_code=status.HTTP_400_BAD_REQUEST
@@ -3673,7 +3690,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             has_own_mapping,
             update_eval_config,
         )
-        from simulate.services.harness_evals import is_harness_run_test
+        from simulate.services.harness_evals import (
+            EvalSelectionRefused,
+            is_harness_run_test,
+            require_recording_if_mapped,
+        )
 
         job, refusal = self._run_test_job(request, pk)
         if refusal is not None:
@@ -3713,6 +3734,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         def keeps_its_inputs(edited):
             if not has_own_mapping(edited):
                 raise EvalConfigEditRefused(f"{name} needs at least one input mapped")
+            if "mapping" in request.validated_data:
+                require_recording_if_mapped(name, edited.mapping, job.artifact_level)
 
         try:
             with transaction.atomic():
@@ -3724,7 +3747,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     before_save=keeps_its_inputs,
                 )
                 _touch_content(job)
-        except EvalConfigEditRefused as refused:
+        except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
             return Response(
                 build_error_envelope(
                     str(refused), status_code=status.HTTP_400_BAD_REQUEST
