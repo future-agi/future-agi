@@ -16,6 +16,7 @@ import {
   annotationIds,
   duplicateFlowIds,
   flowIdsAndAreas,
+  readFlowSpecFiles,
 } from "./flow-ids.mjs";
 
 test("reads flow ids and areas from annotation literals", () => {
@@ -78,12 +79,15 @@ test("only a flowAnnotation call claims an id; mentions, tables and other object
 });
 
 test("only the top-level id of the annotation object claims; strings, comments, regexes and nested objects do not", () => {
-  // The real id comes after every decoy and after unbalanced brackets, so a
-  // reader that counts brackets or ids in strings and comments gets it wrong.
+  // The real id comes after every decoy and after a stray bracket in a comment,
+  // two strings, a template and a regex. Every stray bracket opens, so none can
+  // cancel another: a reader that counts any one of them, or reads an id in a
+  // string or comment, gets it wrong.
   const spec = `const ACK = /^I've checked the (changes|files)$/;
   test('x', { annotation: flowAnnotation({
     // id: 'OBS-E2E-900', and a stray ( bracket
-    note: "id: 'OBS-E2E-901' )", extra: { id: 'OBS-E2E-902' }, steps: ['open (the) dialog', "don't"],
+    note: "id: 'OBS-E2E-901' [", extra: { id: 'OBS-E2E-902' }, steps: ['open (the dialog', "don't"],
+    hint: \`id: 'OBS-E2E-904' { \${count}\`, match: /\\(/,
     id: 'OBS-E2E-010', area: "observe",
   }) });
   // annotation: flowAnnotation({ id: 'OBS-E2E-903' })
@@ -93,12 +97,39 @@ test("only the top-level id of the annotation object claims; strings, comments, 
     duplicateFlowIds([
       ["flows/a.spec.ts", spec],
       ["flows/b.spec.ts", annotated("OBS-E2E-010")],
-      ...["OBS-E2E-900", "OBS-E2E-901", "OBS-E2E-902", "OBS-E2E-903", "OBS-E2E-011"].map(
+      ...["OBS-E2E-900", "OBS-E2E-901", "OBS-E2E-902", "OBS-E2E-903", "OBS-E2E-904", "OBS-E2E-011"].map(
         (id, i) => [`flows/decoy-${i}.spec.ts`, annotated(id)],
       ),
     ]),
     [["OBS-E2E-010", ["flows/a.spec.ts", "flows/b.spec.ts"]]],
   );
+});
+
+test("a template nested in a ${...} is masked on its own, even with an odd quote in it", () => {
+  // Read as one template up to the next backtick, the quote in it's would open
+  // a string and blank the flowAnnotation call below.
+  const spec = [
+    'const label = `${done ? `it\'s ${count} done` : "open"}`;',
+    // An object inside ${...}: its } must not end the substitution early.
+    "const tag = `${fmt({ n: count }, `it's`)} done`;",
+    "test('x', { annotation: flowAnnotation({",
+    "  hint: `{ ${kind} [`, title: `${ready ? `id: 'OBS-E2E-905'` : `later`}`,",
+    "  id: 'OBS-E2E-021', area: \"observe\",",
+    "}) });",
+  ].join("\n");
+  assert.deepEqual(annotationIds(spec), ["OBS-E2E-021"]);
+});
+
+test("a slash after a postfix ++ or -- divides, and after a lone + or - opens a regex", () => {
+  // Misread, the slash pair would blank the quote that opens 'a/b', or the
+  // quote in don't would open a string, and either one hides the call below.
+  for (const [line, id] of [
+    ["const half = steps++ / 2, path = 'a/b';", "OBS-E2E-022"],
+    ["const half = steps-- / 2, path = 'a/b';", "OBS-E2E-023"],
+    ["const size = total + /don't/.source.length;", "OBS-E2E-024"],
+    ["const size = total - /don't/.source.length;", "OBS-E2E-025"],
+  ])
+    assert.deepEqual(annotationIds(`${line}\n${annotated(id)}`), [id], line);
 });
 
 test("the --duplicates mode exits 1 on a clash and 0 without one", () => {
@@ -138,6 +169,19 @@ test("no two specs in this tree claim one flow id", () => {
     encoding: "utf8",
   });
   assert.match(out, /Every flow id is claimed by one spec file\./);
+  // An independent count from the raw text: every flowAnnotation({ id: '...'
+  // call with the id written first, on a line with no slash before it. The
+  // reader must claim each one, so a masking slip that drops a claim fails
+  // here instead of passing as no clash.
+  const direct = /^[^\n/]*\bflowAnnotation\(\{\s*id:\s*['"]([A-Z]+-E2E-\d{3})['"]/gm;
+  let counted = 0;
+  for (const [file, text] of readFlowSpecFiles(e2e)) {
+    const claimed = annotationIds(text);
+    const ids = [...text.matchAll(direct)].map((m) => m[1]);
+    counted += ids.length;
+    assert.deepEqual(ids.filter((id) => !claimed.includes(id)), [], file);
+  }
+  assert.ok(counted > 0, "the independent count read no flowAnnotation calls");
 });
 
 test("the planning job runs the base commit's reader over the candidate's specs as text", () => {
