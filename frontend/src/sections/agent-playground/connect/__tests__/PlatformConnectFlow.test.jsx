@@ -395,18 +395,67 @@ describe("PlatformConnectFlow", () => {
     ).toBeInTheDocument();
   });
 
-  it("holds a number the agent API won't save, and says why", () => {
+  it("uses the same E.164 phone error in the field and footer without contradictory 10–12 digit copy", () => {
     renderFlow("phone");
 
     type("Agent name", "Front desk");
+    type("System prompt", "Help callers.");
     fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
-      target: { value: "+4915123456789" },
+      target: { value: "4155551234" },
     });
+    expect(connect()).toBeEnabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "41555" },
+    });
+    expect(connect()).toBeDisabled();
+    expect(
+      screen.getAllByText(/Enter exactly 10 digits after \+1/).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText(/Use 10–12 digits with the country code/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets a standalone Retell AI connect choose Chat and submits agent_type text", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        exists: false,
+        agent: { id: "a-chat", agent_name: "Parcel Chat" },
+      },
+    });
+    renderFlow("retell");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    type("Agent name", "Parcel Chat");
+    type("Chat agent ID", "agent_chat_1");
+    typeSecret("Retell API key", "key_chat");
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body.provider).toBe("retell");
+    expect(body.agent_type).toBe("text");
+  });
+
+  it("rejects insecure or malformed LiveKit URLs inline and accepts wss:// or https://", () => {
+    renderFlow("livekit");
+
+    type("Agent name", "LiveKit voice");
+    type("LiveKit agent name", "my-agent");
+    type("LiveKit URL", "http://insecure.example.invalid");
+    typeSecret("LiveKit API key", "key");
+    typeSecret("LiveKit API secret", "secret");
+    type("System prompt", "Help callers.");
 
     expect(connect()).toBeDisabled();
     expect(
-      screen.getByText("Use 10–12 digits with the country code"),
-    ).toBeInTheDocument();
+      screen.getAllByText(/LiveKit URL must start with wss:\/\/ or https:\/\//)
+        .length,
+    ).toBeGreaterThan(0);
+
+    type("LiveKit URL", "https://acme.livekit.cloud");
+    expect(connect()).toBeEnabled();
   });
 
   it("won't let a viewer connect", () => {
