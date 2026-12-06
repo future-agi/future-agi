@@ -55,7 +55,7 @@ class EvalTextLLM:
         if fewshots is None:
             fewshots = []
         if llm:
-            self.llm = llm
+            self.llm = llm.as_judge() if isinstance(llm, LLM) else llm
         else:
             self.llm = LLM(
                 is_judge=True,

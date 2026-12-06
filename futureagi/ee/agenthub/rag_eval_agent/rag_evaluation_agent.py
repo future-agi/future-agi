@@ -28,7 +28,7 @@ class DataProcessor:
         self.fewshots = fewshots
 
         if llm:
-            self.llm = llm
+            self.llm = llm.as_judge() if isinstance(llm, LLM) else llm
         else:
             _cfg = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
             self.llm = LLM(

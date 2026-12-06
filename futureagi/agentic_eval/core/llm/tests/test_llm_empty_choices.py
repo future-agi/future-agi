@@ -123,8 +123,15 @@ def test_selected_completion_returns_verbatim_content():
 
 
 @pytest.mark.parametrize("chunks", [[], [None], ["Pass", None]])
-def test_stream_checks_assembled_text_not_usage_chunks(chunks):
+@pytest.mark.parametrize("judge", [False, True], ids=["generation", "judge"])
+def test_stream_checks_assembled_text_not_usage_chunks(chunks, judge):
     llm = _make_llm()
+    llm.is_judge = judge
+    statuses = []
+
+    def record_status(organization_id, message, **kwargs):
+        statuses.append(message["streaming_status"])
+
     stream = []
     for text in chunks:
         choices = []
@@ -135,23 +142,25 @@ def test_stream_checks_assembled_text_not_usage_chunks(chunks):
     with (
         patch.object(llm, "_requires_managed_transport", return_value=False),
         patch.object(llm, "_handle_final_fallback") as fallback,
-        patch("agentic_eval.core.llm.llm.call_websocket") as ws,
+        patch("agentic_eval.core.llm.llm.call_websocket", side_effect=record_status),
         patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
         patch(
             "agentic_eval.core.llm.llm.litellm.completion", return_value=stream
         ) as create,
     ):
-        if "Pass" in chunks:
-            assert llm._get_completion_content([], streaming=True) == "Pass"
-        else:
+        if judge and "Pass" not in chunks:
             with pytest.raises(EmptyCompletionError):
                 llm._get_completion_content([], streaming=True)
+        else:
+            expected = "Pass" if "Pass" in chunks else ""
+            assert llm._get_completion_content([], streaming=True) == expected
     create.assert_called_once()
     fallback.assert_not_called()
-    # The message dict is reused, so only the last call shows the final state.
-    final = ws.call_args.args[1]
-    assert final["streaming_status"] == ("completed" if "Pass" in chunks else "error")
+    if "Pass" in chunks:
+        assert statuses == ["started", "running", "completed"]
+    else:
+        assert statuses == ["started", "error" if judge else "completed"]
 
 
 @pytest.mark.parametrize(
@@ -162,13 +171,15 @@ def test_stream_checks_assembled_text_not_usage_chunks(chunks):
     ],
 )
 @pytest.mark.parametrize("judge", [False, True], ids=["generation", "judge"])
-def test_empty_async_stream_terminal_status(stream_type, sender, judge):
+@pytest.mark.parametrize("has_chunk", [False, True], ids=["zero-yield", "usage-only"])
+def test_empty_async_stream_terminal_status(stream_type, sender, judge, has_chunk):
     llm = _make_llm()
     llm.is_judge = judge
     ws_manager = AsyncMock()
 
     async def stream():
-        yield types.SimpleNamespace(choices=[])
+        if has_chunk:
+            yield types.SimpleNamespace(choices=[])
 
     with (
         patch.object(llm, "_requires_managed_transport", return_value=False),

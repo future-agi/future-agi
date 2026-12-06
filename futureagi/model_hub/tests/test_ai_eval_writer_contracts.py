@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -136,13 +137,22 @@ class TestAIEvalWriterGeneration:
     @pytest.mark.parametrize("contents", [[], [None], [""]])
     def test_empty_upstream_is_not_a_bad_request(self, auth_client, contents):
         from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.utils.model_config import ModelConfigs
 
         choices = [SimpleNamespace(message=SimpleNamespace(content=t)) for t in contents]
         upstream = SimpleNamespace(choices=choices)
+        expected_model = "test-bedrock-model"
         with (
-            patch.object(LLM, "_init_client"),
-            patch.object(LLM, "_requires_managed_transport", return_value=True),
-            patch.object(LLM, "_try_gateway_completion", return_value=upstream) as create,
+            patch.object(
+                ModelConfigs,
+                "HAIKU_4_5_BEDROCK_ARN",
+                replace(ModelConfigs.HAIKU_4_5_BEDROCK_ARN, model_name=expected_model),
+            ),
+            patch.object(LLM, "_init_client"),  # no optional gateway client
+            patch(
+                "agentic_eval.core.llm.llm.litellm.completion", return_value=upstream
+            ) as create,
+            patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
             patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         ):
             response = auth_client.post(
@@ -150,7 +160,9 @@ class TestAIEvalWriterGeneration:
                 {"description": "Check factual accuracy", "output_format": "prompt"},
                 format="json",
             )
-        create.assert_called_once()
+        assert create.call_args_list[0].kwargs["model"] == expected_model
+        if choices:
+            create.assert_called_once()
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
 
     def test_llm_failure_surfaces_as_5xx(self, auth_client):

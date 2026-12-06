@@ -6,6 +6,7 @@ import re
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import copy
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -716,6 +717,14 @@ class LLM:
         else:
             self.cost.update(catalog)
 
+    def as_judge(self) -> "LLM":
+        """Share clients and usage counters without changing the caller's policy."""
+        if self.is_judge:
+            return self
+        judge = copy(self)
+        judge.is_judge = True
+        return judge
+
     def _validate_judge_choice(self, response: Any) -> None:
         if self.is_judge:
             require_choice(response)
@@ -871,6 +880,7 @@ class LLM:
                             send_to_uuid=True,
                             uuid=uuid,
                         )
+                        chunk = None
                         for i, chunk in enumerate(response):
                             try:
                                 if chunk.choices and chunk.choices[0].delta:
@@ -899,6 +909,9 @@ class LLM:
                         )
                         if empty_verdict:
                             raise EmptyCompletionError()
+                        if chunk is None:
+                            self.last_finish_reason = None
+                            return ""
                         response = chunk
                     else:
                         self._validate_judge_choice(response)
@@ -1215,6 +1228,7 @@ class LLM:
 
                         # Stream chunks
                         i = 0
+                        chunk = None
                         async for chunk in response:
                             try:
                                 if chunk.choices and chunk.choices[0].delta:
@@ -1299,7 +1313,6 @@ class LLM:
 
                         empty_verdict = self.is_judge and not response_content
                         status = "error" if empty_verdict else "completed"
-                        # Send completed message
                         if type in ("improve_id", "improve_prompt"):
                             await ws_manager.send_improve_prompt_activity_message(
                                 improve_id=uuid or "",
@@ -1327,6 +1340,8 @@ class LLM:
                             await ws_manager._send_to_channel(message)
                         if empty_verdict:
                             raise EmptyCompletionError()
+                        if chunk is None:
+                            return ""
 
                         self._update_token_usage(chunk)
                         self._update_cost()
