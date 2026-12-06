@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JOBS } from '../../benchmarks/context-hub/jobs.mjs';
-import { baselineReport, compareActionRuns, comparisonContract, runJourney, validateProvenance } from '../../benchmarks/context-hub/runner.mjs';
+import { approvedEnvironment, baselineReport, compareActionRuns, comparisonContract, runJourney, validateProvenance } from '../../benchmarks/context-hub/runner.mjs';
 import { extractDocumentedBaselines } from '../../benchmarks/context-hub/flow-audit.mjs';
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
 import { digest, sha256 } from '../../lib/skills-r3/canonical.mjs';
@@ -163,4 +163,30 @@ test('provenance rejects Mac, unknown packages and synthetic checkout markers', 
   assert.throws(() => validateProvenance({ ...provenance, environment: 'mac' }));
   assert.throws(() => validateProvenance({ ...provenance, package_hashes: [] }));
   assert.throws(() => validateProvenance({ ...provenance, product_head: 'gitify' }));
+});
+
+test('CI runner provenance accepts exactly the hosted and Blacksmith identities', () => {
+  const ci = { ...provenance, project: undefined, run_id: '42' };
+  for (const identity of [{ environment: 'github', runner: 'ubuntu-24.04' }, { environment: 'blacksmith', runner: 'blacksmith-8vcpu-ubuntu-2404' }]) {
+    assert.equal(approvedEnvironment({ ...ci, ...identity }), true);
+    validateProvenance({ ...ci, ...identity });
+    assert.throws(() => validateProvenance({ ...ci, ...identity, run_id: undefined }));
+    assert.throws(() => validateProvenance({ ...ci, ...identity, run_id: 'latest' }));
+  }
+  for (const bad of [
+    { environment: 'github', runner: 'ubuntu-latest' },
+    { environment: 'github', runner: 'ubuntu-22.04' },
+    { environment: 'github', runner: 'self-hosted' },
+    { environment: 'github', runner: 'blacksmith-8vcpu-ubuntu-2404' },
+    { environment: 'blacksmith', runner: 'ubuntu-24.04' },
+    { environment: 'blacksmith', runner: 'blacksmith-ubuntu-2404' },
+    { environment: 'hosted', runner: 'ubuntu-24.04' },
+  ]) {
+    assert.equal(approvedEnvironment({ ...ci, ...bad }), false, JSON.stringify(bad));
+    assert.throws(() => validateProvenance({ ...ci, ...bad }));
+  }
+  // GCP and E2B are unchanged.
+  assert.equal(approvedEnvironment({ environment: 'gcp', project: 'fagi-omega-staging' }), true);
+  assert.equal(approvedEnvironment({ environment: 'gcp', project: 'production' }), false);
+  assert.equal(approvedEnvironment({ environment: 'e2b' }), true);
 });

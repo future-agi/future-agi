@@ -1200,15 +1200,31 @@ interpreter, then verifies the installed lock. Case 021 checks the disabled
 runtime UI on distributed and the enabled UI on native; an attached backend
 with no topology declared is checked against its own targets API.
 
-### Registered Skills journeys on Blacksmith runners
+### Registered Skills journeys on hosted runners (Blacksmith override)
 
 `e2e-ci.yml` calls `skills-e2e-journeys.yml` **in the same Actions run**, after
 both package producers succeed. Each of the seven cases runs on its own
-ephemeral `blacksmith-8vcpu-ubuntu-2404` runner (8 vCPU, 32 GB, 160 GB disk), all
-seven in parallel. On a pull request, only the journeys the change can affect
+ephemeral runner, all seven in parallel:
+
+| Runner | When | Resources |
+| --- | --- | --- |
+| GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith` | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
+| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` | 8 vCPU, 32 GB RAM, 160 GB disk |
+
+The override is for occasional, explicitly chosen runs only. If hosted runners
+stop being free or stop fitting, the next tier is the GCP test project, not
+Blacksmith. While set, the override applies to every journey of every run and
+nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
+$10 per day. Actions expression comparison ignores case, so `Blacksmith`
+also selects it. Both runners share the same 185-minute job limit (170 minutes
+for the case), which keeps the journeys inside the merge queue's 240-minute check
+timeout; the hosted runner builds the images cold on half the CPUs, so a case
+takes longer there.
+
+On a pull request, only the journeys the change can affect
 run (`journeys` in the `changes` job of `e2e-ci.yml`): a change to shared Skills
 code, the stack or these workflows runs all seven, a journey-only change runs
-that journey, and an unrelated change runs none. Fork PRs run none (no paid runners for untrusted code); the dev push after merge runs all seven. Pushes to dev and main, merge
+that journey, and an unrelated change runs none. Fork PRs run none (untrusted code never gets a journey runner); the dev push after merge runs all seven. Pushes to dev and main, merge
 groups and nightly runs always run all seven. The runner verifies the pair against the producer digest and
 the exact tested SHA; 063 also verifies the application wheel instead of
 rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
@@ -1225,5 +1241,5 @@ How it is kept safe and private:
 
 1. The jobs hold only `contents: read`. There is no cloud identity, SSH key, package credential or personal API key; each case creates its own synthetic actors. Fork PRs never enter the job and cannot satisfy coverage through a skip.
 2. The job log is public, so the worker sends all build, stack and Playwright output to a private file on the runner, which is discarded with it. Only fixed stage names, UTC timestamps, failure locations and the validated result JSON are uploaded as the seven `skills-journey-*` artifacts.
-3. Each result is provenance `environment: blacksmith` with the runner label and this Actions run ID. `skills-coverage.py reconcile --run-id` accepts only this run's results, so an earlier run, another commit or a differently labelled result does not count.
-4. The Blacksmith GitHub app must have access to this repository. Set the required branch/merge-queue check to **E2E Tests Pass**.
+3. Each result carries the job's own runner identity and this Actions run ID: `environment: github` with runner `ubuntu-24.04`, or `environment: blacksmith` with runner `blacksmith-8vcpu-ubuntu-2404`. Both values come from the job's `runs-on` condition and env, never from pull request input, and on the hosted runner the worker also requires GitHub's `RUNNER_ENVIRONMENT=github-hosted`. `skills-coverage.py reconcile --run-id` accepts only these two exact pairs, with every record matching its file, and only this run's results, so an earlier run, another commit, an unknown runner or a crossed environment/label does not count.
+4. The Blacksmith GitHub app must have access to this repository for the override to work. Set the required branch/merge-queue check to **E2E Tests Pass**.

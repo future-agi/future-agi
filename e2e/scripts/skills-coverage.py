@@ -175,10 +175,18 @@ def failure_summary(report):
     return lines
 
 
-# These cases are executed on registered GCP workers, not a hosted runner
-# claiming a GCP environment. Their reporter checks the exact Playwright test,
-# expected status and single attempt before emitting its allowlisted result.
-JOURNEY_RUNNER = "blacksmith-8vcpu-ubuntu-2404"
+# These cases run in skills-e2e-journeys.yml, one ephemeral runner per case:
+# the GitHub-hosted ubuntu-24.04 runner by default, or Blacksmith when the
+# repository variable SKILLS_JOURNEY_RUNNER is 'blacksmith'. Exactly these two
+# (environment, runner) identities are accepted, as pairs. Their reporter
+# checks the exact Playwright test, expected status and single attempt before
+# emitting its allowlisted result.
+# A tuple, not a set: membership by equality, so a non-string value from the
+# result JSON is rejected rather than raising on hashing.
+JOURNEY_IDENTITIES = (
+    ("github", "ubuntu-24.04"),
+    ("blacksmith", "blacksmith-8vcpu-ubuntu-2404"),
+)
 
 
 ALL_JOURNEYS = ("j3", "j4", "056", "057", "058", "059", "063")
@@ -220,10 +228,11 @@ def registered_passes(directory, commit, sdk, pair_sha, sdk_sha, application_sha
             raise ValueError("Unexpected registered result")
         key, statuses = cases[case]
         records = data["records"]
+        identity = (data.get("environment"), data.get("runner"))
         if (key in seen or data["sha"] != commit or data["passed"] is not True or data["count"] != 1
-                or data["pair_sha256"] != pair_sha or data["environment"] != "blacksmith"
-                or data.get("runner") != JOURNEY_RUNNER or data.get("run_id") != run_id
-                or not all(r.get("environment") == "blacksmith" and r.get("runner") == JOURNEY_RUNNER
+                or data["pair_sha256"] != pair_sha or identity not in JOURNEY_IDENTITIES
+                or data.get("run_id") != run_id
+                or not all((r.get("environment"), r.get("runner")) == identity
                            and r.get("run_id") == run_id for r in records)
                 or len(records) != len(statuses) or {r["name"]: r["status"] for r in records} != statuses
                 or not all(r["product_head"] == commit and r["sdk_commit"] == sdk for r in records)):
@@ -310,7 +319,7 @@ if __name__ == "__main__":
     p.add_argument("--pair-sha", required=True)
     p.add_argument("--sdk-sha", required=True)
     p.add_argument("--application-sha", required=True)
-    p.add_argument("--run-id", required=True, help="Actions run whose Blacksmith journeys produced the results")
+    p.add_argument("--run-id", required=True, help="Actions run whose registered journeys (hosted or Blacksmith) produced the results")
     p.add_argument("--journeys", required=True, help="JSON list of the registered journeys this run selected")
     args = parser.parse_args()
     try:
