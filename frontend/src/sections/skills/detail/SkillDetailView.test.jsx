@@ -16,25 +16,66 @@ import VersionsTab from "../versions/VersionsTab";
 import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 import SkillDetailView from "./SkillDetailView";
 
-const access = vi.hoisted(() => ({ isViewer: false, archivedReady: false, canAdmin: true }));
-vi.mock("src/api/skills/context-dependents", () => ({ useContextDependents: vi.fn(() => ({ data: undefined })) }));
-vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: access.isViewer, canWrite: !access.isViewer, canAdmin: access.canAdmin }) }));
-vi.mock("../sources/GitHubSourcePanel", () => ({ default: () => null, GitHubSourceStatus: () => null }));
+const access = vi.hoisted(() => ({
+  isViewer: false,
+  archivedReady: false,
+  canAdmin: true,
+}));
+vi.mock("src/api/skills/context-dependents", () => ({
+  useContextDependents: vi.fn(() => ({ data: undefined })),
+}));
+vi.mock("../utils/access", () => ({
+  useSkillsAccess: () => ({
+    ready: true,
+    isViewer: access.isViewer,
+    canWrite: !access.isViewer,
+    canAdmin: access.canAdmin,
+  }),
+}));
+vi.mock("../sources/GitHubSourcePanel", () => ({
+  default: () => null,
+  GitHubSourceStatus: () => null,
+}));
 vi.mock("src/api/skills", () => ({
   useSkill: vi.fn(),
   useSkillVersion: () => ({ data: { digest: "sha256:" + "a".repeat(64) } }),
   useArchiveSkill: vi.fn(),
-  useSkillVersions: vi.fn(() => ({ data: { results: [{ id: "version-1", number: 1 }, { id: "version-2", number: 2 }] } })),
+  useSkillVersions: vi.fn(() => ({
+    data: {
+      results: [
+        { id: "version-1", number: 1 },
+        { id: "version-2", number: 2 },
+      ],
+    },
+  })),
   archivedSkillsReady: () => access.archivedReady,
   downloadVersionZip: vi.fn(),
   getSkillErrorCode: (error) => error?.code,
 }));
-vi.mock("../components/VersionSelect", () => ({ default: ({ value, onChange, label, ariaLabel }) => <select aria-label={ariaLabel || label} value={value} onChange={(event) => onChange(Number(event.target.value))}><option value="1">v1</option><option value="2">v2</option><option value="label:production">Production</option><option value="label:latest">Latest</option></select> }));
+vi.mock("../components/VersionSelect", () => ({
+  default: ({ value, onChange, label, ariaLabel }) => (
+    <select
+      aria-label={ariaLabel || label}
+      value={value}
+      onChange={(event) => onChange(Number(event.target.value))}
+    >
+      <option value="1">v1</option>
+      <option value="2">v2</option>
+      <option value="label:production">Production</option>
+      <option value="label:latest">Latest</option>
+    </select>
+  ),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
-vi.mock('src/api/skills/j1-migration-export', () => ({ useMigrationExport: () => ({ mutateAsync: vi.fn() }) }));
+vi.mock("src/api/skills/j1-migration-export", () => ({
+  useMigrationExport: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("src/config-global", () => ({ HOST_API: "https://api.example.test" }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("./FilesTab", () => ({ default: () => <p>Published file viewer</p> }));
+vi.mock("./SkillAgentsTab", () => ({
+  default: () => <p>Attached agents view</p>,
+}));
 vi.mock("./UsageTab", () => ({ default: () => <p>Usage view</p> }));
 vi.mock("./UseSkillPanel", () => ({ default: () => <p>Install commands</p> }));
 vi.mock("../versions/VersionsTab", () => ({
@@ -42,19 +83,47 @@ vi.mock("../versions/VersionsTab", () => ({
 }));
 // Stream A components (lane ST10) are stand-ins here: this suite checks only where the shell
 // places them and what it hands them (SKILL-TRACES §10 UXF5 commit 2).
-const runtime = vi.hoisted(() => ({ tab: vi.fn(), chip: vi.fn(), check: vi.fn() }));
+const runtime = vi.hoisted(() => ({
+  tab: vi.fn(),
+  chip: vi.fn(),
+  check: vi.fn(),
+}));
 vi.mock("../runtime/RuntimeTab", () => ({
-  default: (props) => { runtime.tab(props); return <section aria-label="Runtime view"><button type="button" onClick={() => props.onRollback(1)}>Roll back to v1</button><button type="button" onClick={props.onCheckTracing}>Check tracing from diagnosis</button></section>; },
+  default: (props) => {
+    runtime.tab(props);
+    return (
+      <section aria-label="Runtime view">
+        <button type="button" onClick={() => props.onRollback(1)}>
+          Roll back to v1
+        </button>
+        <button type="button" onClick={props.onCheckTracing}>
+          Check tracing from diagnosis
+        </button>
+      </section>
+    );
+  },
 }));
 vi.mock("../runtime/MoveStateChip", () => ({
-  default: (props) => { runtime.chip(props); return <span>Watching v2 · 18 h left</span>; },
+  default: (props) => {
+    runtime.chip(props);
+    return <span>Watching v2 · 18 h left</span>;
+  },
 }));
 vi.mock("../runtime/CheckTracing", () => ({
-  default: (props) => { runtime.check(props); return <section aria-label="Check tracing">{props.canCheck ? "can check" : "viewer"}</section>; },
+  default: (props) => {
+    runtime.check(props);
+    return (
+      <section aria-label="Check tracing">
+        {props.canCheck ? "can check" : "viewer"}
+      </section>
+    );
+  },
 }));
 const skill = {
   id: "skill-a",
-  name: "support-policy", permissions: { canArchive: true }, releaseRevision: 2,
+  name: "support-policy",
+  permissions: { canArchive: true },
+  releaseRevision: 2,
   description: "Use when answering support policy questions.",
   latestVersion: 4,
   labels: [{ name: "production", version: 2 }],
@@ -100,7 +169,8 @@ function show(search = "") {
   );
 }
 beforeEach(() => {
-  access.archivedReady = false; access.canAdmin = true;
+  access.archivedReady = false;
+  access.canAdmin = true;
   vi.clearAllMocks();
   access.isViewer = false;
   useSkill.mockReturnValue(success(skill));
@@ -114,19 +184,31 @@ beforeEach(() => {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
   });
 });
-afterEach(() => { cleanup(); setSkillTracesOverride(null); });
+afterEach(() => {
+  cleanup();
+  setSkillTracesOverride(null);
+});
 
 describe("Skill detail route", () => {
-  it('archives with the release revision reviewed when confirmation opened', async () => {
+  it("archives with the release revision reviewed when confirmation opened", async () => {
     const current = { ...skill, releaseRevision: 2 };
     useSkill.mockReturnValue(success(current));
     show();
-    fireEvent.click(screen.getByRole('button', { name: 'Skill actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
     // A later refetch/policy change must not silently advance this precondition.
     current.releaseRevision = 5;
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' }));
-    await waitFor(() => expect(useArchiveSkill().mutateAsync).toHaveBeenCalledWith({ id: skill.id, expectedReleaseRevision: 2 }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Archive",
+      }),
+    );
+    await waitFor(() =>
+      expect(useArchiveSkill().mutateAsync).toHaveBeenCalledWith({
+        id: skill.id,
+        expectedReleaseRevision: 2,
+      }),
+    );
   });
   it("reads the route ID, shows production and own/other draft actions", () => {
     show();
@@ -147,12 +229,18 @@ describe("Skill detail route", () => {
     useSkill.mockReturnValue(
       success({ ...skill, hasDraft: false, drafts: [] }),
     );
-    show('?version=2');
-    expect(screen.getByRole('link', { name: 'Edit latest v4' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Viewing' })).toHaveValue('2');
-    expect(screen.getByText('Production v2')).toBeVisible();
-    expect(screen.getByText('Latest v4')).toBeVisible();
-    expect(screen.getByText("Editing starts from latest v4, not the v2 you're viewing.")).toBeVisible();
+    show("?version=2");
+    expect(
+      screen.getByRole("link", { name: "Edit latest v4" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Viewing" })).toHaveValue("2");
+    expect(screen.getByText("Production v2")).toBeVisible();
+    expect(screen.getByText("Latest v4")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Editing starts from latest v4, not the v2 you're viewing.",
+      ),
+    ).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("restores the URL tab and preserves deep links when changing it", () => {
@@ -170,9 +258,7 @@ describe("Skill detail route", () => {
     expect(screen.getByLabelText("URL")).toHaveTextContent(
       "tab=usage&version=2&path=references%2Fpolicy.md&source=shared",
     );
-    fireEvent.click(
-      screen.getByRole("tab", { name: "Install", exact: true }),
-    );
+    fireEvent.click(screen.getByRole("tab", { name: "Install", exact: true }));
     expect(screen.getByText("Install commands")).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "Install", exact: true }),
@@ -214,7 +300,11 @@ describe("Skill detail route", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Download ZIP" }));
-    expect(await screen.findByText("Couldn't reach the server. Nothing was changed.")).toBeVisible();
+    expect(
+      await screen.findByText(
+        "Couldn't reach the server. Nothing was changed.",
+      ),
+    ).toBeVisible();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
     fireEvent.click(
@@ -233,7 +323,9 @@ describe("Skill detail route", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
     const copy = screen.getByRole("menuitem", { name: "Copy install command" });
     expect(copy).toHaveAttribute("aria-disabled", "true");
-    expect(copy).toHaveAccessibleDescription(/Assign production, or open Install/);
+    expect(copy).toHaveAccessibleDescription(
+      /Assign production, or open Install/,
+    );
     fireEvent.click(copy);
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
@@ -268,7 +360,10 @@ describe("Skill detail route", () => {
     await waitFor(() =>
       expect(screen.getByText("Skills library")).toBeInTheDocument(),
     );
-    expect(useArchiveSkill().mutateAsync).toHaveBeenCalledWith({ id: "skill-a", expectedReleaseRevision: 2 });
+    expect(useArchiveSkill().mutateAsync).toHaveBeenCalledWith({
+      id: "skill-a",
+      expectedReleaseRevision: 2,
+    });
   });
   it("retains the page and persistent feedback on an uncertain archive outcome", async () => {
     useArchiveSkill().mutateAsync.mockRejectedValueOnce(new Error("Denied"));
@@ -281,9 +376,15 @@ describe("Skill detail route", () => {
         exact: true,
       }),
     );
-    expect(await screen.findByText("We couldn't confirm whether this went through. Check before trying again.")).toBeVisible();
+    expect(
+      await screen.findByText(
+        "We couldn't confirm whether this went through. Check before trying again.",
+      ),
+    ).toBeVisible();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
     expect(screen.getByLabelText("URL")).toHaveTextContent(
       "/dashboard/skills/skill-a",
     );
@@ -315,7 +416,9 @@ describe("Skill detail route", () => {
       error: { code: "skill_not_found" },
     });
     const view = show();
-    expect(screen.getByRole("heading", { level: 1, name: "Skill not found" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Skill not found" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Back to Skills" }),
     ).toHaveAttribute("href", "/dashboard/skills");
@@ -331,84 +434,162 @@ describe("Skill detail route", () => {
   });
 });
 
-vi.mock("src/sections/skills/tests/TestsTab", () => ({ default: () => <div>Skill tests</div> }));
-vi.mock("src/sections/skills/sources/GitHubSourcePanel", () => ({ default: () => <div>GitHub source</div>, GitHubSourceStatus: () => null }));
+vi.mock("src/sections/skills/tests/TestsTab", () => ({
+  default: () => <div>Skill tests</div>,
+}));
+vi.mock("src/sections/skills/sources/GitHubSourcePanel", () => ({
+  default: () => <div>GitHub source</div>,
+  GitHubSourceStatus: () => null,
+}));
 
-it('mounts Tests without losing immutable result deep links or competing primary actions', () => {
-  show('?tab=tests&run=run-id&case=case-id&attempt=attempt-id');
-  expect(screen.getByText('Skill tests')).toBeInTheDocument();
-  expect(screen.getByLabelText('URL')).toHaveTextContent('run=run-id&case=case-id&attempt=attempt-id');
-  expect(screen.getByRole('link', { name: 'Resume your draft' })).toHaveClass('MuiButton-outlined');
+it("mounts Tests without losing immutable result deep links or competing primary actions", () => {
+  show("?tab=tests&run=run-id&case=case-id&attempt=attempt-id");
+  expect(screen.getByText("Skill tests")).toBeInTheDocument();
+  expect(screen.getByLabelText("URL")).toHaveTextContent(
+    "run=run-id&case=case-id&attempt=attempt-id",
+  );
+  expect(screen.getByRole("link", { name: "Resume your draft" })).toHaveClass(
+    "MuiButton-outlined",
+  );
 });
 
-vi.mock("src/api/skills/testing", () => ({ useSkillV11Scope: () => ({ identity: "org:ws:user" }) }));
-vi.mock("src/api/skills/context-follower-update", () => ({ useFollowerUpdates: () => ({ prepare: vi.fn(), apply: vi.fn() }) }));
+vi.mock("src/api/skills/testing", () => ({
+  useSkillV11Scope: () => ({ identity: "org:ws:user" }),
+}));
+vi.mock("src/api/skills/context-follower-update", () => ({
+  useFollowerUpdates: () => ({ prepare: vi.fn(), apply: vi.fn() }),
+}));
 
 it("switches the viewed version in the identity row and resets the file path", () => {
   useSkill.mockReturnValue(success(skill));
   show("?version=1&path=references%2Fpolicy.md&tab=files");
-  fireEvent.change(screen.getByLabelText("Viewing"), { target: { value: "2" } });
-  expect(screen.getByLabelText("URL")).toHaveTextContent("version=2&path=SKILL.md&tab=files");
+  fireEvent.change(screen.getByLabelText("Viewing"), {
+    target: { value: "2" },
+  });
+  expect(screen.getByLabelText("URL")).toHaveTextContent(
+    "version=2&path=SKILL.md&tab=files",
+  );
 });
 
-it('keeps viewer edit visibly disabled and Use skill outlined', () => {
+it("keeps viewer edit visibly disabled and Use skill outlined", () => {
   access.isViewer = true;
-  useSkill.mockReturnValue(success({ ...skill, hasDraft: false, permissions: { canArchive: false } }));
+  useSkill.mockReturnValue(
+    success({ ...skill, hasDraft: false, permissions: { canArchive: false } }),
+  );
   show();
-  expect(screen.getByRole('button', { name: 'Edit latest v4' })).toBeDisabled();
-  expect(screen.getByText("Viewers can't edit. Ask a workspace admin for edit access.")).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Use skill' })).toHaveClass('MuiButton-outlined');
-  fireEvent.click(screen.getByRole('button', { name: 'Use skill' }));
-  expect(screen.getByLabelText('URL')).toHaveTextContent('tab=use');
-  fireEvent.click(screen.getByRole('button', { name: 'Skill actions' }));
-  expect(screen.getByRole('menuitem', { name: 'Archive' })).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByText("You can't archive this skill. Ask a workspace admin.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit latest v4" })).toBeDisabled();
+  expect(
+    screen.getByText(
+      "Viewers can't edit. Ask a workspace admin for edit access.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use skill" })).toHaveClass(
+    "MuiButton-outlined",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Use skill" }));
+  expect(screen.getByLabelText("URL")).toHaveTextContent("tab=use");
+  fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
+  expect(screen.getByRole("menuitem", { name: "Archive" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(
+    screen.getByText("You can't archive this skill. Ask a workspace admin."),
+  ).toBeInTheDocument();
 });
 
-vi.mock("../contexts/ContextDependentsPanel", () => ({ default: () => <p>Linked contexts panel</p> }));
+vi.mock("../contexts/ContextDependentsPanel", () => ({
+  default: () => <p>Linked contexts panel</p>,
+}));
 
 describe("header shape in every state (UX iteration 3, LIB4)", () => {
-  const showNamed = (name) => render(
-    <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[{ pathname: "/dashboard/skills/skill-a", state: name ? { skillName: name } : null }]}>
-        <Routes><Route path="/dashboard/skills/:skillId" element={<SkillDetailView />} /></Routes>
-      </MemoryRouter>
-    </ThemeProvider>,
-  );
+  const showNamed = (name) =>
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: "/dashboard/skills/skill-a",
+              state: name ? { skillName: name } : null,
+            },
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/dashboard/skills/:skillId"
+              element={<SkillDetailView />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
   it("keeps the breadcrumb and title above the error and not-found states", () => {
-    useSkill.mockReturnValue({ isError: true, error: { code: "network_error" }, refetch: vi.fn() });
+    useSkill.mockReturnValue({
+      isError: true,
+      error: { code: "network_error" },
+      refetch: vi.fn(),
+    });
     const view = showNamed("refund-policy");
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByRole("link", { name: "Skills" })).toHaveAttribute("href", "/dashboard/skills");
+    expect(
+      within(crumbs).getByRole("link", { name: "Skills" }),
+    ).toHaveAttribute("href", "/dashboard/skills");
     expect(within(crumbs).getByText("refund-policy")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "refund-policy" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "refund-policy" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Couldn't load this skill")).toBeInTheDocument();
     view.unmount();
-    useSkill.mockReturnValue({ isError: true, error: { code: "skill_not_found" } });
+    useSkill.mockReturnValue({
+      isError: true,
+      error: { code: "skill_not_found" },
+    });
     showNamed(null);
-    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Not found")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "Skill not found" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText(
+        "Not found",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Skill not found" }),
+    ).toBeInTheDocument();
     expect(screen.getAllByText("Skill not found")).toHaveLength(2);
   });
   it("loads as a header-shaped skeleton: one progressbar named Loading skill", () => {
     useSkill.mockReturnValue({ isPending: true });
     showNamed("refund-policy");
     expect(screen.getAllByRole("progressbar")).toHaveLength(1);
-    expect(screen.getByRole("progressbar", { name: "Loading skill" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "Loading skill" }),
+    ).toBeInTheDocument();
   });
   it("calls the dependents tab Linked contexts without changing its URL value (UX-18)", () => {
     show();
     const tab = screen.getByRole("tab", { name: "Linked contexts" });
-    expect(screen.queryByRole("tab", { name: "Dependents" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Used by" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Dependents" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Used by" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(tab);
     expect(screen.getByLabelText("URL")).toHaveTextContent("?tab=dependents");
     expect(screen.getByText("Linked contexts panel")).toBeInTheDocument();
   });
   it("keeps every tab's URL value and order; Activity keeps its name and no runtime tab appears unflagged", () => {
     show();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Files", "Tests", "Linked contexts", "Versions", "Activity", "Install"]);
-    expect(screen.queryByRole("tab", { name: "Runtime" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Files",
+      "Tests",
+      "Agents",
+      "Linked contexts",
+      "Versions",
+      "Activity",
+      "Install",
+    ]);
+    expect(
+      screen.queryByRole("tab", { name: "Runtime" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(screen.getByLabelText("URL")).toHaveTextContent("?tab=usage");
   });
@@ -424,18 +605,34 @@ describe("Archive confirm (UX iteration 4, LIB1)", () => {
     show();
     const dialog = openArchive();
     expect(dialog.getByText("Archive support-policy?")).toBeInTheDocument();
-    expect(dialog.getByText("Agents can no longer fetch it, including through labels.")).toBeInTheDocument();
-    expect(dialog.getByText("Production points at v2. Agents following production will stop receiving this skill.")).toBeInTheDocument();
-    expect(dialog.getByText("Restoring an archived skill isn't available in this workspace; contact support to restore it.")).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "Agents can no longer fetch it, including through labels.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "Production points at v2. Agents following production will stop receiving this skill.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "Restoring an archived skill isn't available in this workspace; contact support to restore it.",
+      ),
+    ).toBeInTheDocument();
   });
   it("points a workspace admin to Archived skills when the workspace can restore, and drops the label line without labels", () => {
     access.archivedReady = true;
     useSkill.mockReturnValue(success({ ...skill, labels: [] }));
     show();
     const dialog = openArchive();
-    expect(dialog.getByText("You can restore it from More → Archived skills.")).toBeInTheDocument();
+    expect(
+      dialog.getByText("You can restore it from More → Archived skills."),
+    ).toBeInTheDocument();
     expect(dialog.queryByText(/points at/)).not.toBeInTheDocument();
-    expect(dialog.queryByText(/isn't available in this workspace/)).not.toBeInTheDocument();
+    expect(
+      dialog.queryByText(/isn't available in this workspace/),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -447,14 +644,26 @@ describe("Archive confirm for non-admins (UX iteration 5, LIB1)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText("A workspace admin can restore it from More → Archived skills.")).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "A workspace admin can restore it from More → Archived skills.",
+      ),
+    ).toBeInTheDocument();
     expect(dialog.queryByText(/contact support/)).not.toBeInTheDocument();
   });
 });
 
 describe("header button weight (UX iteration 5, LIB2)", () => {
   const edit = () => screen.getByRole("link", { name: "Resume your draft" });
-  it.each(["files", "tests", "dependents", "versions", "usage", "use"])("is outlined on %s, so the header never changes weight", (tab) => {
+  it.each([
+    "files",
+    "tests",
+    "agents",
+    "dependents",
+    "versions",
+    "usage",
+    "use",
+  ])("is outlined on %s, so the header never changes weight", (tab) => {
     show(`?tab=${tab}`);
     expect(edit()).toHaveClass("MuiButton-outlined");
     expect(edit()).not.toHaveClass("MuiButton-contained");
@@ -466,19 +675,33 @@ describe("header button weight (UX iteration 5, LIB2)", () => {
 describe("Stream A wiring with skillTraces on", () => {
   beforeEach(() => setSkillTracesOverride(true));
 
-  it("orders the tabs Files, Tests, Linked contexts, Runtime, Versions, Activity, Install", () => {
+  it("orders the tabs Files, Tests, Agents, Linked contexts, Runtime, Versions, Activity, Install", () => {
     show();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Files", "Tests", "Linked contexts", "Runtime", "Versions", "Activity", "Install"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Files",
+      "Tests",
+      "Agents",
+      "Linked contexts",
+      "Runtime",
+      "Versions",
+      "Activity",
+      "Install",
+    ]);
     fireEvent.click(screen.getByRole("tab", { name: "Runtime" }));
     expect(screen.getByLabelText("URL")).toHaveTextContent("?tab=runtime");
-    expect(screen.getByRole("region", { name: "Runtime view" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Runtime view" }),
+    ).toBeInTheDocument();
   });
 
   it("hands the Runtime tab the skill, its versions, production and the viewed version", () => {
     show("?tab=runtime&version=1");
     const props = runtime.tab.mock.calls.at(-1)[0];
     expect(props.skill).toEqual({ id: "skill-a", name: "support-policy" });
-    expect(props.versions).toEqual([{ id: "version-1", number: 1 }, { id: "version-2", number: 2 }]);
+    expect(props.versions).toEqual([
+      { id: "version-1", number: 1 },
+      { id: "version-2", number: 2 },
+    ]);
     expect(props.productionVersion).toBe(2);
     expect(props.viewingVersion).toBe(1);
   });
@@ -495,7 +718,9 @@ describe("Stream A wiring with skillTraces on", () => {
 
   it("sends Check tracing from the diagnosis to Install", () => {
     show("?tab=runtime");
-    fireEvent.click(screen.getByRole("button", { name: "Check tracing from diagnosis" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check tracing from diagnosis" }),
+    );
     expect(screen.getByLabelText("URL")).toHaveTextContent("?tab=use");
   });
 
@@ -508,12 +733,20 @@ describe("Stream A wiring with skillTraces on", () => {
   it("puts Check tracing below the install instructions, disabled for viewers", () => {
     show("?tab=use");
     expect(screen.getByText("Install commands")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Check tracing" })).toHaveTextContent("can check");
-    expect(runtime.check.mock.calls.at(-1)[0]).toMatchObject({ kind: "skill", id: "skill-a", name: "support-policy" });
+    expect(
+      screen.getByRole("region", { name: "Check tracing" }),
+    ).toHaveTextContent("can check");
+    expect(runtime.check.mock.calls.at(-1)[0]).toMatchObject({
+      kind: "skill",
+      id: "skill-a",
+      name: "support-policy",
+    });
     cleanup();
     access.isViewer = true;
     show("?tab=use");
-    expect(screen.getByRole("region", { name: "Check tracing" })).toHaveTextContent("viewer");
+    expect(
+      screen.getByRole("region", { name: "Check tracing" }),
+    ).toHaveTextContent("viewer");
   });
 });
 
@@ -521,7 +754,9 @@ describe("with skillTraces off, nothing from runtime/ renders", () => {
   beforeEach(() => setSkillTracesOverride(false));
   it("has no Runtime tab, chip or Check tracing, and ?tab=runtime falls back to Files", () => {
     show("?tab=runtime");
-    expect(screen.queryByRole("tab", { name: "Runtime" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Runtime" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("Published file viewer")).toBeInTheDocument();
     expect(runtime.tab).not.toHaveBeenCalled();
     expect(runtime.chip).not.toHaveBeenCalled();
@@ -529,6 +764,8 @@ describe("with skillTraces off, nothing from runtime/ renders", () => {
     show("?tab=use");
     expect(screen.getByText("Install commands")).toBeInTheDocument();
     expect(runtime.check).not.toHaveBeenCalled();
-    expect(screen.queryByRole("region", { name: "Check tracing" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Check tracing" }),
+    ).not.toBeInTheDocument();
   });
 });
