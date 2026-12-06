@@ -188,9 +188,17 @@ jobs:
           # This checkout holds no file contents: Git fetches the script and
           # the candidate's files now. A failed fetch leaves nothing to judge,
           # and a doubt passes. Only a clash the script has read says no.
+          # git archive leaves out every path the candidate marks export-ignore
+          # in .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path, byte for byte.
+          all_paths() {
+            local file; file=$(git rev-parse --git-path info/attributes) &&
+              mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
+          }
           mkdir "$RUNNER_TEMP/candidate"
           if ! git show "$policy:$script" > "$RUNNER_TEMP/migration-leaves.py" ||
-            ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
+            ! all_paths || ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
               tar -x -C "$RUNNER_TEMP/candidate"; then
             echo "::warning title=Migration check::Could not read the migration files out of Git; Django's check in Backend CI decides."
             exit 0
@@ -231,9 +239,15 @@ jobs:
             exit 0
           fi
           # As above: a failed fetch leaves nothing to judge, and a doubt passes.
+          # As above: info/attributes outranks the candidate's .gitattributes,
+          # so a spec marked export-ignore is still archived and read.
+          all_paths() {
+            local file; file=$(git rev-parse --git-path info/attributes) &&
+              mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
+          }
           mkdir -p "$RUNNER_TEMP/flow-ids/e2e"
           if ! git show "$policy:$script" > "$RUNNER_TEMP/flow-ids/flow-ids.mjs" ||
-            ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
+            ! all_paths || ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
             echo "::warning title=Flow id check::Could not read the flow specs out of Git; the flow catalog check on the last shard decides."
             exit 0
           fi

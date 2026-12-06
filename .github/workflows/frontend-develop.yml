@@ -179,9 +179,15 @@ jobs:
           # Backend Tests Pass) is the authority on a real double leaf. Each
           # read is stopped after 150 seconds so a slow read cannot hold the
           # job, and the time the reads took is logged.
+          # git archive leaves out every path marked export-ignore in
+          # .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path, byte for byte.
+          attributes=$(git rev-parse --git-path info/attributes)
           mkdir "$RUNNER_TEMP/candidate"
           status=0; started=$SECONDS
           timeout 150 git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" &&
+            mkdir -p "${attributes%/*}" && echo '* -export-ignore -export-subst' >> "$attributes" &&
             timeout 150 git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' \
               > "$RUNNER_TEMP/candidate.tar" &&
             tar -x -C "$RUNNER_TEMP/candidate" -f "$RUNNER_TEMP/candidate.tar" ||

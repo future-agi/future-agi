@@ -7,6 +7,7 @@ import io
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -538,7 +539,7 @@ class WorkflowTest(unittest.TestCase):
         # Reading the candidate's files can fail (blobs come on demand):
         # that is a doubt, and a doubt passes.
         self.assertIn("if ! git show ", step)
-        self.assertIn("! git archive HEAD ", step)
+        self.assertIn("! all_paths || ! git archive HEAD ", step)
         self.assertRegex(step, r"::warning[^\n]*\n\s+exit 0\n")
         self.assertIn(
             'git show "$policy:$script" > "$RUNNER_TEMP/migration-leaves.py"', step
@@ -547,6 +548,10 @@ class WorkflowTest(unittest.TestCase):
             "git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py'",
             step,
         )
+        # git archive leaves out a path the candidate marks export-ignore,
+        # unless info/attributes (which outranks .gitattributes) turns it off.
+        self.assertIn("git rev-parse --git-path info/attributes", step)
+        self.assertIn("'* -export-ignore -export-subst'", step)
         self.assertIn('python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi', step)
         self.assertEqual(
             re.findall(r"python3 .*", step),
@@ -593,6 +598,8 @@ class WorkflowTest(unittest.TestCase):
             "':(glob)futureagi/**/apps.py'",
             step,
         )
+        self.assertIn("attributes=$(git rev-parse --git-path info/attributes)", step)
+        self.assertIn("echo '* -export-ignore -export-subst' >> \"$attributes\"", step)
         self.assertRegex(step, r"::warning[^\n]*\n\s+exit 0\n")
         # Each Git read is bounded, and so is the step. A read that runs out
         # of time passes with a warning (Backend CI's required migration
@@ -619,6 +626,79 @@ class WorkflowTest(unittest.TestCase):
             "success:true:success:success|success:false:skipped:skipped) exit 0 ;;",
             self.job(workflow, "frontend-develop-pass"),
         )
+
+    def step(self, workflow, job, name):
+        text = self.job(workflow, job)
+        start = text.index(f"\n      - name: {name}\n")
+        end = text.find("\n      - ", start + 1)
+        return text[start:] if end == -1 else text[start:end]
+
+    def run_step(self, step, cwd, **env):
+        """Run a step's `run:` block the way the runner does, in bash."""
+        script = []
+        for line in step.split("\n        run: |\n", 1)[1].splitlines():
+            if line.strip() and not line.startswith(" " * 10):
+                break  # the next job's comments, after the job's last step
+            script.append(line[10:])
+        shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run(
+                [*shell, "\n".join(script) + "\n"],
+                cwd=cwd,
+                env={
+                    **os.environ,
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "RUNNER_TEMP": temp,
+                    **env,
+                },
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+        return done.returncode, done.stdout + done.stderr
+
+    def test_a_migration_marked_export_ignore_is_still_read(self):
+        # A group with two latest migrations, one of them marked export-ignore
+        # in .gitattributes, and the base copy of the script at its path.
+        group = QueueRepo(self)
+        script = group.root / ".ci" / "migration_leaves.py"
+        script.parent.mkdir()
+        script.write_text((HERE / "migration_leaves.py").read_text())
+        (group.repo / ".gitattributes").write_text(
+            "futureagi/simulate/migrations/0003_theirs.py export-ignore\n"
+        )
+        group.commit({"0003_mine": after_base(), "0003_theirs": after_base()}, "both")
+        head = group.git("rev-parse", "HEAD").strip()
+        # The control: git archive leaves the marked file out, so a check that
+        # read the files with it would see one latest migration and pass.
+        archived = group.git("archive", "--format=tar", "HEAD", "futureagi")
+        self.assertIn("0003_mine.py", archived)
+        self.assertNotIn("0003_theirs.py", archived)
+        for workflow, env in (
+            (
+                "e2e-ci.yml",
+                {
+                    "GITHUB_EVENT_NAME": "merge_group",
+                    "GITHUB_SHA": head,
+                    "GITHUB_WORKSPACE": str(group.repo),
+                    "BASE_SHA": head,
+                    "BASE_REF": "refs/heads/dev",
+                },
+            ),
+            ("frontend-develop.yml", {"BASE_SHA": head}),
+        ):
+            with self.subTest(workflow=workflow):
+                if workflow == "frontend-develop.yml" and not shutil.which("timeout"):
+                    self.skipTest("this step needs coreutils timeout")
+                step = self.step(workflow, "changes", "One latest migration per app")
+                code, out = self.run_step(step, group.repo, **env)
+                self.assertEqual(code, 1, out)
+                error = error_line(out)
+                self.assertIn("'simulate'", error)
+                self.assertIn("0003_mine", error)
+                self.assertIn("0003_theirs", error)
 
 
 if __name__ == "__main__":

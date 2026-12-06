@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -163,7 +164,11 @@ test("the planning job runs the base commit's reader over the candidate's specs 
   assert.ok(!step.includes("policy=HEAD"));
   assert.ok(step.includes("script=e2e/scripts/flow-ids.mjs\n"));
   assert.ok(step.includes('git show "$policy:$script" > "$RUNNER_TEMP/flow-ids/flow-ids.mjs"'));
-  assert.ok(step.includes("! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts'"));
+  assert.ok(step.includes("! all_paths || ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts'"));
+  // git archive leaves out a spec the candidate marks export-ignore, unless
+  // info/attributes (which outranks .gitattributes) turns that off.
+  assert.ok(step.includes("git rev-parse --git-path info/attributes"));
+  assert.ok(step.includes("'* -export-ignore -export-subst'"));
   // A doubt passes: no reader, an old reader, or a failed read of the specs.
   assert.match(step, /::warning[^\n]*\n\s+exit 0\n/);
   assert.equal((step.match(/::notice[^\n]*\n\s+exit 0\n/g) ?? []).length, 2);
@@ -172,6 +177,88 @@ test("the planning job runs the base commit's reader over the candidate's specs 
     'node "$RUNNER_TEMP/flow-ids/flow-ids.mjs" --duplicates "$RUNNER_TEMP/flow-ids/e2e"',
   ]);
   assert.ok(!/\b(yarn|npm|npx|python3?)\b/.test(step));
+});
+
+test("the planning job still reads a spec the candidate marks export-ignore", () => {
+  const ci = readFileSync(
+    new URL("../../.github/workflows/e2e-ci.yml", import.meta.url),
+    "utf8",
+  );
+  const changes = ci.slice(ci.indexOf("\n  changes:\n"), ci.indexOf("\n  skill-packages:\n"));
+  const at = changes.indexOf("      - name: One spec per flow id\n");
+  const step = changes.slice(at, changes.indexOf("\n      - ", at + 1));
+  const lines = [];
+  for (const line of step.split("\n        run: |\n")[1].split("\n")) {
+    if (line.trim() && !line.startsWith(" ".repeat(10))) break;
+    lines.push(line.slice(10));
+  }
+  // Real paths: the reader runs only when its own path matches argv exactly,
+  // and a temporary directory can sit behind a symlink (macOS).
+  const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), "flow-ids-repo-")));
+  const runnerTemp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "flow-ids-runner-")));
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: os.devnull,
+    GIT_CONFIG_NOSYSTEM: "1",
+    PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`,
+  };
+  const identity = ["-c", "user.name=ci", "-c", "user.email=ci@example.invalid"];
+  const git = (...args) =>
+    execFileSync("git", ["-C", repo, ...identity, "-c", "commit.gpgsign=false", ...args], {
+      encoding: "utf8",
+      env,
+    });
+  try {
+    // Two specs claim one id and .gitattributes marks one export-ignore; the
+    // base commit's reader sits at its path, as in a real candidate.
+    mkdirSync(path.join(repo, "e2e/scripts"), { recursive: true });
+    mkdirSync(path.join(repo, "e2e/flows/simulate"), { recursive: true });
+    writeFileSync(
+      path.join(repo, "e2e/scripts/flow-ids.mjs"),
+      readFileSync(new URL("./flow-ids.mjs", import.meta.url)),
+    );
+    for (const name of ["one.spec.ts", "two.spec.ts"])
+      writeFileSync(path.join(repo, "e2e/flows/simulate", name), annotated("SIM-E2E-068"));
+    writeFileSync(
+      path.join(repo, ".gitattributes"),
+      "e2e/flows/simulate/two.spec.ts export-ignore\n",
+    );
+    git("init", "-q", "-b", "dev");
+    git("add", "-A");
+    git("commit", "-q", "-m", "both");
+    const head = git("rev-parse", "HEAD").trim();
+    // The control: git archive leaves the marked spec out, so a check that
+    // read the specs with it would see one claim and pass.
+    const archived = git("archive", "--format=tar", "HEAD", "e2e/flows");
+    assert.ok(archived.includes("one.spec.ts"));
+    assert.ok(!archived.includes("two.spec.ts"));
+    const shell = ["--noprofile", "--norc", "-eo", "pipefail", "-c", `${lines.join("\n")}\n`];
+    assert.throws(
+      () =>
+        execFileSync("bash", shell, {
+          cwd: repo,
+          encoding: "utf8",
+          env: {
+            ...env,
+            GITHUB_EVENT_NAME: "push",
+            GITHUB_SHA: head,
+            BASE_SHA: "",
+            RUNNER_TEMP: runnerTemp,
+          },
+        }),
+      (err) => {
+        assert.equal(err.status, 1, `${err.stdout}${err.stderr}`);
+        assert.match(
+          err.stdout,
+          /SIM-E2E-068 is claimed by flows\/simulate\/one\.spec\.ts and flows\/simulate\/two\.spec\.ts/,
+        );
+        return true;
+      },
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(runnerTemp, { recursive: true, force: true });
+  }
 });
 
 test("the --duplicates annotation escapes its paths, and an empty tree is a notice, not a pass", () => {
