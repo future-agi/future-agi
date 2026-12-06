@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from common.utils.data_injection import is_enabled
+from common.utils.data_injection import HostedCallContext, is_enabled
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.services.call_evidence import conversation_turns
 from simulate.services.harness_workers import WORKERS_KEY
@@ -266,6 +266,7 @@ def call_context_for(
             if not_shown:
                 context["transcript_not_shown"] = not_shown
         context["harness"] = harness
+        return HostedCallContext(context)
     return context
 
 

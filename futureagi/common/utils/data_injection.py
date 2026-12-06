@@ -7,7 +7,8 @@ saved configs and a few code paths used camelCase (fullRow, spanContext,
 place that bridges those.
 """
 
-from typing import Any, Dict, Mapping, Optional
+from collections.abc import Mapping
+from typing import Any
 
 CANONICAL_FLAGS = (
     "full_row",
@@ -19,7 +20,7 @@ CANONICAL_FLAGS = (
 )
 
 # snake_case canonical name → set of legacy aliases.
-_ALIASES: Dict[str, tuple] = {
+_ALIASES: dict[str, tuple] = {
     "full_row": ("fullRow", "dataset_row", "datasetRow"),
     "span_context": ("spanContext",),
     "trace_context": ("traceContext",),
@@ -29,13 +30,13 @@ _ALIASES: Dict[str, tuple] = {
 }
 
 
-def normalize(data_injection: Optional[Mapping[str, Any]]) -> Dict[str, bool]:
+def normalize(data_injection: Mapping[str, Any] | None) -> dict[str, bool]:
     """Return a dict keyed by canonical snake_case flag names with bool values.
 
     Unknown keys are dropped. Missing flags default to False.
     """
     if not isinstance(data_injection, Mapping):
-        return {flag: False for flag in CANONICAL_FLAGS}
+        return dict.fromkeys(CANONICAL_FLAGS, False)
     out = {}
     for flag in CANONICAL_FLAGS:
         value = data_injection.get(flag)
@@ -48,8 +49,22 @@ def normalize(data_injection: Optional[Mapping[str, Any]]) -> Dict[str, bool]:
     return out
 
 
-def is_enabled(data_injection: Optional[Mapping[str, Any]], flag: str) -> bool:
+def is_enabled(data_injection: Mapping[str, Any] | None, flag: str) -> bool:
     """Return True if the given canonical flag is enabled in data_injection."""
     if flag not in CANONICAL_FLAGS:
         raise ValueError(f"Unknown data_injection flag: {flag!r}")
     return normalize(data_injection).get(flag, False)
+
+
+class HostedCallContext(dict):
+    """The `call_context` the server builds for a hosted harness call. JSON from a request, a dataset row, a span
+    or the SDK is a plain dict and never one of these, whatever keys it carries."""
+
+
+def is_hosted_call_context(data: object) -> bool:
+    """Whether ``data`` is a hosted harness call's server-built context with its `harness` section."""
+    return (
+        isinstance(data, HostedCallContext)
+        and isinstance(data.get("harness"), dict)
+        and bool(data["harness"])
+    )

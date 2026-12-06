@@ -21,6 +21,7 @@ from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+from common.utils.data_injection import is_hosted_call_context
 
 logger = structlog.get_logger(__name__)
 
@@ -65,12 +66,7 @@ GET_MAX_CHARS = 4000
 
 def _hosted_call(root: str, data) -> bool:
     """A hosted harness call's context: the only data the slice, quoted-key and read-on features apply to."""
-    return (
-        root == "call"
-        and isinstance(data, dict)
-        and isinstance(data.get("harness"), dict)
-        and bool(data["harness"])
-    )
+    return root == "call" and is_hosted_call_context(data)
 
 
 class TraceExploreInput(PydanticBaseModel):

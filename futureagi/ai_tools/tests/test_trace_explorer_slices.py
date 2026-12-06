@@ -16,6 +16,7 @@ from ai_tools.tools.web.trace_explorer import (
     clear_context_data,
     load_context_data,
 )
+from common.utils.data_injection import HostedCallContext
 
 TURNS = [
     {"speaker": "agent", "text": f"turn {index} " + "x" * 200} for index in range(60)
@@ -363,7 +364,7 @@ def _execute(root, data, action, query):
 
 
 def test_a_hosted_call_s_context_is_read_in_slices():
-    result = _execute("call", DATA, "get", "transcript[10:13]")
+    result = _execute("call", HostedCallContext(DATA), "get", "transcript[10:13]")
 
     assert json.loads(_body(result)) == TURNS[10:13]
 
@@ -372,8 +373,10 @@ def test_a_hosted_call_s_context_is_read_in_slices():
     "root, data",
     [
         ("call", {"transcript": TURNS}),
-        ("call", {"transcript": TURNS, "harness": {}}),
-        ("row", DATA),
+        # The same keys a hosted call has, sent as plain JSON by any caller.
+        ("call", DATA),
+        ("call", HostedCallContext({"transcript": TURNS, "harness": {}})),
+        ("row", HostedCallContext(DATA)),
         ("span", DATA),
     ],
 )

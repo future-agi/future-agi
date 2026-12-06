@@ -16,6 +16,8 @@ Three groups:
 
 from __future__ import annotations
 
+from common.utils.data_injection import is_hosted_call_context
+
 # Context Reference — one short paragraph per loaded root, prepended to the
 # agent's system prompt so it knows what shape its data is in.
 CONTEXT_REF_BY_ROOT: dict[str, str] = {
@@ -295,11 +297,7 @@ CONTEXT_EXPLORATION_MANDATE: str = (
 
 def has_harness(data: object) -> bool:
     """Whether a loaded call context is a hosted harness call's."""
-    return (
-        isinstance(data, dict)
-        and isinstance(data.get("harness"), dict)
-        and bool(data["harness"])
-    )
+    return is_hosted_call_context(data)
 
 
 def context_reference(root: str, data: object) -> str:

@@ -1,7 +1,9 @@
-"""Which guidance the evaluator gets for a loaded call: the harness parts only when the call carries `harness`."""
+"""Which guidance the evaluator gets for a loaded call: the harness parts only for the server-built context of a
+hosted call. The same keys in plain JSON from any caller get the root text."""
 
 import pytest
 
+from common.utils.data_injection import HostedCallContext
 from ee.evals.llm.agent_evaluator.prompts import (
     CONTEXT_REF_BY_ROOT,
     EXPLICIT_PATH_BY_ROOT,
@@ -17,15 +19,19 @@ from ee.evals.llm.agent_evaluator.prompts import (
     traversal,
 )
 
-HARNESS_CALL = {
-    "id": "c1",
-    "status": "completed",
-    "harness": {
-        "scenario": {"key": "refund", "expected_outcome": "issues the refund"},
-        "sub_goals": ["looks_up_order"],
-        "tool_calls": [{"name": "get_order", "ok": True}],
-    },
-}
+HARNESS_CALL = HostedCallContext(
+    {
+        "id": "c1",
+        "status": "completed",
+        "harness": {
+            "scenario": {"key": "refund", "expected_outcome": "issues the refund"},
+            "sub_goals": ["looks_up_order"],
+            "tool_calls": [{"name": "get_order", "ok": True}],
+        },
+    }
+)
+# What a request, a dataset row, a span or the SDK can send: the same keys, as plain JSON.
+SENT_CALL = dict(HARNESS_CALL)
 PLAIN_CALL = {"id": "c2", "status": "completed", "call_summary": "asked about an order"}
 
 BUILDERS = (
@@ -49,10 +55,11 @@ def test_harness_call_gets_the_hosted_text(build, table, harness_part):
     "data",
     [
         PLAIN_CALL,
+        SENT_CALL,
         None,
-        {"harness": None},
-        {"harness": {}},
-        {"harness": "text"},
+        HostedCallContext({"harness": None}),
+        HostedCallContext({"harness": {}}),
+        HostedCallContext({"harness": "text"}),
         ["harness"],
     ],
 )
@@ -130,8 +137,9 @@ def test_the_evaluator_sends_the_harness_guidance_for_a_harness_call(rule_prompt
     "rule_prompt",
     ["Judge the reply: {{output}}", "Judge the call: {{call}} and {{output}}"],
 )
-def test_the_evaluator_sends_no_harness_guidance_for_another_call(rule_prompt):
-    sent = _scaffolding_sent(PLAIN_CALL, rule_prompt)
+@pytest.mark.parametrize("call", [PLAIN_CALL, SENT_CALL])
+def test_the_evaluator_sends_no_harness_guidance_for_another_call(rule_prompt, call):
+    sent = _scaffolding_sent(call, rule_prompt)
     assert HARNESS_CALL_REF not in sent
     assert HARNESS_CALL_PATH not in sent
     assert CONTEXT_REF_BY_ROOT["call"] in sent
@@ -140,12 +148,14 @@ def test_the_evaluator_sends_no_harness_guidance_for_another_call(rule_prompt):
 def test_harness_parts_are_plain_constants_not_built_from_the_call():
     # The guidance never carries anything read from the call (no verdicts, no values): the same call with
     # different contents gets the same text.
-    other = {
-        "harness": {
-            "scenario": {"expected_outcome": "something else"},
-            "sub_goals": ["x", "y"],
+    other = HostedCallContext(
+        {
+            "harness": {
+                "scenario": {"expected_outcome": "something else"},
+                "sub_goals": ["x", "y"],
+            }
         }
-    }
+    )
     for build, _table, _ in BUILDERS:
         assert build("call", other) == build("call", HARNESS_CALL)
 

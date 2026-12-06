@@ -6,6 +6,9 @@ from uuid import uuid4
 
 import pytest
 
+from common.utils.data_injection import HostedCallContext
+from ee.evals.llm.agent_evaluator.prompts import HARNESS_CALL_PATH
+from ee.evals.llm.agent_evaluator.tests.prompt_capture import CASES, prompt_sent
 from model_hub.views import separate_evals as playground
 from simulate.models import CallExecution
 from simulate.services.harness_call_context import call_context_for
@@ -68,6 +71,7 @@ def test_a_hosted_call_in_the_playground_gets_its_run_time_context(
     sent = preview(call)
 
     assert sent == call_context_for(call, ON)
+    assert isinstance(sent, HostedCallContext)
     # No grade of the call: not its score, its eval results or the harness receipt.
     assert not {
         "overall_score",
@@ -76,3 +80,6 @@ def test_a_hosted_call_in_the_playground_gets_its_run_time_context(
         "call_metadata",
     } & set(sent)
     assert "harness" in sent
+    evaluator_kwargs, inputs = CASES["explicit_call_native"]
+    prompt = prompt_sent(dict(evaluator_kwargs), {**inputs, "call_context": sent})
+    assert HARNESS_CALL_PATH in prompt["system_prompt"]
