@@ -157,8 +157,8 @@ def _evaluate(trace, context):
 def _priced_tokens(price_mock):
     """Tokens priced, summed by model."""
     totals = defaultdict(lambda: [0, 0])
-    for call in price_mock.call_args_list:
-        model, token_usage = call.args
+    for recorded_call in price_mock.call_args_list:
+        model, token_usage = recorded_call.args
         totals[model][0] += token_usage["prompt_tokens"]
         totals[model][1] += token_usage["completion_tokens"]
     return {model: tuple(tokens) for model, tokens in totals.items()}
