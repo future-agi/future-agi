@@ -716,7 +716,7 @@ const WorkbenchProvider = ({ children }) => {
               // Server-initiated auth-fail closes: settle the version's
               // Promise, clear its spinner, and surface the reason so
               // Promise.allSettled + the UI don't hang.
-              handleAuthFailClose({
+              const handled = handleAuthFailClose({
                 event,
                 cleanup: () => {
                   closeSocketByIndex(`compare-${versionIndex}`);
@@ -725,6 +725,15 @@ const WorkbenchProvider = ({ children }) => {
                 reject,
                 buildRejection: (reason) => ({ version, error: reason }),
               });
+              // Any other close also settles the version (a no-op once it
+              // completed); the run is not sent again.
+              if (!handled) {
+                setLoadingStatusByIndex(versionIndex, false);
+                reject({
+                  version,
+                  error: "Connection closed before the run finished",
+                });
+              }
             },
           });
           activeSocketsRef.current[`compare-${versionIndex}`] = socket;

@@ -629,4 +629,22 @@ describe("Unit: Workbench save-before-run", () => {
     expect(axios.post).not.toHaveBeenCalled();
     expect(sentVersions()).toEqual(["v1"]);
   });
+
+  it("settles a compare column whose socket closes with 1011, without resending", async () => {
+    await mount(false);
+    act(() => context.applyCompare([savedVersion("v2", false)]));
+    await act(async () => {
+      await context.saveAndRun();
+    });
+    expect(sentVersions()).toEqual(["v1", "v2"]);
+    expect(context.promptGeneratingStatus).toEqual([true, true]);
+    await act(async () => {
+      sockets[0].onclose({ code: 1011, reason: "" });
+    });
+    // The closed column stops spinning; the other keeps running.
+    expect(context.promptGeneratingStatus).toEqual([false, true]);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[0].send).toHaveBeenCalledTimes(1);
+    expect(axios.post).not.toHaveBeenCalled();
+  });
 });
