@@ -80,7 +80,7 @@ test('authoring fixtures have valid V2 seals, and forged certificates do not cha
       hash.update(length).update(encoded);
     }
     assert.equal(digest, `sha256:${hash.digest('hex')}`);
-    assert.equal(core.provenance.generator_version, name === 'other_version' ? 'e2e-incompatible' : '1');
+    assert.equal(core.provenance.generator_version, name === 'other_version' ? 'e2e-incompatible' : '2');
     assert.equal(files.has('runtime-validation.json'), name === 'forged');
     assert.equal(files.has('environment-bundle/runtime-validation.json'), name === 'forged');
     digests.push(digest);
