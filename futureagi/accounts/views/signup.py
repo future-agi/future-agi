@@ -1214,9 +1214,13 @@ def accept_invitation_mail(request, uidb64, token):
                 try:
                     invite.accept(user)
                 except ValueError:
-                    invite.status = InviteStatus.EXPIRED
-                    invite.save(update_fields=["status"])
-                    _activate_memberships(user)
+                    # accept() re-reads the invite under its lock. Only one
+                    # still pending has expired; a cancel or another accept
+                    # committed meanwhile keeps its status and grants nothing.
+                    if invite.status == InviteStatus.PENDING:
+                        invite.status = InviteStatus.EXPIRED
+                        invite.save(update_fields=["status"])
+                        _activate_memberships(user)
             else:
                 _activate_memberships(user)
 
