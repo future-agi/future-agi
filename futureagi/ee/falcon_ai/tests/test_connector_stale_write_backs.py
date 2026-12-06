@@ -273,6 +273,64 @@ class TestTokenRefresh:
         _assert_row_keeps_the_repoint(connector)
 
 
+def _new_authorization_server(connector):
+    """Points the same connector at a new authorization server, as a
+    rediscovery that finds another issuer does: new metadata, registration
+    and tokens cleared."""
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        oauth_server_metadata={**METADATA, "issuer": "https://other-auth.example.test"},
+        oauth_client_id="",
+        oauth_client_secret="",
+        oauth_access_token="",
+        oauth_refresh_token="",
+        oauth_token_expires_at=None,
+    )
+
+
+def _repoint_and_back(connector):
+    """Points the connector at the new server and back again: the URL ends as
+    it was, with the credentials cleared on the way."""
+    _repoint(connector)
+    row = MCPConnector.no_workspace_objects.get(pk=connector.pk)
+    row.server_url = OLD_SERVER_URL
+    fields = ["server_url", *row.clear_credentials(), *row.reset_verification()]
+    row.save(update_fields=[*fields, "updated_at"])
+
+
+@pytest.mark.django_db
+class TestRefreshBoundToItsSignIn:
+    def test_a_refresh_across_a_new_authorization_server_is_not_saved(
+        self, user, workspace, old_server
+    ):
+        connector = _connector(user, workspace)
+        old_server.connector, old_server.repoint_on = connector, TOKEN_URL
+        old_server.edit = _new_authorization_server
+
+        with pytest.raises(models.ConnectorChanged):
+            oauth_client.refresh_access_token(connector)
+
+        row = _row(connector)
+        assert row.server_url == OLD_SERVER_URL
+        assert row.oauth_access_token == ""
+        assert row.oauth_refresh_token == ""
+        assert row.oauth_client_id == ""
+
+    def test_a_refresh_across_a_repoint_and_back_is_not_saved(
+        self, user, workspace, old_server
+    ):
+        connector = _connector(user, workspace)
+        old_server.connector, old_server.repoint_on = connector, TOKEN_URL
+        old_server.edit = _repoint_and_back
+
+        with pytest.raises(models.ConnectorChanged):
+            oauth_client.refresh_access_token(connector)
+
+        row = _row(connector)
+        assert row.server_url == OLD_SERVER_URL
+        assert row.oauth_access_token == ""
+        assert row.oauth_refresh_token == ""
+
+
 @pytest.mark.django_db
 class TestStartingSignIn:
     def _connector(self, user, workspace):
@@ -632,6 +690,21 @@ class TestAdminSave:
         assert row.auth_header_value == before.auth_header_value
         assert row.discovered_tools == [{"name": SERVER_TOOL}]
         assert row.is_verified is True
+
+    def test_a_rename_from_a_page_loaded_before_a_repoint_keeps_the_repoint(
+        self, user, workspace
+    ):
+        connector = _verified_connector(user, workspace)
+        stale = _row(connector)  # the admin page was loaded here
+        _repoint(connector)  # then the connector was repointed through the API
+        stale.name = "Renamed connector"
+        form = SimpleNamespace(changed_data=["name"])
+        model_admin = MCPConnectorAdmin(MCPConnector, django_admin.site)
+
+        model_admin.save_model(SimpleNamespace(), stale, form, True)
+
+        _assert_row_keeps_the_repoint(connector)
+        assert _row(connector).name == "Renamed connector"
 
     def test_the_form_leaves_credentials_out(self, user):
         model_admin = MCPConnectorAdmin(MCPConnector, django_admin.site)

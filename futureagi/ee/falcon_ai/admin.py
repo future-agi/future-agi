@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db import transaction
 
 from ee.falcon_ai.models import (
     Conversation,
@@ -128,9 +129,27 @@ class MCPConnectorAdmin(admin.ModelAdmin):
     )
 
     def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # Only the fields this form changed are written, onto the row as it is
+        # now (locked), so an edit made elsewhere since the page was loaded
+        # (a repoint through the API, a sign-in) is never written back over.
         # A new server never inherits the old server's credentials or tools.
-        changed = set(form.changed_data or ())
-        if change and changed & {"server_url", "transport"}:
-            obj.clear_credentials(keep_header_value="auth_header_value" in changed)
-            obj.reset_verification()
-        super().save_model(request, obj, form, change)
+        changed = [
+            name for name in (form.changed_data or ()) if name not in self.exclude
+        ]
+        if not changed:
+            return
+        with transaction.atomic():
+            locked = MCPConnector.no_workspace_objects.select_for_update().get(
+                pk=obj.pk
+            )
+            target = (locked.server_url, locked.transport)
+            for name in changed:
+                setattr(locked, name, getattr(obj, name))
+            fields = list(changed)
+            if (locked.server_url, locked.transport) != target:
+                fields += locked.clear_credentials()
+                fields += locked.reset_verification()
+            locked.save(update_fields=[*dict.fromkeys(fields), "updated_at"])

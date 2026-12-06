@@ -382,6 +382,13 @@ def refresh_access_token(connector) -> dict:
     ran.
     """
     loaded_target = (connector.server_url, connector.transport)
+    # The sign-in this refresh belongs to: a new authorization server (a new
+    # registration) or a repoint and back clears these, so tokens from the
+    # old one are never stored next to the new one.
+    loaded_sign_in = {
+        "oauth_client_id": connector.oauth_client_id,
+        "oauth_server_metadata": connector.oauth_server_metadata,
+    }
     token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     refresh_token = _decode_token(connector.oauth_refresh_token)
@@ -431,6 +438,7 @@ def refresh_access_token(connector) -> dict:
             "oauth_token_expires_at",
             "last_error",
         ],
+        expected=loaded_sign_in,
     )
     if not saved:
         raise ConnectorChanged()
