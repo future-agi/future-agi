@@ -60062,6 +60062,7 @@ export const SimulateApiAgentFixIssuesPlanResponse = zod.object({
     }),
     zod.null(),
   ]),
+  rca_fix: zod.union([zod.string().min(1), zod.null()]),
   fit_warnings: zod.array(
     zod.object({
       code: zod.string().min(1),
