@@ -102,7 +102,7 @@ def _frozen_source_refused(job: HostedHarnessJob) -> bool:
         return True
     ref_kind = failure.get("source_ref_kind")
     if ref_kind:
-        return ref_kind != "branch"
+        return str(ref_kind) != "branch"
     # Older failures did not keep the resolved kind of a short name.
     ref = source.get("ref") or "HEAD"
     if ref.startswith("refs/"):
