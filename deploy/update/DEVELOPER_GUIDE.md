@@ -219,6 +219,8 @@ uv run --no-sync python -I ../scripts/check_update_safety.py \
   --static --django --base origin/dev --json
 ```
 
+`--django` also lints migrations of EE-only apps (today `ee.falcon_ai`), which the OSS loader cannot see. It runs them in a separate EE-inventory child process with `tfc.settings.settings`, not the test settings. That child drops every license, cloud, activation and internal-gateway setting from your shell and uses the fixed placeholder key `update-safety-gate-not-a-license`. Its license, telemetry, cloud-gateway and internal-gateway URLs point at a closed loopback port, so those services cannot be reached. It still inherits the rest of your environment, and a failing child's last stderr lines appear in the gate error. A failure in that child fails the gate, and the same `UPDATE_SAFETY` declaration rules apply. Cloud-only apps (`ee.cloud`) are out of scope.
+
 Run the feature's own tests as well; the commands above do not execute its business behavior. When changing the gate/classifier, also run the separate historical calibration:
 
 ```sh

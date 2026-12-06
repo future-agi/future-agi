@@ -68,6 +68,22 @@ and `MigrationLoader`. `tfc.settings.test` deliberately enables EE and is not th
 OSS app inventory. Python, Go, SQL, shell, bootstrap and deployment changes must
 trigger the job.
 
+The OSS loader cannot see migrations of EE-only apps (`unsupported_ee` in
+`migration-apps.json`, today `ee.falcon_ai`). `--django` defers those paths and
+lints them in a separate child process with the EE inventory, still under
+`tfc.settings.settings`, not `tfc.settings.test`. The child gets no license,
+cloud, activation or internal-gateway setting from your environment. Its
+`EE_LICENSE_KEY` is the fixed placeholder `update-safety-gate-not-a-license`,
+which only switches EE apps on. Its license, telemetry, cloud-gateway and
+internal-gateway URLs point at a closed loopback port, so those services cannot
+be reached; sockets are not otherwise blocked. Other variables in your
+environment, such as database or provider credentials, are still inherited, and
+a failing child's last stderr lines appear in the gate error. The EE pass must
+lint exactly the deferred paths, and a crash,
+nonzero exit, timeout or unreadable result fails the gate. The same declaration
+rules apply, and its rehearsal rows join the same list. Cloud-only apps
+(`ee.cloud`) are out of scope.
+
 The real upgrade/restore E2E is a separate requirement, not part of this gate:
 Update CI's `Real automatic latest-stable to PR and cold restore` job installs the
 latest stable release, seeds witnesses, upgrades to the PR's images through the
@@ -252,4 +268,8 @@ command exits nonzero with `status: blocked`, a real error and **null** exact
 migration declaration cost, not an invented zero. Current exact-blob exclusions
 may need fresh test/non-ClickHouse inspection for historical versions; those
 conservative candidates remain visible. This is developer-cost visibility, never
-real large-volume qualification or a claim that Phase 1 is complete.
+real large-volume qualification or a claim that Phase 1 is complete. EE-only
+migrations are recorded with status `deferred_ee`, never `passed`. Their EE-loader
+result under `ee` is report-only and never changes `status`: these old tags were
+never qualified in EE mode. EE children get 90 seconds each and 180 seconds in
+total; a release past that budget records `"ee": {"skipped": "budget"}`.
