@@ -144,6 +144,19 @@ def _validate_workspace_access_in_org(
         raise MemberRoleUpdateError("WS_NOT_IN_ORG")
 
 
+def _pending_invites(organization: Organization, target_user_id: UUID):
+    """The target's pending invites here. For a user who has not accepted yet,
+    the invite level is the one applied on accept."""
+    target_user = User.objects.filter(id=target_user_id).first()
+    if not target_user:
+        return OrganizationInvite.objects.none()
+    return OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
+
+
 def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -> None:
     """Reject a direct ``workspace_id`` (the ``ws_level`` path) that is not in
     the actor's org. Without this the ``_apply_ws_level_change`` write below
@@ -324,10 +337,38 @@ def _apply_org_level_change(
     workspace_id: Optional[UUID],
     changes: dict[str, Any],
 ) -> None:
-    old_level = target_membership.level_or_legacy
-
     actor_membership = get_org_membership(actor)
     actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    below_admin = actor_level < Level.ADMIN
+
+    # Below org Admin, _check_sub_admin_level_change already refused a level
+    # change, but it read the levels before this transaction. The levels it
+    # checked are the ones written back below, so lock them and check again:
+    # an Admin's role change or invite that landed in between must not be
+    # overwritten. Lock order, as on every member-changing path: the account
+    # rows (taken by update_member_role), then the target's pending invites in
+    # pk order, then the membership rows (the target's here, the Owners' in
+    # _enforce_not_last_owner).
+    checked_invite_levels: dict[UUID, int] = {}
+    if below_admin:
+        checked_invite_levels = dict(
+            _pending_invites(organization, target_user_id)
+            .select_for_update()
+            .order_by("pk")
+            .values_list("id", "level")
+        )
+        OrganizationMembership.objects.select_for_update(no_key=True).filter(
+            pk=target_membership.pk
+        ).first()
+
+    target_membership.refresh_from_db(fields=["level", "role"])
+    old_level = target_membership.level_or_legacy
+
+    if below_admin and (
+        new_level != old_level
+        or any(level != new_level for level in checked_invite_levels.values())
+    ):
+        raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
     if not can_invite_at_level(actor_level, new_level):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
 
@@ -373,6 +414,10 @@ def _apply_org_level_change(
             target_email__iexact=target_user.email,
             status=InviteStatus.PENDING,
         )
+        if below_admin:
+            # Only the invites locked and checked above; one created since
+            # keeps the level and access its creator wrote.
+            pending_invites = pending_invites.filter(id__in=list(checked_invite_levels))
         # Also persist the authoritative workspace_access: OrganizationInvite.accept()
         # grants memberships from invite.workspace_access, so a stale value would
         # re-grant the workspaces this update just revoked once the invite is
