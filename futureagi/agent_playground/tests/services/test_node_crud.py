@@ -39,6 +39,7 @@ from agent_playground.services.node_crud import (
 from agent_playground.tests.prompt_locks import (
     _finish_blocked_write,
     assert_prompt_locks_before_write,
+    capture_queries_with_params,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
@@ -993,7 +994,7 @@ class TestUpdateNode:
         monkeypatch.setattr("tfc.routers._replica_configured", lambda: True)
         assert PromptTemplateNode.no_workspace_objects.all().db == "replica"
         data = {"ports": [], "name": "Updated node", "prompt_template": prompt}
-        with CaptureQueriesContext(connection) as queries:
+        with capture_queries_with_params() as queries:
             update_node(node, data, user, organization, workspace)
 
         output_port.refresh_from_db()
@@ -1135,10 +1136,9 @@ class TestUpdateNode:
 
     @pytest.mark.django_db(transaction=True)
     def test_patch_reads_draft_flag_under_version_lock(
-        self, node, draft_prompt_version, user, organization, workspace
+        self, node, user, organization, workspace
     ):
-        draft = draft_prompt_version
-        template = draft.original_template
+        template, draft = _make_prompt_template_with_version(organization, workspace)
         PromptTemplateNode.no_workspace_objects.create(
             node=node, prompt_template=template, prompt_version=draft
         )
@@ -1166,6 +1166,7 @@ class TestUpdateNode:
         assert draft.prompt_config_snapshot == snapshot
         fork = PromptTemplateNode.no_workspace_objects.get(node=node).prompt_version
         assert fork.pk != draft.pk and fork.is_draft
+        assert fork.template_version == "v2"
         assert fork.prompt_config_snapshot["messages"] == data["messages"]
 
     def test_post_commit_version_sync_keeps_patch_ports(

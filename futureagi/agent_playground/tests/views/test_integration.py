@@ -3,8 +3,6 @@
 import uuid
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
@@ -15,7 +13,10 @@ from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
-from agent_playground.tests.prompt_locks import assert_prompt_locks_before_write
+from agent_playground.tests.prompt_locks import (
+    assert_prompt_locks_before_write,
+    capture_queries_with_params,
+)
 
 # Note: api_client and authenticated_client fixtures are inherited from
 # agent_playground/tests/conftest.py with proper workspace injection
@@ -345,7 +346,7 @@ class TestCreateVersionLLMNode:
         ]
 
         url = reverse("graph-versions", kwargs={"pk": str(graph.pk)})
-        with CaptureQueriesContext(connection) as queries:
+        with capture_queries_with_params() as queries:
             response = authenticated_client.post(url, {"nodes": nodes}, format="json")
 
         assert response.status_code == status.HTTP_201_CREATED
