@@ -443,6 +443,71 @@ class TestTokenRefreshThrottling:
             assert self._refresh(api_client, live).status_code == status.HTTP_200_OK
         self._assert_throttled(self._refresh(api_client, live))
 
+    @override_settings(
+        TOKEN_REFRESH_THROTTLE_RATE="2/min",
+        TOKEN_REFRESH_USER_THROTTLE_RATE="3/hour",
+    )
+    def test_token_over_its_limit_does_not_use_user_budget(self, api_client, user):
+        _, first = self._make_refresh_token(user)
+        _, second = self._make_refresh_token(user)
+
+        for _ in range(2):
+            assert self._refresh(api_client, first).status_code == status.HTTP_200_OK
+        for _ in range(5):
+            response = self._refresh(api_client, first)
+            self._assert_throttled(response)
+            # The wait is the per-token one, not the hourly per-user one.
+            assert 1 <= int(response["Retry-After"]) <= 60
+
+        user_history = cache.get(f"throttle_token_refresh_user_{user.id}")
+        assert len(user_history) == 2
+        assert self._refresh(api_client, second).status_code == status.HTTP_200_OK
+
+        response = self._refresh(api_client, second)
+        self._assert_throttled(response)
+        assert 60 < int(response["Retry-After"]) <= 3600
+
+    @override_settings(
+        TOKEN_REFRESH_THROTTLE_RATE="1/min",
+        TOKEN_REFRESH_USER_THROTTLE_RATE="100/min",
+    )
+    def test_throttled_refresh_writes_nothing(self, api_client, user):
+        _, encrypted = self._make_refresh_token(user)
+        assert self._refresh(api_client, encrypted).status_code == status.HTTP_200_OK
+        tokens = AuthToken.objects.filter(user=user).order_by("id")
+        before = list(tokens.values())
+
+        with patch("accounts.views.user.decrypt_message") as view_decrypt:
+            response = self._refresh(api_client, encrypted)
+
+        self._assert_throttled(response)
+        assert "access" not in response.json()
+        view_decrypt.assert_not_called()
+        assert list(tokens.values()) == before
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            RedisTimeoutError("Timeout reading from socket"),
+            _wrapped_timeout(),
+        ],
+        ids=["redis", "django_redis"],
+    )
+    def test_limit_store_outage_fails_closed(self, api_client, user, error):
+        _, encrypted = self._make_refresh_token(user)
+        tokens = AuthToken.objects.filter(user=user).order_by("id")
+        before = list(tokens.values())
+
+        with patch.object(RefreshTokenClaimThrottle, "cache") as throttle_cache:
+            throttle_cache.get.side_effect = error
+            response = self._refresh(api_client, encrypted)
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json()["code"] == "service_unavailable"
+        assert "access" not in response.json()
+        throttle_cache.set.assert_not_called()
+        assert list(tokens.values()) == before
+
     def test_cache_keys_use_token_and_user_ids(self, user):
         auth_token, encrypted = self._make_refresh_token(user)
         request = _drf_refresh_request({"refresh": encrypted})

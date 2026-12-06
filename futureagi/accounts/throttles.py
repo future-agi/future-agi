@@ -7,7 +7,8 @@ from typing import Any
 from django.conf import settings
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.request import Request
-from rest_framework.throttling import SimpleRateThrottle
+from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
+from rest_framework.views import APIView
 
 from accounts.authentication import decrypt_message
 from accounts.models.auth_token import AuthToken, AuthTokenType
@@ -100,3 +101,38 @@ class TokenRefreshUserThrottle(RefreshTokenClaimThrottle):
     rate_setting = "TOKEN_REFRESH_USER_THROTTLE_RATE"
     default_rate = DEFAULT_TOKEN_REFRESH_USER_THROTTLE_RATE
     requires_active_refresh_token = True
+
+
+class TokenRefreshRateThrottle(BaseThrottle):
+    """Apply the per-token limit, then the per-user limit, to one refresh.
+
+    DRF asks every throttle listed on a view and each one records the
+    request it admits, so listing both limits there would let requests the
+    per-token limit refuses still use up the user's shared budget. Here a
+    limit is only checked, and only records the request, once every earlier
+    limit has admitted it. The wait comes from the limit that refused.
+
+    Cache errors are not caught here: the API exception handler answers a
+    cache outage with 503, so refreshes fail closed while the limits cannot
+    be read.
+    """
+
+    throttle_classes: tuple[type[RefreshTokenClaimThrottle], ...] = (
+        TokenRefreshThrottle,
+        TokenRefreshUserThrottle,
+    )
+
+    def __init__(self) -> None:
+        self._wait: float | None = None
+
+    def allow_request(self, request: Request, view: APIView) -> bool:
+        for throttle_class in self.throttle_classes:
+            throttle = throttle_class()
+            if not throttle.allow_request(request, view):
+                self._wait = throttle.wait()
+                return False
+        self._wait = None
+        return True
+
+    def wait(self) -> float | None:
+        return self._wait
