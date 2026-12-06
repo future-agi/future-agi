@@ -1482,7 +1482,7 @@ describe("RunDialog split of a locked version", () => {
   it("runs a sealed release split without authored readiness or an empty agent picker", async () => {
     const user = userEvent.setup();
     state.versions = { ...state.versions, agent: [] };
-    state.plans["split:test"] = { scenario_keys: ["k1"] };
+    state.plans = { ...SPLIT_PLANS, "split:test": { scenario_keys: ["k1"] } };
     const { onSubmit } = renderDialog({
       env: { ...ENV, composition: { suite: {} } },
       scenarioIds: undefined,
