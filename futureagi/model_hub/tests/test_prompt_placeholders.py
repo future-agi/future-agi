@@ -363,7 +363,9 @@ def test_multipart_save_uses_decoded_placeholder_field(
     assert response.status_code == 200
     submit.assert_not_called()
     assert versions.values().get(pk=prompt_version.pk) == original
-    created = versions.get(template_version=response.json()["result"]["created_version"])
+    created = versions.get(
+        template_version=response.json()["result"]["created_version"]
+    )
     assert created.pk != prompt_version.pk
     assert created.placeholders == bindings
 
