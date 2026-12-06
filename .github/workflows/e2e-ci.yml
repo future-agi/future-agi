@@ -1541,12 +1541,12 @@ jobs:
       packages: read # The same read-only build cache as the ordinary legs.
     strategy:
       fail-fast: false
-      # Merge groups run all eight cohorts at once: the cohorts use the mock
+      # Merge groups run all nine cohorts at once: the cohorts use the mock
       # model, Slack and sandbox services, so the cap only spaces out runner
       # use. With four, the last wave started about 30 minutes in and set the
-      # queue's E2E wall time. Pull-request runs keep four, which keeps their
-      # share of the account's concurrent-job limit unchanged.
-      max-parallel: ${{ github.event_name == 'merge_group' && 8 || 4 }}
+      # queue's E2E wall time. Pull-request runs use five: still two waves for
+      # nine cohorts (four would make three), one job more than before.
+      max-parallel: ${{ github.event_name == 'merge_group' && 9 || 5 }}
       matrix:
         include:
           - {cohort: host, stack: distributed}
@@ -1554,7 +1554,10 @@ jobs:
           - {cohort: typescript, stack: standalone}
           - {cohort: install-turn, stack: standalone}
           - {cohort: native, stack: standalone}
+          # SKILLS-E2E-052 and 053 each have their own leg (they shared one
+          # stack and set the queue's E2E wall time); 054 is one test.
           - {cohort: campaign-sdk, stack: distributed}
+          - {cohort: campaign-installation-only, stack: distributed}
           - {cohort: campaign-cold, stack: distributed}
           - {cohort: campaign-configured, stack: distributed}
     env:
@@ -2204,7 +2207,7 @@ jobs:
             --traceai "$TRACEAI_COMMIT" --pair-sha "$PAIR_SHA" --sdk-sha "$SDK_SHA" --application-sha "$APP_SHA"
 
   error-feed:
-    name: Error Feed E2E
+    name: Error Feed E2E (${{ matrix.leg }}/3)
     needs: [changes, lock-wheels]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' }}
     runs-on: ubuntu-latest
@@ -2214,9 +2217,20 @@ jobs:
     permissions:
       contents: read
       packages: read
+    strategy:
+      fail-fast: false
+      # Each leg boots its own entitled stack and runs a third of the specs,
+      # split by their test budgets (e2e/lib/shard.ts errorFeedLegSpecs), so
+      # every spec runs on exactly one leg. The job succeeds only when every
+      # leg does, and each leg's receipt also checks the whole case manifest.
+      # One leg ran the 12 cases in 24 to 32 minutes after 22 to 24 minutes
+      # of build and boot, the slowest E2E job of the run.
+      matrix:
+        leg: [1, 2, 3]
     env:
       E2E_STACK: error-feed
       E2E_ERROR_FEED_ONLY: '1'
+      E2E_ERROR_FEED_LEG: ${{ matrix.leg }}/3
       E2E_INCLUDE_QUARANTINED: '1' # Every case in this profile must actually pass.
       IMAGE_TAG: ${{ github.sha }}
     steps:
@@ -2357,7 +2371,8 @@ jobs:
         if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: error-feed-${{ github.run_id }}-${{ github.run_attempt }}
+          # One name per leg and attempt, so a re-run keeps the failed attempt's receipt.
+          name: error-feed-${{ github.run_id }}-${{ github.run_attempt }}-leg-${{ matrix.leg }}
           path: ${{ runner.temp }}/error-feed-receipt.json
           if-no-files-found: error
           retention-days: 7
