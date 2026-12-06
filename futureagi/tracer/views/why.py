@@ -2,25 +2,39 @@
 Why did this change? Read-only APIs that explain a change in a project's metric.
 
 GET    /tracer/why/events/                      prompt and model changes per lane
+POST   /tracer/why/series/                      a metric as hourly or daily points
+POST   /tracer/why/change-points/               when a series changed, and its band
 
 Every view needs the Insights entitlement (InsightsLicenseRequired) and reads
 only projects in the caller's organization and workspace.
 """
 
+import math
 from datetime import UTC, datetime, timedelta
 
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import workspace_read_only
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    CHOICES,
+    normalize_eval_output_type,
+)
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import events
+from tracer.services.clickhouse.v2.query_builders.why_series import (
+    BUCKETS,
+    SYSTEM_METRICS,
+)
+from tracer.services.why import change_points, events, series
 from tracer.services.why.lanes import LANES, STATES
+from tracer.utils.helper import eval_output_type_for_config
 from tracer.utils.workspace_scope import project_queryset_for_request
 from tracer.views._license import InsightsLicenseRequired
 
@@ -36,6 +50,10 @@ MAX_EVENTS_WINDOW = timedelta(days=31)
 # window must stay far from the first and last dates Python can hold.
 EARLIEST_START = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST_END_AHEAD = timedelta(days=1)
+# Two weeks after a change plus the four weeks its normal band reads.
+MAX_SERIES_WINDOW = timedelta(days=42)
+MAX_POINTS = 2000
+MAX_VALUE = 1e12
 
 
 def _project(request, project_id):
@@ -43,9 +61,16 @@ def _project(request, project_id):
 
 
 def _read(gm, read):
-    """A bounded ClickHouse read that ran out of budget answers 503."""
+    """A bounded ClickHouse read that ran out of budget, or a read with no
+    cluster to run on, answers 503."""
     try:
         return gm.success_response(read())
+    except events.NotConnected:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This deployment has no analytics cluster to read from.",
+            code="not_connected",
+        )
     except Exception as exc:
         if not is_clickhouse_api_read_unavailable_error(exc):
             raise
@@ -136,3 +161,156 @@ class WhyEventsView(InsightsLicenseRequired, APIView):
                 project, data["start"], data["end"], data.get("kinds")
             ),
         )
+
+
+class WhyMetricSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=series.METRIC_TYPES)
+    # A system metric name, or an eval config id.
+    id = serializers.CharField(max_length=64)
+
+    def validate(self, data):
+        if data["type"] == series.SYSTEM_METRIC:
+            if data["id"] not in SYSTEM_METRICS:
+                raise serializers.ValidationError({"id": "Unknown system metric."})
+        else:
+            data["id"] = str(serializers.UUIDField().to_internal_value(data["id"]))
+        return data
+
+
+class WhySeriesRequestSerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    metric = WhyMetricSerializer()
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    bucket = serializers.ChoiceField(choices=list(BUCKETS), default="hour")
+
+    def validate(self, data):
+        return _check_window(data, MAX_SERIES_WINDOW)
+
+
+class WhyPointSerializer(serializers.Serializer):
+    t = serializers.DateTimeField()
+    # Far above any rate, latency, cost or count, and far enough below the
+    # float limit that squares and sums in change-point detection stay finite.
+    value = serializers.FloatField(min_value=-MAX_VALUE, max_value=MAX_VALUE)
+    n = serializers.IntegerField(min_value=0)
+
+    def validate_value(self, value):
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Must be a finite number.")
+        return value
+
+
+class WhySeriesResultSerializer(serializers.Serializer):
+    points = WhyPointSerializer(many=True)
+    unit = serializers.CharField()
+
+
+class WhySeriesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = WhySeriesResultSerializer()
+
+
+class WhyChangePointsRequestSerializer(serializers.Serializer):
+    points = WhyPointSerializer(many=True, max_length=MAX_POINTS)  # type: ignore[call-arg]  # forwarded to ListSerializer; stubs omit it
+    min_effect = serializers.FloatField(min_value=0, default=0)
+    max_breaks = serializers.IntegerField(min_value=1, max_value=3, default=3)
+    baseline = serializers.ChoiceField(
+        choices=["same_weekday_4w"], default="same_weekday_4w"
+    )
+
+    def validate_points(self, value):
+        return sorted(value, key=lambda point: point["t"])
+
+
+class WhyOnsetSerializer(serializers.Serializer):
+    t = serializers.DateTimeField()
+    direction = serializers.ChoiceField(choices=["up", "down"])
+    delta = serializers.FloatField()
+    p = serializers.FloatField()
+
+
+class WhySegmentSerializer(serializers.Serializer):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    mean = serializers.FloatField()
+    ci_lo = serializers.FloatField()
+    ci_hi = serializers.FloatField()
+
+
+class WhyBandSerializer(serializers.Serializer):
+    lo = serializers.FloatField(allow_null=True)
+    hi = serializers.FloatField(allow_null=True)
+    method = serializers.ChoiceField(
+        choices=["same_weekday_4w", "before_change", "none"]
+    )
+
+
+class WhyChangePointsResultSerializer(serializers.Serializer):
+    onset = WhyOnsetSerializer(allow_null=True)
+    segments = WhySegmentSerializer(many=True)
+    normal_band = WhyBandSerializer()
+    is_noise = serializers.BooleanField()
+
+
+class WhyChangePointsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = WhyChangePointsResultSerializer()
+
+
+@workspace_read_only
+class WhySeriesView(InsightsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        request_serializer=WhySeriesRequestSerializer,
+        responses={200: WhySeriesResponseSerializer, **ERROR_RESPONSES},
+    )
+    def post(self, request):
+        """A project metric as hourly or daily points over a window."""
+        data = request.validated_data
+        project = _project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        metric = data["metric"]
+        if metric["type"] == series.EVAL_METRIC:
+            config = (
+                CustomEvalConfig.objects.filter(
+                    id=metric["id"], project=project, deleted=False
+                )
+                .select_related("eval_template")
+                .first()
+            )
+            if config is None:
+                return self._gm.not_found("Eval not found")
+            output = normalize_eval_output_type(eval_output_type_for_config(config))
+            if output == CHOICES:
+                return self._gm.bad_request(
+                    "This eval returns choices, so it has no single series."
+                )
+            metric = {**metric, "output": output}
+        return _read(
+            self._gm,
+            lambda: series.build(
+                project, metric, data["start"], data["end"], data["bucket"]
+            ),
+        )
+
+
+@workspace_read_only
+class WhyChangePointsView(InsightsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        request_serializer=WhyChangePointsRequestSerializer,
+        responses={200: WhyChangePointsResponseSerializer, **ERROR_RESPONSES},
+    )
+    def post(self, request):
+        """When a series started to change, by how much, and its normal band."""
+        data = request.validated_data
+        result = change_points.detect(
+            data["points"], data["min_effect"], data["max_breaks"]
+        )
+        return self._gm.success_response(result)
