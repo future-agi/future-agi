@@ -159,7 +159,8 @@ def _complete_registration(
 
 def ensure_registration() -> tuple[bool, UUID | None]:
     """Returns (is_full_registered, instance_id)."""
-    if not is_self_hosted_deployment():
+    if not is_self_hosted_deployment() or telemetry_is_disabled():
+        # Off means nothing is sent, not even a minimal registration.
         return False, None
 
     state, claimed, already_full = _claim_registration()
