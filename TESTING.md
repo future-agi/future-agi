@@ -242,6 +242,48 @@ hadolint futureagi/Dockerfile.oss deploy/standalone/Dockerfile frontend/Dockerfi
 actionlint .github/workflows/*.yml
 ```
 
+### Code-executor base pin
+
+`futureagi/code-executor/Dockerfile` builds `FROM` the
+`futureagi/code-executor-base` tag it pins in `ARG CODE_EXECUTOR_BASE`, and
+base tags are immutable. When a pull request changes a file of the base's
+build recipe (`futureagi/code-executor/Dockerfile.base`,
+`futureagi/code-executor/requirements.sandbox.txt`,
+`futureagi/code-executor/.dockerignore` or
+`.github/workflows/base-image-publish.yml`; `RECIPE` in the script), the
+`backend-ci.yml` job `code-executor base pin is new`
+(`scripts/code-executor-base-pin-check.py`, tested by
+`.github/scripts/test_code_executor_base_pin_check.py` in the Scope policy
+fixtures job) passes one of two pins:
+
+- **Unpublished**, pinned without a digest: Docker Hub's tag API and the
+  registry both answer 404 for the tag. The next release publishes it from the
+  release commit.
+- **Published first**, pinned as `vX.Y.Z@sha256:<index digest>`: the pinned
+  digest is the multi-arch index the tag resolves to, its linux platforms are
+  exactly linux/amd64 and linux/arm64 (an OCI index of OCI image manifests or
+  a Docker manifest list of Docker v2 manifests, never mixed), and it is an
+  index whose revision label is R: every platform's image carries the same
+  `org.opencontainers.image.revision` label, R. R comes from that label
+  alone; the check requires it to be a commit of the branch, an ancestor of
+  the head, at which the build recipe has the same mode and content as at
+  the head and in the merged tree. A published tag pinned without a digest
+  fails, and the message names the digest to pin.
+
+**Gate rule:** a publish-first pass is advisory until a maintainer verifies
+the `base-image-publish` run that produced the digest (run id, workflow path,
+checkout sha == R, output digest == pin). The job prints this as a
+`::warning::` annotation on every publish-first pass and appends it to the
+job summary.
+
+The test file also refuses, rather than models, what its `Dockerfile.base`
+parser cannot read the way BuildKit does: a parser directive other than a
+digest-pinned `# syntax=docker/dockerfile:<version>@sha256:<digest>`, a blank
+or comment line inside a continued instruction, a character outside
+printable ASCII (printable text in a comment line after the first
+instruction excepted), a quote or backslash in a `RUN`/`COPY`/`ADD` flag, and
+a `--from=` that is not a stage declared earlier with `FROM ... AS <name>`.
+
 ### Images, docs and the Helm chart
 
 These suites read files and need no Docker daemon and no services:
