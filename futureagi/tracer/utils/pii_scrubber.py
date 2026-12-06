@@ -451,8 +451,6 @@ _SECRET_MIN_LENGTH = 32
 _NAME_PART = re.compile(r"(?:Mac|Mc|D[aeiu]|L[ae])?[A-Z][a-z]+")
 _INITIAL = re.compile(r"[A-Z]")
 _TOKEN_PART = re.compile(r"[A-Za-z]+|[0-9]+")
-# The score a name finding yields at: below every other finding.
-_YIELD_SCORE = float("-inf")
 
 
 def _run(text: str, left: int, right: int, chars: frozenset) -> tuple[int, int]:
@@ -537,104 +535,71 @@ def _keeps_name(text: str, start: int, end: int) -> bool:
     )
 
 
-def _covered(start: int, end: int, spans: Sequence[tuple[int, int]]) -> bool:
-    """Whether one of the ``(start, end)`` *spans* covers ``start..end``."""
-    return any(s <= start and end <= e for s, e in spans)
+def _uncovered(
+    start: int, end: int, spans: Sequence[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """The runs of ``start..end`` that none of the ``(start, end)`` *spans*
+    holds, in order."""
+    runs = []
+    pos = start
+    for s, e in sorted(spans):
+        if s >= end:
+            break
+        if e <= pos:
+            continue
+        if s > pos:
+            runs.append((pos, s))
+        pos = e
+        if pos >= end:
+            break
+    if pos < end:
+        runs.append((pos, end))
+    return runs
 
 
 def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     """The analyzer results *found* on *text* as findings without overlaps,
-    after the reference-ID rule.
+    after the reference-ID rule, in one pass.
 
-    A name finding on an ID-shaped token (``_is_reference_id``) is dropped
-    before overlaps are settled, so it never hides a value it overlapped,
-    unless a guard keeps it (``_keeps_name``). A kept one that a finding of
-    another entity covers yields to that finding, so a key the key recognizer
-    found is reported as a key rather than as part of a name. A name starts
-    yielding only to a cover that survives a first settle of the overlaps
-    without such names.
+    First, every finding except a name on an ID-shaped token
+    (``_is_reference_id``) is settled at its own score, as without this rule:
+    the higher score wins where two overlap. A name on an ID-shaped token is
+    dropped, so it never hides a value it overlapped, unless a guard keeps it
+    (``_keeps_name``). Places are not subject to the rule, so every place
+    finding is settled here.
 
-    Only name scores change; every other finding keeps its own score. A
-    yielding name is scored below every other finding, and so is any name
-    that overlaps one of its covers without holding the whole yielding name,
-    so no name can knock a cover out and leave part of the yielding name's
-    text unreported. The cost: a name that overlaps the cover and holds most
-    of a secret, but not all of the yielding name, loses to the cover, and
-    its text outside the cover goes unreported. A name that holds the whole
-    yielding name is not ranked lower on that name's account: if it wins
-    over the cover, the yielding name's text is inside it, and the cover's
-    text outside it goes unreported, as with any finding that loses to a
-    higher score. The findings are then settled again until nothing changes:
-    a cover that is not reported is dropped from its name's covers, and a
-    name that no other reported finding holds stops yielding and gets its
-    score back. Covers and yielding names only shrink, so this ends after at
-    most one settle per yielding name and per (name, cover) pair, plus one.
-    When it ends, every cover a name still yields to is reported, and every
-    name still yielding is inside another reported finding. A name that
-    stopped yielding keeps its own score as before, unless it overlaps a
-    cover another name still yields to without holding that name."""
-    others = [(r.start, r.end) for r in found if r.entity_type != _ID_RULE_ENTITY]
+    Then each name a guard keeps is added only over the characters that no
+    finding of the first settle holds: each run of its text outside them is
+    reported as a name finding of its own, and a name wholly inside such a
+    finding adds nothing. Guard-kept names are added highest score first, a
+    later one only over characters an earlier one did not take. So every
+    finding of the first settle is reported as it is, with its own entity and
+    span, and a guard-kept name only adds redacted characters: the result
+    never redacts less than the first settle alone. A name split this way is
+    reported in parts, around the value it overlapped (a phone number or a
+    key inside a secret), and a part can be as short as one joiner."""
     hits = []
-    contested = []
+    kept_names = []
     for r in found:
         hit = (r.entity_type, r.start, r.end, r.score)
         if _is_reference_id(text, r.entity_type, r.start, r.end):
-            if not _keeps_name(text, r.start, r.end):
-                continue
-            if _covered(r.start, r.end, others):
-                contested.append(hit)
-                continue
+            if _keeps_name(text, r.start, r.end):
+                kept_names.append(hit)
+            continue
         hits.append(hit)
-    if not contested:
-        return _without_overlaps(text, hits)
-    seed = _without_overlaps(text, hits)
-    hits = [*hits, *contested]
-    # Each yielding name, by its index in hits, with the covers it yields to.
-    yielding: dict[int, set[tuple[str, int, int]]] = {}
-    for i in range(len(hits) - len(contested), len(hits)):
-        _, start, end, _ = hits[i]
-        covers = {
-            (f.entity, f.start, f.end)
-            for f in seed
-            if f.entity != _ID_RULE_ENTITY and f.start <= start and end <= f.end
-        }
-        if covers:
-            yielding[i] = covers
-    while True:
-        lowered = set(yielding)
-        for i, covers in yielding.items():
-            _, ys, ye, _ = hits[i]
-            for j, (entity, start, end, _) in enumerate(hits):
-                if (
-                    entity == _ID_RULE_ENTITY
-                    and not (start <= ys and ye <= end)
-                    and any(start < ce and cs < end for _, cs, ce in covers)
-                ):
-                    lowered.add(j)
-        settled = _without_overlaps(
-            text,
-            [
-                (entity, start, end, _YIELD_SCORE if j in lowered else score)
-                for j, (entity, start, end, score) in enumerate(hits)
-            ],
-        )
-        reported = {(f.entity, f.start, f.end) for f in settled}
-        changed = False
-        for i in list(yielding):
-            name = hits[i][:3]
-            _, start, end = name
-            if not yielding[i] <= reported:
-                yielding[i] &= reported
-                changed = True
-            if not any(
-                s <= start and end <= e and (entity, s, e) != name
-                for entity, s, e in reported
-            ):
-                del yielding[i]
-                changed = True
-        # Covers and yielding names only ever shrink, so this ends.
-        if not changed:
-            return settled
+    settled = _without_overlaps(text, hits)
+    if not kept_names:
+        return settled
+    taken = [(f.start, f.end) for f in settled]
+    parts = []
+    for entity, start, end, score in sorted(
+        kept_names, key=lambda h: (-h[3], h[1], h[2])
+    ):
+        runs = _uncovered(start, end, taken)
+        parts.extend((entity, s, e, score) for s, e in runs)
+        taken.extend(runs)
+    # The parts never overlap each other or a settled finding, so all are kept.
+    return sorted([*settled, *_without_overlaps(text, parts)], key=lambda f: f.start)
 
 
 # Characters scanned on each side of a cut, so a value the cut would split is seen

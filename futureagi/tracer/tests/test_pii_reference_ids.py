@@ -5,10 +5,11 @@ entity (emails, phone numbers, API keys) on those IDs.
 A name finding is dropped only when it has no whitespace and the token around
 it either mixes letters and digits and is at least 8 long, or starts with a
 known ID prefix. It is kept when the token looks like a secret or the finding
-overlaps a joined capitalized name, unless a finding of another entity that is
-reported covers it."""
+overlaps a joined capitalized name, and then only adds the characters that no
+other reported finding holds."""
 
 import sys
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest import mock
 
@@ -35,22 +36,15 @@ SIM_TEXT = (
 )
 
 
-def _find(text, *tags):
-    """``find_pii`` on *text* with a stand-in analyzer that reports each tag
-    ``(entity, value[, score])`` where *value* first appears in *text*."""
+def _find_spans(text, *hits):
+    """``find_pii`` on *text* with a stand-in analyzer that reports each hit
+    ``(entity, start, end, score)``, as ``(entity, start, end)`` findings."""
     from tracer.utils import pii_scrubber
 
-    results = []
-    for entity, value, *score in tags:
-        start = text.index(value)
-        results.append(
-            SimpleNamespace(
-                entity_type=entity,
-                start=start,
-                end=start + len(value),
-                score=score[0] if score else 0.85,
-            )
-        )
+    results = [
+        SimpleNamespace(entity_type=entity, start=start, end=end, score=score)
+        for entity, start, end, score in hits
+    ]
     engine = mock.Mock()
     engine.analyze_iterator.return_value = [results]
     presidio = SimpleNamespace(BatchAnalyzerEngine=mock.Mock(return_value=engine))
@@ -60,7 +54,20 @@ def _find(text, *tags):
     ):
         (found,) = pii_scrubber.find_pii([text])
     assert all(text[f.start : f.end] == f.value for f in found)
-    return [(f.entity, f.value) for f in found]
+    # In order and without overlaps.
+    assert all(a.end <= b.start for a, b in pairwise(found))
+    return [(f.entity, f.start, f.end) for f in found]
+
+
+def _find(text, *tags):
+    """``find_pii`` on *text* with a stand-in analyzer that reports each tag
+    ``(entity, value[, score])`` where *value* first appears in *text*."""
+    hits = []
+    for entity, value, *score in tags:
+        start = text.index(value)
+        hits.append((entity, start, start + len(value), score[0] if score else 0.85))
+    found = _find_spans(text, *hits)
+    return [(entity, text[start:end]) for entity, start, end in found]
 
 
 class TestReferenceIdsAreNotNames:
@@ -389,12 +396,18 @@ class TestSecretsStayRedacted:
         text = "Completion chatcmpl-" + RANDOM_KEY[:29] + " finished"
         assert _find(text, ("PERSON", tag)) == []
 
-    def test_a_value_inside_a_secret_does_not_free_the_name(self):
+    def test_a_value_inside_a_secret_splits_the_name_around_it(self):
+        """The phone number is reported as it is; the name on the secret adds
+        its text on each side of it, so the whole secret is redacted."""
         secret = "sk-" + "proj-" + BODY
         found = _find(
             f"Bearer {secret}", ("PERSON", secret), ("PHONE_NUMBER", BODY[:10], 0.75)
         )
-        assert found == [("PERSON", secret)]
+        assert found == [
+            ("PERSON", "sk-" + "proj-"),
+            ("PHONE_NUMBER", BODY[:10]),
+            ("PERSON", BODY[10:]),
+        ]
 
     def test_a_key_that_covers_the_name_is_reported_whole(self):
         secret = "sk-" + "proj-" + BODY
@@ -404,7 +417,8 @@ class TestSecretsStayRedacted:
         assert found == [("API_KEY", secret)]
 
     def test_an_email_that_covers_a_joined_name_is_reported_whole(self):
-        """A cover of another entity than a key wins the same way."""
+        """A value of another entity than a key that holds the name is
+        reported the same way, and the name adds nothing."""
         email = "Jane_Doe_2024@example.com"
         found = _find(
             f"mail {email} now",
@@ -413,9 +427,10 @@ class TestSecretsStayRedacted:
         )
         assert found == [("EMAIL_ADDRESS", email)]
 
-    def test_a_cover_that_loses_its_overlap_frees_no_name(self):
-        """The cover loses to a finding beside the secret that does not touch
-        the name, so it is not reported and the name is kept."""
+    def test_a_place_that_loses_its_overlap_leaves_the_name_whole(self):
+        """The place over the secret loses to a place beside it that does not
+        touch the name, so no reported finding holds the name's text and the
+        name is reported whole."""
         secret = "gh" + "p_" + BODY
         neighbour = "Springfield 62704"
         found = _find(
@@ -426,25 +441,10 @@ class TestSecretsStayRedacted:
         )
         assert found == [("PERSON", BODY[:10]), ("LOCATION", neighbour)]
 
-    def test_a_cover_beaten_by_a_value_inside_the_secret_frees_no_name(self):
-        """A low cover loses to a phone number inside the secret, so the name
-        on the whole secret keeps its own score and wins over the phone."""
-        secret = "sk-" + "proj-" + BODY
-        found = _find(
-            f"Bearer {secret}",
-            ("PERSON", secret, 0.85),
-            ("PHONE_NUMBER", BODY[:10], 0.75),
-            ("LOCATION", f"Bearer {secret}", 0.4),
-        )
-        assert found == [("PERSON", secret)]
-
-    def test_a_name_whose_cover_lost_cannot_knock_out_a_yielded_cover(self):
-        """The name on the key's body yields to the key. The name on the prefix
-        is covered only by a place that loses to the key, so it does not yield,
-        but it overlaps the key without holding the yielding name, so it is
-        ranked below the key and cannot knock it out, which would leave most of
-        the body unreported. The prefix's ``acct-`` outside the key goes
-        unreported."""
+    def test_a_name_over_a_key_adds_only_its_text_outside_the_key(self):
+        """The key wins over the place, as without the names. The name on the
+        key's body adds nothing; the name on the prefix, scored above the key,
+        does not knock it out and adds only its ``acct-`` outside the key."""
         key = "sk" + "_" + BODY
         prefix = "acct-" + "sk" + "_" + BODY[:4]
         found = _find(
@@ -454,43 +454,162 @@ class TestSecretsStayRedacted:
             ("PERSON", prefix, 0.95),
             ("LOCATION", f"token {prefix}", 0.3),
         )
-        assert found == [("API_KEY", key)]
+        assert found == [("PERSON", "acct-"), ("API_KEY", key)]
 
     @pytest.mark.parametrize(
-        ("tail", "name", "phone"),
+        ("tail", "name", "phone", "expected"),
         [
-            ("", BODY[:4], BODY[:10]),
-            (" 5550100", BODY[-4:], BODY[-4:] + " 5550100"),
+            (
+                "",
+                None,
+                BODY[:10],
+                [
+                    ("PERSON", "sk-" + "proj-"),
+                    ("PHONE_NUMBER", BODY[:10]),
+                    ("PERSON", BODY[10:]),
+                ],
+            ),
+            (
+                "",
+                BODY[:4],
+                BODY[:10],
+                [
+                    ("PERSON", "sk-" + "proj-"),
+                    ("PHONE_NUMBER", BODY[:10]),
+                    ("PERSON", BODY[10:]),
+                ],
+            ),
+            (
+                " 5550100",
+                BODY[-4:],
+                BODY[-4:] + " 5550100",
+                [
+                    ("PERSON", "sk-" + "proj-" + BODY[:-4]),
+                    ("PHONE_NUMBER", BODY[-4:] + " 5550100"),
+                ],
+            ),
         ],
     )
-    def test_a_name_yielding_in_a_secret_leaves_the_whole_secret_redacted(
-        self, tail, name, phone
+    def test_a_value_in_a_secret_leaves_the_secret_and_the_value_redacted(
+        self, tail, name, phone, expected
     ):
-        """A short name in the secret yields to a phone number inside it or
-        across its end. The name on the whole secret, whose own cover lost,
-        holds the short name, so it keeps its score and wins over the phone
-        number as without the short name: the whole secret is reported. Every
-        finding other than a name is settled at its own score in every pass."""
+        """A phone number inside the secret or across its end wins over the
+        low place, as without the names, and is reported whole. The name on
+        the whole secret adds the secret's text outside the phone number, and
+        a short name inside the phone number adds nothing: every character of
+        the secret and of the phone number is redacted."""
+        secret = "sk-" + "proj-" + BODY
+        text = f"Bearer {secret}{tail}"
+        tags = [
+            ("PERSON", secret, 0.85),
+            ("PHONE_NUMBER", phone, 0.75),
+            ("LOCATION", f"Bearer {secret}", 0.4),
+        ]
+        if name is not None:
+            tags.append(("PERSON", name, 0.95))
+        found = _find(text, *tags)
+        assert found == expected
+        # In order and without overlaps, the findings run from the start of
+        # the secret to the end of the text: nothing of either is left.
+        assert "".join(value for _, value in found) == text[len("Bearer ") :]
+
+
+# A token that is ID-shaped and secret-shaped (``sk_`` after a joiner), so a
+# name finding anywhere in it is kept by the guard; text after it for a value
+# finding that runs past its end.
+GRID_TOKEN = "acct-" + "sk" + "_" + BODY + "-q7"
+GRID_TEXT = f"Bearer {GRID_TOKEN} 5550100 sent"
+GRID_START = GRID_TEXT.index(GRID_TOKEN)
+GRID_END = GRID_START + len(GRID_TOKEN)
+# Where the value finding sits: inside the token, across its end, or over all
+# of it after the ``acct-`` label.
+GRID_VALUES = {
+    "inside": (GRID_START + 12, GRID_START + 24),
+    "across the end": (GRID_END - 6, GRID_END + 8),
+    "to the end": (GRID_START + 5, GRID_END),
+}
+# One or two names in the token, each before, inside, after or spanning the
+# value finding.
+GRID_NAMES = [
+    ("before",),
+    ("inside",),
+    ("after",),
+    ("spanning",),
+    ("before", "after"),
+    ("spanning", "inside"),
+]
+
+
+def _grid_name(shape, value_start, value_end):
+    """The span of a name of *shape* in the grid token around the value."""
+    end = min(value_end, GRID_END)
+    return {
+        "before": (GRID_START, value_start + 3),
+        "inside": (value_start + 2, end - 2),
+        "after": (end - 3, GRID_END),
+        "spanning": (GRID_START, GRID_END),
+    }[shape]
+
+
+def _settle_as_before(hits):
+    """``(entity, start, end, score)`` *hits* settled as without the ID rule:
+    each at its own score, the higher score winning where two overlap (a tie
+    to the earlier, then the shorter, span)."""
+    kept = []
+    for entity, start, end, _ in sorted(hits, key=lambda h: (-h[3], h[1], h[2])):
+        if all(end <= s or e <= start for _, s, e in kept):
+            kept.append((entity, start, end))
+    return sorted(kept, key=lambda f: f[1])
+
+
+def _chars(findings):
+    """The positions the ``(entity, start, end)`` *findings* redact."""
+    return {i for _, start, end in findings for i in range(start, end)}
+
+
+class TestGuardKeptNamesOnlyAddRedaction:
+    """Superset property: a name the guard keeps never takes a character away
+    from what is redacted without it, whatever its place and score."""
+
+    @pytest.mark.parametrize("names", GRID_NAMES)
+    @pytest.mark.parametrize("name_entity", ["PERSON", "LOCATION"])
+    @pytest.mark.parametrize("name_score", [0.95, 0.5])
+    @pytest.mark.parametrize("value_entity", ["API_KEY", "PHONE_NUMBER"])
+    @pytest.mark.parametrize("where", list(GRID_VALUES))
+    def test_no_character_redacted_before_is_lost(
+        self, names, name_entity, name_score, value_entity, where
+    ):
         from tracer.utils import pii_scrubber
 
-        secret = "sk-" + "proj-" + BODY
-        settle = mock.Mock(wraps=pii_scrubber._without_overlaps)
-        with mock.patch.object(pii_scrubber, "_without_overlaps", settle):
-            found = _find(
-                f"Bearer {secret}{tail}",
-                ("PERSON", secret, 0.85),
-                ("PHONE_NUMBER", phone, 0.75),
-                ("LOCATION", f"Bearer {secret}", 0.4),
-                ("PERSON", name, 0.95),
-            )
-        assert found == [("PERSON", secret)]
-        assert settle.call_args_list
-        for call in settle.call_args_list:
-            _, hits = call.args
-            assert {(e, s) for e, _, _, s in hits if e != "PERSON"} == {
-                ("PHONE_NUMBER", 0.75),
-                ("LOCATION", 0.4),
-            }
+        value_start, value_end = GRID_VALUES[where]
+        value = (value_entity, value_start, value_end, 0.75)
+        named = [
+            (name_entity, *_grid_name(shape, value_start, value_end), name_score)
+            for shape in names
+        ]
+        hits = [value, *named]
+        if name_entity == "PERSON":
+            # The grid exercises the guard: every name is on an ID-shaped
+            # token, and the guard keeps it.
+            for _, start, end, _ in named:
+                assert pii_scrubber._is_reference_id(GRID_TEXT, "PERSON", start, end)
+                assert pii_scrubber._keeps_name(GRID_TEXT, start, end)
+
+        found = _find_spans(GRID_TEXT, *hits)
+
+        # Every character redacted with all findings at their own scores (as
+        # before the ID rule) is still redacted.
+        assert _chars(_settle_as_before(hits)) <= _chars(found)
+        # Every finding reported without the guard-kept names (all names here
+        # are on the ID-shaped token; places are not subject to the rule) is
+        # reported as it is: no value finding loses a character.
+        without_kept_names = [h for h in hits if h[0] != "PERSON"]
+        assert set(_settle_as_before(without_kept_names)) <= set(found)
+        if name_entity == "PERSON":
+            # The value is reported whole, and the names add all their text.
+            assert value[:3] in found
+            assert _chars([h[:3] for h in named]) <= _chars(found)
+            assert {e for e, _, _ in found} <= {value_entity, "PERSON"}
 
 
 class TestRealNamesAreStillFound:
