@@ -122,6 +122,9 @@ def test_configure_view_preserves_provider_credentials(monkeypatch, eval_templat
     request = SimpleNamespace(
         method="POST",
         user=SimpleNamespace(organization="organization"),
+        # The organization authentication resolved, which the serializer reads.
+        organization="organization",
+        workspace=None,
         data={
             "eval_config": {"eval_templates": "example", "inputs": {}},
             "platform": "langfuse",
