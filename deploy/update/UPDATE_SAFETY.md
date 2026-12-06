@@ -148,6 +148,23 @@ A Python `default=0` is not `db_default=0`. Unmanaged/proxy aliases of a physica
 registered table do not certify it as empty. Prefer **add a nullable column,
 backfill in batches, add the index in its own migration**.
 
+**A new FK also locks the table it references.** A constrained `ForeignKey`,
+`OneToOneField` or auto-created `ManyToManyField` through table, added by
+`AddField` or `CreateModel`, is reported as `constraint` on each registered
+existing parent table. Adding the constraint takes SHARE ROW EXCLUSIVE on that
+parent, blocking its writes; in an atomic migration the lock is held until the
+migration commits. The failure message lists these locks. A new or small child
+table does not exempt the parent. No lock is reported for `db_constraint=False`,
+an unmanaged/proxy model, an explicit `through` model's field (that model's own
+`CreateModel` is checked) or a parent created in the same migration. A
+state-only `CreateModel` (inside `SeparateDatabaseAndState`) is still reported;
+declare it, and say in the mitigation that no DDL runs. An FK to a proxy model
+fails; target its concrete model. A `NOT VALID` FK added through `RunSQL` still
+needs `data_migration`, and its declaration must list the parent table. The
+mitigation should state a `lock_timeout` with retry, or an off-peak window.
+Re-adding or dropping an FK through `AlterField`, `RemoveField` or `DeleteModel`
+also locks the parent but is not yet reported here; review those by hand.
+
 ## ClickHouse statement review, not client/path review
 
 `clickhouse-sources.json` defines production scan roots, not blanket review

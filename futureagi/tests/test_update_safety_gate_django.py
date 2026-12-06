@@ -81,6 +81,17 @@ def reviewed(risks):
     }
 
 
+def hot_parent_lock(operation, via):
+    # The row a new FK constraint referencing hot_events must produce.
+    return {
+        "table": "postgres:hot_events",
+        "risk_class": "constraint",
+        "operation": operation,
+        "lock": "SHARE ROW EXCLUSIVE",
+        "via": via,
+    }
+
+
 class TestLoaderFixtures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1271,6 +1282,233 @@ class Migration(migrations.Migration):
                 fresh,
             ),
             [],
+        )
+
+    def child_model(self, *fields, **options):
+        return migrations.CreateModel(
+            "Child",
+            [("id", models.AutoField(primary_key=True)), *fields],
+            options=options,
+        )
+
+    def test_create_model_fk_reports_registered_parent_lock(self):
+        operation = self.child_model(
+            ("event", models.ForeignKey("fixed_label.Event", on_delete=models.CASCADE))
+        )
+        self.assertEqual(
+            self.risks(operation),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+
+    def test_create_model_one_to_one_primary_key_reports_parent_lock(self):
+        operation = migrations.CreateModel(
+            "Child",
+            [
+                (
+                    "event",
+                    models.OneToOneField(
+                        "fixed_label.Event",
+                        primary_key=True,
+                        serialize=False,
+                        on_delete=models.CASCADE,
+                    ),
+                )
+            ],
+        )
+        self.assertEqual(
+            self.risks(operation),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+
+    def test_create_model_without_constrained_existing_registered_parent_adds_nothing(
+        self,
+    ):
+        def fk(to, **extra):
+            return (
+                "parent",
+                models.ForeignKey(to, null=True, on_delete=models.CASCADE, **extra),
+            )
+
+        # Control: the same field shape against the registered parent is reported.
+        self.assertEqual(
+            self.risks(self.child_model(fk("fixed_label.Event"))),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+        for operation in (
+            self.child_model(fk("fixed_label.Event", db_constraint=False)),
+            self.child_model(fk("fixed_label.Event"), managed=False),
+            self.child_model(fk("fixed_label.ColdEvent")),
+            self.child_model(fk("self")),
+        ):
+            with self.subTest(operation=operation):
+                self.assertEqual(self.risks(operation), [])
+        state = self.state.clone()
+        migrations.DeleteModel("Event").state_forwards("fixed_label", state)
+        new_parent = migrations.CreateModel(
+            "NewEvent",
+            [("id", models.AutoField(primary_key=True))],
+            options={"db_table": "hot_events"},
+        )
+        fresh = set()
+        self.assertEqual(
+            gate.operation_risks(new_parent, "fixed_label", state, REGISTRY, fresh), []
+        )
+        new_parent.state_forwards("fixed_label", state)
+        child = self.child_model(fk("fixed_label.NewEvent"))
+        # Control: without this migration's fresh set the parent counts as existing.
+        self.assertEqual(
+            gate.operation_risks(child, "fixed_label", state, REGISTRY),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child")],
+        )
+        self.assertEqual(
+            gate.operation_risks(child, "fixed_label", state, REGISTRY, fresh), []
+        )
+
+    def test_add_field_fk_on_small_table_reports_registered_parent_lock(self):
+        operation = migrations.AddField(
+            "coldevent",
+            "event",
+            models.ForeignKey("fixed_label.Event", null=True, on_delete=models.CASCADE),
+        )
+        self.assertEqual(
+            self.risks(operation), [hot_parent_lock("AddField", "postgres:cold_events")]
+        )
+
+    def test_add_field_self_fk_reports_child_constraint_and_parent_lock(self):
+        operation = migrations.AddField(
+            "event",
+            "parent",
+            models.ForeignKey(
+                "self", null=True, db_index=False, on_delete=models.CASCADE
+            ),
+        )
+        self.assertEqual(
+            self.risks(operation),
+            [
+                {
+                    "table": "postgres:hot_events",
+                    "risk_class": "constraint",
+                    "operation": "AddField",
+                },
+                hot_parent_lock("AddField", "postgres:hot_events"),
+            ],
+        )
+
+    def test_auto_created_m2m_reports_parent_lock_and_explicit_through_defers(self):
+        self.assertEqual(
+            self.risks(
+                self.child_model(
+                    ("events", models.ManyToManyField("fixed_label.Event"))
+                )
+            ),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_child_events")],
+        )
+        # The owner side of an auto-created through table is the existing table.
+        self.assertIn(
+            hot_parent_lock("AddField", "postgres:hot_events_tags"),
+            self.risks(
+                migrations.AddField(
+                    "event", "tags", models.ManyToManyField("fixed_label.ColdEvent")
+                )
+            ),
+        )
+        state = self.state.clone()
+        fresh = set()
+        child = self.child_model(
+            (
+                "events",
+                models.ManyToManyField(
+                    "fixed_label.Event", through="fixed_label.Membership"
+                ),
+            )
+        )
+        self.assertEqual(
+            gate.operation_risks(child, "fixed_label", state, REGISTRY, fresh), []
+        )
+        child.state_forwards("fixed_label", state)
+        # An explicit through model's own CreateModel reports its FKs instead.
+        membership = migrations.CreateModel(
+            "Membership",
+            [
+                ("id", models.AutoField(primary_key=True)),
+                (
+                    "child",
+                    models.ForeignKey("fixed_label.Child", on_delete=models.CASCADE),
+                ),
+                (
+                    "event",
+                    models.ForeignKey("fixed_label.Event", on_delete=models.CASCADE),
+                ),
+            ],
+        )
+        self.assertEqual(
+            gate.operation_risks(membership, "fixed_label", state, REGISTRY, fresh),
+            [hot_parent_lock("CreateModel", "postgres:fixed_label_membership")],
+        )
+
+    def test_unresolvable_or_proxy_fk_target_fails_closed(self):
+        with self.assertRaisesRegex(gate.GateError, "cannot resolve historical model"):
+            self.risks(
+                self.child_model(
+                    (
+                        "event",
+                        models.ForeignKey(
+                            "fixed_label.Missing", on_delete=models.CASCADE
+                        ),
+                    )
+                )
+            )
+        state = self.state.clone()
+        migrations.CreateModel(
+            "EventProxy", [], options={"proxy": True}, bases=("fixed_label.event",)
+        ).state_forwards("fixed_label", state)
+        # The proxy's own table is unregistered: the check must not rely on add().
+        with self.assertRaisesRegex(gate.GateError, "foreign key to proxy model"):
+            gate.operation_risks(
+                self.child_model(
+                    (
+                        "event",
+                        models.ForeignKey(
+                            "fixed_label.EventProxy", on_delete=models.CASCADE
+                        ),
+                    )
+                ),
+                "fixed_label",
+                state,
+                REGISTRY,
+            )
+
+    def test_loader_requires_review_naming_parent_lock_for_new_child_fk(self):
+        source = """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = [("fixed_label", "0002_backfill")]
+    operations = [migrations.CreateModel("Child", [
+        ("id", models.AutoField(primary_key=True)),
+        ("event", models.ForeignKey("fixed_label.Event", on_delete=models.CASCADE)),
+    ])]
+"""
+        loader, relative = self.load_candidate("0003_child_fk", source)
+        with self.assertRaisesRegex(
+            gate.GateError,
+            "reviewed declaration required.*constraint.*hot_events.*SHARE ROW EXCLUSIVE",
+        ):
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY)
+        value = reviewed(
+            [{"table": "postgres:hot_events", "risk_class": "constraint"}]
+        )
+        (self.root / relative).write_text(
+            source + "\nUPDATE_SAFETY = " + repr(value) + "\n"
+        )
+        self.assertEqual(
+            gate.lint_migrations(loader, [relative], self.root, REGISTRY),
+            [
+                {
+                    "path": relative,
+                    "tables": ["postgres:hot_events"],
+                    "risk_classes": ["constraint"],
+                    "large_volume_rehearsal": True,
+                }
+            ],
         )
 
     def test_loader_linter_rejects_new_backfill_without_declaration(self):
