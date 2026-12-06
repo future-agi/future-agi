@@ -458,7 +458,7 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 // chooses the input; with the key as the tenant boundary that matters.
 func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
 	h := sha256.New()
-	h.Write([]byte("v2|"))
+	h.Write([]byte("v3|"))
 	h.Write([]byte(scope))
 	h.Write([]byte("|"))
 	h.Write([]byte(namespace))
