@@ -317,11 +317,7 @@ class MCPConnectorAuthenticateView(APIView):
                     # Server requires auth — check if it supports OAuth
                     connector.auth_type = "oauth"
                     connector.save(update_fields=["auth_type", "updated_at"])
-                    logger.info(
-                        "oauth_auto_detected",
-                        connector=connector.name,
-                        url=connector.server_url,
-                    )
+                    logger.info("oauth_auto_detected", connector=connector.name)
             except Exception:
                 pass  # Will fall through to test below
 
