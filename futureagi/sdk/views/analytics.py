@@ -670,7 +670,9 @@ class SimulationAnalyticsView(APIView):
         ) in eval_rows:
             if output_type in ("Pass/Fail", "score"):
                 field_name = metric_keys[(_metric_id, metric_name, output_type, "avg")]
-                eval_averages[field_name] = float(avg_value) if avg_value else 0
+                eval_averages[field_name] = (
+                    None if avg_value is None else float(avg_value)
+                )
             elif output_type == "choices" and choice_value is not None:
                 base_name = metric_keys[
                     (_metric_id, metric_name, output_type, "choices")

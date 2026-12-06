@@ -951,6 +951,38 @@ class TestSimulationAnalyticsView:
         assert "avg_fluency" in eval_averages
         assert eval_averages["avg_fluency"] == 0.85
 
+    def test_execution_id_ungraded_average_is_null_but_zero_is_preserved(
+        self, sdk_client, test_execution, call_execution
+    ):
+        """A metric without graded results is null, while a real zero stays zero."""
+        eval_rows = [
+            ("eval-pass", "Pass Rate", "Pass/Fail", None, None, 0),
+            ("eval-score", "Score", "score", 0.0, None, 0),
+        ]
+        with (
+            patch("sdk.views.analytics.connection") as mock_conn,
+            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
+            patch("sdk.views.analytics._get_completed_call_executions"),
+            patch("sdk.views.analytics._build_template_statistics"),
+            patch(
+                "sdk.views.analytics._calculate_final_template_summaries",
+                return_value=[],
+            ),
+        ):
+            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
+            self._mock_connection_for_analytics(mock_conn, eval_rows)
+
+            response = sdk_client.get(
+                ANALYTICS_URL,
+                {"execution_id": str(test_execution.id)},
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval_averages"] == {
+            "avg_pass_rate": None,
+            "avg_score": 0.0,
+        }
+
     @pytest.mark.parametrize(
         ("eval_rows", "expected_json"),
         [
@@ -1043,7 +1075,7 @@ class TestSimulationAnalyticsView:
                     ("eval-shared", "Tone", "score", None, None, 0),
                     ("eval-other", "Accuracy", "score", 82.5, None, 0),
                 ],
-                '{"avg_tone":0,"avg_accuracy":82.5}',
+                '{"avg_tone":null,"avg_accuracy":82.5}',
             ),
             (
                 [
