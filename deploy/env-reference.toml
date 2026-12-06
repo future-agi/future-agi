@@ -803,6 +803,24 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` reads every new code version of an Agents-page agent in the sandbox before its check, and turns on Find agents and Connect for GitHub and uploads. `false` keeps today's check, and a version's tools, prompt and model arrive with its first build. Turn it on only once the sandbox template carries an agent-learning-kit release with the read-only reading mode, and before `HARNESS_SEED_CONTRACT_ENABLED`."
 
     [[part.section.row]]
+    keys = ["HARNESS_BENCHMARK_PINNED_ARCHIVES"]
+    default = "Empty (uses verified archive pins embedded in the ALK public benchmark catalog)"
+    setups = ["S", "D", "H"]
+    text = "Optional JSON object mapping `\"<benchmark_id>@<revision>\"` (or nested `{benchmark_id: {revision: ...}}`) to `{url, sha256}` overrides for public benchmark upstream archives downloaded inside E2B parity and sealing sandboxes."
+
+    [[part.section.row]]
+    keys = ["HARNESS_BENCHMARK_CATALOG_PATH"]
+    default = "Bundled `simulate/services/public_benchmark_catalog.json` exported from ALK"
+    setups = ["S", "D", "H"]
+    text = "Optional path to a JSON public benchmark catalog file overriding the bundled ALK catalog metadata."
+
+    [[part.section.row]]
+    keys = ["ALK_ENABLE_LIVE_TAU2_NL_JUDGE"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "When `true` inside an ALK benchmark sandbox, enables live LLM judging for τ²-bench natural-language rubric assertions using the pinned judge configuration. When `false`, NL assertions fail closed as ungraded."
+
+    [[part.section.row]]
     keys = ["HARNESS_SEED_CONTRACT_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -867,6 +885,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`0.15-0.25`"
     setups = ["S", "D", "H"]
     text = "While `HARNESS_ACTORS_ENABLED` is `true`, the default share of an environment's scenarios that include an actor, as `<min>-<max>`, each from 0 to 1 with min not above max; a request that names its own share wins. Any other value stops the backend at startup. Ignored while actors are off."
+
+    [[part.section.row]]
+    keys = ["RL_ADMISSIONS_OPEN"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "The RL front door's switch for new work: `false` refuses new trainer sessions, first episodes and runs with a retryable 503, while sessions already running finish. Anything other than true or false stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["RL_MAX_LIVE_SANDBOXES"]
+    default = "`20`"
+    setups = ["S", "D", "H"]
+    text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
 
     [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]

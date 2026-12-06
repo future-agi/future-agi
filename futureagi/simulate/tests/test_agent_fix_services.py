@@ -80,6 +80,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     launch_fix_run,
@@ -118,7 +119,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
     is_fix_check_run,
 )
@@ -1754,20 +1755,26 @@ class TestCheckRuns:
             lambda job: {
                 "text_sim_tokens": 46_000,
                 "voice_sim_minutes": 0,
-                "ai_credits": 0,
+                "ai_credits": 100,
             },
         )
         run = _check(_fix_run(source_run))
         not_a_check = source_run
+        build_job = source_run.environment
 
-        harness_usage.price_fix_check_run(run.id)
-        harness_usage.price_fix_check_run(not_a_check.id)
+        harness_usage.price_run(run.id)
+        harness_usage.price_run(not_a_check.id)
+        harness_usage.price_run(build_job.id)
 
         run.refresh_from_db()
         not_a_check.refresh_from_db()
-        # 46,000 tokens at the first paid price, $2 per million.
-        assert run.fix_cost_usd == Decimal("0.0920")
-        assert not_a_check.fix_cost_usd is None
+        build_job.refresh_from_db()
+        # Check run: 46,000 tokens ($0.0920) + 100 ai_credits ($1.0000) = $1.0920.
+        assert run.fix_cost_usd == Decimal("1.0920")
+        # Ordinary run: simulation dimensions only ($0.0920); ai_credits excluded.
+        assert not_a_check.fix_cost_usd == Decimal("0.0920")
+        # Build job (no environment_id, no fix_run_id): never priced as a run.
+        assert build_job.fix_cost_usd is None
 
     def test_a_check_run_racing_the_close_is_refused(self, source_run):
         fix_run = _fix_run(source_run)  # as the engine's request loaded it
@@ -3335,6 +3342,11 @@ class TestLaunchConstraints:
         assert (request.observes_models, request.meters_agent_cost) == (False, True)
 
     def test_the_user_s_models_and_limits_are_kept(self, source_run, user):
+        # Allow switching to m2 under the agent's Constraints so the launch narrows it.
+        agent = source_run.environment.agent_version.agent_definition
+        set_epoch_constraints(
+            agent, {"model": {"mode": "approved", "approved": ["m2"]}}
+        )
         usage = self._source_usage(
             source_run, [CallUsage(models=["m1"], llm_spans=2, cost_usd=0.01)]
         )
@@ -3816,7 +3828,7 @@ class TestRetryGrading:
             ).values_list("id", "fix_spent_usd")
         )
 
-        accrue_check_run_eval_cost(finished["baseline-r1"].test_execution_id, 25)
+        accrue_run_eval_cost(finished["baseline-r1"].test_execution_id, 25)
 
         now = dict(
             with_spend(
@@ -3917,18 +3929,21 @@ class TestCheckRunEvalCost:
         assert default is not None
         assert Decimal(default.split("::")[0].strip("'()")) == 0
 
-    def test_an_eval_s_bill_is_counted_on_its_check_run_only(self, source_run):
+    def test_an_eval_s_bill_is_counted_on_check_and_ordinary_runs(self, source_run):
         fix_run = _fix_run(source_run)
         run = _check(fix_run)
 
-        accrue_check_run_eval_cost(run.test_execution_id, 250)
-        accrue_check_run_eval_cost(run.test_execution_id, Decimal("12.5"))
-        accrue_check_run_eval_cost(source_run.test_execution_id, 999)
+        accrue_run_eval_cost(run.test_execution_id, 250)
+        accrue_run_eval_cost(run.test_execution_id, Decimal("12.5"))
+        accrue_run_eval_cost(source_run.test_execution_id, 999)
 
         run.refresh_from_db()
         source_run.refresh_from_db()
         assert run.fix_eval_cost_usd == Decimal("2.6250")
-        assert source_run.fix_eval_cost_usd == 0
+        assert source_run.fix_eval_cost_usd == Decimal("9.9900")
+        # Epoch spend still sums only its own check runs, not the source run.
+        row = with_spend(AgentFixRun.no_workspace_objects.filter(id=fix_run.id)).get()
+        assert row.fix_spent_usd == Decimal("2.6250")
 
     def test_a_deleted_check_run_stays_its_fix_s_and_its_eval_bill_is_counted(
         self, source_run
@@ -3941,7 +3956,7 @@ class TestCheckRunEvalCost:
 
         assert is_fix_check_run(run.test_execution_id)
         assert eval_source(run.test_execution_id) == FIX_CHECK_RUN_EVAL_SOURCE
-        accrue_check_run_eval_cost(run.test_execution_id, 40)
+        accrue_run_eval_cost(run.test_execution_id, 40)
         assert HostedHarnessJob.all_objects.get(id=run.id).fix_eval_cost_usd == Decimal(
             "0.4000"
         )
@@ -4143,7 +4158,7 @@ class TestPendingEvalHold:
         _mapped_eval(source, name="Eval 4", template_name="eval_4_mid_grading")
         assert committed_usd(fix_run) == Decimal("13.92")
 
-        accrue_check_run_eval_cost(base_runs[0].test_execution_id, 180)
+        accrue_run_eval_cost(base_runs[0].test_execution_id, 180)
         SimTestExecution.objects.filter(
             id__in=[run.test_execution_id for run in (*base_runs, *final_runs)]
         ).update(status=SimTestExecution.ExecutionStatus.COMPLETED)
@@ -4179,7 +4194,7 @@ class TestPendingEvalHold:
         assert committed_usd(fix_run, eval_count=0) == Decimal("1.00")
 
         # Actual billed evals exceeding the reserve take over immediately.
-        accrue_check_run_eval_cost(run.test_execution_id, 40)
+        accrue_run_eval_cost(run.test_execution_id, 40)
         assert committed_usd(fix_run) == Decimal("1.40")
 
         SimTestExecution.objects.filter(id=run.test_execution_id).update(

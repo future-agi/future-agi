@@ -1,4 +1,8 @@
-from .agent_definition import AgentDefinition, ProviderCredentials
+from .agent_definition import (
+    AgentDefinition,
+    AgentEpochConstraint,
+    ProviderCredentials,
+)
 from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
@@ -11,6 +15,7 @@ from .agent_setup import (
     AgentTool,
     AgentVersionSetup,
 )
+from .agent_skill import AgentVersionSkill
 from .agent_version import AgentVersion
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
@@ -21,6 +26,13 @@ from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
 from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .harness_benchmark import (
+    BenchmarkAccessStatus,
+    BenchmarkImportStatus,
+    BenchmarkTaskSelectionMode,
+    HarnessBenchmarkImport,
+    HarnessPrivateBenchmarkListing,
+)
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -49,6 +61,7 @@ from .harness_versioning import (
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HarnessTaskSplit,
+    HarnessTaskSplitChoice,
     TaskSplit,
 )
 from .hosted_harness import (
@@ -73,6 +86,8 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_session import RlSession
+from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -98,6 +113,7 @@ __all__ = [
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
+    "AgentEpochConstraint",
     "ProviderCredentials",
     "AgentOptimiser",
     "AgentOptimiserRun",
@@ -105,11 +121,17 @@ __all__ = [
     "AgentPromptOptimiserRunStep",
     "AgentScan",
     "AgentVersion",
+    "AgentVersionSkill",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
     "AgentTool",
     "AgentTelephony",
+    "BenchmarkAccessStatus",
+    "BenchmarkImportStatus",
+    "BenchmarkTaskSelectionMode",
     "ComponentEvaluation",
+    "HarnessBenchmarkImport",
+    "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
     "HarnessAgentBinding",
@@ -137,9 +159,11 @@ __all__ = [
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
+    "HarnessTaskSplitChoice",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlSession",
     "RunTest",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
@@ -176,4 +200,5 @@ __all__ = [
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
+    "SimulationRunPolicy",
 ]

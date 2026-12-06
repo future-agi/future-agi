@@ -60,7 +60,7 @@ function AdminRequestNotice({ inForce, onRefresh, busy }) {
   };
   return (
     <CapabilityNotice
-      title="Only workspace admins can set the allowance"
+      title="Only workspace or organization admins can set the allowance"
       description={inForce ? "Copy a request and send it to a workspace admin if paid tests need more." : "Paid application tests can run once an admin sets one. Copy a request and send it to a workspace admin."}
       actions={<>
         <Button variant="outlined" size="small" disabled={copying} onClick={copy}>Copy request for admin</Button>
