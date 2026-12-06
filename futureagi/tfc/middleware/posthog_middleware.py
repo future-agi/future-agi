@@ -26,6 +26,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from typing import Any
 
 import structlog
 from django.http import HttpRequest, HttpResponse
@@ -85,7 +86,7 @@ class PostHogMiddleware:
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]):
         self.get_response = get_response
         # Lazy import to avoid circular imports at module level
-        self._tracker = None
+        self._tracker: Any = None
 
     @property
     def tracker(self):
