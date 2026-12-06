@@ -76,7 +76,14 @@ export default function FalconAIFullPage() {
             completion_card: m.completion_card || null,
             created_at: m.created_at,
           }));
-          useFalconStore.getState().setMessages(messages);
+          // A late response for a chat the user has already left must not
+          // overwrite the currently selected conversation.
+          if (
+            useFalconStore.getState().currentConversationId ===
+            urlConversationId
+          ) {
+            useFalconStore.getState().setMessages(messages);
+          }
         })
         .catch(() => {});
     }
