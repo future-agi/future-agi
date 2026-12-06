@@ -153,6 +153,17 @@ def allow_any_source():
         yield
 
 
+@pytest.fixture(autouse=True)
+def allow_ai_credits():
+    """The credit check and the charge are covered in
+    test_evaluate_with_agent_billing.py."""
+    with patch(
+        "ai_tools.tools.evaluations.evaluate_with_agent._usage_refusal",
+        return_value=None,
+    ):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # 1. Input validation
 # ---------------------------------------------------------------------------
