@@ -80,12 +80,20 @@ SENSITIVE_BODY_PATH_PREFIXES = (
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
+# Their detail routes are covered by method below (SENSITIVE_UPDATE_BODY_PATHS),
+# so a detail read and every action keep their bodies.
 SENSITIVE_BODY_EXACT_PATHS = (
     # A REST span create carries the span's raw input, output and metadata.
     "/tracer/observation-span/",
     # A REST trace create carries the trace's raw input, output and metadata.
     "/tracer/trace/",
 )
+UPDATE_METHODS = frozenset({"PUT", "PATCH"})
+# One routed id segment, as the router reads it ("[^/.]+"), never a query.
+ANY_ID_SEGMENT = r"[^/.?#]+"
+# A segment a UUID primary key accepts: 32 hex digits, with any hyphens, braces
+# or "urn:"/"uuid:" prefix that uuid.UUID ignores. No action name has this shape.
+UUID_ID_SEGMENT = r"(?i:(?:[{}-]|urn:|uuid:)*(?:[0-9a-f](?:[{}-]|urn:|uuid:)*){32})"
 
 
 def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
@@ -105,15 +113,46 @@ def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
     return re.compile(stem + r"(?:\.[a-z0-9]+)?/?(?:[?#]|$)")
 
 
+def sensitive_detail_path_pattern(collection: str, segment: str) -> re.Pattern[str]:
+    """The detail path below ``collection``: one id matching the ``segment``
+    pattern and nothing after it, in the routed forms an exact path has."""
+    stem = re.escape(collection.rstrip("/")) + "/" + segment
+    return re.compile(stem + r"(?:\.[a-z0-9]+)?/?(?:[?#]|$)")
+
+
 # Both as patterns: ``match`` a path, ``search`` a full URL.
 SENSITIVE_BODY_PATHS = tuple(
     sensitive_path_pattern(prefix) for prefix in SENSITIVE_BODY_PATH_PREFIXES
 ) + tuple(sensitive_exact_path_pattern(path) for path in SENSITIVE_BODY_EXACT_PATHS)
+# Detail routes whose bodies are never recorded for the listed methods only:
+# (methods, pattern). A detail read keeps its own capture rules.
+SENSITIVE_UPDATE_BODY_PATHS = (
+    # A span update carries the span's raw input, output and metadata. A span id
+    # is free text, so any segment counts; no span action takes PUT or PATCH.
+    (
+        UPDATE_METHODS,
+        sensitive_detail_path_pattern("/tracer/observation-span/", ANY_ID_SEGMENT),
+    ),
+    # A trace update carries the trace's raw input, output and metadata.
+    (UPDATE_METHODS, sensitive_detail_path_pattern("/tracer/trace/", UUID_ID_SEGMENT)),
+)
 
 
-def is_sensitive_body_path(path: str) -> bool:
-    """Whether a request to ``path`` must never have its body recorded."""
-    return any(pattern.match(path) for pattern in SENSITIVE_BODY_PATHS)
+def sensitive_body_patterns(method: str | None = None) -> tuple[re.Pattern[str], ...]:
+    """The patterns that apply to a request with ``method``. An unknown method
+    (``None``) gets every pattern, the method-bound ones included."""
+    verb = method.upper() if method is not None else None
+    return SENSITIVE_BODY_PATHS + tuple(
+        pattern
+        for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS
+        if verb is None or verb in methods
+    )
+
+
+def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
+    """Whether a ``method`` request to ``path`` must never have its body recorded.
+    Without a method, a path that is sensitive for any method counts."""
+    return any(pattern.match(path) for pattern in sensitive_body_patterns(method))
 
 
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
@@ -310,7 +349,7 @@ class OTelContextMiddleware:
             # Request body
             if (
                 self.capture_request_body
-                and not is_sensitive_body_path(request.path)
+                and not is_sensitive_body_path(request.path, request.method)
                 and request.body
             ):
                 self._capture_request_body(span, request)
@@ -376,7 +415,7 @@ class OTelContextMiddleware:
             should_capture = (
                 self.capture_response_body
                 or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+            ) and not is_sensitive_body_path(request.path, request.method)
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)
