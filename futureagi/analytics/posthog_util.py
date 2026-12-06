@@ -26,7 +26,7 @@ def _log_upload_failure(error, batch=None):
             error_class=type(error).__name__,
             batch_size=batch_size,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - consumer-thread callback; must never raise
         pass
 
 

@@ -120,7 +120,7 @@ class RejectedEventLimiter:
         self.max_keys = max(1, int(max_keys))
         self._clock = clock
         self._lock = threading.Lock()
-        self._buckets = {}
+        self._buckets: dict[object, _Bucket] = {}
         self._overflow = _Bucket(self.capacity, self._clock())
 
     def __len__(self) -> int:
