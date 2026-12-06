@@ -37,10 +37,7 @@ class _AddressRefused(Exception):
     written for that address is kept."""
 
 
-# Reported for an address whose second attempt also fails on a unique key or
-# a deadlock. It does not promise that trying again works: the conflict can
-# be a lasting one, such as an inactive account of another organization at
-# the address, which the account insert meets on every attempt.
+# Reported after a second unique-key failure or deadlock for the address.
 _CONFLICT_MESSAGE = (
     "This address could not be invited because it conflicts with an existing "
     "account or invite."
@@ -52,6 +49,7 @@ _DEADLOCK_SQLSTATE = "40P01"
 # The SQLSTATE of a write that breaks a unique key (unique_violation).
 _UNIQUE_VIOLATION_SQLSTATE = "23505"
 _FAILED_MESSAGE = "This address could not be invited because of a database error."
+_ACCOUNT_CHANGED_ERROR = "Account changed during the request; retry."
 
 
 def _is_deadlock(error):
@@ -86,6 +84,34 @@ def _sqlstate(error):
         if code:
             return code
     return None
+
+
+def _locked_account_for_address(address, organization):
+    """Resolve only an unambiguous account in this organization, under lock."""
+    from accounts.models.user import User
+    from tfc.utils.error_codes import get_error_message
+
+    matches = User.objects.filter(email__iexact=address)
+    locking = matches.select_for_update(no_key=True).order_by("pk")
+    candidates = list(locking)
+    # Row locks do not cover a new spelling committed during the locking
+    # query, so read the matches again from the database that took the locks.
+    locked_ids = {user.pk for user in candidates}
+    current_ids = set(matches.using(locking.db).values_list("pk", flat=True))
+    if len(locked_ids | current_ids) > 1:
+        logger.info(
+            "invite_users: ambiguous address (user_ids=%s)", locked_ids | current_ids
+        )
+        raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
+    if current_ids != locked_ids:
+        raise _AddressRefused(_ACCOUNT_CHANGED_ERROR)
+    if not candidates:
+        return None
+    account = candidates[0]
+    if account.organization_id != organization.pk:
+        logger.info("invite_users: account not homed here (user_id=%s)", account.pk)
+        raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
+    return account
 
 
 def _entries_in_live_workspaces(entries, organization):
@@ -244,18 +270,19 @@ class InviteUsersTool(BaseTool):
         # Each address, with whether it may still be tried once more after a
         # unique-key failure or a deadlock (see the handler below). A retry
         # goes back to the front, so results keep the order of the request.
-        queue = [(email.lower().strip(), True) for email in params.emails]
+        queue = [(address.strip(), True) for address in params.emails]
         while queue:
-            email, may_retry = queue.pop(0)
+            address, may_retry = queue.pop(0)
+            email = address.lower()
             try:
                 # Every refusal below raises inside this block, so nothing
                 # written for the address before it, an account or the
                 # pending invite written first included, is kept.
                 with transaction.atomic():
-                    # Lock order. When the address already has an account
-                    # here, its row is locked first, then the pending
-                    # invite, then its membership rows, then its workspace
-                    # seats. The role tool, the role service, Reactivate,
+                    # Lock all matching accounts by pk before resolving the
+                    # address. Then lock the pending invite, organization
+                    # memberships and workspace seats, in that order.
+                    # The role tool, the role service, Reactivate,
                     # Deactivate and the invite link's POST accept take the
                     # account row first too, so this tool and any of them
                     # meet on the account row, and neither holds the invite
@@ -279,14 +306,7 @@ class InviteUsersTool(BaseTool):
                     # and takes it first. After a deadlock it may not have
                     # yet, and some conflicts last, so that retry can fail in
                     # turn; then the address is reported as conflicting.
-                    try:
-                        found_user = User.objects.get(email=email, organization=org)
-                    except User.DoesNotExist:
-                        found_user = None
-                    if found_user is not None:
-                        found_user = User.objects.select_for_update(no_key=True).get(
-                            pk=found_user.pk
-                        )
+                    found_user = _locked_account_for_address(address, org)
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;
@@ -346,18 +366,6 @@ class InviteUsersTool(BaseTool):
                         target_user = found_user
                         status = "existing"
                     else:
-                        # Check if user exists in another org
-                        existing_user = (
-                            User.objects.filter(email=email, is_active=True)
-                            .exclude(organization=org)
-                            .first()
-                        )
-                        if existing_user:
-                            raise _AddressRefused(
-                                "User already exists in another organization"
-                            )
-
-                        # Create new user
                         password = generate_password()
                         created_user = User.objects.create_user(
                             email=email,
@@ -604,7 +612,7 @@ class InviteUsersTool(BaseTool):
                 elif not retryable:
                     errors.append({"email": email, "error": str(failure)})
                 elif may_retry:
-                    queue.insert(0, (email, False))
+                    queue.insert(0, (address, False))
                 else:
                     logger.warning(
                         "invite_users: an address failed again on its retry "

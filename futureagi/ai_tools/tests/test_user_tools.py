@@ -372,7 +372,7 @@ def _assert_invited_as(tool_context, user, *, org_role, ws_role):
     )
     assert seat.organization_membership_id == membership.id
     invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization, target_email=user.email
+        organization=tool_context.organization, target_email__iexact=user.email
     )
     assert invite.status == InviteStatus.ACCEPTED
     assert invite.accepted_by_id == user.id
@@ -401,25 +401,28 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
     _assert_invited_as(tool_context, created, org_role=org_role, ws_role=ws_role)
 
 
+@pytest.mark.parametrize("prefix", ["no-membership", "No-Membership"])
 def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_member(
-    tool_context,
+    tool_context, prefix
 ):
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
 
     existing = User.objects.create_user(
-        email=f"no-membership-{uuid.uuid4().hex[:8]}@example.com",
+        email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
         password="testpassword123",
         name="No Membership",
         organization=tool_context.organization,
         organization_role=OrganizationRoles.MEMBER,
     )
     assert _org_membership_of(existing, tool_context.organization) is None
+    email = existing.email.lower()
 
     result = run_tool(
-        "invite_users", {"emails": [existing.email], "role": "Member"}, tool_context
+        "invite_users", {"emails": [email], "role": "Member"}, tool_context
     )
 
+    assert User.objects.get(email__iexact=email).pk == existing.pk
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     assert [r["status"] for r in result.data["results"]] == ["existing"]
@@ -615,15 +618,17 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
     assert membership.invited_by_id == actor.user.id
 
 
+@pytest.mark.parametrize("prefix", ["turned-off", "Turned-Off"])
 def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
-    tool_context,
+    tool_context, prefix
 ):
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
+    from tfc.utils.error_codes import get_error_message
 
     account = User.objects.create_user(
-        email=f"turned-off-{uuid.uuid4().hex[:8]}@example.com",
+        email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
         password="testpassword123",
         name="Turned Off",
         organization=tool_context.organization,
@@ -632,19 +637,123 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
     account.is_active = False
     account.save()
     assert account.is_deactivated
+    email = account.email.lower()
 
     result = run_tool(
-        "invite_users", {"emails": [account.email], "role": "Member"}, tool_context
+        "invite_users", {"emails": [email], "role": "Member"}, tool_context
     )
 
     assert result.data["results"] == [], result.content
-    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert result.data["errors"] == [
+        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    ]
+    assert User.objects.get(email__iexact=email).pk == account.pk
     assert _org_membership_of(account, tool_context.organization) is None
-    assert not OrganizationInvite.objects.filter(
-        organization=tool_context.organization, target_email=account.email
-    ).exists()
+    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
     account.refresh_from_db()
     assert account.is_active is False
+
+
+@pytest.mark.parametrize("home", ["foreign", "none"])
+@pytest.mark.parametrize("active", [True, False])
+def test_an_invite_refuses_an_account_not_homed_here(tool_context, home, active):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import User
+    from tfc.utils.error_codes import get_error_message
+
+    other = Organization.objects.create(name="Other Org") if home == "foreign" else None
+    account = User.objects.create_user(
+        email=f"Invitee-{uuid.uuid4().hex[:8]}@example.com",
+        name="Invitee",
+        organization=other,
+        is_active=active,
+    )
+    email = account.email.lower()
+
+    result = run_tool("invite_users", {"emails": [email]}, tool_context)
+
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    ]
+    assert User.objects.get(email__iexact=email).pk == account.pk
+    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    assert _org_membership_of(account, tool_context.organization) is None
+
+
+@pytest.mark.parametrize("exact_match", [False, True])
+def test_an_invite_refuses_only_the_ambiguous_address(tool_context, exact_match):
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import User
+    from tfc.utils.error_codes import get_error_message
+
+    email = f"member-{uuid.uuid4().hex[:8]}@example.com"
+    exact, twin = [
+        User.objects.create_user(
+            email=spelling,
+            name="Member",
+            organization=tool_context.organization,
+            organization_role="Member",
+        )
+        for spelling in (email.capitalize(), email)
+    ]
+    other = f"new-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = exact.email if exact_match else email.upper()
+    result = run_tool("invite_users", {"emails": [submitted, other]}, tool_context)
+
+    assert result.data["errors"] == [
+        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    ]
+    assert [(r["email"], r["status"]) for r in result.data["results"]] == [
+        (other, "created")
+    ]
+    assert User.objects.filter(email__iexact=email).count() == 2
+    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    assert _org_membership_of(exact, tool_context.organization) is None
+    assert _org_membership_of(twin, tool_context.organization) is None
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_an_invite_refuses_an_address_with_a_new_match_after_locking(
+    tool_context, mocker, existing
+):
+    from django.db import connection
+    from django.db.models.query import QuerySet
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import User
+    from tfc.utils.error_codes import get_error_message
+
+    account = _legacy_account(tool_context, "Member") if existing else None
+    email = account.email if account else f"new-{uuid.uuid4().hex[:8]}@example.com"
+    values_list = QuerySet.values_list
+
+    def with_extra_id(queryset, *fields, **kwargs):
+        values = values_list(queryset, *fields, **kwargs)
+        if queryset.model is User and fields == ("pk",) and kwargs.get("flat"):
+            return [*values, uuid.uuid4()]
+        return values
+
+    mocker.patch.object(QuerySet, "values_list", with_extra_id)
+    with CaptureQueriesContext(connection) as queries:
+        result = run_tool("invite_users", {"emails": [email]}, tool_context)
+
+    # Refuse before writing, not just by rolling back a write afterward.
+    assert not any(q["sql"].startswith(("INSERT", "UPDATE")) for q in queries)
+    assert result.data["results"] == [], result.content
+    # A second match makes the address ambiguous; a first one is a change.
+    expected = (
+        get_error_message("CANNOT_INVITE_ADDRESS")
+        if existing
+        else "Account changed during the request; retry."
+    )
+    assert result.data["errors"] == [{"email": email, "error": expected}]
+    assert User.objects.filter(email__iexact=email).count() == int(existing)
+    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    if account:
+        assert _org_membership_of(account, tool_context.organization) is None
 
 
 def _another_workspace(tool_context):
@@ -1347,15 +1456,13 @@ def test_an_invite_for_a_new_address_writes_the_invite_before_the_account(
     assert invite_locks, sqls
     assert invite_inserts, sqls
     assert user_inserts, sqls
-    assert user_locks, sqls
+    assert len(user_locks) >= 2, sqls
     assert membership_locks, sqls
     assert seat_locks, sqls
-    # No account yet: the invite is looked up and written first, then the
-    # account is made and locked, then its membership rows, then its seats.
-    # An account another request makes meanwhile is the retry's case,
-    # pinned in the next test.
-    assert invite_locks[0] < invite_inserts[0] < user_inserts[0], sqls
-    assert user_inserts[0] < user_locks[0] < membership_locks[0], sqls
+    # The first locking lookup finds no row. The invite is inserted, then
+    # the new account is inserted and locked before its memberships and seats.
+    assert user_locks[0] < invite_locks[0] < invite_inserts[0] < user_inserts[0], sqls
+    assert user_inserts[0] < user_locks[1] < membership_locks[0], sqls
     assert membership_locks[0] < seat_locks[0], sqls
 
 
@@ -1365,19 +1472,19 @@ def _miss_account_lookups(mocker, email, *, times, queries=None):
     commits does; every other lookup is the real one. Returns the list the
     patch fills, one entry per lookup of ``email``: the number of queries
     ``queries`` had captured before it, or None without ``queries``."""
-    from accounts.models.user import User
+    from ai_tools.tools.users import invite_users
 
-    real_get = User.objects.get
+    real_lookup = invite_users._locked_account_for_address
     lookups = []
 
-    def get(*args, **kwargs):
-        if kwargs.get("email") == email and "organization" in kwargs:
+    def lookup(address, organization):
+        if address == email:
             lookups.append(None if queries is None else len(queries.captured_queries))
             if len(lookups) <= times:
-                raise User.DoesNotExist
-        return real_get(*args, **kwargs)
+                return None
+        return real_lookup(address, organization)
 
-    mocker.patch.object(User.objects, "get", side_effect=get)
+    mocker.patch.object(invite_users, "_locked_account_for_address", side_effect=lookup)
     return lookups
 
 
@@ -1836,6 +1943,14 @@ def test_the_invite_and_role_tools_lock_an_account_and_its_invite_in_one_order(
     assert not role_result.is_error, role_result.content
     invite_sqls = [q["sql"] for q in invite_queries.captured_queries]
     role_sqls = [q["sql"] for q in role_queries.captured_queries]
+    # Resolve the target under the account lock, not in an earlier unlocked read.
+    target_read = next(
+        sql
+        for sql in role_sqls
+        if f'FROM "{User._meta.db_table}"' in sql and str(promoted.pk) in sql
+    )
+    assert "FOR NO KEY UPDATE" in target_read, target_read
+    assert str(tool_context.organization.pk) in target_read, target_read
     invite_order = _first_lock_order(invite_sqls, tables)
     role_order = _first_lock_order(role_sqls, tables)
     # Both take the account first, then its pending invite, then the
@@ -2804,6 +2919,35 @@ def test_an_admin_cannot_change_an_owner_of_the_organization(
     assert result.error_code == "PERMISSION_DENIED", result.content
     owner.refresh_from_db()
     assert owner.is_active is True
+
+
+def test_a_role_change_does_not_reveal_an_invitee_homed_elsewhere(tool_context):
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+
+    account = User.objects.create_user(
+        email=f"invitee-{uuid.uuid4().hex[:8]}@example.com",
+        name="Invitee",
+        organization=Organization.objects.create(name="Other Org"),
+        is_active=False,
+    )
+    _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[],
+        invited_by=tool_context.user,
+    )
+    params = {"new_role": "Viewer", "level": "org"}
+    foreign, missing = [
+        run_tool("update_user_role", {**params, "user_id": str(user_id)}, tool_context)
+        for user_id in (account.id, uuid.uuid4())
+    ]
+
+    assert foreign.is_error and missing.is_error
+    assert foreign.error_code == missing.error_code == "NOT_FOUND"
+    assert foreign.content == missing.content
 
 
 def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
