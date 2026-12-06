@@ -54,6 +54,9 @@ on:
       - "scripts/update_rehearsal_shipping.py"
       - ".github/workflows/update-real-boot-smoke.yml"
       - "deploy/standalone/**"
+      - "deploy/setup.sh"
+      - "deploy/update/checkout_env.py"
+      - "deploy/update/envfile.py"
       - "deploy/tests/**"
       - "bin/install*"
       - "bin/lib/**"
@@ -103,6 +106,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       install: ${{ steps.filter.outputs.install || steps.always.outputs.install }}
+      setup: ${{ steps.filter.outputs.setup }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
       distributed_cdc: ${{ steps.filter.outputs.distributed_cdc }}
       arches: ${{ steps.arches.outputs.arches }}
@@ -115,6 +119,10 @@ jobs:
           # Pushes compare with the branch before the push; PRs with their base.
           base: ${{ github.event_name == 'push' && github.ref_name || '' }}
           filters: |
+            setup:
+              - 'deploy/setup.sh'
+              - 'deploy/update/checkout_env.py'
+              - 'deploy/update/envfile.py'
             install:
               - 'docker-compose.yml'
               - 'deploy/standalone/**'
@@ -192,7 +200,7 @@ jobs:
   standalone-unit:
     name: standalone bootstrap unit tests
     needs: changes
-    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true'
+    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true' || needs.changes.outputs.setup == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
