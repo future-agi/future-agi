@@ -209,7 +209,7 @@ def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
     from tracer.utils.eval import _get_api_call_type
 
     api_call_type = _get_api_call_type(
-        config.model,
+        config.model or "",
         template=config.eval_template,
         runtime_config=config.config,
     )
