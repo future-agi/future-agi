@@ -962,7 +962,7 @@ def verify_run():
     rerun = rerun_keys(os.environ, wanted)
     pool = {key: leg for key, leg in wanted.items() if key not in rerun}
     by_job, by_name, unlisted = listings(shard_root, pool, prefix, attempt)
-    sources = {key: (producer_run, prefix, "", by_job, by_name) for key in pool}
+    sources = dict.fromkeys(pool, (producer_run, prefix, "", by_job, by_name))
     own_unlisted = []
     if rerun:
         own_prefix = job_prefix(os.environ)
@@ -978,10 +978,9 @@ def verify_run():
             reader=CappedPages(RERUN_PAGE_CAP),
         )
         sources.update(
-            {
-                key: (run_id, own_prefix, RERUN_SUFFIX, own_jobs, own_names)
-                for key in rerun
-            }
+            dict.fromkeys(
+                rerun, (run_id, own_prefix, RERUN_SUFFIX, own_jobs, own_names)
+            )
         )
     problems = []
     if unlisted:
