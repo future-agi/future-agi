@@ -759,13 +759,16 @@ def _lock_and_reread_target(
         | {ws_id for _, ws_id in seats_now}
     )
     scope = _reread_actor_scope(organization, actor, reach)
-    # The seat read and the scope read are two statements. Read the rows
-    # once more: if they changed in between (a row granted, restored,
-    # removed or turned off), the two reads may not describe one moment, so
-    # answer with the retryable conflict before any write.
-    if revokes and set(
-        _target_seats_outside(organization, target_user_id, named_ws_ids)
-    ) != set(seats_now):
+    # The seat read and the scope read are two statements. Read both once
+    # more, seats then scope: if either changed in between (a row granted,
+    # restored, removed or turned off, on either side), the reads may not
+    # describe one moment, so answer with the retryable conflict before any
+    # write.
+    if revokes and (
+        set(_target_seats_outside(organization, target_user_id, named_ws_ids))
+        != set(seats_now)
+        or _reread_actor_scope(organization, actor, reach) != scope
+    ):
         raise MemberRoleUpdateError(
             ROLE_UPDATE_CONFLICT_RETRY, status_code=409, retryable=True
         )

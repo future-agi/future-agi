@@ -5917,6 +5917,105 @@ class TestMemberRoleRankUnderLocks:
         assert_nothing_changed()
 
     @pytest.mark.django_db(transaction=True)
+    def test_scope_granted_then_seats_removed_between_the_reads_is_a_409(
+        self, user, organization, workspace, second_workspace, sub_admin, viewer
+    ):
+        # The target's row in ``second_workspace`` is removed the way the
+        # workspace member remove route removes one (``deleted`` set,
+        # ``is_active`` left on), and so is the actor's; the target's pending
+        # invite lists both workspaces. After the seat read that follows the
+        # lock, another connection restores both rows at Workspace Admin just
+        # before the actor's scope is read, so that read puts
+        # ``second_workspace`` in scope. Then, before the seat read made
+        # again, both rows are removed once more. Both seat reads leave the
+        # target's row out, so they agree, but the scope read made again no
+        # longer has ``second_workspace``: the reads do not describe one
+        # moment, and the update answers with the retryable 409 before any
+        # write instead of dropping ``second_workspace`` from the invite.
+        actor_row = _add_ws_membership(
+            sub_admin, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        target_row = _add_ws_membership(
+            viewer, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        both_rows = WorkspaceMembership._base_manager.filter(
+            pk__in=[actor_row.pk, target_row.pk]
+        )
+        both_rows.update(deleted=True, deleted_at=timezone.now())
+        listed = [
+            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_VIEWER}
+            for ws in (workspace, second_workspace)
+        ]
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=viewer.email,
+            level=Level.VIEWER,
+            workspace_access=listed,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        writers = []
+
+        def on_another_connection(fields):
+            writing, outcome = _run_in_thread(lambda: both_rows.update(**fields))
+            writers.append(writing)
+            writing.join(THREAD_TIMEOUT_S)
+            assert not writing.is_alive(), "the change waited on a lock"
+            assert "error" not in outcome, outcome.get("error")
+
+        real_scope = member_role_service._reread_actor_scope
+        real_seats = member_role_service._target_seats_outside
+        scope_calls = []
+        seat_calls = []
+
+        def scope_read(*args, **kwargs):
+            scope_calls.append(1)
+            if len(scope_calls) == 1:
+                on_another_connection({"deleted": False, "deleted_at": None})
+            return real_scope(*args, **kwargs)
+
+        def seat_read(*args, **kwargs):
+            seat_calls.append(1)
+            if len(scope_calls) == 1 and len(seat_calls) == 3:
+                on_another_connection({"deleted": True, "deleted_at": timezone.now()})
+            return real_seats(*args, **kwargs)
+
+        try:
+            with patch(
+                "accounts.services.member_role_service._reread_actor_scope",
+                side_effect=scope_read,
+            ), patch(
+                "accounts.services.member_role_service._target_seats_outside",
+                side_effect=seat_read,
+            ), CaptureQueriesContext(connection) as queries:
+                with pytest.raises(
+                    member_role_service.MemberRoleUpdateError
+                ) as refused:
+                    self._update(
+                        organization, sub_admin, viewer, "workspace_access", workspace
+                    )
+        finally:
+            for writer in writers:
+                writer.join(THREAD_TIMEOUT_S)
+
+        assert not any(writer.is_alive() for writer in writers)
+        # Pick, seat read after the lock, seat read made again; then the
+        # scope read made again.
+        assert len(seat_calls) == 3
+        assert len(scope_calls) == 2
+        assert refused.value.code == member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+        assert refused.value.status_code == status.HTTP_409_CONFLICT
+        assert refused.value.retryable is True
+        _assert_no_write_after_the_account_lock(queries)
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+        assert invite.workspace_access == listed
+        target_row.refresh_from_db()
+        assert (target_row.is_active, target_row.deleted) == (True, True)
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
+        assert _org_rows(viewer, organization).get().level == Level.VIEWER
+
+    @pytest.mark.django_db(transaction=True)
     def test_seat_restored_and_seat_added_between_the_seat_reads_is_a_retryable_409(
         self, user, organization, workspace, second_workspace, sub_admin, viewer
     ):
