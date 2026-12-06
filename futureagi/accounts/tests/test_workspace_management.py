@@ -3270,6 +3270,478 @@ class TestPendingInviteRaiseFromInviteRoute:
             User.objects.get(pk=invitee.pk), token
         )
 
+    @pytest.mark.parametrize("org_level", [Level.ADMIN, Level.OWNER])
+    def test_workspace_create_by_owner_extends_an_admin_or_owner_invite(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_owner,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        org_level,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        email = "create-owner-ranked-invitee@example.com"
+        response = auth_client.post(
+            "/accounts/organization/invite/",
+            {"emails": [email], "org_level": org_level},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email=email,
+            status=InviteStatus.PENDING,
+        )
+        invitee = User.objects.get(email=email)
+        old_uid, old_token = _accept_link_parts(invitee)
+        old_url = ACCEPT_URL.format(uid=old_uid, token=old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_200_OK
+        sent = _capture_invite_emails(monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _client_for(second_owner, workspace).post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Created By Owner Beside Ranked Invite",
+                    "emails": [email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+
+        # An Owner may change any pending invite, an Owner-level one too, so
+        # the invitee takes the pending path: a seat that waits for the
+        # accept, earlier links refused and a new one sent.
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        body = response.json()["result"]
+        assert body["added_users"] == [email]
+        assert body["created_users"] == []
+        assert body["failed_users"] == []
+        created = Workspace.objects.get(
+            organization=organization, name="Created By Owner Beside Ranked Invite"
+        )
+        seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=created)
+        assert not seat.is_active
+        assert seat.level == Level.WORKSPACE_MEMBER
+        invitee_after = User.objects.get(pk=invitee.pk)
+        assert not invitee_after.is_active
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == org_level
+        assert invite.invited_by_id == second_owner.id
+        assert {
+            "workspace_id": str(created.pk),
+            "level": Level.WORKSPACE_MEMBER,
+        } in invite.workspace_access
+        assert not default_token_generator.check_token(invitee_after, old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+        assert len(sent) == 1
+        recipients, link = sent[0]
+        assert [address.lower() for address in recipients] == [email]
+        _, token = link.rsplit("/", 2)[-2:]
+        assert default_token_generator.check_token(invitee_after, token)
+
+    @pytest.mark.parametrize(
+        ("actor_role", "role", "ws_level"),
+        [
+            ("Owner", OrganizationRoles.OWNER, Level.WORKSPACE_ADMIN),
+            ("Owner", OrganizationRoles.ADMIN, Level.WORKSPACE_ADMIN),
+            ("Owner", OrganizationRoles.MEMBER, Level.WORKSPACE_MEMBER),
+            ("Owner", OrganizationRoles.MEMBER_VIEW_ONLY, Level.WORKSPACE_VIEWER),
+            ("Admin", OrganizationRoles.OWNER, Level.WORKSPACE_ADMIN),
+        ],
+    )
+    def test_workspace_create_with_an_org_role_leaves_the_invite_org_level(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        actor_role,
+        role,
+        ws_level,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        email = "create-org-role-invitee@example.com"
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, email
+        )
+        # The invite route leaves the account's stored org role at its
+        # default (Owner). Store one that differs from the requested role and
+        # from the invite's Viewer level, so a write of either to the account
+        # would show below.
+        seeded_role = (
+            OrganizationRoles.ADMIN
+            if role == OrganizationRoles.MEMBER
+            else OrganizationRoles.MEMBER
+        )
+        User.objects.filter(pk=invitee.pk).update(organization_role=seeded_role)
+        invitee = User.objects.get(pk=invitee.pk)
+        access_before = list(invite.workspace_access)
+        org_row = _org_membership(invitee, organization)
+        row_before = (org_row.level, org_row.role, org_row.is_active)
+        org_role_before = invitee.organization_role
+        assert org_role_before == seeded_role
+        assert org_role_before != role
+        assert org_role_before != OrganizationRoles.MEMBER_VIEW_ONLY
+        _, old_token = _accept_link_parts(invitee)
+        actor_email = f"create-org-role-{actor_role.lower()}@example.com"
+        actor = _org_member(organization, workspace, actor_email, actor_role)
+        sent = _capture_invite_emails(monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _client_for(actor, workspace).post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Created With Org Role",
+                    "emails": [email],
+                    "role": role,
+                },
+                format="json",
+            )
+
+        # An org-level role names only the seat's workspace level; the
+        # invite's org level, the org row and the account's org role stay.
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        body = response.json()["result"]
+        assert body["added_users"] == [email]
+        assert body["created_users"] == []
+        assert body["failed_users"] == []
+        created = Workspace.objects.get(
+            organization=organization, name="Created With Org Role"
+        )
+        seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=created)
+        assert not seat.is_active
+        assert seat.level == ws_level
+        assert seat.role == Level.to_ws_role(ws_level)
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.VIEWER
+        assert invite.invited_by_id == actor.id
+        assert invite.workspace_access == [
+            *access_before,
+            {"workspace_id": str(created.pk), "level": ws_level},
+        ]
+        org_row.refresh_from_db()
+        assert (org_row.level, org_row.role, org_row.is_active) == row_before
+        invitee_after = User.objects.get(pk=invitee.pk)
+        assert invitee_after.organization_role == org_role_before
+        assert not invitee_after.is_active
+        assert not default_token_generator.check_token(invitee_after, old_token)
+        assert [[a.lower() for a in r] for r, _ in sent] == [[email]]
+
+    @pytest.mark.parametrize("appears", ["after_the_lock", "before_the_insert"])
+    def test_workspace_create_refuses_an_account_made_during_it(
+        self,
+        organization,
+        workspace,
+        second_owner,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        appears,
+    ):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        from accounts.views import workspace as workspace_views
+
+        changed_error = "Account changed during the request; retry."
+        bystander = _org_member(
+            organization, workspace, "create-late-bystander@example.com", "Viewer"
+        )
+        new_email = "create-late-new@example.com"
+        made = []
+        if appears == "after_the_lock":
+            # A locked member is named exactly. An account with the same
+            # address in another case is made once the named accounts are
+            # locked, as the read for accounts made since begins.
+            member = _org_member(
+                organization, workspace, "create-late-twin@example.com", "Viewer"
+            )
+            named = member.email
+            annotate = User.objects.annotate
+
+            def make_twin_then_annotate(*args, **kwargs):
+                if "email_lower" in kwargs and not made:
+                    made.append("Create-Late-Twin@example.com")
+                    User.objects.create_user(
+                        email=made[0],
+                        password="latepassword123",
+                        name="Late Twin",
+                        is_active=False,
+                    )
+                return annotate(*args, **kwargs)
+
+            late_account = patch.object(
+                User.objects, "annotate", new=make_twin_then_annotate
+            )
+        else:
+            # A new address whose account is made after the read for accounts
+            # made since the lock, before create would insert one.
+            named = "create-late-account@example.com"
+            read_rows = workspace_views.pending_workspace_invitee_rows
+
+            def make_account_then_read(org, emails, user_ids=None):
+                if not made:
+                    made.append(named)
+                    User.objects.create_user(
+                        email=named,
+                        password="latepassword123",
+                        name="Late Account",
+                        is_active=False,
+                    )
+                return read_rows(org, emails, user_ids=user_ids)
+
+            monkeypatch.setattr(
+                workspace_views,
+                "pending_workspace_invitee_rows",
+                make_account_then_read,
+            )
+            late_account = nullcontext()
+        sent = _capture_invite_emails(monkeypatch)
+        credentials_sent = _capture_credential_emails(monkeypatch)
+
+        with late_account, django_capture_on_commit_callbacks(execute=True):
+            response = _client_for(second_owner, workspace).post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Created Beside Late Account",
+                    "emails": [named, bystander.email, new_email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+
+        # The account was made during the request.
+        assert len(made) == 1
+        # The address is reported back and nothing is seated for it; the
+        # rest of the create proceeds.
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        body = response.json()["result"]
+        assert [(e["email"], e["error"]) for e in body["failed_users"]] == [
+            (named, changed_error)
+        ]
+        assert body["added_users"] == [bystander.email, new_email]
+        assert body["created_users"] == [new_email]
+        assert body["other_org_users"] == []
+        created = Workspace.objects.get(
+            organization=organization, name="Created Beside Late Account"
+        )
+        seats = WorkspaceMembership._base_manager.filter(workspace=created)
+        assert seats.get(user=bystander).is_active
+        assert seats.filter(user__email__iexact=new_email).exists()
+        assert not seats.filter(user__email__iexact=named).exists()
+        expected_accounts = 2 if appears == "after_the_lock" else 1
+        assert User.objects.filter(email__iexact=named).count() == expected_accounts
+        assert credentials_sent == [[new_email]]
+        assert sent == []
+
+    @pytest.mark.parametrize("actor_state", ["active", "awaiting_activation"])
+    def test_workspace_create_never_takes_the_actor_for_a_pending_invitee(
+        self,
+        user,
+        api_client,
+        organization,
+        workspace,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        actor_state,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        from accounts.services.member_role_service import (
+            pending_workspace_invitee_rows,
+        )
+
+        actor = _org_member(
+            organization, workspace, "create-names-self@example.com", "Owner"
+        )
+        bystander = _org_member(
+            organization, workspace, "create-self-bystander@example.com", "Viewer"
+        )
+        own_access = [
+            {"workspace_id": str(workspace.pk), "level": Level.WORKSPACE_ADMIN}
+        ]
+        invite = None
+        if actor_state == "awaiting_activation":
+            # An Owner whose account awaits its first activation, with a
+            # pending invite at their own address: the invite query returns
+            # them, and they are not a turned-off account.
+            invite = OrganizationInvite.objects.create(
+                organization=organization,
+                target_email=actor.email,
+                level=Level.OWNER,
+                status=InviteStatus.PENDING,
+                invited_by=user,
+                workspace_access=own_access,
+            )
+            User.objects.filter(pk=actor.pk).update(
+                is_active=False, activated_at=None, invited_by=user
+            )
+            actor = User.objects.get(pk=actor.pk)
+            assert not actor.is_deactivated
+            rows = pending_workspace_invitee_rows(organization, [actor.email.lower()])
+            assert [row.user_id for row in rows] == [actor.pk]
+        password_before = actor.password
+        old_uid, old_token = _accept_link_parts(actor)
+        old_url = ACCEPT_URL.format(uid=old_uid, token=old_token)
+        if invite is not None:
+            assert api_client.get(old_url).status_code == status.HTTP_200_OK
+        sent = _capture_invite_emails(monkeypatch)
+        credentials_sent = _capture_credential_emails(monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _client_for(actor, workspace).post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Created Naming Self",
+                    "emails": [actor.email, bystander.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+
+        # The creator keeps the one admin seat create gives them and is not
+        # listed; their own invite and accept links are left as they were.
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        body = response.json()["result"]
+        assert body["added_users"] == [bystander.email]
+        assert body["created_users"] == []
+        assert body["failed_users"] == []
+        assert body["other_org_users"] == []
+        created = Workspace.objects.get(
+            organization=organization, name="Created Naming Self"
+        )
+        own_seats = WorkspaceMembership._base_manager.filter(
+            user=actor, workspace=created
+        )
+        assert own_seats.count() == 1
+        own_seat = own_seats.get()
+        assert own_seat.is_active
+        assert own_seat.level == Level.WORKSPACE_ADMIN
+        assert own_seat.role == OrganizationRoles.WORKSPACE_ADMIN
+        assert WorkspaceMembership._base_manager.get(
+            user=bystander, workspace=created
+        ).is_active
+        actor_after = User.objects.get(pk=actor.pk)
+        assert actor_after.password == password_before
+        # The link minted before create still holds for the account.
+        assert default_token_generator.check_token(actor_after, old_token)
+        if invite is not None:
+            # The awaiting actor's own accept link still opens.
+            assert api_client.get(old_url).status_code == status.HTTP_200_OK
+            invite.refresh_from_db()
+            assert invite.status == InviteStatus.PENDING
+            assert invite.level == Level.OWNER
+            assert invite.invited_by_id == user.id
+            assert invite.workspace_access == own_access
+        assert sent == []
+        assert credentials_sent == []
+
+    @pytest.mark.parametrize("org_row_active", [False, True])
+    def test_workspace_create_never_takes_a_deactivated_account_for_an_invitee(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_owner,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        org_row_active,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils import timezone
+
+        from accounts.services.member_role_service import (
+            pending_workspace_invitee_rows,
+        )
+
+        email = "create-deactivated-invitee@example.com"
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, email
+        )
+        # The account was active once and is off now; its pending invite here
+        # is left from before.
+        User.objects.filter(pk=invitee.pk).update(activated_at=timezone.now())
+        OrganizationMembership.no_workspace_objects.filter(
+            user=invitee, organization=organization
+        ).update(is_active=org_row_active)
+        invitee = User.objects.get(pk=invitee.pk)
+        assert invitee.is_deactivated
+        rows = pending_workspace_invitee_rows(organization, [email])
+        assert [row.user_id for row in rows] == [invitee.pk]
+        access_before = invite.workspace_access
+        inviter_before = invite.invited_by_id
+        level_before = invite.level
+        password_before = invitee.password
+        old_uid, old_token = _accept_link_parts(invitee)
+        old_url = ACCEPT_URL.format(uid=old_uid, token=old_token)
+        # Refused already before create: the account is off.
+        assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+        bystander = _org_member(
+            organization, workspace, "create-off-bystander@example.com", "Viewer"
+        )
+        sent = _capture_invite_emails(monkeypatch)
+        credentials_sent = _capture_credential_emails(monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _client_for(second_owner, workspace).post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Created Beside Deactivated Invitee",
+                    "emails": [email, bystander.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        body = response.json()["result"]
+        assert body["created_users"] == []
+        assert body["failed_users"] == []
+        created = Workspace.objects.get(
+            organization=organization, name="Created Beside Deactivated Invitee"
+        )
+        seats = WorkspaceMembership._base_manager.filter(workspace=created)
+        assert seats.get(user=bystander).is_active
+        if org_row_active:
+            # As the code stands, an account with an active org row is seated
+            # as any member is, active at once; the account itself stays off.
+            assert body["added_users"] == [email, bystander.email]
+            assert body["other_org_users"] == []
+            seat = seats.get(user=invitee)
+            assert seat.is_active
+            assert seat.level == Level.WORKSPACE_MEMBER
+        else:
+            # Without an active org row it is reported back and not seated.
+            assert body["added_users"] == [bystander.email]
+            assert [e["email"] for e in body["other_org_users"]] == [email]
+            assert not seats.filter(user=invitee).exists()
+        # Either way it is not handled as a pending invitee: the invite, its
+        # inviter and the account are left as they were, and nothing is sent.
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == level_before
+        assert invite.workspace_access == access_before
+        assert invite.invited_by_id == inviter_before
+        after = User.objects.get(pk=invitee.pk)
+        assert not after.is_active
+        assert after.is_deactivated
+        assert after.password == password_before
+        # The token minted before create still matches the account; the
+        # accept route refuses the link only because the account is off.
+        assert default_token_generator.check_token(after, old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+        assert sent == []
+        assert credentials_sent == []
+
     def test_failed_workspace_create_keeps_nothing(
         self,
         auth_client,
