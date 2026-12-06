@@ -40,6 +40,8 @@ export default function ForgotPasswordView() {
   const [errorMsg, setErrorMsg] = useState("");
   // Where the link went, once it is sent: the card turns into "Check your email".
   const [sentTo, setSentTo] = useState("");
+  // The backend's own wording (it never confirms the account exists).
+  const [sentMessage, setSentMessage] = useState("");
   const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
 
   const { handleSubmit, control, reset, getValues } = useForm({
@@ -64,12 +66,17 @@ export default function ForgotPasswordView() {
           navigate(resetPath, { state: { email: variable?.email } });
           return;
         }
+        const resend = !!sentTo;
         setSentTo(variable?.email || "");
-
-        enqueueSnackbar(
-          result?.message || "Password reset link is sent to your email",
-          { variant: "success" },
-        );
+        setSentMessage(result?.message || "");
+        // The card says it the first time; a resend leaves the card as it
+        // is, so the toast confirms it.
+        if (resend) {
+          enqueueSnackbar(
+            result?.message || "Password reset link is sent to your email",
+            { variant: "success" },
+          );
+        }
       },
       meta: { errorHandled: true },
       onError: (error, variable) => {
@@ -107,10 +114,12 @@ export default function ForgotPasswordView() {
         <Head
           title="Check your email"
           sub={
-            <>
-              If an account exists for <b className="sg-em">{sentTo}</b>, we
-              sent it a reset link.
-            </>
+            sentMessage || (
+              <>
+                If an account exists for <b className="sg-em">{sentTo}</b>, we
+                sent it a reset link.
+              </>
+            )
           }
         />
         {errorMsg && <Alert kind="bad">{errorMsg}</Alert>}

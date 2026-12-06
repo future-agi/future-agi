@@ -244,6 +244,7 @@ export default function JwtLoginView() {
     persistReturnTo();
     markAuthMethodPending("email");
     setNotice(null);
+    setErrorMsg("");
     let token;
     try {
       token = await getRecaptchaToken("login");

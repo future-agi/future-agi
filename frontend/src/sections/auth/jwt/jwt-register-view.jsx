@@ -508,7 +508,19 @@ export default function JwtRegisterView() {
           />
         </>
       )}
-      {!!errorMsg && <Alert>{errorMsg}</Alert>}
+      {!!errorMsg && (
+        <Alert>
+          {errorMsg}
+          {/already exists/i.test(errorMsg) && (
+            <>
+              {" "}
+              <LinkBtn to={paths.auth.jwt.login + search}>
+                Log in instead
+              </LinkBtn>
+            </>
+          )}
+        </Alert>
+      )}
       <Button
         type="submit"
         disabled={registerSuccess}

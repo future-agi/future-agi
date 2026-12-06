@@ -19,6 +19,10 @@ import {
 
 export default function ResetPasswordView() {
   const [errorMsg, setErrorMsg] = useState("");
+  // The backend answers 403 when the link itself is bad (expired, used or
+  // not this account) and 400 for password problems, which a new link
+  // wouldn't fix.
+  const [linkInvalid, setLinkInvalid] = useState(false);
   const { uuid, token } = useParams();
   const navigate = useNavigate();
   // Known when the reset page was opened straight from Forgot password.
@@ -82,16 +86,23 @@ export default function ResetPasswordView() {
     },
     meta: { errorHandled: true },
     onError: (error) => {
+      const badLink = error?.statusCode === 403;
+      setLinkInvalid(badLink);
       setErrorMsg(
-        typeof error?.result === "string"
-          ? error?.result
-          : "An unexpected error occurred.",
+        badLink
+          ? // The backend says "Token has expired." for used, expired and
+            // mismatched links alike.
+            "This reset link is no longer valid."
+          : typeof error?.result === "string"
+            ? error?.result
+            : "An unexpected error occurred.",
       );
     },
   });
 
   const onSubmit = handleSubmit(async (data) => {
     setErrorMsg("");
+    setLinkInvalid(false);
     setNewPassword({
       new_password: data.newPassword,
       repeat_password: data.repeatPassword,
@@ -137,7 +148,7 @@ export default function ResetPasswordView() {
           Update password
         </Button>
         <div className="sg-row">
-          {errorMsg ? (
+          {linkInvalid ? (
             <LinkBtn to={paths.auth.jwt["forget-password"]}>
               Request a new link
             </LinkBtn>
