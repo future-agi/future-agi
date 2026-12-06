@@ -162,6 +162,68 @@ describe("MoveLabelDialog", () => {
     );
   });
 
+  it("explains a permission refusal instead of asking to try again", async () => {
+    mocks.move.mockRejectedValueOnce({ statusCode: 403, code: "permission_denied", message: "Write access is required." });
+    const onClose = vi.fn();
+    render(
+      <MoveLabelDialog
+        open
+        onClose={onClose}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(
+      await screen.findByText("You don't have permission to move labels on this skill. Ask a workspace admin for edit access."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reload current label" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the reload path for a protected-label refusal", async () => {
+    mocks.move.mockRejectedValueOnce({ statusCode: 403, code: "protected_label_forbidden" });
+    render(
+      <MoveLabelDialog
+        open
+        onClose={vi.fn()}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(
+      await screen.findByText(/This label changed while you were reviewing it/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have permission/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["access_revoked", { statusCode: 403, code: "access_revoked" }],
+    ["principal_not_supported", { statusCode: 403, code: "principal_not_supported" }],
+    ["a 403 with no code", { statusCode: 403 }],
+  ])("keeps the existing message for another 403 (%s)", async (_, failure) => {
+    mocks.move.mockRejectedValueOnce(failure);
+    render(
+      <MoveLabelDialog
+        open
+        onClose={vi.fn()}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(await screen.findByText("Could not move this label. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have permission/)).not.toBeInTheDocument();
+  });
+
   it("keeps a conflict blocked when reloading fails", async () => {
     mocks.move.mockRejectedValueOnce({ code: "label_conflict" });
     mocks.refetch.mockRejectedValueOnce(new Error("Connection lost"));
@@ -330,7 +392,7 @@ describe("UXF-11: the evidence is one summary line", () => {
 });
 
 describe("UXF-09: the release rule at the point of action", () => {
-  const PROTECTED_RULE = "Production is a protected label: only workspace admins can move it, and automation can't.";
+  const PROTECTED_RULE = "Production is a protected label: only workspace or organization admins can move it, and automation can't.";
   // "protected" may appear only as the defined term "protected label(s)".
   const bareProtected = () => document.body.textContent.replace(/protected labels?/gi, "").match(/protected/i);
 
@@ -369,7 +431,7 @@ describe("UXF-09: the release rule at the point of action", () => {
     mocks.skillPatch = { protectedLabelNames: ["release-gate"] };
     mocks.labels.mockReturnValue({ data: [{ name: "release-gate", version: 1, canMove: true }], refetch: mocks.refetch });
     render(<MoveLabelDialog open onClose={vi.fn()} skill={skill} label="release-gate" />);
-    expect(await screen.findByText("Release-gate is a protected label: only workspace admins can move it, and automation can't.")).toBeInTheDocument();
+    expect(await screen.findByText("Release-gate is a protected label: only workspace or organization admins can move it, and automation can't.")).toBeInTheDocument();
     expect(screen.queryByText(/^Production is a protected label/)).not.toBeInTheDocument();
   });
 
@@ -378,7 +440,7 @@ describe("UXF-09: the release rule at the point of action", () => {
     mocks.skillPatch = { permissions: member.permissions };
     mocks.labels.mockReturnValue({ data: [{ name: "production", version: 1, canMove: false, isProtected: true }], refetch: mocks.refetch });
     render(<MoveLabelDialog open onClose={vi.fn()} skill={member} label="production" />);
-    expect(await screen.findByText("Only workspace admins can move Production. You can still publish new versions.")).toBeInTheDocument();
+    expect(await screen.findByText("Only workspace or organization admins can move Production. You can still publish new versions.")).toBeInTheDocument();
     expect(screen.getByText(PROTECTED_RULE)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Move production from v1 to v3$/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Change rules" })).not.toBeInTheDocument();

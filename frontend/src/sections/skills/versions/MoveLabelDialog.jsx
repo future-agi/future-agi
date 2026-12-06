@@ -156,6 +156,10 @@ function MoveLabelForm({ onClose, skill, label, version }) {
         );
       } else if (['candidate_changed', 'evidence_mismatch', 'evidence_expired', 'evidence_share_required'].includes(getSkillErrorCode(failure))) {
         setError('The selected evidence cannot be attached. Review it, run tests again, or remove the attachment and continue without it. Your selections are preserved.');
+      } else if (getSkillErrorCode(failure) === "permission_denied") {
+        // Only the viewer-write refusal; protected_label_forbidden keeps its reload path above
+        // and other 403s keep the generic message.
+        setError("You don't have permission to move labels on this skill. Ask a workspace admin for edit access.");
       } else {
         setError("Could not move this label. Try again.");
       }
@@ -276,7 +280,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
           </Stack>
         )}
         {ready && current === target && <ActionReason id="move-action-reason-1" reason="Choose a different version" />}
-        {!canMove && <Alert severity="info">{labelIsProtected ? `Only workspace admins can move ${labelDisplayName(name)}. You can still publish new versions.` : `You can't move ${labelDisplayName(name)} with your current access. You can still publish new versions.`}</Alert>}
+        {!canMove && <Alert severity="info">{labelIsProtected ? `Only workspace or organization admins can move ${labelDisplayName(name)}. You can still publish new versions.` : `You can't move ${labelDisplayName(name)} with your current access. You can still publish new versions.`}</Alert>}
         {targetVersion.isError && <ErrorState title="Could not load the target version" onRetry={targetVersion.refetch} />}
         {/* UXF-11: one summary line; counts, model and limits stay under Technical details. */}
         {validTarget && !noEvidence && <TestEvidence variant="summary" skillId={skill.id} candidate={{ kind: 'version', version: target, digest: targetVersion.data?.digest }} onSelectRun={setEvidenceRunId} selectedRunId={evidenceRunId} recordedWith="" />}

@@ -20,7 +20,7 @@ except ImportError:
 from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
-from ..types import OptimizationResult, IterationHistory
+from ..types import OptimizationResult, IterationHistory, average_score
 from ..utils.template_variables import (
     extract_template_variables,
     validate_template_variables,
@@ -183,7 +183,12 @@ class GEPAOptimizer(BaseOptimizer):
             repaired_prompt = eval_inputs[0].get("agent_prompt", prompt_text)
 
             result = results[0] if results else None
-            score = result.score if result else 0.0
+            # The engine needs a number for every example. A row whose every
+            # eval was refused unsent gets 0.0 here. When the refusal comes
+            # from the row's own columns, every prompt tried on it gets the
+            # same 0.0, so it moves no prompt ahead of another. The stored
+            # averages leave the row out.
+            score = result.score if result and result.measured else 0.0
             reason = result.reason if result else "No result."
 
             oa.log(f"Score: {score}")
@@ -201,9 +206,9 @@ class GEPAOptimizer(BaseOptimizer):
             existing = next((h for h in history if h.prompt == repaired_prompt), None)
             if existing:
                 existing.individual_results[str(item_id)] = result
-                existing.average_score = sum(
-                    r.score for r in existing.individual_results.values()
-                ) / len(existing.individual_results)
+                existing.average_score = average_score(
+                    list(existing.individual_results.values())
+                )
 
                 if on_trial_callback:
                     on_trial_callback(
@@ -220,7 +225,7 @@ class GEPAOptimizer(BaseOptimizer):
             else:
                 iteration_history = IterationHistory(
                     prompt=repaired_prompt,
-                    average_score=score,
+                    average_score=average_score([result]) if result else 0.0,
                     individual_results={str(item_id): result} if result else {},
                 )
                 history.append(iteration_history)

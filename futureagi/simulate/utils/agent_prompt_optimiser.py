@@ -7,6 +7,7 @@ from django.db.models import Avg
 from django.db.models.functions import Round
 
 from model_hub.utils.dataset_optimization import calculate_percentage_point_change
+from model_hub.utils.not_measured import is_not_measured, merge_not_measured_rows
 from simulate.utils.llm import get_credentials_for_model
 
 logger = structlog.get_logger(__name__)
@@ -117,6 +118,10 @@ def _create_component_evaluations(
         return
 
     for eval_config_id, eval_data in component_evals.items():
+        if isinstance(eval_data, dict) and eval_data.get("not_measured") is True:
+            # Refused before anything was sent: no score, so no record (it
+            # would read as a real 0). The item's metadata keeps it.
+            continue
         eval_config = eval_configs_map.get(str(eval_config_id))
         if not eval_config:
             logger.warning(f"SimulateEvalConfig not found: {eval_config_id}, skipping")
@@ -128,6 +133,17 @@ def _create_component_evaluations(
             score=eval_data.get("score", 0) if isinstance(eval_data, dict) else 0,
             reason=eval_data.get("reason", "") if isinstance(eval_data, dict) else "",
         )
+
+
+def _with_not_measured_rows(prompt_trial, metadata, previous, individual_results):
+    """``metadata`` with the trial's rows run but not graded merged in."""
+    graded = {
+        str(call_execution_id)
+        for call_execution_id in TrialItemResult.objects.filter(
+            prompt_trial=prompt_trial
+        ).values_list("call_execution_id", flat=True)
+    }
+    return merge_not_measured_rows(metadata, previous, individual_results, graded)
 
 
 def _process_individual_results(
@@ -144,6 +160,10 @@ def _process_individual_results(
         return
 
     for call_execution_id, result_data in individual_results.items():
+        if is_not_measured(result_data):
+            # Nothing was graded for this call: it gets no item; the trial's
+            # metadata notes it.
+            continue
         call_execution = call_executions_map.get(str(call_execution_id))
         if not call_execution:
             logger.warning(f"CallExecution not found: {call_execution_id}, skipping")
@@ -208,7 +228,14 @@ def store_single_trial(
             trial_number=trial_number,
             existing_trial_id=str(prompt_trial.id),
         )
-        # Update metadata with latest optimizer state if needed
+        # Update metadata with latest optimizer state if needed, keeping the
+        # rows already noted as not measured.
+        metadata = _with_not_measured_rows(
+            prompt_trial,
+            metadata,
+            prompt_trial.metadata,
+            trial_data.get("individual_results"),
+        )
         if prompt_trial.metadata != metadata:
             prompt_trial.metadata = metadata
             prompt_trial.save(update_fields=["metadata", "updated_at"])
@@ -227,6 +254,10 @@ def store_single_trial(
         call_executions_map=call_executions_map,
         eval_configs_map=eval_configs_map,
     )
+    prompt_trial.metadata = _with_not_measured_rows(
+        prompt_trial, metadata, None, trial_data.get("individual_results")
+    )
+    prompt_trial.save(update_fields=["metadata", "updated_at"])
 
     logger.info(
         "Stored new trial",
@@ -278,6 +309,13 @@ def store_optimization_results(
             call_executions_map=call_executions_map,
             eval_configs_map=eval_configs_map,
         )
+        prompt_trial.metadata = _with_not_measured_rows(
+            prompt_trial,
+            prompt_trial.metadata or {},
+            None,
+            trial_data.get("individual_results"),
+        )
+        prompt_trial.save(update_fields=["metadata", "updated_at"])
 
     logger.info(
         f"Stored {len(history)} trials for optimization run {prompt_optimiser_run.id}"
