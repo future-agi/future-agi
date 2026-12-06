@@ -863,6 +863,13 @@ class TestRunPromptForRowsView:
 
 @pytest.mark.django_db
 class TestProviderApiKeys:
+    @pytest.fixture
+    def auth_client(self, api_client, user, workspace):
+        # Forced auth skips the workspace binding that the upsert reads from the request.
+        api_client.force_authenticate(user=user)
+        api_client.set_workspace(workspace)
+        return api_client
+
     def test_text_provider_key_responses_are_masked_only(self, auth_client):
         raw_key = "secret-provider-key-value"
         updated_raw_key = "secret-provider-key-value-updated"
@@ -964,7 +971,7 @@ class TestProviderApiKeys:
             organization=organization,
             created_by=user,
         )
-        set_workspace_context(workspace=other_workspace, organization=organization)
+        auth_client.set_workspace(other_workspace)
 
         raw_key = "active-workspace-provider-key"
         create_response = auth_client.post(
@@ -1140,7 +1147,7 @@ class TestProviderApiKeys:
         assert_provider_key_response_is_masked(listed, raw_key)
 
     def test_replacing_key_clears_rejection_and_metadata_patch_keeps_it(
-        self, auth_client
+        self, auth_client, workspace
     ):
         created = auth_client.post(
             API_KEYS_URL,
@@ -1148,6 +1155,8 @@ class TestProviderApiKeys:
             format="json",
         ).data["result"]
         provider_key_id = created["id"]
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.workspace_id == workspace.id
         self._mark_rejected(provider_key_id)
 
         patch_response = auth_client.patch(
@@ -4693,7 +4702,14 @@ class TestProviderKeySaveScope:
     def test_org_level_save_updates_the_org_key_only(
         self, organization, workspace, user
     ):
-        org_key = self._org_key(organization)
+        # No workspace on the request and none in context: an org-level save.
+        clear_workspace_context()
+        client = APIClient()
+        client.force_authenticate(user=user)
+        org_key_id = self._save(client, PROVIDER_ORG_KEY)
+        org_key = ApiKey.no_workspace_objects.get(id=org_key_id)
+        assert org_key.workspace_id is None
+
         # Newer than the org key, so a provider-only match would pick it.
         workspace_key = ApiKey.no_workspace_objects.create(
             provider="openai",
@@ -4701,10 +4717,6 @@ class TestProviderKeySaveScope:
             workspace=workspace,
             key=PROVIDER_WORKSPACE_KEY,
         )
-        # No workspace on the request and none in context: an org-level save.
-        clear_workspace_context()
-        client = APIClient()
-        client.force_authenticate(user=user)
 
         saved_id = self._save(client, PROVIDER_UPDATED_KEY)
 
