@@ -90,6 +90,10 @@ import {
   useRunningScenarioValidation,
 } from "src/api/simulate-environments/scenariosHooks";
 import { useDebounce } from "src/hooks/use-debounce";
+import usePlanSelectionSync, {
+  pickFromRows,
+  readTableRows,
+} from "./usePlanSelectionSync";
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
 import BulkTagMenu from "./BulkTagMenu";
@@ -228,6 +232,9 @@ export default function ScenariosStep({
   lockReason = null,
   onStartRun,
   runDialogOpen = false,
+  runPlan = null,
+  trialsInPlan = false,
+  onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
 }) {
@@ -286,9 +293,7 @@ export default function ScenariosStep({
   const evidenceImportsQuery = useEvidenceImports(evidenceEnvId);
   const draftImports = useMemo(
     () =>
-      Array.isArray(evidenceImportsQuery.data)
-        ? evidenceImportsQuery.data
-        : [],
+      Array.isArray(evidenceImportsQuery.data) ? evidenceImportsQuery.data : [],
     [evidenceImportsQuery.data],
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
@@ -415,7 +420,8 @@ export default function ScenariosStep({
   const setGroupBy = (next) => {
     setGroupByRaw(next);
     setHiddenGroupIds([]);
-    resetView();
+    // Grouping changes no match, so the pick stays.
+    setPage(0);
   };
   const handleQueryChange = (next) => {
     setQuery(next);
@@ -486,13 +492,11 @@ export default function ScenariosStep({
       ? pageData.proofCounts.must_pass
       : pageData.rows.filter((row) => row.lifecycle?.must_pass === true).length;
 
-  // A change to the search, the filters or the grouping moves the matching set,
-  // so the page position and the selection predicate are reset in each change
-  // handler below (resetView) — not in an effect, which needed an exhaustive-deps
-  // disable and reset a tick late.
+  // A change to the search or the filters moves the matching set, so each change handler below (resetView) goes back
+  // to the first page and drops an all-matching pick; ticked rows stay. Not in an effect, which reset a tick late.
   const resetView = () => {
     setPage(0);
-    sel.clearRef.current();
+    sel.resetRef.current({ keepPicked: true });
   };
 
   // Deleting the last rows of the last page shrinks the suite, so the current
@@ -686,25 +690,49 @@ export default function ScenariosStep({
       pick,
     });
 
+  // The selection as the run reads it, by scenario key: every scenario but the unticked ones when the whole
+  // unfiltered list is picked (so any number runs), else the picked keys. Rows only the unsaved changes add have
+  // nothing saved to run.
+  const resolvePick = async () => {
+    if (sel.mode === "all" && !hasSearchOrFilters)
+      return pickFromRows(await readTableRows(env?.id), sel);
+    return {
+      keys: (await resolveSelection(runnableScenarioKey)).filter(Boolean),
+    };
+  };
+
   // Run → start a run scoped to the selection × k. The run route reads
   // scenario keys, not row ids, so the selection is resolved to keys first.
   const handleRunSelected = async (k) => {
-    let keys;
+    let pick;
     try {
-      // Rows only the unsaved changes add have nothing saved to run.
-      keys = (await resolveSelection(runnableScenarioKey)).filter(Boolean);
+      pick = await resolvePick();
     } catch {
       enqueueSnackbar("Couldn't start the run. Try again", {
         variant: "error",
       });
       return;
     }
-    if (!keys.length) {
+    if (pick.keys && !pick.keys.length) {
       enqueueSnackbar(DRAFTS_COPY.saveToRunSelected, { variant: "info" });
       return;
     }
-    onStartRun?.(keys, lockedRepeats ?? (k || trials));
+    onStartRun?.(pick.keys, lockedRepeats ?? (k || trials), {
+      exclude: pick.exclude,
+    });
   };
+
+  usePlanSelectionSync({
+    envId: env?.id,
+    selection: sel,
+    selectionSig: `${sel.mode}:${sel.count}:${sel.idList.join(",")}`,
+    filtered: hasSearchOrFilters,
+    resolveFiltered: () => resolveSelection(runnableScenarioKey),
+    planOpen: Boolean(runPlan),
+    planKeys: runPlan?.keys,
+    planExclude: runPlan?.exclude,
+    onPlanKeysChange: onRunPlanKeysChange,
+  });
 
   // Mirror the predicate selection into the workspace builder chat. include-mode
   // names the picked rows; all-mode can't enumerate the match cheaply, so it
@@ -864,7 +892,9 @@ export default function ScenariosStep({
       });
       surfaceValidationOutcome(response, 1);
     } catch {
-      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, { variant: "error" });
+      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, {
+        variant: "error",
+      });
     }
   };
 
@@ -877,7 +907,9 @@ export default function ScenariosStep({
       const response = await validateMutation.mutateAsync({});
       surfaceValidationOutcome(response, validatableNotProvedCount);
     } catch {
-      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, { variant: "error" });
+      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, {
+        variant: "error",
+      });
     }
   };
 
@@ -1428,7 +1460,7 @@ export default function ScenariosStep({
       { rework: true, changes: [{ op: "drop", scenarios: names }] },
       {
         onSuccess: (data) => {
-          sel.clear();
+          sel.reset();
           surfaceReceipts(
             data,
             names.length === 1
@@ -1545,22 +1577,22 @@ export default function ScenariosStep({
                     <>
                       {env?.id &&
                         (versioningEnabled || namedSuites.length > 0) && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          onClick={() => setTagsAndSuitesOpen(true)}
-                          startIcon={
-                            <Iconify icon="solar:folder-linear" width={14} />
-                          }
-                          sx={{
-                            ...scenarioToolbarButtonSx,
-                            [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
-                          }}
-                        >
-                          Suites
-                        </Button>
-                      )}
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            onClick={() => setTagsAndSuitesOpen(true)}
+                            startIcon={
+                              <Iconify icon="solar:folder-linear" width={14} />
+                            }
+                            sx={{
+                              ...scenarioToolbarButtonSx,
+                              [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
+                            }}
+                          >
+                            Suites
+                          </Button>
+                        )}
                       <CoverageMatrix
                         jobId={env?.id}
                         search={debouncedQuery}
@@ -1595,7 +1627,9 @@ export default function ScenariosStep({
                       {env?.id &&
                         (versioningEnabled || draftImports.length > 0) && (
                           <NeedsReviewMenu
-                            notProvedCount={pageData.proofCounts?.not_proved ?? 0}
+                            notProvedCount={
+                              pageData.proofCounts?.not_proved ?? 0
+                            }
                             validatableCount={validatableNotProvedCount}
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
@@ -1688,7 +1722,9 @@ export default function ScenariosStep({
                       }
                       trials={lockedRepeats ?? trials}
                       lockedRepeats={lockedRepeats}
-                      onTrialsChange={lockedRepeats ? undefined : setTrials}
+                      onTrialsChange={
+                        lockedRepeats || trialsInPlan ? undefined : setTrials
+                      }
                       composition={env?.composition}
                       matching={{
                         mode: sel.mode,
@@ -1712,7 +1748,7 @@ export default function ScenariosStep({
                           }
                           onDone={() => {
                             setTagAnchor(null);
-                            sel.clear();
+                            sel.reset();
                           }}
                         />
                         <BulkSuitePopover
@@ -1728,7 +1764,7 @@ export default function ScenariosStep({
                           onClose={() => setSuiteAnchor(null)}
                           onDone={() => {
                             setSuiteAnchor(null);
-                            sel.clear();
+                            sel.reset();
                           }}
                         />
                       </>
@@ -1796,7 +1832,9 @@ export default function ScenariosStep({
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
-              showValidateControls={Boolean(!rowsLocked && env?.id && pageData.proofCounts)}
+              showValidateControls={Boolean(
+                !rowsLocked && env?.id && pageData.proofCounts,
+              )}
               reproveCount={reproveCount}
             />
 
@@ -1835,7 +1873,9 @@ export default function ScenariosStep({
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
                 }
-                onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+                onFilterNotProved={
+                  hasStates ? handleFilterNotProved : undefined
+                }
                 mustPassDisabled={amend.isPending}
                 page={page}
                 onPageChange={setPage}
@@ -2040,7 +2080,9 @@ export default function ScenariosStep({
             locked={editLocked}
             savingScenarioKey={savingQualityKey}
             errorMessage={qualityError}
-            onUpdateReview={(payload) => void handleUpdateQualityReview(payload)}
+            onUpdateReview={(payload) =>
+              void handleUpdateQualityReview(payload)
+            }
             onOpenScenario={(scenarioKey) => {
               const target = pageData.rows.find(
                 (row) => row.scenarioKey === scenarioKey,
@@ -2065,6 +2107,16 @@ ScenariosStep.propTypes = {
   // Starts a run scoped to the selected scenarios × trials — (ids, trials).
   onStartRun: PropTypes.func,
   runDialogOpen: PropTypes.bool,
+  // The open run plan, null while it is closed; its keys are undefined while it runs every scenario.
+  // The open run plan's pick: only keys, or every scenario but exclude.
+  runPlan: PropTypes.shape({
+    keys: PropTypes.arrayOf(PropTypes.string),
+    exclude: PropTypes.arrayOf(PropTypes.string),
+  }),
+  // Runs open the run plan, which sets trials; the selection bar has no picker of its own.
+  trialsInPlan: PropTypes.bool,
+  // (keys) when the table's pick changes while the run plan is open.
+  onRunPlanKeysChange: PropTypes.func,
   // Whether the env is runnable; gates the selection bar's Run button.
   canRun: PropTypes.bool,
   // Why it can't run yet; Run shows disabled with this instead of hiding.
