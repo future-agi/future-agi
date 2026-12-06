@@ -22,7 +22,12 @@ import {
 } from "../observedOrderEdgePath";
 import {
   LABEL_OVERLAP_TOLERANCE,
+  OBSERVED_LABEL_CANDIDATE_LIMIT,
+  OBSERVED_LABEL_FALLBACK_CHECKS,
   OBSERVED_LABEL_MAX_PATH_GAP,
+  OBSERVED_LABEL_REPAIR_ATTEMPTS,
+  createObservedOrderLabelWork,
+  measuredPlacementGeometry,
   placeObservedOrderLabels,
   topologyLabelSize,
   withObservedOrderLabelPlacements,
@@ -30,7 +35,7 @@ import {
 
 // The "×N" chips of the "As it ran" layer, checked on laid-out graphs. Each
 // layout below is drawn the way ObservedOrderEdge draws it: handles on the
-// layout box edges, the edge's own cubic from observedOrderEdgePath, the chip
+// node box edges, the edge's own cubic from observedOrderEdgePath, the chip
 // at its label_placement when the layout pass set one, sized by
 // observedOrderLabelWidth. Three invariants must hold for every chip:
 //   1. it covers no node box (Start and Stop included),
@@ -38,9 +43,12 @@ import {
 //   3. it stays within OBSERVED_LABEL_MAX_PATH_GAP of its own curve, or sits
 //      against a topology label that its own curve runs through.
 //
-// jsdom does no layout, so node and chip sizes are the layout model, not
-// measured ones. ObservedOrderEdge draws the chip at the modelled size; nodes
-// are taken as their AGENT_NODE_WIDTH x AGENT_NODE_HEIGHT layout box.
+// jsdom does no layout. Most cases use the layout model: each node is its
+// AGENT_NODE_WIDTH x AGENT_NODE_HEIGHT layout box, as before React Flow has
+// measured it. The measured cases pass drawn boxes and handle points of
+// other sizes, as AgentGraph does once React Flow has measured the nodes,
+// and draw and check the chips against those. Chips are drawn at the
+// modelled size either way, as ObservedOrderEdge draws them.
 
 const W = AGENT_NODE_WIDTH;
 const H = AGENT_NODE_HEIGHT;
@@ -51,27 +59,6 @@ const ROW = AGENT_NODE_HEIGHT + LAYOUT_RANKSEP_TB;
 // Float slack on the distance to the curve; the curve is sampled at every
 // t = i / 128, which includes every t the layout pass uses.
 const PATH_SLACK = 0.01;
-
-// The handles React Flow hands an edge between two laid-out AgentNodes,
-// taken at the edges of the layout box.
-const handlesFor = (direction, source, target, isSelfLoop) =>
-  direction === "TB"
-    ? {
-        sourceX: source.x + W / 2,
-        sourceY: source.y + H,
-        targetX: target.x + W / 2,
-        targetY: target.y,
-        sourcePosition: Position.Bottom,
-        isSelfLoop,
-      }
-    : {
-        sourceX: source.x + W,
-        sourceY: source.y + H / 2,
-        targetX: target.x,
-        targetY: target.y + H / 2,
-        sourcePosition: Position.Right,
-        isSelfLoop,
-      };
 
 const boxAround = (x, y, width, height) => ({
   left: x - width / 2,
@@ -101,14 +88,45 @@ const boxGap = (a, b) =>
     Math.max(a.top - b.bottom, 0, b.top - a.bottom),
   );
 
-const positionsOf = (flow) =>
-  Object.fromEntries(flow.nodes.map((node) => [node.id, node.position]));
+// Where each node is drawn, by id: its box, and the points its edges leave
+// from (source) and arrive at (target). A node in `measured` is drawn as
+// given; any other node is its layout box, with the handles in the middle of
+// its bottom and top sides in TB and of its right and left sides in LR.
+const drawnNodes = (flow, direction, measured) =>
+  new Map(
+    flow.nodes.map((node) => {
+      const given = measured?.get(node.id);
+      if (given) return [node.id, given];
+      const { x, y } = node.position;
+      const handles =
+        direction === "TB"
+          ? {
+              source: { x: x + W / 2, y: y + H },
+              target: { x: x + W / 2, y },
+            }
+          : {
+              source: { x: x + W, y: y + H / 2 },
+              target: { x, y: y + H / 2 },
+            };
+      return [node.id, { rect: nodeBox(node.position), ...handles }];
+    }),
+  );
+
+// The handles React Flow hands an edge between two drawn nodes.
+const handlesFor = (direction, source, target, isSelfLoop) => ({
+  sourceX: source.source.x,
+  sourceY: source.source.y,
+  targetX: target.target.x,
+  targetY: target.target.y,
+  sourcePosition: direction === "TB" ? Position.Bottom : Position.Right,
+  isSelfLoop,
+});
 
 const edgeName = (edge) => `${edge.source}->${edge.target}`;
 
 // Every labelled observed edge's chip, as drawn.
-const observedChips = (flow, direction) => {
-  const at = positionsOf(flow);
+const observedChips = (flow, direction, measured) => {
+  const at = drawnNodes(flow, direction, measured);
   return flow.edges
     .filter((edge) => edge.type === "observedOrder")
     .flatMap((edge) => {
@@ -117,8 +135,8 @@ const observedChips = (flow, direction) => {
       const drawn = observedOrderEdgePath({
         ...handlesFor(
           direction,
-          at[edge.source],
-          at[edge.target],
+          at.get(edge.source),
+          at.get(edge.target),
           edge.source === edge.target,
         ),
         labelPlacement: edge.data.label_placement,
@@ -140,8 +158,8 @@ const observedChips = (flow, direction) => {
 };
 
 // Every topology label, where React Flow's default bezier edge puts it.
-const topologyLabels = (flow, direction) => {
-  const at = positionsOf(flow);
+const topologyLabels = (flow, direction, measured) => {
+  const at = drawnNodes(flow, direction, measured);
   return flow.edges
     .filter((edge) => edge.type !== "observedOrder")
     .flatMap((edge) => {
@@ -149,8 +167,8 @@ const topologyLabels = (flow, direction) => {
       if (!size) return [];
       const handles = handlesFor(
         direction,
-        at[edge.source],
-        at[edge.target],
+        at.get(edge.source),
+        at.get(edge.target),
         false,
       );
       const [, labelX, labelY] = getBezierPath({
@@ -213,14 +231,16 @@ const distanceToPath = (path, box) => {
 };
 
 // Every broken invariant, one readable line each, plus how many chips were
-// checked (so an empty problem list is never a vacuous pass).
-const labelProblems = (flow, direction) => {
-  const chips = observedChips(flow, direction);
+// checked (so an empty problem list is never a vacuous pass). `measured`
+// gives drawn boxes and handle points by node id, as in drawnNodes.
+const labelProblems = (flow, direction, measured) => {
+  const chips = observedChips(flow, direction, measured);
+  const at = drawnNodes(flow, direction, measured);
   const nodes = flow.nodes.map((node) => ({
     name: node.id,
-    box: nodeBox(node.position),
+    box: at.get(node.id).rect,
   }));
-  const topology = topologyLabels(flow, direction);
+  const topology = topologyLabels(flow, direction, measured);
   const problems = [];
   chips.forEach((chip, index) => {
     nodes.forEach((node) => {
@@ -252,8 +272,8 @@ const labelProblems = (flow, direction) => {
   return { chips: chips.length, problems };
 };
 
-const expectClearLabels = (flow, direction) => {
-  const { chips, problems } = labelProblems(flow, direction);
+const expectClearLabels = (flow, direction, measured) => {
+  const { chips, problems } = labelProblems(flow, direction, measured);
   expect(chips).toBeGreaterThan(0);
   expect(problems).toEqual([]);
 };
@@ -474,6 +494,93 @@ describe("hand-placed layouts (TB)", () => {
     expect(labelProblems(flow, "LR").problems).not.toEqual([]);
 
     expectClearLabels(withObservedOrderLabelPlacements(flow, "LR"), "LR");
+  });
+
+  it.each(HAND_CASES)("empty geometry is the layout model: %s", (_, flow) => {
+    expect(placeObservedOrderLabels(flow, "TB", new Map())).toEqual(
+      placeObservedOrderLabels(flow, "TB"),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Measured node sizes. AgentNode is as wide and tall as its content and sits
+// at the top left of its layout box, so its drawn handles are not where the
+// layout box puts them. These cases pass the drawn boxes and handle points,
+// as AgentGraph does once React Flow has measured the nodes.
+// ---------------------------------------------------------------------------
+
+// A node drawn in TB with its box at (x, y): the source handle in the middle
+// of the bottom side, the target handle in the middle of the top side.
+const measuredNode = (x, y, width, height) => ({
+  rect: { left: x, right: x + width, top: y, bottom: y + height },
+  source: { x: x + width / 2, y: y + height },
+  target: { x: x + width / 2, y },
+});
+
+const crossingFlow = () => ({
+  nodes: [
+    node("a", 0, ROW_1),
+    node("b", COLUMN, ROW_1),
+    node("c", 0, ROW_2),
+    node("d", COLUMN, ROW_2),
+  ],
+  edges: [observed("a", "d", 12), observed("b", "c", 12)],
+});
+
+// b drawn 80 px wide and d 160 px wide: their handles sit at x = 205 and
+// x = 245, where the layout boxes put both at x = 235.
+const CROSSING_MEASURED = new Map([
+  ["a", measuredNode(0, ROW_1, W, H)],
+  ["b", measuredNode(COLUMN, ROW_1, 80, H)],
+  ["c", measuredNode(0, ROW_2, W, H)],
+  ["d", measuredNode(COLUMN, ROW_2, 160, H)],
+]);
+
+describe("measured node sizes (TB)", () => {
+  it("crossing forward edges between nodes of different widths", () => {
+    const flow = crossingFlow();
+
+    // Placed against the layout boxes, the chips are clear there but
+    // collide once drawn between the measured nodes.
+    const modelPlaced = withObservedOrderLabelPlacements(flow, "TB");
+    expect(labelProblems(modelPlaced, "TB").problems).toEqual([]);
+    expect(
+      labelProblems(modelPlaced, "TB", CROSSING_MEASURED).problems,
+    ).not.toEqual([]);
+
+    // Placed against the measured nodes, they are clear when drawn there.
+    // a -> d keeps its default spot at x = (70 + 245) / 2 = 157.5, covering
+    // x 140.5..174.5. b -> c's default, at x = (205 + 70) / 2 = 137.5,
+    // overlaps it; the first clear spot is the chip pushed left of that same
+    // point, covering x 103.5..137.5.
+    expect(placeObservedOrderLabels(flow, "TB", CROSSING_MEASURED)).toEqual({
+      "oe-b-c": { t: 0.5, dx: -17, dy: 0 },
+    });
+    expectClearLabels(
+      withObservedOrderLabelPlacements(flow, "TB", CROSSING_MEASURED),
+      "TB",
+      CROSSING_MEASURED,
+    );
+  });
+
+  it("a self-loop beside a sibling stays put when its node is drawn narrower", () => {
+    // In its 140 px layout box, a's loop is furthest out at x = 70 + 90 =
+    // 160, so the chip there (x 143..177) runs into b at x = 165. Drawn 90 px
+    // wide, a's handles sit at x = 45, and the chip (x 118..152) fits
+    // between a and b.
+    const flow = {
+      nodes: [node("a", 0, 200), node("b", COLUMN, 200), stopUnder(200, 2)],
+      edges: [observed("a", "a", 12)],
+    };
+    const measured = new Map([
+      ["a", measuredNode(0, 200, 90, H)],
+      ["b", measuredNode(COLUMN, 200, 90, H)],
+    ]);
+
+    expect(placeObservedOrderLabels(flow, "TB")).not.toEqual({});
+    expect(labelProblems(flow, "TB", measured).problems).toEqual([]);
+    expect(placeObservedOrderLabels(flow, "TB", measured)).toEqual({});
   });
 });
 
@@ -736,4 +843,282 @@ describe("random sequential rows through buildFlowData (TB)", () => {
       expectClearLabels(flowFor(randomSequentialTrace(seed)), "TB");
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// Measured geometry from what AgentGraph holds once React Flow has measured
+// the nodes: position and size from the nodes state, handle boxes from React
+// Flow's internal node.
+// ---------------------------------------------------------------------------
+
+// AgentNode's handles are 1 px boxes centred on the middle of a side.
+const tbHandleBoxes = (width, height) => ({
+  source: [
+    {
+      position: "bottom",
+      x: width / 2 - 0.5,
+      y: height - 0.5,
+      width: 1,
+      height: 1,
+    },
+  ],
+  target: [
+    { position: "top", x: width / 2 - 0.5, y: -0.5, width: 1, height: 1 },
+  ],
+});
+
+describe("measuredPlacementGeometry", () => {
+  it("is null until every node has a measured size", () => {
+    const at = { x: 0, y: 0 };
+    expect(measuredPlacementGeometry([], "TB")).toBeNull();
+    expect(
+      measuredPlacementGeometry([{ id: "a", position: at }], "TB"),
+    ).toBeNull();
+    expect(
+      measuredPlacementGeometry(
+        [{ id: "a", position: at, measured: { width: 90, height: 0 } }],
+        "TB",
+      ),
+    ).toBeNull();
+    expect(
+      measuredPlacementGeometry(
+        [
+          { id: "a", position: at, measured: { width: 90, height: 40 } },
+          { id: "b", position: { x: 165, y: 0 } },
+        ],
+        "TB",
+      ),
+    ).toBeNull();
+  });
+
+  it("takes the box from the position and size, the handle points from the handle boxes", () => {
+    const tb = measuredPlacementGeometry(
+      [
+        {
+          id: "a",
+          position: { x: 10, y: 100 },
+          measured: { width: 90, height: 40 },
+          handleBounds: tbHandleBoxes(90, 40),
+        },
+      ],
+      "TB",
+    );
+    // React Flow ends an edge on the middle of the handle box's outer side.
+    expect(tb.get("a")).toEqual({
+      rect: { left: 10, right: 100, top: 100, bottom: 140 },
+      source: { x: 55, y: 140.5 },
+      target: { x: 55, y: 99.5 },
+    });
+
+    const lr = measuredPlacementGeometry(
+      [
+        {
+          id: "a",
+          position: { x: 10, y: 100 },
+          measured: { width: 90, height: 40 },
+          handleBounds: {
+            source: [
+              { position: "right", x: 89.5, y: 19.5, width: 1, height: 1 },
+            ],
+            target: [
+              { position: "left", x: -0.5, y: 19.5, width: 1, height: 1 },
+            ],
+          },
+        },
+      ],
+      "LR",
+    );
+    expect(lr.get("a")).toEqual({
+      rect: { left: 10, right: 100, top: 100, bottom: 140 },
+      source: { x: 100.5, y: 120 },
+      target: { x: 9.5, y: 120 },
+    });
+  });
+
+  it("uses the middle of the box sides for a node without handle boxes", () => {
+    // The crossing case, measured without handle boxes, places the chips as
+    // with handles given in the middle of the sides.
+    const flow = crossingFlow();
+    const geometry = measuredPlacementGeometry(
+      flow.nodes.map((entry) => ({
+        id: entry.id,
+        position: entry.position,
+        measured: {
+          width: CROSSING_MEASURED.get(entry.id).rect.right - entry.position.x,
+          height: H,
+        },
+      })),
+      "TB",
+    );
+
+    expect(geometry.get("b").source).toBeUndefined();
+    expect(placeObservedOrderLabels(flow, "TB", geometry)).toEqual({
+      "oe-b-c": { t: 0.5, dx: -17, dy: 0 },
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Work. Each default spot is checked first against a grid of the obstacles;
+// other spots are built only for a chip whose default is taken.
+// ---------------------------------------------------------------------------
+
+describe("placement work", () => {
+  it("checks only the default spot of each chip when every default is clear", () => {
+    // The pair from "leaves the flow untouched when every default spot is
+    // clear", 250 times, four columns apart so no pair reaches another: 500
+    // chips, every default clear.
+    const nodes = [];
+    const edges = [];
+    for (let k = 0; k < 250; k += 1) {
+      const x = 4 * COLUMN * k;
+      nodes.push(node(`a${k}`, x, 200), node(`b${k}`, x + COLUMN, 200));
+      edges.push(observed(`a${k}`, `b${k}`, 2), observed(`b${k}`, `a${k}`, 2));
+    }
+    const flow = { nodes, edges };
+    const work = createObservedOrderLabelWork();
+
+    expect(placeObservedOrderLabels(flow, "TB", null, work)).toEqual({});
+
+    // One spot per chip, one lookup in each grid per chip. A 26 x 20 chip
+    // covers at most 2 x 2 cells. Only the pair's own two nodes can share a
+    // cell with a chip, and the pair's two chips are 87 px apart, more than
+    // a cell, so they never share one.
+    expect(work).toMatchObject({
+      chips: 500,
+      defaultClear: 500,
+      candidates: 500,
+      queries: 1000,
+    });
+    expect(work.cellVisits).toBeLessThanOrEqual(8 * 500);
+    expect(work.obstacleChecks).toBeLessThanOrEqual(2 * 500);
+  });
+
+  it("builds spots past the default for a blocked chip one point of the curve at a time", () => {
+    // The chip from "stands a chip clear of a topology label on its curve":
+    // the default and all 31 x 9 touching spots are blocked, and the first
+    // standoff spot at t = 1/2 is clear. Spots are built one point of the
+    // curve at a time, so the 12 standoff spots at t = 1/2 are built, and
+    // none after them.
+    const flow = {
+      nodes: [node("a", 0, ROW_1), node("b", 0, ROW_2)],
+      edges: [topology("a", "b", "×5"), observed("a", "b", 12)],
+    };
+    const work = createObservedOrderLabelWork();
+
+    expect(placeObservedOrderLabels(flow, "TB", null, work)).toEqual({
+      "oe-a-b": { t: 0.5, dx: 29, dy: 0 },
+    });
+    expect(work).toMatchObject({
+      chips: 1,
+      defaultClear: 0,
+      candidates: 1 + 31 * 9 + 12,
+    });
+  });
+
+  it("pins spots, lookups and obstacle checks when every default is blocked", () => {
+    // The chip from "stands a chip clear of a topology label on its curve",
+    // 200 times, four columns apart so no pair reaches another. Every
+    // default is blocked by its own pair's "×5" label, and each chip builds
+    // the same spots as in the case above before it is placed.
+    const pairs = 200;
+    const nodes = [];
+    const edges = [];
+    for (let k = 0; k < pairs; k += 1) {
+      const x = 4 * COLUMN * k;
+      nodes.push(node(`a${k}`, x, ROW_1), node(`b${k}`, x, ROW_2));
+      edges.push(
+        topology(`a${k}`, `b${k}`, "×5"),
+        observed(`a${k}`, `b${k}`, 12),
+      );
+    }
+    const flow = { nodes, edges };
+    const work = createObservedOrderLabelWork();
+
+    const placements = placeObservedOrderLabels(flow, "TB", null, work);
+
+    expect(Object.values(placements)).toEqual(
+      Array.from({ length: pairs }, () => ({ t: 0.5, dx: 29, dy: 0 })),
+    );
+    const spotsPerChip = 1 + 31 * 9 + 12;
+    expect(work).toMatchObject({
+      chips: pairs,
+      defaultClear: 0,
+      fallbacks: 0,
+      candidates: pairs * spotsPerChip,
+      // One lookup in the fixed rects for every spot built, and one in the
+      // placed chips for the spot taken. Every spot before it is blocked, so
+      // it never reaches the placed chips.
+      queries: pairs * (spotsPerChip + 1),
+    });
+    // Every spot lies within x + 24..x + 116 of its pair, so only the pair's
+    // two nodes and its label share a cell with it, and no chip of another
+    // pair does: each lookup reads at most three rects.
+    expect(work.obstacleChecks).toBeLessThanOrEqual(3 * pairs * spotsPerChip);
+    expect(work.cellVisits).toBeLessThanOrEqual(4 * work.queries);
+  });
+
+  it("reads at most OBSERVED_LABEL_FALLBACK_CHECKS rects for each chip the fallback places", () => {
+    // Twenty-four chips for one short edge: only a few fit in the 50 px gap,
+    // so the rest are placed by the least-overlap fallback.
+    const flow = {
+      nodes: [node("a", 0, ROW_1), node("b", 0, ROW_2)],
+      edges: Array.from({ length: 24 }, (_, index) => ({
+        ...observed("a", "b", 12),
+        id: `oe-${index}`,
+      })),
+    };
+    const work = createObservedOrderLabelWork();
+
+    placeObservedOrderLabels(flow, "TB", null, work);
+
+    expect(work.chips).toBe(24);
+    expect(work.fallbacks).toBeGreaterThan(0);
+    expect(work.fallbackChecks).toBeGreaterThan(0);
+    expect(work.fallbackChecks).toBeLessThanOrEqual(
+      work.fallbacks * OBSERVED_LABEL_FALLBACK_CHECKS,
+    );
+  });
+
+  it("stays within the stated bound on a 999-span trace", () => {
+    // A root and 998 children: 499 distinct steps run twice in the same
+    // order. Each of the 498 transitions between neighbouring steps is seen
+    // twice, so it draws a "×2" chip; the wrap-around is seen once.
+    const steps = Array.from({ length: 499 }, (_, index) => [
+      "tool",
+      `step${index}`,
+    ]);
+    const trace = [sequentialRoot([...steps, ...steps])];
+    const flow = buildFlowData(
+      buildTraceGraph(trace),
+      "TB",
+      null,
+      buildObservedOrderEdges(trace),
+    );
+    const work = createObservedOrderLabelWork();
+
+    placeObservedOrderLabels(flow, "TB", null, work);
+
+    expect(work.chips).toBe(498);
+    // Every chip costs its default spot. Only a blocked chip builds more:
+    // its own spots, and those of at most OBSERVED_LABEL_REPAIR_ATTEMPTS
+    // placed chips its repair tries to move, each list built once. With no
+    // chip blocked this is exactly one spot per chip.
+    const blocked = work.chips - work.defaultClear;
+    const extraPerBlocked =
+      (1 + OBSERVED_LABEL_REPAIR_ATTEMPTS) *
+      (OBSERVED_LABEL_CANDIDATE_LIMIT - 1);
+    expect(work.candidates).toBeLessThanOrEqual(
+      work.chips + blocked * extraPerBlocked,
+    );
+    // Every lookup is for a chip ("×2", 26 x 20) or a point, so it reads at
+    // most 2 x 2 cells.
+    expect(work.cellVisits).toBeLessThanOrEqual(4 * work.queries);
+    expect(work.fallbackChecks).toBeLessThanOrEqual(
+      work.fallbacks * OBSERVED_LABEL_FALLBACK_CHECKS,
+    );
+    // The blocked count here comes from dagre, so this bound moves with it;
+    // "pins spots, lookups and obstacle checks when every default is
+    // blocked" fixes all three on a layout whose collisions are known.
+  });
 });

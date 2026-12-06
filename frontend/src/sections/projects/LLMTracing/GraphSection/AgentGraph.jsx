@@ -23,6 +23,7 @@ import { visuallyHidden } from "@mui/utils";
 import {
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useNodesState,
   useEdgesState,
   useReactFlow,
@@ -41,7 +42,10 @@ import {
 } from "src/theme/palette";
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
 import ObservedOrderEdge from "./ObservedOrderEdge";
-import { withObservedOrderLabelPlacements } from "./observedOrderLabelLayout";
+import {
+  measuredPlacementGeometry,
+  withObservedOrderLabelPlacements,
+} from "./observedOrderLabelLayout";
 import {
   AGENT_NODE_HEIGHT,
   AGENT_NODE_WIDTH,
@@ -1112,6 +1116,37 @@ const observedOrderEdgesPropType = PropTypes.arrayOf(
   }),
 );
 
+const EMPTY_FLOW = { nodes: [], edges: [] };
+
+const sameValues = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.is(a[key], b[key]))
+  );
+};
+
+// Whether the nodes state already holds these laid-out nodes: the same ids,
+// types, positions and data, in the same order. Switching the "As it ran"
+// layer rebuilds the flow but moves no node, so the nodes state is kept, and
+// with it the sizes React Flow measured: the chips are then placed once,
+// against the drawn boxes, instead of again against the layout boxes.
+const holdsLaidOutNodes = (current, next) =>
+  current.length === next.length &&
+  current.every((node, index) => {
+    const other = next[index];
+    return (
+      node.id === other.id &&
+      node.type === other.type &&
+      node.connectable === other.connectable &&
+      node.position?.x === other.position?.x &&
+      node.position?.y === other.position?.y &&
+      sameValues(node.data, other.data)
+    );
+  });
+
 const AgentGraphInner = ({
   data,
   isLoading,
@@ -1125,27 +1160,57 @@ const AgentGraphInner = ({
 }) => {
   const theme = useTheme();
   const [isHovering, setIsHovering] = useState(false);
-  // The label pass moves any "×N" chip of the "As it ran" layer whose default
-  // spot would cover a node or another label; it returns the flow unchanged
-  // when there is nothing to move.
-  const { nodes: layoutNodes, edges: layoutEdges } = useMemo(
+  const flow = useMemo(
     () =>
       isLoading || isError || !data
-        ? { nodes: [], edges: [] }
-        : withObservedOrderLabelPlacements(
-            buildFlowData(data, direction, theme, observedOrderEdges),
-            direction,
-          ),
+        ? EMPTY_FLOW
+        : buildFlowData(data, direction, theme, observedOrderEdges),
     [data, direction, isError, isLoading, theme, observedOrderEdges],
   );
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(layoutNodes);
+  const [nodes, setNodes, onNodesChange] = useNodesState(flow.nodes);
+  const nodesInitialized = useNodesInitialized();
+  const { getInternalNode } = useReactFlow();
+
+  // Once React Flow has measured every node, the drawn boxes and handle
+  // points: position and size from the nodes state, handle boxes from React
+  // Flow's internal node. Null until then (and in jsdom, which measures
+  // nothing), so the label pass uses the layout boxes.
+  const measuredGeometry = useMemo(() => {
+    if (!nodesInitialized) return null;
+    const measuredNodes = nodes.map((node) => {
+      const internal = getInternalNode?.(node.id);
+      return {
+        id: node.id,
+        position: node.position,
+        measured: node.measured,
+        handleBounds: internal?.internals?.handleBounds,
+      };
+    });
+    return measuredPlacementGeometry(measuredNodes, direction);
+  }, [direction, getInternalNode, nodes, nodesInitialized]);
+
+  // The label pass moves any "×N" chip of the "As it ran" layer whose default
+  // spot would cover a node or another label; it returns the edges unchanged
+  // when there is nothing to move.
+  const layoutEdges = useMemo(
+    () =>
+      withObservedOrderLabelPlacements(flow, direction, measuredGeometry).edges,
+    [direction, flow, measuredGeometry],
+  );
   const [edges, setEdges, onEdgesChange] = useEdgesState(layoutEdges);
 
+  // Separate effects: placing chips again must not reset the nodes, which
+  // would drop their measured sizes. Nor must a new flow whose nodes are the
+  // ones already held (see holdsLaidOutNodes).
   useEffect(() => {
-    setNodes(layoutNodes);
+    setNodes((current) =>
+      holdsLaidOutNodes(current, flow.nodes) ? current : flow.nodes,
+    );
+  }, [flow.nodes, setNodes]);
+  useEffect(() => {
     setEdges(layoutEdges);
-  }, [layoutNodes, layoutEdges, setNodes, setEdges]);
+  }, [layoutEdges, setEdges]);
 
   if (isLoading) {
     return (

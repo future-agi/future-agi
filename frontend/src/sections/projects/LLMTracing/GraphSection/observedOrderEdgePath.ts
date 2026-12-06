@@ -22,8 +22,10 @@ import {
 // pass in observedOrderLabelLayout.ts looks at the whole graph and, when the
 // default would cover a node, a topology label or another chip, hands the
 // edge a label placement instead: a point on the edge's own curve plus an
-// offset. The point is taken on the curve as drawn, so the chip stays
-// with its edge even when the rendered handles differ from the layout boxes.
+// offset. Once React Flow has measured the nodes, the pass works from the
+// drawn boxes and handles, so the curve it checks is the curve drawn. Before
+// that it works from the layout boxes; the point is still taken on the curve
+// as drawn, so the chip stays with its edge.
 
 // How far a self-loop reaches out from the node.
 export const OBSERVED_LOOP_REACH = 120;

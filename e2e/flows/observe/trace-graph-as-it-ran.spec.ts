@@ -391,3 +391,256 @@ test(
     }
   },
 );
+
+// Observed-order edges for the crossing fixture below: A→D ×2, D→A ×1, D→B ×1, B→C ×2, C→B ×1.
+// The nested C under A1 and D under B1 are each alone in their sibling group, so they add none.
+const CROSSING_OBSERVED_EDGES = 5;
+
+type ScreenRect = { left: number; right: number; top: number; bottom: number };
+
+// The layout pass treats chips that only touch as clear; half a pixel absorbs screen rounding.
+const RENDERED_OVERLAP_SLACK = 0.5;
+const screenRectsIntersect = (a: ScreenRect, b: ScreenRect) =>
+  Math.min(a.right, b.right) - Math.max(a.left, b.left) > RENDERED_OVERLAP_SLACK &&
+  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > RENDERED_OVERLAP_SLACK;
+
+test(
+  'OBS-E2E-074: two repeated transitions whose edges cross draw both ×2 chips clear of each other in the trace graph As it ran view',
+  {
+    tag: ['@flow'],
+    annotation: flowAnnotation({
+      id: 'OBS-E2E-074',
+      area: 'observe',
+      userGoal: 'A developer can read both repeat counts where two repeated transitions cross in the trace graph',
+      steps: [
+        'seed one trace whose agent span runs tool children A, D, A, D, B, C, B, C, with a C nested under the first A and a D nested under the first B, B named short and the others long',
+        'open the trace from the Observe traces grid into the trace drawer',
+        'switch the Agent Graph to "As it ran"',
+        'see the A to D and B to C edges each labelled ×2, with the two chips drawn apart once the nodes are measured',
+      ],
+      backendChecks: [
+        'ClickHouse spans FINAL hold every seeded span and the curated traces row exists before the grid is opened',
+      ],
+      browserChecks: [
+        'A and B are drawn on one row and C and D on the row below, in the same left-to-right order, so the A to D and B to C edges cross',
+        'the B node is drawn narrower than the D node, so the two labelled edges end on nodes of different widths',
+        'once the chip positions stop changing, both ×2 chips are visible and their rendered rectangles do not intersect',
+      ],
+    }),
+  },
+  async ({ page, actor, probe }, testInfo) => {
+    // Two POLL.SPAN_VISIBLE polls (spans, curated trace: 30s), four UI_READY action
+    // steps (240s), 60s for seeding, the PG read and navigation I/O.
+    test.setTimeout(2 * 15_000 + 4 * UI_READY + 60_000);
+    page.setDefaultTimeout(UI_READY);
+    const checkBrowser = browserErrors(page, testInfo);
+    const req = await request.newContext();
+    try {
+      const prefix = `e2e-obs74-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+      const projectName = prefix;
+      // AgentNode caps a name at 100 px and is at least 80 px wide: "fetch" keeps B at about
+      // the minimum, while the minted names run past the cap and draw A, C and D wider.
+      const names = {
+        root: `${prefix}-run`,
+        agent: `${prefix}-agent`,
+        toolA: `${prefix}-plan-step`,
+        toolB: 'fetch',
+        toolC: `${prefix}-parse-step`,
+        toolD: `${prefix}-write-step`,
+      };
+      const ids = {
+        root: hexSpanId(),
+        agent: hexSpanId(),
+        a1: hexSpanId(),
+        cInA1: hexSpanId(),
+        d1: hexSpanId(),
+        a2: hexSpanId(),
+        d2: hexSpanId(),
+        b1: hexSpanId(),
+        dInB1: hexSpanId(),
+        c1: hexSpanId(),
+        b2: hexSpanId(),
+        c2: hexSpanId(),
+      };
+      // Whole-millisecond offsets inside the agent's window [0, 300]:
+      //   A1 [10, 20] holding C [12, 18]   D1 [30, 40]   A2 [50, 60]    D2 [70, 80]
+      //   B1 [90, 100] holding D [92, 98]  C1 [110, 120] B2 [130, 140]  C2 [150, 160]
+      // The nested spans give the topology edges A→C and B→D, so C and D sit one row below
+      // A and B; the agent's children in order give A→D ×2 and B→C ×2, which cross.
+      const base = BigInt(Date.now() - 60_000) * MS;
+      const at = (ms: number) => base + BigInt(ms) * MS;
+      const tool = (spanId: string, parentSpanId: string, name: string, startMs: number, endMs: number) => ({
+        spanId,
+        parentSpanId,
+        name,
+        // fi.span.kind only: graph.node.* would switch the graph to its explicit-key strategy.
+        attributes: { 'fi.span.kind': 'tool' },
+        startTimeUnixNano: at(startMs),
+        endTimeUnixNano: at(endMs),
+      });
+
+      const seeded = await sendTrace(req, {
+        collectorUrl: E2E.collectorUrl,
+        apiKey: actor.apiKey,
+        secretKey: actor.secretKey,
+        projectName,
+        rootName: names.root,
+        rootSpanId: ids.root,
+        rootAttributes: { 'fi.span.kind': 'chain' },
+        childName: names.agent,
+        childSpanId: ids.agent,
+        childAttributes: { 'fi.span.kind': 'agent' },
+        startTimeUnixNano: at(0),
+        endTimeUnixNano: at(300),
+        additionalSpans: [
+          tool(ids.a1, ids.agent, names.toolA, 10, 20),
+          tool(ids.cInA1, ids.a1, names.toolC, 12, 18),
+          tool(ids.d1, ids.agent, names.toolD, 30, 40),
+          tool(ids.a2, ids.agent, names.toolA, 50, 60),
+          tool(ids.d2, ids.agent, names.toolD, 70, 80),
+          tool(ids.b1, ids.agent, names.toolB, 90, 100),
+          tool(ids.dInB1, ids.b1, names.toolD, 92, 98),
+          tool(ids.c1, ids.agent, names.toolC, 110, 120),
+          tool(ids.b2, ids.agent, names.toolB, 130, 140),
+          tool(ids.c2, ids.agent, names.toolC, 150, 160),
+        ],
+      });
+      await testInfo.attach('seeded-trace', {
+        body: JSON.stringify({ ...seeded, names, spanIds: ids }),
+        contentType: 'application/json',
+      });
+
+      const keys = {
+        toolA: nodeKey('tool', names.toolA),
+        toolB: nodeKey('tool', names.toolB),
+        toolC: nodeKey('tool', names.toolC),
+        toolD: nodeKey('tool', names.toolD),
+      };
+
+      const projectId = await test.step('storage: spans FINAL hold every seeded span and the trace row exists', async () => {
+        await expect
+          .poll(async () => {
+            const stored = await probe.ch<{ id: string }>(
+              'SELECT id FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id',
+              { t: seeded.traceId },
+            );
+            return stored.map((s) => s.id).sort();
+          }, POLL.SPAN_VISIBLE)
+          .toEqual([...seeded.spanIds].sort());
+        await expect
+          .poll(async () => {
+            const traces = await probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id = {t:UUID}', {
+              t: seeded.traceId,
+            });
+            return traces.length;
+          }, POLL.SPAN_VISIBLE)
+          .toBe(1);
+        const projects = await probe.pg<ProjectRow>(
+          'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2 AND workspace_id = $3',
+          [projectName, actor.organizationId, actor.workspaceId],
+        );
+        expect(projects).toHaveLength(1);
+        return projects[0].id;
+      });
+
+      const traceRow = page.locator(`.clean-data-table:visible .ag-row[row-id="${seeded.traceId}"]`);
+      const drawer = page
+        .locator('.MuiDrawer-paper:visible')
+        .filter({ has: page.getByText(seeded.traceId, { exact: true }) });
+      const viewToggle = drawer.getByRole('tablist', { name: 'Agent graph view', exact: true });
+      const asItRanTab = viewToggle.getByRole('tab', { name: 'As it ran', exact: true });
+      const canvas = drawer.locator('.react-flow');
+      const observedEdges = canvas.getByTestId('observed-order-edge');
+      const observedLabels = canvas.getByTestId('observed-order-edge-label');
+      const chip = (source: string, target: string) =>
+        canvas.locator(
+          `[data-testid="observed-order-edge-label"][data-source="${source}"][data-target="${target}"]`,
+        );
+      // @xyflow/react puts each node's id in data-id on its node wrapper.
+      const graphNode = (key: string) => canvas.locator(`.react-flow__node[data-id="${key}"]`);
+
+      await test.step('UI: the traces grid lists the seeded trace', async () => {
+        await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
+        await expect(traceRow.locator('[col-id="trace_name"]')).toHaveText(names.root, { timeout: UI_READY });
+      }, { timeout: UI_READY });
+
+      await test.step('UI: open the trace drawer from the grid', async () => {
+        await traceRow.locator('[col-id="trace_name"]').click();
+        await expect(drawer.getByText('Agent Graph', { exact: true })).toBeVisible({ timeout: UI_READY });
+      }, { timeout: UI_READY });
+
+      await test.step('UI: As it ran draws A→D ×2 and B→C ×2', async () => {
+        await asItRanTab.click();
+        await expect(asItRanTab).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
+        await expect(observedEdges).toHaveCount(CROSSING_OBSERVED_EDGES, { timeout: UI_READY });
+        await expect(observedLabels).toHaveCount(2, { timeout: UI_READY });
+        await expect(chip(keys.toolA, keys.toolD)).toHaveText('×2', { timeout: UI_READY });
+        await expect(chip(keys.toolB, keys.toolC)).toHaveText('×2', { timeout: UI_READY });
+      }, { timeout: UI_READY });
+
+      await test.step('UI: the two crossing ×2 chips are drawn clear of each other', async () => {
+        // The chips are placed from the layout boxes first and again once React Flow has
+        // measured the nodes. Read both chips in one pass (so a viewport change cannot fall
+        // between them) until two reads 250 ms apart agree.
+        const readChips = () =>
+          observedLabels.evaluateAll((elements) =>
+            elements.map((element) => {
+              const box = element.getBoundingClientRect();
+              return {
+                source: element.getAttribute('data-source'),
+                target: element.getAttribute('data-target'),
+                at: [element.getAttribute('data-label-x'), element.getAttribute('data-label-y')],
+                rect: { left: box.left, right: box.right, top: box.top, bottom: box.bottom },
+              };
+            }),
+          );
+        let chips: Awaited<ReturnType<typeof readChips>> = [];
+        let previous = '';
+        await expect
+          .poll(async () => {
+            chips = await readChips();
+            const current = JSON.stringify(chips);
+            const settled = chips.length === 2 && current === previous;
+            previous = current;
+            return settled;
+          }, { timeout: UI_READY, intervals: [250] })
+          .toBe(true);
+        await testInfo.attach('settled-chips', { body: JSON.stringify(chips), contentType: 'application/json' });
+
+        // The fixture is what it claims: A and B on one row, C and D on the row below, in the
+        // same left-to-right order (so A→D and B→C cross), and B drawn narrower than D.
+        const boxes = await Promise.all(
+          [keys.toolA, keys.toolB, keys.toolC, keys.toolD].map(async (key) => {
+            const box = await graphNode(key).boundingBox();
+            expect(box, `node ${key} is drawn`).not.toBeNull();
+            return box!;
+          }),
+        );
+        const [a, b, c, d] = boxes;
+        await testInfo.attach('node-boxes', {
+          body: JSON.stringify({ a, b, c, d }),
+          contentType: 'application/json',
+        });
+        const centre = (box: { x: number; width: number }) => box.x + box.width / 2;
+        expect(Math.abs(a.y - b.y), 'A and B share a row').toBeLessThan(1);
+        expect(Math.abs(c.y - d.y), 'C and D share a row').toBeLessThan(1);
+        expect(c.y, 'C and D sit below A and B').toBeGreaterThan(a.y + a.height);
+        expect(centre(a), 'A and B are apart').not.toBeCloseTo(centre(b), 0);
+        expect(Math.sign(centre(a) - centre(b)), 'A→D and B→C cross').toBe(Math.sign(centre(c) - centre(d)));
+        expect(b.width, 'B is drawn narrower than D').toBeLessThan(d.width);
+
+        await expect(chip(keys.toolA, keys.toolD)).toBeVisible({ timeout: UI_READY });
+        await expect(chip(keys.toolB, keys.toolC)).toBeVisible({ timeout: UI_READY });
+        expect(chips.map((entry) => `${entry.source}->${entry.target}`).sort()).toEqual(
+          [`${keys.toolA}->${keys.toolD}`, `${keys.toolB}->${keys.toolC}`].sort(),
+        );
+        const [first, second] = chips;
+        expect(screenRectsIntersect(first.rect, second.rect), 'the two ×2 chips overlap on screen').toBe(false);
+        await shot(page, testInfo, 'agent-graph-as-it-ran-crossing-chips');
+      }, { timeout: UI_READY });
+    } finally {
+      await req.dispose();
+      await checkBrowser();
+    }
+  },
+);
