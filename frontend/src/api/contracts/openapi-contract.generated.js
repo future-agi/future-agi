@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1457,
+  endpointCount: 1456,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -492,6 +492,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/clients/": {
+      get: {
+        operationId: "accounts_clients_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ClientLibrariesResponse",
+          },
           400: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
@@ -18309,69 +18341,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/GroundTruthUploadResponse",
-          },
-          400: {
-            $ref: "#/definitions/ModelHubErrorResponse",
-          },
-          403: {
-            $ref: "#/definitions/ModelHubErrorResponse",
-          },
-          404: {
-            $ref: "#/definitions/ModelHubErrorResponse",
-          },
-          409: {
-            $ref: "#/definitions/ModelHubErrorResponse",
-          },
-          500: {
-            $ref: "#/definitions/ModelHubErrorResponse",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/model-hub/eval-templates/{template_id}/judge-agreement/": {
-      get: {
-        operationId: "model-hub_eval-templates_judge-agreement_list",
-        runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
-        requestBody: null,
-        queryParameters: {
-          user_eval_metric_id: {
-            required: false,
-            schema: {
-              type: "string",
-              format: "uuid",
-            },
-          },
-          source: {
-            required: false,
-            schema: {
-              type: "string",
-              enum: ["dataset", "experiment"],
-            },
-          },
-          include_post: {
-            required: false,
-            schema: {
-              type: "boolean",
-              default: false,
-            },
-          },
-          limit: {
-            required: false,
-            schema: {
-              type: "integer",
-              minimum: 1,
-              maximum: 5000,
-              default: 2000,
-            },
-          },
-        },
-        responses: {
-          200: {
-            $ref: "#/definitions/JudgeAgreementResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -75088,6 +75057,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClientLibrariesResponse: {
+      required: ["window_days", "clients", "notice", "registry"],
+      type: "object",
+      properties: {
+        window_days: {
+          title: "Window days",
+          type: "integer",
+        },
+        clients: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientLibraryItem",
+          },
+        },
+        notice: {
+          $ref: "#/definitions/ClientNotice",
+        },
+        registry: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientRegistryEntry",
+          },
+        },
+      },
+    },
     CloneDatasetRequest: {
       type: "object",
       properties: {
@@ -97073,19 +97067,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "License key",
           type: "string",
           minLength: 1,
-        },
-      },
-    },
-    JudgeAgreementResponse: {
-      required: ["status", "result"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "boolean",
-        },
-        result: {
-          $ref: "#/definitions/JudgeAgreementResult",
         },
       },
     },
@@ -129824,6 +129805,245 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClientLibraryItem: {
+      required: [
+        "id",
+        "name",
+        "package",
+        "language",
+        "version",
+        "status",
+        "unsupported_from",
+        "removed_in",
+        "replacement",
+        "guide_url",
+        "last_seen_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "typescript", "go"],
+          "x-nullable": true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "current",
+            "maintained",
+            "deprecated",
+            "unsupported",
+            "removed",
+            "unidentified",
+          ],
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        replacement: {
+          $ref: "#/definitions/ClientReplacement",
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        last_seen_at: {
+          title: "Last seen at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    ClientNotice: {
+      required: [
+        "client_id",
+        "client_name",
+        "package",
+        "replacement",
+        "status",
+        "unsupported_from",
+        "removed_in",
+        "guide_url",
+        "import_notice",
+        "migration",
+        "rollback_pin",
+      ],
+      type: "object",
+      properties: {
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        client_name: {
+          title: "Client name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+        replacement: {
+          $ref: "#/definitions/ClientReplacement",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["deprecated", "unsupported", "removed"],
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        import_notice: {
+          title: "Import notice",
+          type: "string",
+          minLength: 1,
+        },
+        migration: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClientMigrationRow",
+          },
+        },
+        rollback_pin: {
+          title: "Rollback pin",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    ClientRegistryEntry: {
+      required: [
+        "id",
+        "name",
+        "package",
+        "language",
+        "status",
+        "import_patterns",
+        "unsupported_from",
+        "removed_in",
+        "guide_url",
+        "replacement_id",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "typescript", "go"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "current",
+            "maintained",
+            "deprecated",
+            "unsupported",
+            "removed",
+          ],
+        },
+        import_patterns: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        unsupported_from: {
+          title: "Unsupported from",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+        removed_in: {
+          title: "Removed in",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        guide_url: {
+          title: "Guide url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        replacement_id: {
+          title: "Replacement id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     ColumnConfigResult: {
       required: ["name"],
       type: "object",
@@ -148116,64 +148336,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/InviteLink",
           },
-        },
-      },
-    },
-    JudgeAgreementResult: {
-      required: [
-        "template_id",
-        "output_type",
-        "comparable",
-        "reason_if_not",
-        "n_feedback",
-        "n_pairs",
-        "n_skipped",
-        "truncated",
-        "overall",
-        "slices",
-      ],
-      type: "object",
-      properties: {
-        template_id: {
-          title: "Template id",
-          type: "string",
-          minLength: 1,
-        },
-        output_type: {
-          title: "Output type",
-          type: "string",
-          minLength: 1,
-        },
-        comparable: {
-          title: "Comparable",
-          type: "boolean",
-        },
-        reason_if_not: {
-          title: "Reason if not",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        n_feedback: {
-          title: "N feedback",
-          type: "integer",
-        },
-        n_pairs: {
-          title: "N pairs",
-          type: "integer",
-        },
-        n_skipped: {
-          $ref: "#/definitions/JudgeAgreementSkipped",
-        },
-        truncated: {
-          title: "Truncated",
-          type: "boolean",
-        },
-        overall: {
-          $ref: "#/definitions/JudgeAgreementOverall",
-        },
-        slices: {
-          $ref: "#/definitions/JudgeAgreementSlices",
         },
       },
     },
@@ -171712,6 +171874,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClientReplacement: {
+      required: ["id", "name", "package"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        package: {
+          title: "Package",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ClientMigrationRow: {
+      required: ["label", "old", "new"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        old: {
+          title: "Old",
+          type: "string",
+          minLength: 1,
+        },
+        new: {
+          title: "New",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     ColumnValuesItem: {
       required: ["column_id", "column_name", "values"],
       type: "object",
@@ -181818,89 +182023,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Invite link",
           type: "string",
           minLength: 1,
-        },
-      },
-    },
-    JudgeAgreementOverall: {
-      required: ["n", "accuracy", "cohens_kappa", "categories", "confusion"],
-      type: "object",
-      properties: {
-        n: {
-          title: "N",
-          type: "integer",
-        },
-        accuracy: {
-          title: "Accuracy",
-          type: "number",
-          "x-nullable": true,
-        },
-        cohens_kappa: {
-          title: "Cohens kappa",
-          type: "number",
-          "x-nullable": true,
-        },
-        categories: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        confusion: {
-          type: "array",
-          items: {
-            type: "array",
-            items: {
-              type: "integer",
-            },
-          },
-        },
-      },
-      "x-nullable": true,
-    },
-    JudgeAgreementSkipped: {
-      required: ["no_cell", "errored_cell", "unparseable", "post"],
-      type: "object",
-      properties: {
-        no_cell: {
-          title: "No cell",
-          type: "integer",
-        },
-        errored_cell: {
-          title: "Errored cell",
-          type: "integer",
-        },
-        unparseable: {
-          title: "Unparseable",
-          type: "integer",
-        },
-        post: {
-          title: "Post",
-          type: "integer",
-        },
-      },
-    },
-    JudgeAgreementSlices: {
-      required: ["by_metric", "by_source", "by_timing"],
-      type: "object",
-      properties: {
-        by_metric: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/JudgeAgreementSlice",
-          },
-        },
-        by_source: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/JudgeAgreementSlice",
-          },
-        },
-        by_timing: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/JudgeAgreementSlice",
-          },
         },
       },
     },
@@ -196932,31 +197054,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evidence_id: {
           title: "Evidence id",
           type: "string",
-        },
-      },
-    },
-    JudgeAgreementSlice: {
-      required: ["key", "n", "accuracy", "cohens_kappa"],
-      type: "object",
-      properties: {
-        key: {
-          title: "Key",
-          type: "string",
-          minLength: 1,
-        },
-        n: {
-          title: "N",
-          type: "integer",
-        },
-        accuracy: {
-          title: "Accuracy",
-          type: "number",
-          "x-nullable": true,
-        },
-        cohens_kappa: {
-          title: "Cohens kappa",
-          type: "number",
-          "x-nullable": true,
         },
       },
     },
