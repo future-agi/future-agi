@@ -148,8 +148,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		if !ok {
 			// Bind configured speech checks when the pipeline plugin is
 			// unavailable. Resolve implementations before opening the upstream
-			// session.
-			plugin = guardrails.NewPlugin(h.guardrailEngine, nil, nil, h.policyStore, h.tenantStore)
+			// session. The stand-in receives no config changes, so the
+			// session follows the tenant store for revision changes.
+			plugin = guardrails.NewStandInPlugin(h.guardrailEngine, h.policyStore, h.tenantStore)
 		}
 		// Key-policy checks bind only where the relay reads text: synthesis input
 		// before the vendor, transcripts after it. The turns protocol has no

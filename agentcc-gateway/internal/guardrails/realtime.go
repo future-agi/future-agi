@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,15 +45,18 @@ type RealtimePolicy struct {
 	model    string
 
 	// The bound revision, watched by Current: the snapshot the session bound
-	// from, the slot its org publishes into (nil while the org has no
-	// config), and the digest of what the session binds from. owner is nil
-	// when the session has no org config to follow.
-	owner      *GuardrailPlugin
-	orgID      string
-	keyID      string
-	slot       *orgSlot
-	boundSnap  *orgSnapshot
-	boundRules [32]byte
+	// from, the org checks of that snapshot that were unbuilt stand-ins, and
+	// the digest of what the session binds from. followStore is set when
+	// owner publishes nothing after the bind (a stand-in plugin), so the
+	// session compares against the store instead. owner is nil when the
+	// session has no org config to follow.
+	owner        *GuardrailPlugin
+	orgID        string
+	keyID        string
+	followStore  bool
+	boundSnap    *orgSnapshot
+	boundUnbuilt []string
+	boundRules   [32]byte
 
 	// Current's memo of the last published snapshot it found to bind the same
 	// rules (read without the lock), and whether it found a change (which is
@@ -73,19 +77,30 @@ var errRealtimeRevisionChanged = errors.New("guardrail_unavailable")
 // been published yet (its build is under way or failed) applies to no
 // request, so it does not end the session either. While the bound snapshot
 // is still published, or the published one was already found to bind the
-// same rules, it costs two atomic loads and takes no lock. After a publish it
-// compares what the session binds from (realtimeDigest) once per published
-// snapshot, so a change to anything else does not end the session. An org
-// with no published snapshot (no config, or its first build failed) is
-// compared against the store's config, which its requests build from, under
-// the lock on every call. A change is final for the session.
+// same rules, it costs one read-locked map lookup of the org's slot and two
+// atomic loads. The slot is looked up on every call, not kept from the bind:
+// a deleted org's slot is dropped and a recreated org gets a new one, and a
+// snapshot is published into one slot only, so a snapshot found in a dropped
+// slot never matches the org's current one. After a publish it compares what
+// the session binds from (realtimeDigest) once per published snapshot, so a
+// change to anything else does not end the session.
+//
+// An org with no published snapshot (no config, or its first build failed),
+// and every session bound by a stand-in plugin (followStore: nothing is
+// published into its slots after the bind), is compared against the store's
+// config, which those requests build from, under the lock on every call. No
+// snapshot is built there, so the build state compared is the bound one: an
+// unbuilt check counts as unbuilt until a snapshot is published. A change is
+// final for the session.
 func (p *RealtimePolicy) Current() error {
 	if p == nil || p.owner == nil {
 		return nil
 	}
-	if p.slot != nil {
-		if cur := p.slot.current.Load(); cur == p.boundSnap || (cur != nil && cur == p.seen.Load()) {
-			return nil
+	if !p.followStore {
+		if slot := p.owner.slotFor(p.orgID); slot != nil {
+			if cur := slot.current.Load(); cur == p.boundSnap || (cur != nil && cur == p.seen.Load()) {
+				return nil
+			}
 		}
 	}
 	p.watchMu.Lock()
@@ -93,13 +108,17 @@ func (p *RealtimePolicy) Current() error {
 	if p.changed {
 		return errRealtimeRevisionChanged
 	}
-	published := p.owner.publishedOrgSnapshot(p.orgID)
+	var published *orgSnapshot
+	if !p.followStore {
+		published = p.owner.publishedOrgSnapshot(p.orgID)
+	}
 	var cfg *tenant.OrgConfig
+	unbuilt := p.boundUnbuilt
 	if published != nil {
 		if published == p.boundSnap || published == p.seen.Load() {
 			return nil
 		}
-		cfg = published.config
+		cfg, unbuilt = published.config, unbuiltChecks(published)
 	} else {
 		var hash [32]byte
 		var ok bool
@@ -108,7 +127,7 @@ func (p *RealtimePolicy) Current() error {
 			return nil
 		}
 	}
-	if realtimeDigest(cfg, p.keyID) != p.boundRules {
+	if realtimeDigest(cfg, p.keyID, unbuilt) != p.boundRules {
 		p.changed = true
 		slog.Warn("realtime session refused: org guardrail config changed since it was bound",
 			"org_id", p.orgID,
@@ -128,6 +147,7 @@ type realtimeView struct {
 	KeyChecks []realtimeKeyCheck                `json:"key_checks"`
 	FailOpen  bool                              `json:"fail_open"`
 	TimeoutMs int                               `json:"timeout_ms"`
+	Unbuilt   []string                          `json:"unbuilt,omitempty"`
 }
 
 type realtimeKeyCheck struct {
@@ -147,8 +167,14 @@ type realtimeKeyCheck struct {
 // them does not end the session. Key-policy checks are included whatever
 // their stage, since the stage is known only from a built checker; a change
 // to one the session skipped as unreadable still ends it.
-func realtimeDigest(cfg *tenant.OrgConfig, keyID string) [32]byte {
-	var view realtimeView
+//
+// unbuilt names the org checks whose build failed in the snapshot the
+// digest stands for (unbuiltChecks). Binding skips such a check when the
+// org's fail_open admits it or it does not block, so a later snapshot that
+// builds it binds one more rule from the same config: the build state is
+// part of what a session binds from.
+func realtimeDigest(cfg *tenant.OrgConfig, keyID string, unbuilt []string) [32]byte {
+	view := realtimeView{Unbuilt: unbuilt}
 	if cfg != nil && cfg.Guardrails != nil {
 		gc := cfg.Guardrails
 		for name, check := range gc.Checks {
@@ -184,21 +210,40 @@ func realtimeDigest(cfg *tenant.OrgConfig, keyID string) [32]byte {
 	return sha256.Sum256(body)
 }
 
+// unbuiltChecks names, sorted, the org checks of snap that are unbuilt
+// stand-ins (unbuiltOrgCheck). Only a first snapshot whose build failed has
+// any, and such a snapshot is never published.
+func unbuiltChecks(snap *orgSnapshot) []string {
+	if snap == nil {
+		return nil
+	}
+	var names []string
+	for name, g := range snap.checks {
+		if _, unbuilt := g.(unbuiltOrgCheck); unbuilt {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // watchRevision records in bound the revision snap it was bound from, and
 // refuses the session before any dial (realtimeConfigUpdating) while the
 // org's config is between revisions: the published snapshot is behind the
 // store (a build is under way or failed), or the request took snap before a
 // newer snapshot that changes what the session binds was published.
 // Otherwise the session would be dialled and then end on its first frame.
+//
+// A stand-in plugin (NewStandInPlugin) receives no config changes, so it
+// publishes nothing after the bind; its sessions follow the store.
 func (p *GuardrailPlugin) watchRevision(bound *RealtimePolicy, rc *models.RequestContext, snap *orgSnapshot) *models.APIError {
 	if snap == nil {
 		return nil
 	}
 	bound.owner, bound.orgID, bound.keyID = p, snap.orgID, rc.Metadata["auth_key_id"]
-	bound.boundSnap, bound.boundRules = snap, realtimeDigest(snap.config, bound.keyID)
-	if snap.hasConfig {
-		bound.slot = p.slotFor(snap.orgID)
-	}
+	bound.followStore = p.standIn
+	bound.boundSnap, bound.boundUnbuilt = snap, unbuiltChecks(snap)
+	bound.boundRules = realtimeDigest(snap.config, bound.keyID, bound.boundUnbuilt)
 	// With nothing published (no config, or a failed first build), snap was
 	// read from the store by this request and is compared with it instead.
 	published := p.publishedOrgSnapshot(snap.orgID)

@@ -54,6 +54,9 @@ type GuardrailPlugin struct {
 	retryAttempts int
 	rebuildDone   func(orgID string)
 	rebuildSleep  func(time.Duration)
+
+	// standIn marks a plugin built by NewStandInPlugin.
+	standIn bool
 }
 
 // NewPlugin creates a new guardrail pipeline plugin.
@@ -72,6 +75,20 @@ func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory Dyn
 		dynamicCache:   make(map[string]map[string]Guardrail),
 		orgSlots:       make(map[string]*orgSlot),
 	}
+}
+
+// NewStandInPlugin creates the plugin a speech relay binds its session with
+// when the pipeline has no guardrail plugin (guardrails disabled in the
+// gateway config). It has no checker registry or dynamic factory, and it
+// receives no org config changes, so nothing is published into its slots
+// after a bind: the realtime sessions it binds compare against the tenant
+// store on every check instead of a published snapshot
+// (RealtimePolicy.Current), and end once the store's config changes what
+// they bind from.
+func NewStandInPlugin(engine *Engine, policyStore *policy.Store, tenantStore *tenant.Store) *GuardrailPlugin {
+	p := NewPlugin(engine, nil, nil, policyStore, tenantStore)
+	p.standIn = true
+	return p
 }
 
 // SetMetrics gives the plugin the gateway's metrics registry for its org
