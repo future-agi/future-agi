@@ -135,10 +135,18 @@ class AgentVersionChangeView(_AgentVersionView):
         reject_unknown_fields=True,
     )
     def post(self, request, agent_id, *args, **kwargs):
+        from simulate.services.harness_agent_versions import staged_credential_files
+        from simulate.services.harness_credentials import request_scope
+
         agent = self._agent(request, agent_id)
-        change = agent_versions.change_version(
-            agent, user=request.user, **request.validated_data
-        )
+        changes = dict(request.validated_data)
+        staged = changes.pop("files", None)
+        if staged:
+            organization, workspace = request_scope(request)
+            changes["secret_files"] = staged_credential_files(
+                organization, staged, workspace=workspace
+            )
+        change = agent_versions.change_version(agent, user=request.user, **changes)
         body = {
             "version": change.version,
             "created": change.created,

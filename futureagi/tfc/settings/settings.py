@@ -271,6 +271,7 @@ INSTALLED_APPS = [
     "simulate",
     "agent_playground.apps.AgentPlaygroundConfig",
     "integrations",
+    "workspace_config.apps.WorkspaceConfigConfig",
     # AI tools shared layer (MCP + AI Assistant)
     "ai_tools",
     # MCP Server (protocol layer for external AI clients)
@@ -1685,6 +1686,9 @@ GITHUB_OAUTH_URL = "https://github.com/login/oauth"
 GOOGLE_USERINFO_API = "https://www.googleapis.com/oauth2/v1/userinfo"
 GOOGLE_OAUTH_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 MICROSOFT_OAUTH_URL = "https://login.microsoftonline.com/common/oauth2/v2.0"
+MICROSOFT_OAUTH_JWKS_URL = (
+    "https://login.microsoftonline.com/common/discovery/v2.0/keys"
+)
 MICROSOFT_GRAPH_API = "https://graph.microsoft.com/v1.0"
 
 

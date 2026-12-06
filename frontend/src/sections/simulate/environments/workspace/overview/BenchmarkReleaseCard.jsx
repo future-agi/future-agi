@@ -4,6 +4,7 @@ import SectionCard from "../../components/SectionCard";
 import {
   BENCHMARK_COPY,
   formatRepeatsMetric,
+  graderLabelOf,
   lockedParitySummaryOf,
   splitCountsOf,
   subsetNoticeOf,
@@ -69,6 +70,10 @@ export default function BenchmarkReleaseCard({ release }) {
   );
   const verificationRuntime =
     release.worldRuntime ?? release.parity?.worldRuntime ?? null;
+  const resolvedGraderLabel = graderLabelOf(
+    release.graderKind,
+    release.graderLabel,
+  );
 
   const tasksSummary = subsetLine
     ? null
@@ -103,8 +108,8 @@ export default function BenchmarkReleaseCard({ release }) {
           </ReleaseFactRow>
         )}
 
-        {release.graderLabel && (
-          <ReleaseFactRow label="Grader">{release.graderLabel}</ReleaseFactRow>
+        {resolvedGraderLabel && (
+          <ReleaseFactRow label="Grader">{resolvedGraderLabel}</ReleaseFactRow>
         )}
 
         {(release.determinism === "pinned_nondeterministic" ||
@@ -209,6 +214,8 @@ BenchmarkReleaseCard.propTypes = {
     source: PropTypes.string,
     sourceMode: PropTypes.string,
     worldRuntime: PropTypes.string,
+    category: PropTypes.string,
+    runnerKind: PropTypes.string,
     benchmarkId: PropTypes.string,
     benchmarkName: PropTypes.string,
     releaseId: PropTypes.string,
