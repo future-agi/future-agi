@@ -195,6 +195,26 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+
+	// UpstreamOverride is set before dispatch, where a routing, conditional
+	// or failover-target model_override (or a fallback candidate's upstream
+	// name) is put on the request. A scheduled job's key scope accepts the
+	// rewritten name only while it is still the one sent, and only for the
+	// key's grant of the logical model it serves.
+	UpstreamOverride UpstreamOverride
+
+	// ModelMapLookup is set by the handler's own resolution when the model
+	// has routing targets but none could be picked, and the request was
+	// resolved to the model map's provider for it instead. Callers cannot
+	// set it.
+	ModelMapLookup bool
+}
+
+// UpstreamOverride pairs the upstream model name sent with the logical model
+// it serves. The zero value records no override.
+type UpstreamOverride struct {
+	Logical  string
+	Upstream string
 }
 
 var requestContextPool = sync.Pool{

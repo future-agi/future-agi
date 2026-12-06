@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/async"
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -174,6 +175,8 @@ type asyncCallerInfo struct {
 	orgID string
 	// rawKey is the key the caller authenticated with ("" without key auth).
 	rawKey string
+	// identity is the non-bearer reference saved for scheduled execution.
+	identity auth.ScheduledIdentity
 }
 
 // asyncCaller uses the same credential precedence as KeyAuth. Org-scoped
@@ -198,13 +201,16 @@ func (h *Handlers) asyncCaller(r *http.Request) (asyncCallerInfo, bool) {
 	if key == nil {
 		return asyncCallerInfo{}, false
 	}
-	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey}
-	if caller.orgID != "" {
-		caller.principal = "org:" + caller.orgID
-	} else {
-		caller.principal = "key:" + key.ID
-	}
+	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity()}
+	caller.principal = storedJobPrincipal(key.ID, caller.orgID)
 	return caller, true
+}
+
+func storedJobPrincipal(keyID, orgID string) string {
+	if orgID != "" {
+		return "org:" + orgID
+	}
+	return "key:" + keyID
 }
 
 // resultNetworkAdmission applies the network rules that guard inference to a

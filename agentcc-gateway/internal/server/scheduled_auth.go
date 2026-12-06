@@ -1,0 +1,330 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/scheduled"
+)
+
+// Replay only chat options. Credentials, proxy headers and async submission
+// headers are never copied from the submitting request.
+func scheduledReplayHeaders(r *http.Request) map[string]string {
+	var headers map[string]string
+	for _, name := range []string{
+		"x-agentcc-metadata", "x-agentcc-session-id", "X-Guardrail-Policy", "x-agentcc-provider-lock",
+		"x-agentcc-cache-ttl", "x-agentcc-cache-namespace", "x-agentcc-cache-force-refresh",
+		"Cache-Control", "x-agentcc-timeout", "x-agentcc-request-timeout",
+	} {
+		if v := r.Header.Get(name); v != "" {
+			if headers == nil {
+				headers = make(map[string]string)
+			}
+			headers[name] = v
+		}
+	}
+	return headers
+}
+
+// executionKey is used for routing decisions that precede the auth plugin.
+func (h *Handlers) executionKey(ctx context.Context, rc *models.RequestContext) *auth.APIKey {
+	if key := auth.ScheduledKey(ctx); key != nil {
+		return key
+	}
+	return h.lookupRequestKey(rc)
+}
+
+// scheduledCurrentKey returns the submitting key as it is now, read again from
+// the key store, for a scheduled replay. Updates and revocations replace the
+// key object, so the copy bound at the start of the run is never used to
+// decide what may be sent. The refusal is set when the key is gone, is no
+// longer the bound identity (id, hash, organization) or is not active: the job
+// is refused as not authorized and nothing is sent. Both are nil for ordinary
+// requests.
+func scheduledCurrentKey(ctx context.Context) (*auth.APIKey, *models.APIError) {
+	k, bound := auth.CurrentScheduledKey(ctx)
+	if !bound {
+		return nil, nil
+	}
+	if k == nil {
+		return nil, models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+	}
+	return k, nil
+}
+
+// Check the logical request, the destination provider and the model actually
+// sent, before anything is sent, against the submitting key as it is now. The
+// sent model must be granted itself, or be the logical model with its provider
+// prefix stripped, or be the upstream name that a routing, conditional or
+// failover-target model_override (or a fallback candidate's resolution)
+// recorded in rc.Flags.UpstreamOverride before dispatch for a logical model the
+// key grants. Nothing is inferred from FallbackUsed.
+func scheduledScopeRefusal(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	k, refusal := scheduledCurrentKey(ctx)
+	if refusal != nil {
+		return refusal
+	}
+	if k == nil {
+		return nil
+	}
+	if !k.CanAccessModel(rc.Model) || !k.CanAccessProvider(rc.Provider) {
+		return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+	}
+	sent := rc.Request.Model
+	// Routing also strips a provider prefix before sending the very same
+	// model upstream; that is not a different model.
+	prefix, bare, qualified := strings.Cut(rc.Model, "/")
+	sameTarget := qualified && strings.EqualFold(prefix, rc.Provider) && bare == sent
+	o := rc.Flags.UpstreamOverride
+	overridden := o.Upstream != "" && o.Upstream == sent && k.CanAccessModel(o.Logical)
+	if sameTarget || overridden || k.CanAccessModel(sent) {
+		return nil
+	}
+	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+}
+
+// scheduledCandidateRefusal checks a resolved model-fallback candidate or a
+// provider-failover target before it is chosen or dispatched, against the
+// submitting key as it is now: the key must grant its provider and either the
+// candidate's logical model or the name that would be sent. It is nil when the
+// candidate may be tried, or when the request is not a scheduled replay.
+//
+// A refused candidate is skipped, not the job, unless the second result (stop)
+// is true: then the key itself is gone, changed or inactive, no candidate may
+// be sent, and the caller ends the run with the refusal.
+func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider string) (*models.APIError, bool) {
+	k, refusal := scheduledCurrentKey(ctx)
+	if refusal != nil {
+		return refusal, true
+	}
+	if k == nil || ((k.CanAccessModel(logical) || k.CanAccessModel(sent)) && k.CanAccessProvider(provider)) {
+		return nil, false
+	}
+	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error()), false
+}
+
+// scheduledTargetAdmission is scheduledCandidateRefusal for a routing target
+// of model whose provider is id, as an admission decision: nil when the target
+// may be tried; ExcludeTarget of the refusal when the key does not grant it,
+// so the target is skipped; and the bare refusal, which ends the run, when the
+// key itself is gone, changed or inactive. Provider failover applies it to
+// each target it selects, and there the refusal is the answer only when every
+// target was skipped for it. resolveProviderForOrg applies it to every target
+// before its routing pick, and there whether the job is refused is decided by
+// scheduledResolutionRefused. It is nil for ordinary requests.
+func scheduledTargetAdmission(ctx context.Context, model, id string) error {
+	refusal, stop := scheduledCandidateRefusal(ctx, model, model, id)
+	if stop {
+		return routing.RejectDispatch(refusal)
+	}
+	if refusal != nil {
+		return routing.ExcludeTarget(routing.RejectDispatch(refusal))
+	}
+	return nil
+}
+
+// scheduledExcludedTargets returns, for a scheduled replay, the providers of
+// model's routing targets that scheduledTargetAdmission excludes because the
+// key, as it is now, does not grant them, so that the routing strategy picks
+// only among targets the key grants. The error is the refusal when the key
+// itself is gone, changed or inactive; an excluded target is never an error
+// here (see scheduledResolutionRefused). Both are nil for ordinary requests and
+// when registry has no router.
+func scheduledExcludedTargets(ctx context.Context, registry *providers.Registry, model string) (map[string]bool, error) {
+	if registry == nil || auth.ScheduledKey(ctx) == nil {
+		return nil, nil
+	}
+	return registry.ExcludeTargets(model, func(id string) error {
+		return scheduledTargetAdmission(ctx, model, id)
+	})
+}
+
+// scheduledResolutionRefused reports whether a scheduled replay whose routing
+// excluded the targets in excluded must be refused as not authorized because
+// the resolution of its model with nothing excluded (what an unrestricted
+// request gets), described by u, would have gone to an excluded provider: its
+// routing pick could land only on excluded targets, or it could land on none
+// and the model map's provider for the model is excluded. It is then refused
+// exactly where an unrestricted resolution would have picked a provider the
+// key does not grant, which the handler's own provider check refuses.
+// Otherwise (nothing excluded, a granted target that could be picked, or no
+// target to pick and no excluded model-map provider) it is false, and
+// resolution, model fallbacks and errors go on as they would without the
+// exclusions. The caller takes u from the same read of the targets and their
+// health as the restricted resolution (Registry.ResolveForScopeWithUnrestricted),
+// so a health change in between cannot make the two disagree.
+func scheduledResolutionRefused(u providers.Unrestricted, excluded map[string]bool) bool {
+	if len(excluded) == 0 {
+		return false
+	}
+	if len(u.Picks) > 0 {
+		for _, id := range u.Picks {
+			if !excluded[id] {
+				return false
+			}
+		}
+		return true
+	}
+	return u.Lookup != "" && excluded[u.Lookup]
+}
+
+// isScheduledReplay reports whether ctx is a scheduled job's in-process
+// replay, with a bound key or (in a deployment without key authentication)
+// without one. Nothing a caller sends can set it.
+func isScheduledReplay(ctx context.Context) bool {
+	_, replay := ctx.Value(scheduledDispatchKey{}).(*atomic.Bool)
+	return replay || auth.ScheduledKey(ctx) != nil
+}
+
+// keepsModelMapProvider reports whether provider failover must leave rc's
+// resolved provider in place and dispatch to it directly: a scheduled replay
+// whose model has routing targets but was resolved to the model map's
+// provider because no target could be picked (the key's exclusions aside).
+// A failover traversal would re-pick only among those targets, where
+// resolution found none, and fail as unavailable without ever trying the
+// provider the job was accepted for. Dispatch still checks that provider
+// against the key as it is then. Live requests are unchanged.
+func keepsModelMapProvider(ctx context.Context, rc *models.RequestContext) bool {
+	return rc.Flags.ModelMapLookup && isScheduledReplay(ctx)
+}
+
+// scheduledDispatchKey holds, for one replay, whether a provider call started.
+type scheduledDispatchKey struct{}
+
+// markScheduledDispatch records that the replay in ctx is about to call a
+// provider. After that a panic cannot tell whether the call completed upstream.
+func markScheduledDispatch(ctx context.Context) {
+	if sent, ok := ctx.Value(scheduledDispatchKey{}).(*atomic.Bool); ok {
+		sent.Store(true)
+	}
+}
+
+// replayScheduled runs the in-process request. The scheduler's workers have no
+// recover of their own, so a panic here would take the gateway down: it becomes
+// an error that carries nothing of the panic value. Before any provider call it
+// is retryable; after one it is terminal, so a call that may have completed
+// upstream is not repeated.
+func (s *Server) replayScheduled(w http.ResponseWriter, r *http.Request) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.Error("scheduled: replay panicked", "type", fmt.Sprintf("%T", rec))
+			if sent, ok := r.Context().Value(scheduledDispatchKey{}).(*atomic.Bool); ok && sent.Load() {
+				err = scheduled.ErrOutcomeUnknown
+				return
+			}
+			err = errors.New("scheduled execution failed unexpectedly")
+		}
+	}()
+	middleware.RequestID(s.router).ServeHTTP(w, r)
+	return nil
+}
+
+// scheduledRefusal classifies a 401/403 or a no-retry answer. "Not authorized"
+// is only the gateway's own key and identity refusal; a guardrail block, an
+// upstream refusal or any other policy gate is "refused by policy". Both are
+// terminal.
+func scheduledRefusal(w *httptest.ResponseRecorder) error {
+	if w.Header().Get("x-agentcc-upstream-status") != "" {
+		return scheduled.ErrRefusedByPolicy // the vendor's answer, not the gateway's
+	}
+	var body models.ErrorResponse
+	if json.Unmarshal(w.Body.Bytes(), &body) != nil {
+		return scheduled.ErrRefusedByPolicy
+	}
+	e := body.Error
+	switch {
+	case e.Type == models.ErrTypeAuthentication:
+		return scheduled.ErrNotAuthorized
+	case e.Type == models.ErrTypePermission && (e.Message == scheduled.ErrNotAuthorized.Error() ||
+		strings.HasPrefix(e.Message, "API key ") || strings.HasPrefix(e.Message, "Inspection principal ") ||
+		strings.HasPrefix(e.Message, "Access denied: IP address") || e.Message == "Client IP address could not be determined"):
+		return scheduled.ErrNotAuthorized
+	}
+	return scheduled.ErrRefusedByPolicy
+}
+
+func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	h := s.handlers
+	if h.keyStore == nil {
+		if h.asyncKeyRequired || job.Principal != "local" || job.Submitter != (auth.ScheduledIdentity{}) {
+			return nil, scheduled.ErrNotAuthorized
+		}
+	} else {
+		if job.Principal != storedJobPrincipal(job.Submitter.KeyID, job.Submitter.OrgID) {
+			return nil, scheduled.ErrNotAuthorized
+		}
+		if h.engine == nil {
+			return nil, scheduled.ErrNotAuthorized
+		}
+		gate, _ := h.engine.Plugin("auth").(*authplugin.Plugin)
+		if !gate.Authenticates(h.keyStore) {
+			return nil, scheduled.ErrNotAuthorized
+		}
+		var ok bool
+		ctx, ok = h.keyStore.BindScheduledKey(ctx, job.Submitter)
+		if !ok {
+			return nil, scheduled.ErrNotAuthorized
+		}
+	}
+
+	// Force a single response without projecting the messages into Go structs:
+	// chat's inspection boundary must still see unknown fields on the wire.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(job.Request, &fields); err != nil || fields == nil {
+		return nil, errors.New("invalid scheduled request")
+	}
+	for name := range fields {
+		if strings.EqualFold(name, "stream") || strings.EqualFold(name, "stream_options") {
+			delete(fields, name)
+		}
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return nil, errors.New("invalid scheduled request")
+	}
+	ctx = context.WithValue(ctx, scheduledDispatchKey{}, new(atomic.Bool))
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
+	// No proxy headers are replayed. The transport peer for this in-process
+	// request is the address already extracted at submission, even if empty.
+	r.RemoteAddr = job.ClientIP
+	r.Header.Set("Content-Type", "application/json")
+	for name, v := range job.Headers {
+		r.Header.Set(name, v)
+	}
+	w := httptest.NewRecorder()
+	if err := s.replayScheduled(w, r); err != nil {
+		return nil, err
+	}
+	if w.Header().Get("x-should-retry") == "false" {
+		return nil, scheduledRefusal(w) // a policy gate refused release; do not repeat the call
+	}
+	switch w.Code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, scheduledRefusal(w)
+	case http.StatusOK:
+		if json.Valid(w.Body.Bytes()) {
+			return json.RawMessage(w.Body.Bytes()), nil
+		}
+		return nil, errors.New("invalid scheduled response")
+	default:
+		// Never copy a provider's free-form error into the job or scheduler log.
+		return nil, fmt.Errorf("scheduled completion failed with status %d", w.Code)
+	}
+}
