@@ -136,13 +136,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		chunk.Choices = []models.StreamChoice{sc}
 	}
 
-	if resp.UsageMetadata != nil {
-		chunk.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-	}
+	chunk.Usage = translateUsage(resp.UsageMetadata)
 
 	return chunk, nil
 }
