@@ -324,9 +324,8 @@ class BasicsTest(Case):
     def test_the_trusted_shard_workflow_pin_is_trusted_shards_sha(self):
         # backend-queue-gce.yml calls backend-shards.yml at the full
         # merge-commit SHA that the runner group's selected workflow names
-        # (TRUSTED_SHARDS_SHA). EXPECTED to fail until adoption fills in both:
-        # that failure is what keeps this change from merging with the
-        # placeholder pin.
+        # (TRUSTED_SHARDS_SHA). A placeholder pin fails this test, so a change
+        # cannot merge without a real, reviewed merge-commit SHA in both places.
         text = (SCRIPTS.parent / "workflows/backend-queue-gce.yml").read_text()
         refs = re.findall(r"(?m)^ +uses: future-agi/ci-runner-workflows/\.github/workflows/backend-shards\.yml@(\S+)"
                           r"(?: #[^\n]*)?$", text)

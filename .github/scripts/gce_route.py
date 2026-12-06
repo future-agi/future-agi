@@ -240,7 +240,7 @@ REPO_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 # backend-queue-gce.yml's "backend" job calls, and equal to the runner group's
 # selected-workflow pin. A placeholder until adoption: test_gce_route.py fails
 # until the workflow's pin is that SHA and equals this.
-TRUSTED_SHARDS_SHA = "FILL_AT_ADOPTION"
+TRUSTED_SHARDS_SHA = "ec118c20b0e3497714a2da372694b2e7d5c3d09d"
 # backend-queue-gce.yml calls the trusted shard workflow from its job named
 # "backend", so its checks are "backend / <suite> shard <n>": the very names
 # the hosted shards have inside the merge queue run.
