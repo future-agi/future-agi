@@ -2,6 +2,7 @@ import sys
 from uuid import uuid4
 
 import pytest
+from django.apps import apps
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test.utils import isolate_apps
@@ -20,8 +21,17 @@ TABLES = {"deployment_analytics_state", "deployment_analytics_retired_id"}
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("populated", [False, True], ids=["empty", "legacy"])
-def test_upgrade_creates_empty_tables_without_touching_legacy(populated):
+@pytest.mark.parametrize(
+    ("registration_kind", "telemetry_disabled"),
+    [
+        pytest.param(None, None, id="empty"),
+        pytest.param("full", False, id="full"),
+        pytest.param("minimal_disabled", True, id="minimal_disabled"),
+    ],
+)
+def test_upgrade_creates_empty_tables_without_touching_legacy(
+    registration_kind, telemetry_disabled
+):
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
     try:
@@ -30,12 +40,12 @@ def test_upgrade_creates_empty_tables_without_touching_legacy(populated):
         old_apps = executor.loader.project_state(PREVIOUS).apps
         legacy = old_apps.get_model(APP, "DeploymentTelemetryState")
         assert not legacy.objects.exists()
-        if populated:
+        if registration_kind is not None:
             legacy.objects.create(
                 instance_id=uuid4(),
                 instance_secret="a" * 64,
-                telemetry_disabled=True,
-                registration_kind="full",
+                telemetry_disabled=telemetry_disabled,
+                registration_kind=registration_kind,
                 registered_at=timezone.now(),
                 registration_metadata={"fixture": "legacy"},
                 boot_event_at=timezone.now(),
@@ -85,5 +95,19 @@ def test_model_import_and_ready_do_not_initialize_analytics(
             registry.set_installed_apps([package])
         imported_state = registry.get_model(APP, "DeploymentAnalyticsState")
         assert imported_state is not DeploymentAnalyticsState
+    assert not DeploymentAnalyticsState.objects.exists()
+    assert not DeploymentAnalyticsRetiredId.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_all_apps_ready_leave_analytics_tables_empty():
+    assert not DeploymentAnalyticsState.objects.exists()
+    assert not DeploymentAnalyticsRetiredId.objects.exists()
+
+    # tfc.asgi calls django.setup() before lifespan starts the Temporal worker.
+    # Pytest already populated the registry, so replay setup's ready hooks.
+    for config in apps.get_app_configs():
+        config.ready()
+
     assert not DeploymentAnalyticsState.objects.exists()
     assert not DeploymentAnalyticsRetiredId.objects.exists()
