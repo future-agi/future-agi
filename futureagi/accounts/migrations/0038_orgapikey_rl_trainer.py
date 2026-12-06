@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
+        ("accounts", "0037_clientusage"),
     ]
 
     operations = [
