@@ -104,7 +104,7 @@ const AddRowData = ({ dataset }) => {
               </Box>
             </Box>
             <Box>
-              <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine-tuning." />
+              <HelperText text="Datasets can be used for prompt experimentation, evaluation, and fine-tuning." />
             </Box>
           </Box>
           <Box
@@ -143,7 +143,7 @@ const AddRowData = ({ dataset }) => {
             </Box>
           </Box>
           <Box>
-            <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine-tuning." />
+            <HelperText text="Datasets can be used for prompt experimentation, evaluation, and fine-tuning." />
           </Box>
         </Box>
         <Box
