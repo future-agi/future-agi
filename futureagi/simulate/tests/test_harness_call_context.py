@@ -400,6 +400,18 @@ def test_the_whole_context_stays_under_its_size_and_says_what_was_cut():
     assert harness["tool_calls"] and harness["world"]["changes"]
 
 
+def test_a_long_worker_list_is_cut_to_the_size_and_counted():
+    from simulate.services import harness_call_context as module
+
+    workers = [{"name": f"w{i}", "note": "z" * module.MAX_TEXT} for i in range(60)]
+    harness = harness_call_context(_call(_hosted(harness_workers={"workers": workers})))
+
+    assert len(json.dumps(harness)) <= module.MAX_CONTEXT_CHARS
+    shown = harness["workers"]["workers"]
+    assert shown and shown == workers[: len(shown)]
+    assert harness["workers"]["workers_not_shown"] == len(workers) - len(shown)
+
+
 def test_a_persona_s_empty_fields_are_left_out():
     row = {
         **ROW,

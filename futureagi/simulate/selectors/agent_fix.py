@@ -747,9 +747,7 @@ def _transcripts(call_ids: Iterable[Any]) -> dict[Any, str]:
 def _chat_lines(role: str, messages: Any, content: Any, tool_calls: Any) -> list[str]:
     """One chat row as transcript lines. Hosted chat folds an exchange's agent side into one
     row: each item is its text, a call it made (``tool_calls``) or a call's result
-    (``tool_call_result``), in order. A text with calls is followed by a line of them. A system
-    segment (hosted ``kind`` or an item's own role) is nobody speaking and is left out; a native
-    tool item inside the agent's row is a call's result."""
+    (``tool_call_result``), in order. A text with calls is followed by a line of them."""
     speaker = _CHAT_SPEAKERS.get(role, "unknown")
     items = [item for item in content or [] if isinstance(item, Mapping)] or [
         {"content": text} for text in messages or []
@@ -757,13 +755,8 @@ def _chat_lines(role: str, messages: Any, content: Any, tool_calls: Any) -> list
     lines = []
     for item in items:
         text = str(item.get("content") or "")
-        if item.get("kind") == "system" or item.get("role") == "system":
-            continue
         if item.get("kind") in ("tool_calls", "tool_call_result"):
             lines.append(f"{item['kind']}: {text}")
-            continue
-        if item.get("role") == "tool":
-            lines.append(f"tool_call_result: {text}")
             continue
         if text:
             lines.append(f"{speaker}: {text}")

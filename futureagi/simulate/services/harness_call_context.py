@@ -1,17 +1,5 @@
-"""A hosted harness call's scenario context, for the evals that grade it.
-
-The harness already stores, per call, what the scenario was (``row_data``), which sub-goals it checks
-(the receipt), the tool calls the agent made (the ingested tool trace) and what the world recorded (the
-trial state). An eval bound with ``data_injection.call_context`` receives this under
-``call_context["harness"]``, so it can judge against the scenario's expected outcome and the agent's
-actual tool timeline rather than the conversation alone. The harness's own verdicts are never part of
-it: a platform eval grades the call on its own, not by repeating them.
-
-Read-only and null-safe: a call with no harness receipt gets ``None`` (a native simulation keeps
-today's ``call_context`` exactly), and every piece the call did not record is left out, never
-invented and never an error. A hosted call's ``call_context`` also carries the conversation in order
-(``transcript``) and leaves out the call's overall score, which is a grade.
-"""
+"""A hosted harness call's scenario, tool calls and world records for the evals that grade it, so they judge
+against what the agent did and not the conversation alone. Never the harness's own verdicts."""
 
 from __future__ import annotations
 
@@ -19,26 +7,22 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from common.utils.data_injection import is_enabled
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.services.call_evidence import conversation_turns
+from simulate.services.harness_workers import WORKERS_KEY
+from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
 
 RECEIPT_KEY = "hosted_harness_receipt"
-WORLD_ACTIONS_KEY = "harness_world_actions"
-WORKERS_KEY = "harness_workers"
 
 # Bounds so one call never floods the judge; what is cut is counted.
 MAX_TOOL_CALLS = 60
 MAX_RECORD_CHANGES = 60
 MAX_TEXT = 2000
 MAX_TURNS = 200
-# A longer conversation keeps its opening and its end within these; the turns between are counted, not sent.
 MAX_TRANSCRIPT_CHARS = 40_000
-# The whole harness context, as JSON, stays under this; the longest lists are cut first, and what is cut is
-# counted.
 MAX_CONTEXT_CHARS = 60_000
 
-# Each call is sent with `at`, seconds into the call on the transcript's clock, so the judge can see which turn it
-# belongs to.
 _TOOL_FIELDS = (
     "name",
     "arguments",
@@ -53,8 +37,7 @@ _TOOL_FIELDS = (
 
 
 def _text(value: Any) -> Any:
-    """A long text keeps its start and its end, where a turn's closing claim or a result's error sits, with
-    the marker of its full length where the middle was cut."""
+    """A long text keeps its start and end (where a closing claim or an error sits), marked with its length."""
     if isinstance(value, str) and len(value) > MAX_TEXT:
         half = MAX_TEXT // 2
         return f"{value[:half]} ... [{len(value)} chars] ... {value[-half:]}"
@@ -80,14 +63,13 @@ def _entries(value: Any) -> list[Mapping[str, Any]]:
 
 
 def _filled(value: Mapping[str, Any]) -> dict[str, Any]:
-    """The entries that say something: empty strings, lists, mappings and nulls are left out."""
     return {
         str(key): item for key, item in value.items() if item not in (None, "", [], {})
     }
 
 
 def _persona(value: Any) -> Any:
-    """The persona as stored, with its empty fields left out: a JSON object kept as text is read back."""
+    """A persona stored as JSON text is read back so its empty fields can be left out."""
     if isinstance(value, str):
         try:
             parsed = json.loads(value)
@@ -130,8 +112,7 @@ def _tool_calls(provider_call_data: Any) -> tuple[list[dict[str, Any]], int]:
     shown = []
     for one in calls[:MAX_TOOL_CALLS]:
         kept = {field: one[field] for field in _TOOL_FIELDS if field in one}
-        # Ingestion places each call on the transcript's clock as `start_time_ms`; the stored `at` is an epoch
-        # time and is never sent.
+        # `at` on the transcript's clock lines a call up with its turn; the stored epoch `at` would not.
         start = one.get("start_time_ms")
         if isinstance(start, int) and not isinstance(start, bool):
             kept = {"at": round(start / 1000, 1), **kept}
@@ -144,8 +125,7 @@ OMITTED_SPEAKER = "omitted"
 
 
 def _conversation(call: Any) -> tuple[list[dict[str, Any]], int]:
-    """The call's turns, cut to the bounds by keeping the opening and the end (where the outcome is), with the
-    number of turns left out between them."""
+    """The call's turns; a long one keeps its opening and its end (where the outcome is) and counts the gap."""
     turns = [{**turn, "text": _text(turn["text"])} for turn in conversation_turns(call)]
     if len(turns) <= MAX_TURNS and _chars(turns) <= MAX_TRANSCRIPT_CHARS:
         return turns, 0
@@ -188,9 +168,7 @@ def _world(metadata: Mapping[str, Any]) -> dict[str, Any]:
     trial = _mapping(metadata.get(TRIAL_STATE_KEY))
     world: dict[str, Any] = {}
     start = _filled(_mapping(trial.get("start")))
-    # Only a start checked against the sealed seed, with nothing else, says nothing the judge can use. Any other
-    # start (state "unknown" or "differs", one compared with the first trial instead, or tables) tells the judge
-    # the trial may not have begun from a clean seed, so it is kept.
+    # A plain sealed-seed start tells the judge nothing; any other start means the trial may not have begun clean.
     plain_seed = (
         start.get("state") == "seeded" and start.get("against") == "sealed_seed"
     )
@@ -252,14 +230,7 @@ def _injection(config: Mapping[str, Any] | None) -> Mapping[str, Any]:
 def call_context_for(
     call_execution: Any, config: Mapping[str, Any] | None
 ) -> dict[str, Any] | None:
-    """The ``call_context`` an eval bound with ``config`` receives for this call, or ``None``.
-
-    Built only when the binding turns ``data_injection.call_context`` on, because the call row holds
-    personal data (``phone_number``, ``recording_url``). The fields are today's, unchanged, for any other
-    call; a hosted harness call carries its scenario context under ``harness`` instead of those two.
-    """
-    from common.utils.data_injection import is_enabled
-
+    """The ``call_context`` an eval bound with ``config`` receives, or ``None`` unless the binding turns it on."""
     if not is_enabled(_injection(config), "call_context"):
         return None
     context: dict[str, Any] = {
@@ -284,14 +255,11 @@ def call_context_for(
     }
     harness = harness_call_context(call_execution)
     if harness is not None:
-        # A hosted harness call turns the context on by itself, with no opt-in from the person: its phone
-        # number and recording link are not sent. Its overall score is a grade of the call, which the judge
-        # must not see before giving its own, and empty fields are left out.
+        # On by default here, so no phone number or recording link; the overall score is a grade the judge must not see.
         context.pop("phone_number")
         context.pop("recording_url")
         context.pop("overall_score")
         context = _filled(context)
-        # The conversation itself, in order, so the judge can line the agent's words up with its tool calls.
         turns, not_shown = _conversation(call_execution)
         if turns:
             context["transcript"] = turns
@@ -344,6 +312,7 @@ _CUTTABLE = (
     ("world", "changes"),
     ("world", "state_changes"),
     ("world", "world_actor_actions"),
+    ("workers", "workers"),
     ("workers", "events"),
 )
 
@@ -353,7 +322,7 @@ def _size(context: Mapping[str, Any]) -> int:
 
 
 def _within_size(context: dict[str, Any]) -> dict[str, Any]:
-    """Halve the longest list until the context fits ``MAX_CONTEXT_CHARS``; each cut is counted beside it."""
+    """Halve the longest list until the context fits; each cut is counted beside it."""
     while _size(context) > MAX_CONTEXT_CHARS:
         lists = [
             (parent, key, holder[key])

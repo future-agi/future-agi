@@ -12,7 +12,7 @@ import pytest
 from model_hub.models.eval_groups import EvalGroup
 from model_hub.services.eval_group import apply_eval_group_to_simulate
 from simulate.models import SimulateEvalConfig
-from simulate.services.harness_evals import add_selected_eval, with_hosted_call_context
+from simulate.services.harness_evals import with_hosted_call_context
 
 from . import test_harness_environment_evals as _env_evals
 from .test_harness_binding_call_context import _run_test
@@ -149,18 +149,8 @@ def test_an_eval_group_applied_to_a_harness_run_gets_the_call_context(
 
 
 @pytest.mark.django_db
-def test_an_eval_added_by_name_gets_the_call_context(
-    organization, workspace, environment
-):
-    _template("no_misselling", ["conversation"], tags=("Conversation",))
-
-    config = add_selected_eval(environment.run_test, "no_misselling", "voice")
-
-    assert config.config["data_injection"] == {"call_context": True}
-
-
-@pytest.mark.django_db
 def test_a_run_test_no_harness_environment_owns_is_unchanged(organization, workspace):
     run_test = _run_test(organization, workspace, "not-hosted")
 
     assert with_hosted_call_context(run_test.id, {"params": {}}) == {"params": {}}
+    assert with_hosted_call_context(run_test.id, None) is None

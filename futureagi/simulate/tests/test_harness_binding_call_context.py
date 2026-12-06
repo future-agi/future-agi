@@ -46,18 +46,6 @@ def test_the_harness_s_own_selection_turns_call_context_on(organization, workspa
 
 
 @pytest.mark.django_db
-def test_a_binding_made_without_the_harness_flag_is_left_as_the_template_says(
-    organization, workspace
-):
-    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
-    run_test = _run_test(organization, workspace, "person-own")
-
-    config = bind_eval_config(run_test, template, {"conversation": "transcript"})
-
-    assert config.config == {"required_keys": ["conversation"]}
-
-
-@pytest.mark.django_db
 def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     template.config = {
@@ -67,9 +55,7 @@ def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
     template.save(update_fields=["config"])
     run_test = _run_test(organization, workspace, "nested")
 
-    config = bind_eval_config(
-        run_test, template, {"conversation": "transcript"}, harness_context=True
-    )
+    config = bind_eval_config(run_test, template, {"conversation": "transcript"})
 
     assert config.config["run_config"]["data_injection"] == {
         "full_row": True,
@@ -82,14 +68,10 @@ def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
 def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "revived")
-    first = bind_eval_config(
-        run_test, template, {"conversation": "transcript"}, harness_context=True
-    )
+    first = bind_eval_config(run_test, template, {"conversation": "transcript"})
     first.delete()
 
-    again = bind_eval_config(
-        run_test, template, {"conversation": "transcript"}, harness_context=True
-    )
+    again = bind_eval_config(run_test, template, {"conversation": "transcript"})
 
     assert again.id == first.id
     assert again.config["data_injection"] == {"call_context": True}
@@ -114,9 +96,7 @@ def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
     before.save(update_fields=["config"])
     kept = (dict(before.config), dict(before.mapping))
 
-    again = bind_eval_config(
-        run_test, template, {"conversation": "other"}, harness_context=True
-    )
+    again = bind_eval_config(run_test, template, {"conversation": "other"})
 
     again.refresh_from_db()
     assert again.id == before.id
