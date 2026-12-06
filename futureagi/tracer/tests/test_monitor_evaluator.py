@@ -197,12 +197,8 @@ PERCENTAGE_CHANGE_CASES = [
     pytest.param(
         "greater_than", 50, 0.0, 0.0, 5.0, "critical", id="zero-baseline-rise"
     ),
-    pytest.param(
-        "greater_than", 50, 0.0, 0.0, 0.0, "healthy", id="zero-baseline-flat"
-    ),
-    pytest.param(
-        "less_than", 50, 0.0, 0.0, -1.0, "critical", id="zero-baseline-fall"
-    ),
+    pytest.param("greater_than", 50, 0.0, 0.0, 0.0, "healthy", id="zero-baseline-flat"),
+    pytest.param("less_than", 50, 0.0, 0.0, -1.0, "critical", id="zero-baseline-fall"),
     pytest.param(
         "greater_than", 50, -100.0, 10.0, -60.0, "healthy", id="negative-rise-quiet"
     ),

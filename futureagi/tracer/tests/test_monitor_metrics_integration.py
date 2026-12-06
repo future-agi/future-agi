@@ -536,9 +536,7 @@ def test_graph_percentage_change_marks_current_bucket_critical(ch, observe_proje
 
 
 @pytest.mark.django_db
-def test_end_to_end_percentage_change_fires_from_a_clean_baseline(
-    ch, observe_project
-):
+def test_end_to_end_percentage_change_fires_from_a_clean_baseline(ch, observe_project):
     """Spans but no errors in the previous period (mean 0), errors now: the
     monitor fires and the chart's current bar is critical."""
     from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
