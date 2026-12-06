@@ -226,13 +226,13 @@ def test_execute_template_rejects_template_from_a_different_workspace_same_org(
 
 
 def test_execute_template_allows_null_workspace_template_in_same_org(monkeypatch):
-    """A legacy/org-wide template (workspace_id=None) should run from any
-    workspace within its own org — only the org-level check applies.
+    """A legacy/org-wide template (workspace_id=None) runs from its own org's
+    default workspace, where the REST views list it too.
     """
     consumer = _make_consumer(workspace_id="ws-b")
     consumer.user.can_access_workspace = MagicMock(return_value=True)
 
-    workspace_obj = MagicMock(id="ws-b", organization_id="org-a")
+    workspace_obj = MagicMock(id="ws-b", organization_id="org-a", is_default=True)
     template_obj = MagicMock(workspace_id=None, organization_id="org-a")
 
     monkeypatch.setattr(
@@ -261,7 +261,9 @@ def test_execute_template_allows_null_workspace_template_in_same_org(monkeypatch
 # ---------------------------------------------------------------------------
 
 
-def _make_write_check_consumer(monkeypatch, *, can_write, auth_scope=None):
+def _make_write_check_consumer(
+    monkeypatch, *, can_write, auth_scope=None, is_default=False
+):
     """A consumer whose run would get all the way to the runner if allowed."""
     consumer = _make_consumer(workspace_id="ws-a")
     if auth_scope is not None:
@@ -271,7 +273,7 @@ def _make_write_check_consumer(monkeypatch, *, can_write, auth_scope=None):
     consumer.user.can_access_workspace = MagicMock(return_value=True)
     consumer.user.can_write_to_workspace = MagicMock(return_value=can_write)
 
-    workspace_obj = MagicMock(id="ws-a", organization_id="org-a")
+    workspace_obj = MagicMock(id="ws-a", organization_id="org-a", is_default=is_default)
     monkeypatch.setattr(
         "sockets.prompt_stream_consumer.Workspace.objects.get",
         lambda **kw: workspace_obj,
@@ -282,8 +284,10 @@ def _make_write_check_consumer(monkeypatch, *, can_write, auth_scope=None):
     return consumer
 
 
-def _patch_template_run(monkeypatch):
-    template_obj = MagicMock(workspace_id="ws-a", organization_id="org-a")
+def _patch_template_run(monkeypatch, *, template_workspace_id="ws-a"):
+    template_obj = MagicMock(
+        workspace_id=template_workspace_id, organization_id="org-a"
+    )
     execution = MagicMock(variable_names={"name": ["saved"]})
     run_template = AsyncMock()
     monkeypatch.setattr(
@@ -428,6 +432,74 @@ def test_member_can_improve_or_generate_a_prompt(
     runner.assert_awaited_once()
     consumer.close.assert_not_awaited()
     assert _error_frames(consumer) == []
+
+
+# ---------------------------------------------------------------------------
+# Templates with no workspace belong to the organization's default workspace,
+# as in the REST views; other workspaces of the org cannot run them.
+# ---------------------------------------------------------------------------
+
+
+def test_template_without_workspace_is_refused_from_a_non_default_workspace(
+    monkeypatch,
+):
+    consumer = _make_write_check_consumer(monkeypatch, can_write=True, is_default=False)
+    execution, run_template = _patch_template_run(
+        monkeypatch, template_workspace_id=None
+    )
+
+    asyncio.run(
+        consumer.execute_template_async(content=_RUN_CONTENT, template_id="tmpl-1")
+    )
+
+    run_template.assert_not_awaited()
+    execution.save.assert_not_called()
+    assert execution.variable_names == {"name": ["saved"]}
+    consumer.close.assert_awaited_once_with(code=WS_CLOSE_CODE_PERMISSION_DENIED)
+    assert _error_frames(consumer) == [
+        {
+            "type": "error",
+            "message": "Template does not belong to the selected workspace.",
+            "session_uuid": "sess-1",
+            "template_id": "tmpl-1",
+        }
+    ]
+
+
+def test_template_without_workspace_runs_from_the_default_workspace(monkeypatch):
+    consumer = _make_write_check_consumer(monkeypatch, can_write=True, is_default=True)
+    execution, run_template = _patch_template_run(
+        monkeypatch, template_workspace_id=None
+    )
+
+    asyncio.run(
+        consumer.execute_template_async(content=_RUN_CONTENT, template_id="tmpl-1")
+    )
+
+    run_template.assert_awaited_once()
+    execution.save.assert_called_once_with()
+    consumer.close.assert_not_awaited()
+    assert _error_frames(consumer) == []
+
+
+@pytest.mark.parametrize("is_default", [False, True])
+def test_template_in_another_workspace_is_refused_even_from_the_default_workspace(
+    monkeypatch, is_default
+):
+    consumer = _make_write_check_consumer(
+        monkeypatch, can_write=True, is_default=is_default
+    )
+    execution, run_template = _patch_template_run(
+        monkeypatch, template_workspace_id="ws-other"
+    )
+
+    asyncio.run(
+        consumer.execute_template_async(content=_RUN_CONTENT, template_id="tmpl-1")
+    )
+
+    run_template.assert_not_awaited()
+    execution.save.assert_not_called()
+    consumer.close.assert_awaited_once_with(code=WS_CLOSE_CODE_PERMISSION_DENIED)
 
 
 # ---------------------------------------------------------------------------

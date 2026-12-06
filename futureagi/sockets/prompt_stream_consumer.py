@@ -275,6 +275,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             )
             await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
             return None
+        elif not getattr(workspace, "is_default", False):
+            # A template with no workspace belongs to its organization's
+            # default workspace: the REST views only show it there
+            # (_default_workspace_q in tfc/utils/base_viewset.py).
+            await self._send_ws_error(
+                "Template does not belong to the selected workspace.",
+                correlation=correlation,
+            )
+            await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
+            return None
 
         return template
 
