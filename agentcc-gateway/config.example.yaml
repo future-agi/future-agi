@@ -531,7 +531,9 @@ logging:
 #   fail_open: true                     # If a guardrail times out or errors, allow the request (default: true)
 #   misconfigured_action: warn          # A guardrail that can never run as configured under fail_open:
 #                                       # "warn" allows the request and logs and counts it (default), "block"
-#                                       # refuses it. Without fail_open it is always refused. Covered: a Future
+#                                       # refuses it. A problem known before any call follows this setting alone,
+#                                       # with or without fail_open; one found only by a call (401/403) is
+#                                       # refused without fail_open. Covered: a Future
 #                                       # AGI check missing its keys, eval_id or a usable base_url; an external
 #                                       # check whose endpoint is unusable; for a
 #                                       # provider that needs a credential (api_key, or pangea token, crowdstrike

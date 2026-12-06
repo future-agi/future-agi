@@ -771,7 +771,9 @@ type GuardrailsConfig struct {
 	// MisconfiguredAction is what fail_open does with a check that can never
 	// run as configured: "warn" (the default) admits it, as fail_open admits
 	// an outage, and reports it in a log line and a counter; "block" refuses
-	// it. Without fail_open it is refused either way. An organization's
+	// it. A problem known before any call follows this setting alone, with
+	// or without fail_open; one found only by a call (an endpoint answering
+	// 401 or 403) is refused without fail_open. An organization's
 	// fail_open follows this setting too. Covered: a Future AGI check missing
 	// its keys, eval_id or a usable base_url; an external check whose endpoint
 	// is unusable; for a provider that needs a credential, a missing one when
