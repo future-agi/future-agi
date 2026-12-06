@@ -220,6 +220,44 @@ def test_a_completed_password_reset_ends_open_challenges(api_client, user):
 
 
 @pytest.mark.django_db
+def test_a_reset_whose_challenge_mark_cannot_be_written_changes_nothing(
+    api_client, user
+):
+    reset_row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    payload: dict[str, str] = {
+        "user_id": str(user.id),
+        "id": str(reset_row.id),
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    reset_token: str = generate_encrypted_message(payload)
+    uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+    chosen: str = "Reset-Synthetic-Pass-7513!"
+    old_hash: str = user.password
+
+    with patch(
+        "accounts.views.signup.invalidate_challenges",
+        side_effect=ConnectionError("down"),
+    ) as mark:
+        with pytest.raises(ConnectionError):
+            api_client.post(
+                f"/accounts/password-reset-confirm/{uidb64}/{reset_token}/",
+                {"new_password": chosen, "repeat_password": chosen},
+                format="json",
+            )
+
+    mark.assert_called_once()
+    user.refresh_from_db()
+    reset_row.refresh_from_db()
+    assert user.password == old_hash
+    assert reset_row.is_active is True
+
+
+@pytest.mark.django_db
 def test_a_password_reset_ends_only_that_accounts_challenges(api_client, user):
     other = _account()
     others_challenge: str = create_challenge(other, ["totp"])
