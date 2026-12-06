@@ -4,7 +4,6 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Controller, useFormContext } from "react-hook-form";
 import { RouterLink } from "src/routes/components";
-import Iconify from "src/components/iconify";
 
 // ---------------------------------------------------------------- icons
 const sv = (size, children, extra = {}) => (
@@ -25,9 +24,10 @@ const sv = (size, children, extra = {}) => (
 );
 
 export const Ic = {
-  // Brand colours come from the icon set, as on the old log in page.
+  // A bundled file: brand colours stay out of the code, and the logo shows
+  // straight away, offline and on self-hosted installs too.
   google: (s = 16) => (
-    <Iconify icon="logos:google-icon" width={s} aria-hidden="true" />
+    <img src="/assets/icons/auth/google-logo.svg" width={s} height={s} alt="" />
   ),
   github: (s = 16) => (
     <svg
