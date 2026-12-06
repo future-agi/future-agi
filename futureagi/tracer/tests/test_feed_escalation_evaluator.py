@@ -161,6 +161,54 @@ def test_failed_query_preserves_status_and_resets_candidate(legacy_issue, monkey
     assert cluster.escalation_state["reason"]["current_count"] == 20
 
 
+@pytest.mark.parametrize(
+    "driver_error",
+    [
+        "QueryCanceled",  # statement_timeout
+        "LockNotAvailable",  # lock_timeout
+    ],
+)
+def test_count_past_its_limit_is_recorded_as_a_timeout(
+    legacy_issue, monkeypatch, driver_error
+):
+    import psycopg
+    from django.db import OperationalError
+
+    cluster, scan = legacy_issue
+    for _ in range(20):
+        add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+    tick(cluster)
+
+    def timed_out(*args, **kwargs):
+        error = OperationalError("limit reached")
+        error.__cause__ = getattr(psycopg.errors, driver_error)("limit reached")
+        raise error
+
+    monkeypatch.setattr("tracer.services.feed_escalation.count_occurrences", timed_out)
+    assert tick(cluster, 5) == "error"
+    assert cluster.status == "for_review"
+    # Told apart from a failed count, and retried at the next cadence.
+    assert cluster.escalation_state["evaluation_error"] == "CountTimedOut"
+    assert cluster.escalation_next_evaluation_at == T + timedelta(minutes=20)
+    assert cluster.escalation_state["reason"]["current_count"] == 20
+
+
+def test_other_database_errors_keep_their_own_name(legacy_issue, monkeypatch):
+    from django.db import OperationalError
+
+    cluster, scan = legacy_issue
+    for _ in range(20):
+        add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+    tick(cluster)
+
+    def refused(*args, **kwargs):
+        raise OperationalError("connection refused")
+
+    monkeypatch.setattr("tracer.services.feed_escalation.count_occurrences", refused)
+    assert tick(cluster, 5) == "error"
+    assert cluster.escalation_state["evaluation_error"] == "OperationalError"
+
+
 def test_structural_change_requires_fresh_confirmation(legacy_issue):
     cluster, scan = legacy_issue
     for _ in range(20):

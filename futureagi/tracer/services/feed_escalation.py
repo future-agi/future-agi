@@ -6,6 +6,7 @@ from datetime import timedelta
 from time import monotonic
 from uuid import UUID
 
+import psycopg
 import structlog
 from django.conf import settings
 from django.db import DatabaseError, transaction
@@ -39,6 +40,14 @@ logger = structlog.get_logger(__name__)
 # enabled write; resolved and acknowledged values stay out of it.
 AUTOMATIC_ORIGINS = ("system", "legacy_unknown")
 
+# The occurrence count ran past its statement limit or waited past its lock
+# limit. Recorded apart from other failures so a limit that is too tight can be
+# told from a broken count.
+COUNT_TIMED_OUT = "CountTimedOut"
+# A count at least this slow is logged with its duration, so the read limit can
+# be set from real latencies.
+_SLOW_COUNT_MS = 5_000
+
 
 def _eligible():
     mode = settings.ERROR_FEED_ESCALATION_MODE
@@ -70,13 +79,27 @@ def _bounded_transaction(*, read: bool = False):
     query or a held row lock fails this issue with a DatabaseError instead of
     holding a worker thread. Reads get a longer statement budget."""
     statement_ms = (
-        getattr(settings, "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 20_000)
+        getattr(settings, "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 60_000)
         if read
         else getattr(settings, "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000)
     )
     lock_ms = getattr(settings, "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000)
     with transaction.atomic(), local_limits(statement_ms=statement_ms, lock_ms=lock_ms):
         yield
+
+
+def _limit_reached(exc: BaseException | None) -> bool:
+    """A statement cancelled by ``statement_timeout`` or a lock wait ended by
+    ``lock_timeout``, under the DatabaseError Django raises for it."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(
+            exc, psycopg.errors.QueryCanceled | psycopg.errors.LockNotAvailable
+        ):
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def _input_revision(cluster):
@@ -239,11 +262,19 @@ def evaluate_issue(cluster_id, *, now=None):
         # changes F6 protection, and new volume requires fresh confirmation.
         status, progress = ("reopened" if status == "reopened" else "for_review"), {}
     error = None
+    count_started = monotonic()
     try:
         # Mostly PostgreSQL aggregates; a session-target eval issue also reads
         # ClickHouse once, with this read transaction open.
         with _bounded_transaction(read=True):
             counts = count_occurrences(snapshot, boundary, now=now)
+        count_ms = int((monotonic() - count_started) * 1000)
+        if count_ms >= _SLOW_COUNT_MS:
+            logger.info(
+                "feed_escalation_count_slow",
+                cluster_id=str(cluster_id),
+                count_ms=count_ms,
+            )
         decision = evaluate(
             status=status,
             origin="system",  # _eligible() admits only automatic ownership.
@@ -254,11 +285,12 @@ def evaluate_issue(cluster_id, *, now=None):
             input_revision=input_revision,
         )
     except (CountUnavailable, ValueError, DatabaseError) as exc:
-        error = type(exc).__name__
+        error = COUNT_TIMED_OUT if _limit_reached(exc) else type(exc).__name__
         logger.warning(
             "feed_escalation_calculation_failed",
             cluster_id=str(cluster_id),
             error=error,
+            elapsed_ms=int((monotonic() - count_started) * 1000),
         )
 
     with _bounded_transaction():
