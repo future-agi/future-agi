@@ -260,7 +260,7 @@ class TestUserRoleUpdateLegacyField:
 
 @pytest.mark.django_db
 class TestLastOwnerCheckLocks:
-    def test_the_owner_rows_are_read_for_update(self, org):
+    def test_the_owner_rows_are_read_for_no_key_update(self, org):
         from django.db import connection, transaction
         from django.test.utils import CaptureQueriesContext
 
@@ -274,10 +274,12 @@ class TestLastOwnerCheckLocks:
         locked = [
             q["sql"]
             for q in queries.captured_queries
-            if membership_table in q["sql"] and "FOR UPDATE" in q["sql"]
+            if membership_table in q["sql"] and "FOR NO KEY UPDATE" in q["sql"]
         ]
-        # A count() on a select_for_update queryset drops FOR UPDATE, so a
-        # check that counts in the database would lock nothing.
+        # A count() on a select_for_update queryset drops the lock, so a
+        # check that counts in the database would lock nothing. NO KEY
+        # UPDATE, so a seat insert's commit-time foreign key check on an
+        # Owner row does not wait on the count.
         assert locked
         assert not any("COUNT(" in sql.upper() for sql in locked)
 

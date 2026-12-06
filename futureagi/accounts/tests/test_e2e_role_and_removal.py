@@ -17,7 +17,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
@@ -151,6 +151,7 @@ INVITE_URL = "/accounts/organization/invite/"
 INVITE_CANCEL_URL = "/accounts/organization/invite/cancel/"
 INVITE_RESEND_URL = "/accounts/organization/invite/resend/"
 LEGACY_ROLE_URL = "/accounts/user/role/update/"
+WORKSPACE_INVITE_URL = "/accounts/workspace/invite/"
 
 
 def _ws_role_url(workspace_id):
@@ -3500,8 +3501,8 @@ class TestWorkspaceAdminScope:
 
 def _row_locks(queries, model):
     """Positions of the captured statements that lock rows of ``model``'s
-    table. ``User.lock_row`` takes FOR NO KEY UPDATE, the membership rows
-    are taken FOR UPDATE."""
+    table. ``User.lock_row`` takes FOR NO KEY UPDATE; the membership rows
+    are taken FOR UPDATE or FOR NO KEY UPDATE, depending on the path."""
     table = f'"{model._meta.db_table}"'
     return [
         i
@@ -4130,11 +4131,15 @@ class TestMemberRoleSubAdminRecheck:
         pk_order = f'ORDER BY {invite_table}."{OrganizationInvite._meta.pk.column}" ASC'
         account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
         invite_locks = _own_row_locks(queries, OrganizationInvite, "FOR UPDATE")
-        membership_locks = _own_row_locks(queries, OrganizationMembership, "FOR UPDATE")
+        membership_locks = _own_row_locks(
+            queries, OrganizationMembership, "FOR NO KEY UPDATE"
+        )
         writes = _row_writes(queries, OrganizationMembership)
         assert account_locks, sql
         assert invite_locks, sql
         assert membership_locks, sql
+        # The membership rows are taken FOR NO KEY UPDATE, never FOR UPDATE.
+        assert not _own_row_locks(queries, OrganizationMembership, "FOR UPDATE"), sql
         assert writes, sql
         assert pk_order in sql[invite_locks[0]], sql
         assert account_locks[0] < invite_locks[0] < membership_locks[0] < writes[0], sql
@@ -4177,6 +4182,21 @@ def _wait_for_a_lock_waiter():
                 return True
             time.sleep(0.05)
     return False
+
+
+def _row_is_locked_elsewhere(model, pk):
+    """Whether ``model``'s row ``pk`` exists and another session holds a lock
+    on it: a ``SKIP LOCKED`` read of it, in a short transaction on this
+    connection, finds nothing."""
+    if not model._base_manager.filter(pk=pk).exists():
+        return False
+    with transaction.atomic():
+        found = list(
+            model._base_manager.select_for_update(skip_locked=True)
+            .filter(pk=pk)
+            .values_list("pk", flat=True)
+        )
+    return found == []
 
 
 def _accept_pauses_after_the_membership_write(locked, release):
@@ -4530,9 +4550,12 @@ class TestMemberRoleRemovalRecheck:
     def _assert_refused_before_any_write(self, queries):
         sql = [query["sql"] for query in queries.captured_queries]
         account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
-        membership_locks = _own_row_locks(queries, OrganizationMembership, "FOR UPDATE")
+        membership_locks = _own_row_locks(
+            queries, OrganizationMembership, "FOR NO KEY UPDATE"
+        )
         assert account_locks, sql
         assert membership_locks, sql
+        assert not _own_row_locks(queries, OrganizationMembership, "FOR UPDATE"), sql
         assert account_locks[0] < membership_locks[0], sql
         # The change made before the transaction is the only write.
         assert not _writes_after(queries, account_locks[0]), sql
@@ -4792,6 +4815,31 @@ def _rows_change_after_the_check(*changes):
     )
 
 
+def _committed_before_the_actor_reread(rows, fields, threads):
+    """Patch the read ``update_member_role`` makes of the actor's workspace
+    rows after its row locks so that, just before that read, ``rows`` take
+    ``fields`` on another connection, which commits: what the update sees
+    when a change to the actor's rows commits while it holds its locks. The
+    other connection does not wait on the update, which locks none of the
+    actor's workspace rows; if it did wait, the patch fails. Its thread is
+    appended to ``threads`` for the caller to join once the update is
+    over."""
+    real = member_role_service._reread_actor_scope
+
+    def _reread(*args, **kwargs):
+        writing, outcome = _run_in_thread(lambda: rows.update(**fields))
+        threads.append(writing)
+        writing.join(THREAD_TIMEOUT_S)
+        assert not writing.is_alive(), "the change waited on a lock the update holds"
+        assert "error" not in outcome, outcome.get("error")
+        return real(*args, **kwargs)
+
+    return patch(
+        "accounts.services.member_role_service._reread_actor_scope",
+        side_effect=_reread,
+    )
+
+
 def _org_rows(account, organization):
     return OrganizationMembership._base_manager.filter(
         user=account, organization=organization
@@ -4800,6 +4848,10 @@ def _org_rows(account, organization):
 
 def _ws_rows(account, workspace):
     return WorkspaceMembership._base_manager.filter(user=account, workspace=workspace)
+
+
+# Every row-level lock clause PostgreSQL has.
+_ROW_LOCK_CLAUSES = ("FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE")
 
 
 def _locks_before_the_first_write(queries, model, clause):
@@ -4821,11 +4873,12 @@ def _assert_no_write_after_the_account_lock(queries):
 @pytest.mark.api
 class TestMemberRoleRankUnderLocks:
     """Under the row locks the actor must still outrank the target, at the
-    level read from the actor's locked row. Below org Admin the workspace
-    scope, the cap below Workspace Admin and the peer Workspace Admin rule
-    are read again from the locked workspace rows. A change that lands after
-    the checks made before the transaction refuses the update before any
-    write."""
+    level read from the actor's locked row. Below org Admin the target's
+    workspace rows are locked and the actor's are read again after the
+    locks, not locked: the workspace scope comes from that read, the cap
+    below Workspace Admin and the peer Workspace Admin rule from the
+    target's locked rows. A change that lands after the checks made before
+    the transaction refuses the update before any write."""
 
     @pytest.fixture
     def second_workspace(self, organization, user):
@@ -4987,6 +5040,47 @@ class TestMemberRoleRankUnderLocks:
         assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
         assert _org_rows(viewer, organization).get().level == Level.VIEWER
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("when", ["before_the_transaction", "after_the_locks"])
+    @pytest.mark.parametrize("path", ["ws_level", "workspace_access"])
+    def test_actor_seat_lowered_and_committed_before_the_reread_is_refused(
+        self, organization, workspace, sub_admin, viewer, when, path
+    ):
+        # The actor's Workspace Admin row is lowered, and committed, after
+        # the check made before the transaction passed: before the
+        # transaction starts, or on another connection once the update holds
+        # its row locks and just before it reads the actor's rows again. That
+        # read is a new query, so it sees the change.
+        rows = _ws_rows(sub_admin, workspace)
+        fields = {
+            "level": Level.WORKSPACE_MEMBER,
+            "role": Level.to_ws_string(Level.WORKSPACE_MEMBER),
+        }
+        writers = []
+        if when == "before_the_transaction":
+            lowered = _rows_change_after_the_check((rows, fields))
+        else:
+            lowered = _committed_before_the_actor_reread(rows, fields, writers)
+
+        try:
+            with lowered as patched, CaptureQueriesContext(connection) as queries:
+                with pytest.raises(
+                    member_role_service.MemberRoleUpdateError
+                ) as refused:
+                    self._update(organization, sub_admin, viewer, path, workspace)
+        finally:
+            for writer in writers:
+                writer.join(THREAD_TIMEOUT_S)
+
+        assert not any(writer.is_alive() for writer in writers)
+        assert patched.called
+        assert refused.value.code == "WS_ADMIN_REQUIRED"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        _assert_no_write_after_the_account_lock(queries)
+        assert rows.get().level == Level.WORKSPACE_MEMBER
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
+        assert _org_rows(viewer, organization).get().level == Level.VIEWER
+
     @pytest.mark.parametrize("path", ["ws_level", "workspace_access"])
     def test_target_made_workspace_admin_after_the_check_is_refused(
         self, organization, workspace, sub_admin, viewer, path
@@ -5103,16 +5197,18 @@ class TestMemberRoleRankUnderLocks:
             queries, OrganizationInvite, "FOR UPDATE"
         )
         membership_locks = _locks_before_the_first_write(
-            queries, OrganizationMembership, "FOR UPDATE"
+            queries, OrganizationMembership, "FOR NO KEY UPDATE"
         )
         ws_locks = _locks_before_the_first_write(
             queries, WorkspaceMembership, "FOR UPDATE"
         )
         # One statement each for the accounts, the membership rows and the
-        # workspace rows, the actor's taken with the target's. (The writes
-        # that follow take their own locks, update_or_create among them.)
+        # target's workspace rows. (The writes that follow take their own
+        # locks, update_or_create among them.)
         assert len(account_locks) == 1, sql
         assert len(membership_locks) == 1, sql
+        # The membership rows are taken FOR NO KEY UPDATE, never FOR UPDATE.
+        assert not _own_row_locks(queries, OrganizationMembership, "FOR UPDATE"), sql
         assert len(ws_locks) == 1, sql
         assert invite_locks, sql
         assert (
@@ -5122,16 +5218,33 @@ class TestMemberRoleRankUnderLocks:
             < ws_locks[0]
             < first_write
         ), sql
-        for position in (account_locks[0], membership_locks[0], ws_locks[0]):
+        for position in (account_locks[0], membership_locks[0]):
             assert str(sub_admin.pk) in sql[position], sql[position]
         assert str(viewer.pk) in sql[account_locks[0]], sql[account_locks[0]]
+        # The workspace lock takes the target's rows only.
         assert str(viewer.pk) in sql[ws_locks[0]], sql[ws_locks[0]]
-        # The actor's rows are taken only in the workspaces the request can
-        # touch, the named one among them.
-        assert str(workspace.id) in sql[ws_locks[0]], sql[ws_locks[0]]
+        assert str(sub_admin.pk) not in sql[ws_locks[0]], sql[ws_locks[0]]
         ws_table = f'"{WorkspaceMembership._meta.db_table}"'
         pk_order = f'ORDER BY {ws_table}."{WorkspaceMembership._meta.pk.column}" ASC'
         assert pk_order in sql[ws_locks[0]], sql[ws_locks[0]]
+        # No statement locks a workspace row of the actor.
+        actor_ws_reads = [
+            i
+            for i, statement in enumerate(sql)
+            if statement.startswith(f"SELECT {ws_table}.")
+            and str(sub_admin.pk) in statement
+        ]
+        assert not [
+            i
+            for i in actor_ws_reads
+            if any(clause in sql[i] for clause in _ROW_LOCK_CLAUSES)
+        ], sql
+        # The actor's rows are read again, once, after the workspace lock and
+        # before the first write, in the workspaces the request can touch,
+        # the named one among them.
+        rereads = [i for i in actor_ws_reads if ws_locks[0] < i < first_write]
+        assert len(rereads) == 1, sql
+        assert str(workspace.id) in sql[rereads[0]], sql[rereads[0]]
         assert not any("FOR SHARE" in statement for statement in sql), sql
 
     def test_org_admin_update_locks_its_row_and_no_workspace_rows(
@@ -5142,9 +5255,12 @@ class TestMemberRoleRankUnderLocks:
 
         sql = [query["sql"] for query in queries.captured_queries]
         account_locks = _own_row_locks(queries, User, "FOR NO KEY UPDATE")
-        membership_locks = _own_row_locks(queries, OrganizationMembership, "FOR UPDATE")
+        membership_locks = _own_row_locks(
+            queries, OrganizationMembership, "FOR NO KEY UPDATE"
+        )
         assert account_locks, sql
         assert membership_locks, sql
+        assert not _own_row_locks(queries, OrganizationMembership, "FOR UPDATE"), sql
         assert str(org_admin.pk) in sql[account_locks[0]], sql[account_locks[0]]
         assert str(org_admin.pk) in sql[membership_locks[0]], sql[membership_locks[0]]
         # At org Admin and above the workspace rows are not locked up front;
@@ -5171,17 +5287,131 @@ def _seat_write_pauses_after_the_first(account, written, locked, release):
     return patch.object(WorkspaceMembership, "save", save_and_hold)
 
 
+def _org_row_save_pauses_before(account, locked, release):
+    """Pause the first ``OrganizationMembership.save`` of a row of
+    ``account``, before it writes. Every other save runs through."""
+    real = OrganizationMembership.save
+
+    def hold_then_save(self, *args, **kwargs):
+        if str(self.user_id) == str(account.pk) and not locked.is_set():
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+        return real(self, *args, **kwargs)
+
+    return patch.object(OrganizationMembership, "save", hold_then_save)
+
+
+def _seat_insert_pauses_after(account, written, locked, release):
+    """Pause just after the first insert of a ``WorkspaceMembership`` row of
+    ``account``: the writer has inserted it and not gone on. ``written``
+    records the workspace of the row it paused on. Every other save runs
+    through, updates of ``account``'s rows among them."""
+    real = WorkspaceMembership.save
+
+    def save_and_hold(self, *args, **kwargs):
+        inserting = self._state.adding
+        real(self, *args, **kwargs)
+        if inserting and str(self.user_id) == str(account.pk) and not locked.is_set():
+            written.append(self.workspace_id)
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+
+    return patch.object(WorkspaceMembership, "save", save_and_hold)
+
+
+def _seat_write_pauses_before(account, locked, release):
+    """Pause the first ``WorkspaceMembership.save`` of a row of ``account``,
+    insert or update, before it writes. Every other save runs through."""
+    real = WorkspaceMembership.save
+
+    def hold_then_save(self, *args, **kwargs):
+        if str(self.user_id) == str(account.pk) and not locked.is_set():
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+        return real(self, *args, **kwargs)
+
+    return patch.object(WorkspaceMembership, "save", hold_then_save)
+
+
+def _seat_write_pauses_after_the_one_in(account, workspace, saves, locked, release):
+    """Pause just after the first ``WorkspaceMembership.save`` of
+    ``account``'s row in ``workspace``: the writer then holds that row's lock.
+    ``saves`` records, in order, the user, the workspace and whether it was
+    an insert, for every save up to and including that one. Every other save
+    runs through, the role update's among them."""
+    real = WorkspaceMembership.save
+
+    def save_and_hold(self, *args, **kwargs):
+        inserting = self._state.adding
+        real(self, *args, **kwargs)
+        if locked.is_set():
+            return
+        saves.append((str(self.user_id), str(self.workspace_id), inserting))
+        is_account = str(self.user_id) == str(account.pk)
+        if is_account and str(self.workspace_id) == str(workspace.id):
+            locked.set()
+            release.wait(THREAD_TIMEOUT_S)
+
+    return patch.object(WorkspaceMembership, "save", save_and_hold)
+
+
+def _another_workspace(organization, created_by, name):
+    return Workspace.objects.create(
+        name=name,
+        organization=organization,
+        is_active=True,
+        created_by=created_by,
+    )
+
+
+def _set_workspace_member(organization, actor, target, workspace):
+    """The role update the race tests run on their own connection: the
+    target set to Workspace Member in ``workspace`` by ``actor``."""
+
+    def run():
+        # The view sets the request's organization before the service runs.
+        set_workspace_context(organization=organization)
+        return member_role_service.update_member_role(
+            organization=organization,
+            actor=User.objects.get(pk=actor.pk),
+            target_user_id=target.id,
+            ws_level=Level.WORKSPACE_MEMBER,
+            workspace_id=workspace.id,
+        )
+
+    return run
+
+
+def _assert_seat_added(account, workspace, organization):
+    """``account``'s row in ``workspace`` was inserted by the request at
+    Workspace Member, on and pointing at ``account``'s org membership."""
+    row = _ws_rows(account, workspace).get()
+    assert (row.is_active, row.deleted) == (True, False)
+    assert row.role == OrganizationRoles.WORKSPACE_MEMBER.value
+    org_row = _org_rows(account, organization).get()
+    assert row.organization_membership_id == org_row.pk
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestActorReinviteRaceWithRoleUpdate:
-    """The assistant's invite tool, re-inviting an existing account, saves its
-    workspace rows one by one in one transaction. When that account is the
-    actor of a role update below org Admin, the update locks the actor's rows
-    only in the workspaces the request can touch, so it waits for the invite
-    to commit instead of deadlocking with it."""
+    """A request that writes workspace rows of the actor of a role update
+    below org Admin, and in some shapes of its target, in its transaction,
+    run alongside that update in the shapes below. The update locks none of
+    the actor's workspace rows (it reads them again after its locks) and
+    takes the membership rows FOR NO KEY UPDATE. That lock is what lets the
+    request's foreign key checks, run at its commit, go past the update's
+    membership locks in the shapes where the update waits on the request.
+    In each shape here both sides finish and neither fails. Other writers
+    and orders are not covered."""
 
     @pytest.mark.django_db(transaction=True)
-    def test_role_update_waits_for_the_actor_reinvite(self, user, organization):
+    @pytest.mark.parametrize("target_in_other", [False, True])
+    def test_role_update_does_not_wait_for_the_actor_reinvite(
+        self, user, organization, target_in_other
+    ):
+        # The assistant's invite tool, re-inviting an existing account, saves
+        # its workspace rows one by one in one transaction.
         from ai_tools.base import ToolContext
         from ai_tools.tools.users.invite_users import InviteUsersTool
 
@@ -5212,10 +5442,11 @@ class TestActorReinviteRaceWithRoleUpdate:
         )
         actor_org_row = _org_rows(actor, organization).get()
         # The actor is Workspace Admin of both. Its row in ``named``, which
-        # the invite writes first, has the higher pk: a statement that locked
-        # both of the actor's rows in pk order would take the row in
-        # ``other``, then wait on the invite for the row in ``named``, while
-        # the invite waits on it for the row in ``other``.
+        # the invite writes first, has the higher pk: an update that locked
+        # the actor's row in ``named`` would wait on the invite, and one that
+        # locked both in pk order would take the row in ``other`` first, then
+        # wait on the invite for the row in ``named``, while the invite waits
+        # on it for the row in ``other``.
         low_pk, high_pk = sorted([uuid.uuid4(), uuid.uuid4()])
         for ws, pk in ((named, high_pk), (other, low_pk)):
             WorkspaceMembership.no_workspace_objects.create(
@@ -5227,12 +5458,15 @@ class TestActorReinviteRaceWithRoleUpdate:
                 organization_membership=actor_org_row,
                 is_active=True,
             )
-        # The target has a row in ``named`` only, so ``other`` is outside
-        # the workspaces the update can touch.
+        # The target has a row in ``named``, and with ``target_in_other`` one
+        # in ``other`` too, which puts ``other`` among the workspaces the
+        # update can touch: the update then reads both of the actor's rows.
         target = _make_user(
             organization, f"rr-target-{suffix}@futureagi.com", "Viewer", Level.VIEWER
         )
         _add_ws_membership(target, named, organization, Level.WORKSPACE_VIEWER)
+        if target_in_other:
+            _add_ws_membership(target, other, organization, Level.WORKSPACE_VIEWER)
         written = []
         locked = threading.Event()
         release = threading.Event()
@@ -5264,14 +5498,21 @@ class TestActorReinviteRaceWithRoleUpdate:
             )
 
         updating = None
+        held_while_paused = None
+        finished_while_paused = False
         with _seat_write_pauses_after_the_first(actor, written, locked, release):
             inviting, invite_outcome = _run_in_thread(reinvite_actor)
             try:
                 assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
+                held_while_paused = _row_is_locked_elsewhere(
+                    WorkspaceMembership, high_pk
+                )
                 updating, update_outcome = _run_in_thread(role_update)
-                blocked = _wait_for_a_lock_waiter()
-                updating.join(0.5)
-                waited = updating.is_alive()
+                # The invite is still paused, holding the actor's row in
+                # ``named``: the update takes no lock it holds, so it commits
+                # first.
+                updating.join(THREAD_TIMEOUT_S)
+                finished_while_paused = not updating.is_alive()
             finally:
                 release.set()
                 inviting.join(THREAD_TIMEOUT_S)
@@ -5280,8 +5521,8 @@ class TestActorReinviteRaceWithRoleUpdate:
 
         # The invite held the actor's row in ``named`` when the update ran.
         assert written == [named.id], written
-        assert blocked, "the role update never waited on the invite's row lock"
-        assert waited, update_outcome
+        assert held_while_paused, "the invite did not hold the actor's row"
+        assert finished_while_paused, update_outcome
         assert not inviting.is_alive(), "the invite did not finish"
         assert not updating.is_alive(), "the role update did not finish"
         # Neither side failed, with a deadlock or anything else. The tool
@@ -5297,8 +5538,8 @@ class TestActorReinviteRaceWithRoleUpdate:
             "old": Level.WORKSPACE_VIEWER,
             "new": Level.WORKSPACE_MEMBER,
         }
-        # The invite committed first and left the actor Workspace Admin of
-        # both; the update, which waited, then set the target's level.
+        # The update committed first and set the target's level; the invite
+        # then committed and left the actor Workspace Admin of both.
         for ws in (named, other):
             actor_row = _ws_rows(actor, ws).get()
             assert (actor_row.is_active, actor_row.deleted) == (True, False)
@@ -5307,8 +5548,453 @@ class TestActorReinviteRaceWithRoleUpdate:
         target_row = _ws_rows(target, named).get()
         assert (target_row.is_active, target_row.deleted) == (True, False)
         assert target_row.level == Level.WORKSPACE_MEMBER
-        assert not _ws_rows(target, other).exists()
+        if target_in_other:
+            assert _ws_rows(target, other).get().level == Level.WORKSPACE_VIEWER
+        else:
+            assert not _ws_rows(target, other).exists()
         assert _org_rows(target, organization).get().level == Level.VIEWER
+
+    @pytest.mark.django_db(transaction=True)
+    def test_role_update_and_workspace_batch_invite_both_finish(
+        self, user, organization, workspace
+    ):
+        # One workspace invite request re-invites the actor and a pending
+        # target into ``workspace``, where both already have a row. In its
+        # one transaction it updates the actor's existing row there, then
+        # turns the target's org membership on. The role update locks the
+        # target's org membership: had it also waited for the actor's
+        # existing row, each would hold what the other waits for. (A row the
+        # request inserts is covered by the tests below.)
+        suffix = uuid.uuid4().hex[:8]
+        inviter = _make_user(
+            organization, f"wb-inviter-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        actor = _make_user(
+            organization, f"wb-actor-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        actor_seat = _add_ws_membership(
+            actor, workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        # Invited at Viewer, not accepted yet: the org membership is there,
+        # turned off, with a Workspace Viewer row in ``workspace``.
+        target = _make_user(
+            organization, f"wb-target-{suffix}@futureagi.com", "Viewer", Level.VIEWER
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        _org_rows(target, organization).update(is_active=False)
+        invite = _offer_invite(user, organization, workspace, target, Level.VIEWER)
+        inviter_client = _make_client(inviter, workspace)
+        locked = threading.Event()
+        release = threading.Event()
+
+        def batch_reinvite():
+            return inviter_client.post(
+                WORKSPACE_INVITE_URL,
+                {
+                    "emails": [actor.email, target.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER.value,
+                    "workspace_ids": [str(workspace.id)],
+                    "select_all": False,
+                },
+                format="json",
+            )
+
+        def role_update():
+            # The view sets the request's organization before the service runs.
+            set_workspace_context(organization=organization)
+            return member_role_service.update_member_role(
+                organization=organization,
+                actor=User.objects.get(pk=actor.pk),
+                target_user_id=target.id,
+                ws_level=Level.WORKSPACE_MEMBER,
+                workspace_id=workspace.id,
+            )
+
+        updating = None
+        held_while_paused = None
+        finished_while_paused = False
+        # The request pauses after it wrote the actor's row and before it
+        # saves the target's org membership.
+        with _org_row_save_pauses_before(target, locked, release):
+            inviting, invite_outcome = _run_in_thread(batch_reinvite)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
+                held_while_paused = _row_is_locked_elsewhere(
+                    WorkspaceMembership, actor_seat.pk
+                )
+                updating, update_outcome = _run_in_thread(role_update)
+                updating.join(THREAD_TIMEOUT_S)
+                finished_while_paused = not updating.is_alive()
+            finally:
+                release.set()
+                inviting.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        assert held_while_paused, "the request did not hold the actor's row"
+        assert finished_while_paused, update_outcome
+        assert not inviting.is_alive(), "the request did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else. A deadlock
+        # at the request's commit is raised as the view's transaction
+        # closes, outside its try, so it shows in invite_outcome as an
+        # error; any other error comes back as a 400.
+        assert "error" not in invite_outcome, invite_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        response = invite_outcome["value"]
+        assert response.status_code == status.HTTP_200_OK, response.data
+        results = response.data["result"]["results"]
+        assert [row["email"] for row in results] == [actor.email, target.email]
+        assert [row["status"] for row in results] == ["updated", "updated"]
+        changes = update_outcome["value"]
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        # The role update committed first and set the target's level; the
+        # request then turned the target's org membership on. It writes no
+        # level on an existing row, so the actor's level is unchanged.
+        target_org_row = _org_rows(target, organization).get()
+        assert (target_org_row.is_active, target_org_row.deleted) == (True, False)
+        assert target_org_row.invited_by_id == inviter.id
+        assert target_org_row.level == Level.VIEWER
+        target_seat = _ws_rows(target, workspace).get()
+        assert (target_seat.is_active, target_seat.deleted) == (True, False)
+        assert target_seat.level == Level.WORKSPACE_MEMBER
+        actor_seat.refresh_from_db()
+        assert (actor_seat.is_active, actor_seat.deleted) == (True, False)
+        assert actor_seat.level == Level.WORKSPACE_ADMIN
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.VIEWER
+
+    @pytest.mark.django_db(transaction=True)
+    def test_role_update_and_invite_inserting_the_actor_row_both_finish(
+        self, user, organization, workspace
+    ):
+        # One workspace invite request adds the actor, then an active target,
+        # to ``workspace`` and ``second``. It saves each account's rows in
+        # the same workspace order, all of the actor's first, so by the time
+        # it writes the target's row in ``workspace`` it has inserted the
+        # actor's row in ``second``, pointing at the actor's org membership.
+        # It pauses just after it updates the target's row in ``workspace``,
+        # holding that row. The role update, run in the pause, takes the
+        # membership rows, the actor's among them, and waits on the target's
+        # row. Once the request goes on, it commits, and its foreign key
+        # checks, deferred to the commit, take FOR KEY SHARE on the actor's
+        # org membership while the update still holds it. Under plain FOR
+        # UPDATE that check would wait on the update, which waits on the
+        # request for the target's row: a deadlock. FOR NO KEY UPDATE lets
+        # it pass, and the update then finishes. The request also inserts the
+        # target's row in ``second``, before or after the pause by the loop's
+        # order, and the check on the target's org membership stands as the
+        # actor's does; the next test isolates the actor's.
+        suffix = uuid.uuid4().hex[:8]
+        second = _another_workspace(organization, user, f"WS Insert Actor {suffix}")
+        inviter = _make_user(
+            organization, f"wi-inviter-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        actor = _make_user(
+            organization, f"wi-actor-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        actor_org_row = _org_rows(actor, organization).get()
+        actor_seat = _add_ws_membership(
+            actor, workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        # Active, with a Workspace Viewer row in ``workspace`` only.
+        target = _make_user(
+            organization, f"wi-target-{suffix}@futureagi.com", "Viewer", Level.VIEWER
+        )
+        target_seat = _add_ws_membership(
+            target, workspace, organization, Level.WORKSPACE_VIEWER
+        )
+        inviter_client = _make_client(inviter, workspace)
+        saves = []
+        locked = threading.Event()
+        release = threading.Event()
+
+        def batch_invite():
+            return inviter_client.post(
+                WORKSPACE_INVITE_URL,
+                {
+                    "emails": [actor.email, target.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER.value,
+                    "workspace_ids": [str(workspace.id), str(second.id)],
+                    "select_all": False,
+                },
+                format="json",
+            )
+
+        updating = None
+        held_while_paused = None
+        waited_while_paused = False
+        update_held_actor_row = None
+        with _seat_write_pauses_after_the_one_in(
+            target, workspace, saves, locked, release
+        ):
+            inviting, invite_outcome = _run_in_thread(batch_invite)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
+                held_while_paused = _row_is_locked_elsewhere(
+                    WorkspaceMembership, target_seat.pk
+                )
+                updating, update_outcome = _run_in_thread(
+                    _set_workspace_member(organization, actor, target, workspace)
+                )
+                # No join here: the update waits until the request goes on.
+                waited_while_paused = _wait_for_a_lock_waiter() and updating.is_alive()
+                update_held_actor_row = _row_is_locked_elsewhere(
+                    OrganizationMembership, actor_org_row.pk
+                )
+            finally:
+                release.set()
+                inviting.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        # The request paused just after it updated the target's row in
+        # ``workspace``, having inserted the actor's row in ``second``.
+        assert (str(actor.pk), str(second.id), True) in saves, saves
+        assert saves[-1] == (str(target.pk), str(workspace.id), False), saves
+        assert held_while_paused, "the request did not hold the target's row"
+        assert waited_while_paused, "the update did not wait on the request"
+        assert update_held_actor_row, "the update did not hold the actor's row"
+        assert not inviting.is_alive(), "the request did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else. A deadlock
+        # at the request's commit is raised as the view's transaction
+        # closes, outside its try, so it shows in invite_outcome as an
+        # error; any other error comes back as a 400.
+        assert "error" not in invite_outcome, invite_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        response = invite_outcome["value"]
+        assert response.status_code == status.HTTP_200_OK, response.data
+        results = response.data["result"]["results"]
+        assert [row["email"] for row in results] == [actor.email, target.email]
+        changes = update_outcome["value"]
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        # The request committed first and added both to ``second``; the
+        # update then set the target's level in ``workspace``.
+        target_org_row = _org_rows(target, organization).get()
+        assert (target_org_row.is_active, target_org_row.deleted) == (True, False)
+        assert target_org_row.level == Level.VIEWER
+        target_seat.refresh_from_db()
+        assert (target_seat.is_active, target_seat.deleted) == (True, False)
+        assert target_seat.level == Level.WORKSPACE_MEMBER
+        actor_seat.refresh_from_db()
+        assert (actor_seat.is_active, actor_seat.deleted) == (True, False)
+        assert actor_seat.level == Level.WORKSPACE_ADMIN
+        _assert_seat_added(actor, second, organization)
+        _assert_seat_added(target, second, organization)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_role_update_waits_on_the_target_row_then_both_finish(
+        self, user, organization, workspace
+    ):
+        # One workspace invite request adds an active target, then the
+        # actor, to ``workspace`` and ``second``. The target already has a
+        # row in both, so the request only updates the target's rows and
+        # inserts none: the one row it inserts is the actor's in ``second``,
+        # and the only foreign key check at its commit against a membership
+        # row the update holds is the one on the actor's. The request
+        # updates both of the target's rows, then pauses before it writes
+        # any row of the actor. The role update takes the account and
+        # membership rows, the actor's among them, and waits on the target's
+        # rows. Once the request goes on, it inserts the actor's row in
+        # ``second``, pointing at the actor's org membership, and commits;
+        # its foreign key checks, deferred to the commit, take FOR KEY SHARE
+        # on the actor's org membership while the update still holds it.
+        # Under plain FOR UPDATE that would wait on the update, which waits
+        # on the request: a deadlock. FOR NO KEY UPDATE lets it pass, and the
+        # update then finishes.
+        suffix = uuid.uuid4().hex[:8]
+        second = _another_workspace(organization, user, f"WS Hold Target {suffix}")
+        inviter = _make_user(
+            organization, f"wt-inviter-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        actor = _make_user(
+            organization, f"wt-actor-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        actor_org_row = _org_rows(actor, organization).get()
+        actor_seat = _add_ws_membership(
+            actor, workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        target = _make_user(
+            organization, f"wt-target-{suffix}@futureagi.com", "Viewer", Level.VIEWER
+        )
+        target_seat = _add_ws_membership(
+            target, workspace, organization, Level.WORKSPACE_VIEWER
+        )
+        target_second_seat = _add_ws_membership(
+            target, second, organization, Level.WORKSPACE_VIEWER
+        )
+        inviter_client = _make_client(inviter, workspace)
+        locked = threading.Event()
+        release = threading.Event()
+
+        def batch_invite():
+            return inviter_client.post(
+                WORKSPACE_INVITE_URL,
+                {
+                    "emails": [target.email, actor.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER.value,
+                    "workspace_ids": [str(workspace.id), str(second.id)],
+                    "select_all": False,
+                },
+                format="json",
+            )
+
+        updating = None
+        held_while_paused = None
+        waited_while_paused = False
+        update_held_actor_row = None
+        with _seat_write_pauses_before(actor, locked, release):
+            inviting, invite_outcome = _run_in_thread(batch_invite)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), invite_outcome
+                held_while_paused = _row_is_locked_elsewhere(
+                    WorkspaceMembership, target_seat.pk
+                )
+                updating, update_outcome = _run_in_thread(
+                    _set_workspace_member(organization, actor, target, workspace)
+                )
+                # No join here: the update waits until the request goes on.
+                waited_while_paused = _wait_for_a_lock_waiter() and updating.is_alive()
+                update_held_actor_row = _row_is_locked_elsewhere(
+                    OrganizationMembership, actor_org_row.pk
+                )
+            finally:
+                release.set()
+                inviting.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        assert held_while_paused, "the request did not hold the target's row"
+        assert waited_while_paused, "the update did not wait on the request"
+        assert update_held_actor_row, "the update did not hold the actor's row"
+        assert not inviting.is_alive(), "the request did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else.
+        assert "error" not in invite_outcome, invite_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        response = invite_outcome["value"]
+        assert response.status_code == status.HTTP_200_OK, response.data
+        results = response.data["result"]["results"]
+        assert [row["email"] for row in results] == [target.email, actor.email]
+        changes = update_outcome["value"]
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        # The request committed first; the update then set the target's
+        # level in ``workspace``.
+        target_seat.refresh_from_db()
+        assert (target_seat.is_active, target_seat.deleted) == (True, False)
+        assert target_seat.level == Level.WORKSPACE_MEMBER
+        assert _org_rows(target, organization).get().level == Level.VIEWER
+        # The request wrote only the role on the target's existing row in
+        # ``second``, and the update left that row alone.
+        second_seat = _ws_rows(target, second).get()
+        assert second_seat.pk == target_second_seat.pk
+        assert (second_seat.is_active, second_seat.deleted) == (True, False)
+        assert second_seat.role == OrganizationRoles.WORKSPACE_MEMBER.value
+        assert second_seat.level == Level.WORKSPACE_VIEWER
+        actor_seat.refresh_from_db()
+        assert (actor_seat.is_active, actor_seat.deleted) == (True, False)
+        assert actor_seat.level == Level.WORKSPACE_ADMIN
+        _assert_seat_added(actor, second, organization)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_role_update_and_workspace_create_adding_both_finish(
+        self, user, organization, workspace
+    ):
+        # An org Admin creates a workspace and adds the actor, then the
+        # target, to it in one transaction: each row inserted points at that
+        # account's org membership. The request pauses between the two
+        # inserts, and the role update runs in the pause. This only checks
+        # that both finish: the request only inserts, so it holds no row the
+        # update waits on, and its foreign key checks run at its commit,
+        # after the update has committed. It would pass with the membership
+        # rows taken plain FOR UPDATE too.
+        suffix = uuid.uuid4().hex[:8]
+        creator = _make_user(
+            organization, f"wc-creator-{suffix}@futureagi.com", "Admin", Level.ADMIN
+        )
+        actor = _make_user(
+            organization, f"wc-actor-{suffix}@futureagi.com", "Member", Level.MEMBER
+        )
+        actor_seat = _add_ws_membership(
+            actor, workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        target = _make_user(
+            organization, f"wc-target-{suffix}@futureagi.com", "Viewer", Level.VIEWER
+        )
+        target_seat = _add_ws_membership(
+            target, workspace, organization, Level.WORKSPACE_VIEWER
+        )
+        creator_client = _make_client(creator, workspace)
+        written = []
+        locked = threading.Event()
+        release = threading.Event()
+
+        def create_workspace():
+            return creator_client.post(
+                "/accounts/workspaces/",
+                {
+                    "name": f"WS Created {suffix}",
+                    "emails": [actor.email, target.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER.value,
+                },
+                format="json",
+            )
+
+        updating = None
+        finished_while_paused = False
+        with _seat_insert_pauses_after(actor, written, locked, release):
+            creating, create_outcome = _run_in_thread(create_workspace)
+            try:
+                assert locked.wait(THREAD_TIMEOUT_S), create_outcome
+                updating, update_outcome = _run_in_thread(
+                    _set_workspace_member(organization, actor, target, workspace)
+                )
+                updating.join(THREAD_TIMEOUT_S)
+                finished_while_paused = not updating.is_alive()
+            finally:
+                release.set()
+                creating.join(THREAD_TIMEOUT_S)
+                if updating is not None:
+                    updating.join(THREAD_TIMEOUT_S)
+
+        assert finished_while_paused, update_outcome
+        assert not creating.is_alive(), "the request did not finish"
+        assert not updating.is_alive(), "the role update did not finish"
+        # Neither side failed, with a deadlock or anything else. The view
+        # turns any error into a 400, so its status shows one on its side.
+        assert "error" not in create_outcome, create_outcome.get("error")
+        assert "error" not in update_outcome, update_outcome.get("error")
+        response = create_outcome["value"]
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        result = response.data["result"]
+        assert result["added_users"] == [actor.email, target.email], result
+        created = Workspace._base_manager.get(pk=result["workspace"]["id"])
+        # The request paused just after it inserted the actor's row in the
+        # new workspace.
+        assert written == [created.id], written
+        changes = update_outcome["value"]
+        assert changes["ws_level"] == {
+            "old": Level.WORKSPACE_VIEWER,
+            "new": Level.WORKSPACE_MEMBER,
+        }
+        target_seat.refresh_from_db()
+        assert (target_seat.is_active, target_seat.deleted) == (True, False)
+        assert target_seat.level == Level.WORKSPACE_MEMBER
+        actor_seat.refresh_from_db()
+        assert actor_seat.level == Level.WORKSPACE_ADMIN
+        _assert_seat_added(actor, created, organization)
+        _assert_seat_added(target, created, organization)
 
 
 @pytest.mark.integration
