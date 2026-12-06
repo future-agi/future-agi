@@ -21,6 +21,10 @@ from tracer.services.clickhouse.query_builders.time_series import (
 from tracer.services.clickhouse.query_builders.user_time_series import (
     UserTimeSeriesQueryBuilder,
 )
+from tracer.services.clickhouse.trace_name_sql import (
+    exact_trace_name_root_bounds_in_sql,
+    scope_trace_name_roots,
+)
 from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     resolved_id_expr,
@@ -615,6 +619,9 @@ class UserTimeSeriesQueryBuilderV2(V2RewriteMixin, UserTimeSeriesQueryBuilder):
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
+        # A trace_name lookup in the user membership cuts its roots at the
+        # request's exact bounds, as the outer snapshot cuts the spans.
+        query = exact_trace_name_root_bounds_in_sql(query, self.params)
         return query, self.params
 
     def format_result(
@@ -839,6 +846,11 @@ class UserDetailTimeSeriesQueryBuilderV2(V2RewriteMixin, BaseQueryBuilder):
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
+        # A trace_name leaf looks up the live roots of this user's own traces.
+        query = scope_trace_name_roots(
+            query,
+            "trace_id IN (SELECT trace_id FROM candidate_user_trace_ids)",
+        )
         return filtered_window_statement(query, self.params, self.filters)
 
 

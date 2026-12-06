@@ -29,7 +29,7 @@ from ee.agenthub.cluster_rca.agent import (
 TRACE_UUID = "11111111-1111-1111-1111-111111111111"
 
 
-def _span(n: int, *, status="OK", inp="", out="", msg=None) -> dict:
+def _span(n: int, *, status="OK", inp="", out="", msg=None, **fields) -> dict:
     return {
         "span_id": f"span-{n:04d}",
         "parent_span_id": None if n == 0 else "span-0000",
@@ -43,6 +43,7 @@ def _span(n: int, *, status="OK", inp="", out="", msg=None) -> dict:
         "trace_name": "checkout",
         "trace_session_id": None,
         "tags": None,
+        **fields,
     }
 
 
@@ -126,6 +127,51 @@ class TestThePayloadIsBounded:
         payload = _read(_agent(spans), depth="spans")
         assert _io_chars(payload) == 0
         assert len(payload["spans"]) == 20
+
+
+class TestTheTraceNameComesOnlyFromATrueRoot:
+    def test_an_earlier_child_with_a_foreign_name_does_not_name_the_trace(self):
+        child = _span(
+            1,
+            start_time="2026-01-01 00:00:00",
+            trace_name="foreign-project-trace",
+            tags='["child-context"]',
+        )
+        root = _span(0, start_time="2026-01-01 00:00:01", trace_name="checkout")
+        payload = _read(_agent([child, root]))
+        assert payload["name"] == "checkout"
+        assert payload["tags"] == ["child-context"]
+
+    def test_a_trace_without_a_true_root_has_no_name(self):
+        spans = [
+            _span(n, parent_span_id="missing-root", trace_name="foreign-project-trace")
+            for n in range(2)
+        ]
+        payload = _read(_agent(spans))
+        assert payload["name"] is None
+        assert [s["name"] for s in payload["spans"]] == ["step_0", "step_1"]
+
+    def test_a_root_tied_with_an_earlier_sorting_child_still_names_the_trace(self):
+        # Demo rows arrive in one batch. The reader orders by (start_time, id)
+        # and returns an empty name for the child even if one was stored.
+        tied = "2026-01-01 00:00:00"
+        child = _span(0, parent_span_id="span-0001", start_time=tied, trace_name="")
+        root = _span(
+            1, parent_span_id="", start_time=tied, trace_name="SQL Agent Trace"
+        )
+        assert _read(_agent([child, root]))["name"] == "SQL Agent Trace"
+
+    def test_an_earlier_orphan_does_not_displace_the_true_root_name(self):
+        # An orphan (parent missing from the set) also counts as a display
+        # root and sorts first here, but only the true root names the trace.
+        orphan = _span(
+            1,
+            parent_span_id="missing-root",
+            start_time="2026-01-01 00:00:00",
+            trace_name="foreign-project-trace",
+        )
+        root = _span(0, start_time="2026-01-01 00:00:01", trace_name="checkout")
+        assert _read(_agent([orphan, root]))["name"] == "checkout"
 
 
 class TestTheFailureSurvivesTheBudget:
