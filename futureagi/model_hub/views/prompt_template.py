@@ -30,7 +30,13 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
-from django.db import close_old_connections, connection, models, transaction
+from django.db import (
+    IntegrityError,
+    close_old_connections,
+    connection,
+    models,
+    transaction,
+)
 from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
@@ -536,6 +542,27 @@ def get_next_version_number(template_id, organization_id):
         else:
             # No versions exist, start from 1
             return 1
+
+
+def _create_next_prompt_draft(template, organization_id, **fields):
+    def create():
+        number = get_next_version_number(template.pk, organization_id)
+        return PromptVersion.objects.create(
+            original_template=template,
+            template_version=f"v{number}",
+            is_draft=True,
+            output=None,
+            **fields,
+        )
+
+    try:
+        # A competing insert must not break the enclosing template transaction.
+        with transaction.atomic():
+            return create()
+    except IntegrityError as exc:
+        if "unique" not in str(exc).lower() and "duplicate" not in str(exc).lower():
+            raise
+    return create()
 
 
 class UserResponseSchemaViewSet(
@@ -1526,6 +1553,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             all_variables.update(variable_names)
             all_placeholders.update(placeholders)
 
+            named_draft = None
             if version_to_run:
                 execution = execution_map.get(version_to_run)
                 if not execution:
@@ -1541,19 +1569,29 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             track_mixpanel_event(
                                 MixpanelEvents.SDK_PROMPT_RUN.value, properties
                             )
-                        if prompt_updates and len(prompt_updates) > 0:
+                        update_fields = ["updated_at"]
+                        if prompt_updates:
                             execution.prompt_config_snapshot = prompt_updates[0]
-                        if variable_names and len(variable_names) > 0:
+                            update_fields.append("prompt_config_snapshot")
+                        if variable_names:
                             execution.variable_names = variable_names
-                        if placeholders and len(placeholders) > 0:
+                            update_fields.append("variable_names")
+                        if placeholders:
                             execution.placeholders = placeholders
-
-                        if evaluation_configs and len(evaluation_configs) > 0:
+                            update_fields.append("placeholders")
+                        if evaluation_configs:
                             execution.evaluation_configs = evaluation_configs
+                            update_fields.append("evaluation_configs")
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
-                        parent_template.save()
-                        execution.save()
+                        parent_template.save(
+                            update_fields=[
+                                "variable_names",
+                                "placeholders",
+                                "updated_at",
+                            ]
+                        )
+                        execution.save(update_fields=update_fields)
 
                         # Use the retry helper function
                         submit_with_retry(
@@ -1585,29 +1623,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 parent_template.name
                             )
                         )
-                else:
-                    if execution.is_draft is True:
-                        execution.prompt_config_snapshot = prompt_updates[0]
-                        execution.variable_names = variable_names
-                        execution.evaluation_configs = evaluation_configs
-                        if placeholders and len(placeholders) > 0:
-                            execution.placeholders = placeholders
-                        execution.save()
-                        parent_template.placeholders = all_placeholders
-                        parent_template.variable_names = all_variables
-                        parent_template.collaborators.add(request.user)
-                        parent_template.save()
-                        return self._gm.success_response(
-                            {
-                                "prompt_config": [execution.prompt_config_snapshot],
-                                "variable_names": execution.variable_names,
-                                "evaluation_configs": evaluation_configs,
-                                "template_id": parent_template.id,
-                                "placeholders": execution.placeholders,
-                            }
-                        )
 
-            if source == "dataset":
+                if execution.is_draft:
+                    # Remember the target, not the decision to edit it in place.
+                    named_draft = execution
+
+            if source == "dataset" and named_draft is None:
                 next_version = get_next_version_number(
                     parent_template.id,
                     getattr(request, "organization", None)
@@ -1668,61 +1689,48 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     }
                 )
 
-            latest_execution = executions[-1]
-            if latest_execution.is_draft is True:
-                latest_execution.prompt_config_snapshot = prompt_updates[0]
-                latest_execution.variable_names = variable_names
-                latest_execution.evaluation_configs = evaluation_configs
-                latest_execution.placeholders = placeholders
-                latest_execution.save()
-                version_to_return = latest_execution.template_version
-            else:
-                next_version = get_next_version_number(
-                    parent_template.id,
-                    getattr(request, "organization", None)
-                    or request.user.organization.id,
+            candidate = named_draft or executions[-1]
+            with transaction.atomic():
+                parent_template = PromptTemplate.objects.select_for_update(
+                    of=("self",), no_key=True
+                ).get(pk=parent_template.pk)
+                target = PromptVersion.objects.select_for_update().get(
+                    pk=candidate.pk, original_template=parent_template
                 )
-                try:
-                    PromptVersion.objects.create(
-                        original_template=parent_template,
-                        template_version=f"v{next_version}",
-                        prompt_config_snapshot=prompt_updates[0],
-                        variable_names=variable_names,
-                        evaluation_configs=evaluation_configs,
-                        output=None,
-                        is_draft=True,
-                        placeholders=placeholders,
+                fields = {
+                    "prompt_config_snapshot": prompt_updates[0],
+                    "variable_names": variable_names,
+                    "evaluation_configs": evaluation_configs,
+                }
+                edited_named_draft = named_draft is not None and target.is_draft
+                if not edited_named_draft or placeholders:
+                    fields["placeholders"] = placeholders
+                if target.is_draft:
+                    for field, value in fields.items():
+                        setattr(target, field, value)
+                    target.save(update_fields=[*fields, "updated_at"])
+                else:
+                    target = _create_next_prompt_draft(
+                        parent_template, _request_organization_id(request), **fields
                     )
-                    version_to_return = f"v{next_version}"
-                except Exception as e:
-                    # Handle potential duplicate version error
-                    if "unique" in str(e).lower() or "duplicate" in str(e).lower():
-                        time.sleep(0.5)
-                        # Retry with a fresh version number
-                        next_version = get_next_version_number(
-                            parent_template.id,
-                            getattr(request, "organization", None)
-                            or request.user.organization.id,
-                        )
-                        PromptVersion.objects.create(
-                            original_template=parent_template,
-                            template_version=f"v{next_version}",
-                            prompt_config_snapshot=prompt_updates[0],
-                            variable_names=variable_names,
-                            evaluation_configs=evaluation_configs,
-                            output=None,
-                            is_draft=True,
-                            placeholders=placeholders,
-                        )
-                        version_to_return = f"v{next_version}"
-                    else:
-                        raise e
-            parent_template.name = name
-            parent_template.collaborators.add(request.user)
-            parent_template.updated_at = timezone.now()
-            parent_template.variable_names = all_variables
-            parent_template.placeholders = all_placeholders
-            parent_template.save()
+
+                if not edited_named_draft:
+                    parent_template.name = name
+                parent_template.collaborators.add(request.user)
+                parent_template.variable_names = all_variables
+                parent_template.placeholders = all_placeholders
+                parent_template.save()
+
+            if edited_named_draft:
+                return self._gm.success_response(
+                    {
+                        "prompt_config": [target.prompt_config_snapshot],
+                        "variable_names": target.variable_names,
+                        "evaluation_configs": evaluation_configs,
+                        "template_id": parent_template.id,
+                        "placeholders": target.placeholders,
+                    }
+                )
 
             return self._gm.success_response(
                 {
@@ -1730,7 +1738,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "variable_names": all_variables,
                     "evaluation_configs": evaluation_configs,
                     "template_id": parent_template.id,
-                    "version": version_to_return,
+                    "version": target.template_version,
                     "placeholders": all_placeholders,
                 }
             )
@@ -3408,36 +3416,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             version_obj.commit_message = validated_data.get("message")
             version_obj.is_draft = validated_data.get("is_draft", False)
 
-            now = timezone.now()
+            update_fields = ["commit_message", "updated_at", "is_draft"]
             if validated_data.get("set_default"):
-                with transaction.atomic():
-                    PromptVersion.objects.filter(
-                        original_template=template,
-                        deleted=False,
-                    ).exclude(id=version_obj.id).update(
-                        is_default=False,
-                        updated_at=now,
-                    )
-                    version_obj.is_default = True
-                    version_obj.updated_at = now
-                    version_obj.save(
-                        update_fields=[
-                            "is_default",
-                            "commit_message",
-                            "updated_at",
-                            "is_draft",
-                        ]
-                    )
-            else:
-                version_obj.updated_at = now
-                version_obj.save(
-                    update_fields=[
-                        "is_default",
-                        "commit_message",
-                        "updated_at",
-                        "is_draft",
-                    ]
-                )
+                version_obj.is_default = True
+                update_fields.append("is_default")
+            version_obj.save(update_fields=update_fields)
 
             if request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(

@@ -3,6 +3,8 @@
 import uuid
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
@@ -13,6 +15,7 @@ from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
+from agent_playground.tests.prompt_locks import assert_prompt_locks_before_write
 
 # Note: api_client and authenticated_client fixtures are inherited from
 # agent_playground/tests/conftest.py with proper workspace injection
@@ -310,6 +313,47 @@ class TestCreateVersionAutoEdges:
 
 class TestCreateVersionLLMNode:
     """Test create_version with LLM prompt nodes (auto ports + PTN)."""
+
+    def test_create_version_locks_existing_templates_before_first_write(
+        self,
+        authenticated_client,
+        graph,
+        llm_node_template,
+        prompt_template,
+        other_prompt_template,
+    ):
+        template_ids = sorted(
+            [prompt_template.pk, other_prompt_template.pk], reverse=True
+        )
+        message = {
+            "id": "msg-0",
+            "role": "user",
+            "content": [{"type": "text", "text": "Hello"}],
+        }
+        nodes = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.ATOMIC,
+                "name": f"Node {i}",
+                "node_template_id": str(llm_node_template.pk),
+                "prompt_template": {
+                    "prompt_template_id": str(pk),
+                    "messages": [message],
+                },
+            }
+            for i, pk in enumerate(template_ids)
+        ]
+
+        url = reverse("graph-versions", kwargs={"pk": str(graph.pk)})
+        with CaptureQueriesContext(connection) as queries:
+            response = authenticated_client.post(url, {"nodes": nodes}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert {
+            str(node["prompt_template"]["prompt_template_id"])
+            for node in response.data["result"]["nodes"]
+        } == {str(pk) for pk in template_ids}
+        assert_prompt_locks_before_write(queries, template_ids)
 
     def test_llm_node_creates_ports_and_ptn(
         self, authenticated_client, graph, graph_version, llm_node_template

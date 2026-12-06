@@ -1,11 +1,13 @@
 import uuid
+from contextlib import nullcontext
 from enum import Enum
 from uuid import uuid4
 
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, router, transaction
+from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import validator
 
@@ -247,6 +249,12 @@ class PromptTemplate(BaseModel):
         blank=True,
     )
 
+    @classmethod
+    def lock_for_default_selection(cls, template_id, *, using=None):
+        # Always lock the parent before any versions, including on the first insert.
+        parents = cls._base_manager.using(using).select_for_update(no_key=True)
+        parents.values_list("pk", flat=True).get(pk=template_id)
+
 
 class PromptVersion(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
@@ -293,17 +301,30 @@ class PromptVersion(BaseModel):
         if update_fields is not None:
             update_fields = frozenset(update_fields)
         # A run saving its results may still hold the old default flag.
-        if (update_fields is None or "is_default" in update_fields) and self.is_default:
-            PromptVersion.objects.filter(
-                original_template=self.original_template
-            ).exclude(id=self.id).update(is_default=False)
-
-        super().save(
-            force_insert=force_insert,
-            force_update=force_update,
-            using=using,
-            update_fields=update_fields,
+        selects_default = (
+            (update_fields is None or "is_default" in update_fields)
+            and self.is_default
+            and self.original_template_id is not None
         )
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using) if selects_default else nullcontext():
+            if selects_default:
+                PromptTemplate.lock_for_default_selection(
+                    self.original_template_id, using=using
+                )
+                defaults = PromptVersion.objects.using(using).filter(
+                    original_template_id=self.original_template_id, is_default=True
+                )
+                defaults.exclude(pk=self.pk).update(
+                    is_default=False, updated_at=timezone.now()
+                )
+
+            super().save(
+                force_insert=force_insert,
+                force_update=force_update,
+                using=using,
+                update_fields=update_fields,
+            )
 
     def add_label(self, label):
         """Add a label to this prompt version, preventing duplicates"""
