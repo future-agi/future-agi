@@ -5,11 +5,13 @@ Business logic for granular Node / Port / NodeConnection CRUD operations.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -30,10 +32,17 @@ from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tfc.routers import primary_required
 
 logger = structlog.get_logger(__name__)
 
 _VARIABLE_RE = re.compile(r"\{\{\s*(.+?)\s*\}\}")
+_DRAFT_INPUT_FIELDS = (
+    "prompt_config_snapshot",
+    "variable_names",
+    "metadata",
+    "updated_at",
+)
 
 
 def _default_prompt_data() -> dict[str, Any]:
@@ -272,6 +281,8 @@ def create_node(
     return node, nc
 
 
+@transaction.atomic
+@primary_required
 def update_node(
     node: Node,
     data: dict[str, Any],
@@ -282,17 +293,27 @@ def update_node(
     """
     Partially update a node (name, position, prompt_template).
     """
-    prompt_template_for_name_sync = None
-    if "name" in data:
-        ptn = (
-            PromptTemplateNode.no_workspace_objects.filter(node=node)
-            .select_related("prompt_template")
-            .first()
-        )
-        if ptn:
-            prompt_template_for_name_sync = _resolve_prompt_template(
-                ptn.prompt_template_id, organization, workspace
-            )
+    ptn = None
+    # Only a name sync or prompt edit writes the linked template or the link.
+    writes_prompt = "name" in data or data.get("prompt_template") is not None
+    if (
+        writes_prompt
+        or "ports" in data
+        or (node.type == NodeType.SUBGRAPH and "input_mappings" in data)
+    ):
+        # A concurrent PATCH can relink the node. Use the same primary link for
+        # lock acquisition, name sync and draft/version selection.
+        node = Node.no_workspace_objects.select_for_update(no_key=True).get(pk=node.pk)
+        ptn = PromptTemplateNode.no_workspace_objects.filter(node=node).first()
+        if writes_prompt:
+            # A ports- or mapping-only PATCH does not touch the template, so it
+            # neither locks nor validates it (an out-of-scope or soft-deleted
+            # link does not block it).
+            template_ids = {ptn.prompt_template_id} if ptn else set()
+            prompt = data.get("prompt_template") or {}
+            if prompt.get("prompt_template_id"):
+                template_ids.add(prompt["prompt_template_id"])
+            lock_prompt_templates(template_ids, organization, workspace)
 
     if "name" in data:
         node.name = data["name"]
@@ -320,14 +341,17 @@ def update_node(
         _replace_output_ports(node, data["ports"])
 
     # Sync name to linked PromptTemplate (if any)
-    if prompt_template_for_name_sync is not None:
-        prompt_template_for_name_sync.name = data["name"]
-        prompt_template_for_name_sync.save()
+    if "name" in data and ptn is not None:
+        template = _resolve_prompt_template(
+            ptn.prompt_template_id, organization, workspace
+        )
+        template.name = data["name"]
+        template.save(update_fields=["name", "updated_at"])
 
     prompt_data = data.get("prompt_template")
     if prompt_data is not None:
         _handle_ptv_lifecycle_on_update(
-            node, prompt_data, user, organization, workspace
+            node, ptn, prompt_data, user, organization, workspace
         )
 
     node.refresh_from_db()
@@ -482,6 +506,24 @@ def _scoped_prompt_template_queryset(organization: Any, workspace: Any):
     return qs
 
 
+def lock_prompt_templates(
+    template_ids: Iterable[UUID | str], organization: Any, workspace: Any
+) -> None:
+    """Lock all existing parents of a write, in PK order, inside its transaction."""
+    ids = {PromptTemplate._meta.pk.to_python(pk) for pk in template_ids}
+    if not ids:
+        return
+    rows = (
+        _scoped_prompt_template_queryset(organization, workspace)
+        .filter(pk__in=ids)
+        .only("pk")
+        .order_by("pk")
+        .select_for_update(of=("self",), no_key=True)
+    )
+    if {row.pk for row in rows} != ids:
+        raise ValidationError("Prompt template not found in the active workspace.")
+
+
 def _resolve_prompt_template(
     prompt_template_id: Any, organization: Any, workspace: Any
 ) -> PromptTemplate:
@@ -499,11 +541,10 @@ def _resolve_prompt_version_for_template(
     prompt_version_id: Any, prompt_template: PromptTemplate
 ) -> PromptVersion:
     try:
-        return PromptVersion.no_workspace_objects.select_related(
-            "original_template"
-        ).get(
-            id=prompt_version_id,
-            original_template=prompt_template,
+        # The caller holds the template lock. Read the draft flag under the
+        # version lock so a commit cannot slip between this lookup and save.
+        return PromptVersion.no_workspace_objects.select_for_update().get(
+            id=prompt_version_id, original_template=prompt_template
         )
     except PromptVersion.DoesNotExist as exc:
         raise ValidationError(
@@ -511,6 +552,16 @@ def _resolve_prompt_version_for_template(
         ) from exc
 
 
+def _sync_template_variables_before_version_write(
+    pt: PromptTemplate, variable_names: dict[str, Any]
+) -> None:
+    # This UPDATE takes the template row lock for the surrounding transaction.
+    # Do it before writing a version, in the same lock order as set-default.
+    pt.variable_names = list(variable_names)
+    pt.save(update_fields=["variable_names", "updated_at"])
+
+
+@transaction.atomic
 def _resolve_or_create_pt_ptv(
     prompt_data: dict[str, Any],
     node_name: str,
@@ -568,11 +619,11 @@ def _resolve_or_create_pt_ptv(
         return pt, pv
 
     pt = _resolve_prompt_template(pt_id, organization, workspace)
+    _sync_template_variables_before_version_write(pt, var_names_dict)
+    resolved = _resolve_prompt_version_for_template(pv_id, pt) if pv_id else None
 
-    if not pv_id:
+    if resolved is None:
         # Create new draft PTV under existing PT
-        pt.variable_names = list(var_names_dict.keys())
-        pt.save()
         if user is not None:
             pt.collaborators.add(user)
         version_str = _get_next_template_version(pt)
@@ -586,21 +637,16 @@ def _resolve_or_create_pt_ptv(
         )
         return pt, pv
 
-    pv = _resolve_prompt_version_for_template(pv_id, pt)
-
+    pv = resolved
     if pv.is_draft:
         # Update draft PTV in-place
         pv.prompt_config_snapshot = snapshot
         pv.variable_names = var_names_dict
         pv.metadata = pv_metadata
-        pv.save()
-        pt.variable_names = list(var_names_dict.keys())
-        pt.save()
+        pv.save(update_fields=_DRAFT_INPUT_FIELDS)
         return pt, pv
 
     # PV is committed — create new draft PTV
-    pt.variable_names = list(var_names_dict.keys())
-    pt.save()
     version_str = _get_next_template_version(pt)
     pv = PromptVersion.no_workspace_objects.create(
         original_template=pt,
@@ -613,8 +659,10 @@ def _resolve_or_create_pt_ptv(
     return pt, pv
 
 
+@transaction.atomic
 def _handle_ptv_lifecycle_on_update(
     node: Node,
+    ptn: PromptTemplateNode | None,
     prompt_data: dict[str, Any],
     user: Any,
     organization: Any,
@@ -640,12 +688,6 @@ def _handle_ptv_lifecycle_on_update(
     pv_metadata = prompt_data.get("metadata") or {}
     commit_message = prompt_data.get("commit_message") or ""
 
-    ptn = (
-        PromptTemplateNode.no_workspace_objects.filter(node=node)
-        .select_related("prompt_template", "prompt_version")
-        .first()
-    )
-
     pt_id = prompt_data.get("prompt_template_id")
     pv_id = prompt_data.get("prompt_version_id")
 
@@ -666,6 +708,7 @@ def _handle_ptv_lifecycle_on_update(
             if pt_id
             else current_pt
         )
+        _sync_template_variables_before_version_write(pt, var_names_dict)
         if pv_id:
             pv = _resolve_prompt_version_for_template(pv_id, pt)
         elif pt.id == current_pt.id:
@@ -679,7 +722,7 @@ def _handle_ptv_lifecycle_on_update(
                 pv.prompt_config_snapshot = snapshot
                 pv.variable_names = var_names_dict
                 pv.metadata = pv_metadata
-                pv.save()
+                pv.save(update_fields=_DRAFT_INPUT_FIELDS)
             else:
                 # Create new draft PTV
                 version_str = _get_next_template_version(pt)
@@ -699,7 +742,9 @@ def _handle_ptv_lifecycle_on_update(
                 pv.metadata = pv_metadata
                 pv.commit_message = commit_message
                 pv.is_draft = False
-                pv.save()
+                pv.save(
+                    update_fields=(*_DRAFT_INPUT_FIELDS, "commit_message", "is_draft")
+                )
             else:
                 # Create new committed PTV
                 version_str = _get_next_template_version(pt)
@@ -712,10 +757,6 @@ def _handle_ptv_lifecycle_on_update(
                     commit_message=commit_message,
                     is_draft=False,
                 )
-
-        # Sync variable_names to parent PromptTemplate
-        pt.variable_names = list(var_names_dict.keys())
-        pt.save()
 
         # Update PTN link if PT/PV changed
         if ptn.prompt_template_id != pt.id or ptn.prompt_version_id != pv.id:

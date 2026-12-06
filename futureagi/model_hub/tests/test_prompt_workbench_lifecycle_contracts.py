@@ -1,10 +1,14 @@
 import uuid
+from unittest.mock import patch
 
 import pytest
+from django.db import OperationalError, connection, transaction
+from psycopg.errors import DeadlockDetected
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from agent_playground.tests.prompt_locks import _finish_blocked_write
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.prompt_folders import PromptFolder
@@ -110,6 +114,50 @@ def test_prompt_bulk_delete_stamps_deleted_at_on_template_and_versions(
     assert template.deleted_at is not None
     assert version.deleted is True
     assert version.deleted_at is not None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["detail", "bulk"])
+def test_prompt_delete_deadlock_is_retryable_and_rolled_back(
+    auth_client, organization, workspace, user, route
+):
+    """A deadlock-aborted template delete answers 409 (bulk) or 503 (detail,
+    global handler), never 500, and leaves the template and version live."""
+    from model_hub.services.prompt_service import delete_prompt_template
+
+    template, version = _create_prompt_template(
+        organization, workspace, user, "Prompt delete deadlock contract"
+    )
+
+    def aborted_delete(target, now=None):
+        # PostgreSQL aborts the deletion transaction after its writes.
+        with transaction.atomic():
+            delete_prompt_template(target, now)
+            driver = DeadlockDetected("deadlock detected")
+            raise OperationalError(str(driver)) from driver
+
+    with patch(
+        "model_hub.views.prompt_template.delete_prompt_template", aborted_delete
+    ):
+        if route == "bulk":
+            response = auth_client.post(
+                "/model-hub/prompt-templates/bulk-delete/",
+                {"ids": [str(template.id)]},
+                format="json",
+            )
+        else:
+            response = auth_client.delete(f"/model-hub/prompt-templates/{template.id}/")
+
+    if route == "bulk":
+        assert response.status_code == 409
+        assert response.data["code"] == "conflict"
+        assert "retry" in response.data["message"].lower()
+    else:
+        assert response.status_code == 503
+    template.refresh_from_db()
+    version.refresh_from_db()
+    assert template.deleted is False
+    assert version.deleted is False
 
 
 @pytest.mark.django_db
@@ -1117,6 +1165,214 @@ def test_prompt_sdk_code_accepts_dict_prompt_config_snapshot(
     assert "gpt-4o-mini" in code
 
 
+def _select_before_version_save(monkeypatch, *, loaded, selected):
+    original_save = PromptVersion.save
+
+    def save(instance, *args, **kwargs):
+        if instance.pk == loaded.pk:
+            # Select using a separate instance; the request still has the old flag.
+            selected.is_default = True
+            original_save(selected, update_fields=["is_default"])
+        return original_save(instance, *args, **kwargs)
+
+    monkeypatch.setattr(PromptVersion, "save", save)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_start_preserves_concurrent_default_selection(
+    auth_client, prompt_template, monkeypatch
+):
+    running = _create_prompt_version(
+        prompt_template, "v1", is_default=True, is_draft=False
+    )
+    selected = _create_prompt_version(prompt_template, "v2", is_draft=False)
+    selected.is_default = True
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.submit_with_retry",
+        lambda *args, **kwargs: None,
+    )
+
+    def start_run():
+        return auth_client.post(
+            f"/model-hub/prompt-templates/{prompt_template.id}/run_template/",
+            {
+                "version": "v1",
+                "is_run": "prompt",
+                "variable_names": {"name": ["Grace"]},
+            },
+            format="json",
+        )
+
+    # The request sees v1 as default, then waits on the parent write.
+    response = _finish_blocked_write(
+        lambda: selected.save(update_fields=["is_default"]), start_run
+    )
+
+    assert response.status_code == 200
+    running.refresh_from_db()
+    selected.refresh_from_db()
+    assert running.variable_names == {"name": ["Grace"]}
+    assert not running.is_default
+    assert selected.is_default
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("named", [True, False], ids=["named-draft", "latest-draft"])
+def test_draft_edit_preserves_new_default(
+    auth_client, prompt_template, monkeypatch, named
+):
+    _create_prompt_version(prompt_template, "v1", is_default=True)
+    draft = _create_prompt_version(prompt_template, "v2")
+    _select_before_version_save(monkeypatch, loaded=draft, selected=draft)
+    config = _prompt_config("Edited {{name}}")
+    payload = {"prompt_config": [config], "variable_names": {"name": ["Grace"]}}
+    if named:
+        payload["version"] = draft.template_version
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.pk}/run_template/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 200
+    draft.refresh_from_db()
+    assert draft.prompt_config_snapshot == config
+    assert draft.variable_names == {"name": ["Grace"]}
+    defaults = PromptVersion.objects.filter(
+        original_template=prompt_template, is_default=True
+    )
+    assert list(defaults.values_list("pk", flat=True)) == [draft.pk]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("named", [True, False], ids=["named-draft", "latest-draft"])
+def test_draft_edit_forks_version_committed_after_lookup(
+    auth_client, prompt_template, monkeypatch, named
+):
+    draft = _create_prompt_version(prompt_template, "v1")
+    snapshot = draft.prompt_config_snapshot
+    config = _prompt_config("Edited {{name}}")
+    payload = {"prompt_config": [config], "variable_names": {"name": ["Grace"]}}
+    if named:
+        # Falling through to editing the latest draft would overwrite this one.
+        _create_prompt_version(prompt_template, "v2")
+        payload["version"] = draft.template_version
+
+    from_db = PromptVersion.from_db
+
+    def load_then_commit(db, field_names, values):
+        loaded = from_db(db, field_names, values)
+        if loaded.pk == draft.pk and draft.is_draft:
+            assert loaded.is_draft
+            draft.is_draft = False
+            draft.commit_message = "Keep this snapshot"
+            draft.save(update_fields=["is_draft", "commit_message"])
+        return loaded
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PromptVersion, "from_db", staticmethod(load_then_commit))
+        response = auth_client.post(
+            f"/model-hub/prompt-templates/{prompt_template.pk}/run_template/",
+            payload,
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    draft.refresh_from_db()
+    assert not draft.is_draft
+    assert draft.commit_message == "Keep this snapshot"
+    assert draft.prompt_config_snapshot == snapshot
+    assert draft.variable_names == {"name": ["Ada"]}
+    fork_name = "v3" if named else "v2"
+    assert response.json()["result"]["version"] == fork_name
+    fork = PromptVersion.objects.get(
+        original_template=prompt_template, template_version=fork_name
+    )
+    assert fork.is_draft
+    assert fork.prompt_config_snapshot == config
+    assert fork.variable_names == payload["variable_names"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("named", [True, False], ids=["named-draft", "latest-draft"])
+def test_draft_edit_reads_draft_flag_under_version_lock(
+    auth_client, prompt_template, named
+):
+    draft = _create_prompt_version(prompt_template, "v1")
+    snapshot = draft.prompt_config_snapshot
+    config = _prompt_config("Edited {{name}}")
+    payload = {"prompt_config": [config], "variable_names": {"name": ["Grace"]}}
+    if named:
+        _create_prompt_version(prompt_template, "v2")
+        payload["version"] = draft.template_version
+
+    def commit_draft():
+        # A plain commit locks only the version row, not its template.
+        PromptVersion.objects.filter(pk=draft.pk).update(
+            is_draft=False, commit_message="Keep this snapshot"
+        )
+
+    def edit_draft():
+        return auth_client.post(
+            f"/model-hub/prompt-templates/{prompt_template.pk}/run_template/",
+            payload,
+            format="json",
+        )
+
+    # The edit loads v1 as a draft, then waits on the version row. Without the
+    # version lock it would wait on its UPDATE and overwrite the commit.
+    response = _finish_blocked_write(commit_draft, edit_draft)
+
+    assert response.status_code == 200, response.content
+    draft.refresh_from_db()
+    assert not draft.is_draft
+    assert draft.commit_message == "Keep this snapshot"
+    assert draft.prompt_config_snapshot == snapshot
+    assert draft.variable_names == {"name": ["Ada"]}
+    fork_name = "v3" if named else "v2"
+    assert response.json()["result"]["version"] == fork_name
+    fork = PromptVersion.objects.get(
+        original_template=prompt_template, template_version=fork_name
+    )
+    assert fork.is_draft
+    assert fork.prompt_config_snapshot == config
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("named", [True, False], ids=["named-draft", "latest-draft"])
+def test_draft_edit_syncs_graph_after_commit(
+    auth_client, prompt_template, monkeypatch, named
+):
+    draft = _create_prompt_version(prompt_template, "v1")
+    calls = []
+
+    def record_sync(version, ptn_ids=None):
+        # Graph writes here must not run under the edit's prompt locks.
+        calls.append((connection.in_atomic_block, version.pk, version.variable_names))
+
+    monkeypatch.setattr(
+        "agent_playground.services.prompt_sync.sync_nodes_for_prompt_version",
+        record_sync,
+    )
+    variables = {"name": ["Grace"], "city": ["Paris"]}
+    payload = {
+        "prompt_config": [_prompt_config("Hello {{name}} in {{city}}")],
+        "variable_names": variables,
+    }
+    if named:
+        payload["version"] = draft.template_version
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.pk}/run_template/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert calls == [(False, draft.pk, variables)]
+
+
 @pytest.mark.django_db
 def test_run_template_prompt_run_submits_organization_id(
     auth_client, organization, workspace, user, monkeypatch
@@ -1151,6 +1407,55 @@ def test_run_template_prompt_run_submits_organization_id(
     assert response.status_code == 200
     assert str(submitted["args"][2]) == str(organization.id)
     assert submitted["args"][2] != organization
+
+
+@pytest.mark.django_db
+def test_run_result_save_preserves_new_default(auth_client, prompt_template):
+    running = _create_prompt_version(
+        prompt_template, "v1", is_default=True, is_draft=False
+    )
+    selected = _create_prompt_version(prompt_template, "v2", is_draft=False)
+    _create_prompt_version(prompt_template, "v3", is_draft=False)
+
+    selected.is_default = True
+    selected.save(update_fields=["is_default"])
+
+    # Finish the run with the v1 instance loaded before the selection.
+    running.output = ["Hello from v1"]
+    running.metadata = [{"usage": {"total_tokens": 5}}]
+    running.save(update_fields=["output", "is_draft", "updated_at", "metadata"])
+
+    running.refresh_from_db()
+    assert running.output == ["Hello from v1"]
+    assert running.metadata == [{"usage": {"total_tokens": 5}}]
+    assert not running.is_default
+    lookup = auth_client.get(
+        "/model-hub/prompt-templates/get-template-by-name/",
+        {"name": prompt_template.name},
+    )
+    assert lookup.status_code == 200
+    assert lookup.json()["version"] == "v2"
+    assert lookup.json()["is_default"] is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_default_selections_keep_last_committed_version(prompt_template):
+    from model_hub.services.prompt_service import set_default_prompt_version
+
+    def select_first():
+        # The second selector cannot see v1 until this transaction commits.
+        first = _create_prompt_version(prompt_template, "v1")
+        set_default_prompt_version(template=prompt_template, version_id=first.pk)
+
+    def select_second():
+        return _create_prompt_version(prompt_template, "v2", is_default=True).pk
+
+    last_id = _finish_blocked_write(select_first, select_second)
+
+    defaults = PromptVersion.objects.filter(
+        original_template=prompt_template, is_default=True
+    )
+    assert list(defaults.values_list("pk", flat=True)) == [last_id]
 
 
 @pytest.mark.django_db
@@ -1205,3 +1510,58 @@ def test_prompt_default_version_is_exclusive_for_set_default_and_commit(
     version_v2.refresh_from_db()
     assert version_v1.is_default is True
     assert version_v2.is_default is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("initial_default", ["v1", "v2", None])
+def test_commit_without_default_request_preserves_default(
+    auth_client, prompt_template, initial_default
+):
+    _create_prompt_version(prompt_template, "v1", is_default=initial_default == "v1")
+    target = _create_prompt_version(
+        prompt_template, "v2", is_default=initial_default == "v2"
+    )
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.pk}/commit/",
+        {"version_name": "v2", "message": "Commit revised greeting"},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    target.refresh_from_db()
+    assert target.commit_message == "Commit revised greeting"
+    assert not target.is_draft
+    defaults = PromptVersion.no_workspace_objects.filter(
+        original_template=prompt_template, is_default=True
+    ).values_list("template_version", flat=True)
+    assert list(defaults) == ([initial_default] if initial_default else [])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_commit_without_default_request_preserves_concurrent_selection(
+    auth_client, prompt_template
+):
+    _create_prompt_version(prompt_template, "v1", is_default=True)
+    target = _create_prompt_version(prompt_template, "v2")
+    target.is_default = True
+
+    def commit():
+        return auth_client.post(
+            f"/model-hub/prompt-templates/{prompt_template.pk}/commit/",
+            {"version_name": "v2", "message": "Commit revised greeting"},
+            format="json",
+        )
+
+    # The commit reads v2 as non-default, then blocks trying to update v2.
+    response = _finish_blocked_write(
+        lambda: target.save(update_fields=["is_default"]), commit
+    )
+    assert response.status_code == 200, response.content
+    target.refresh_from_db()
+    assert not target.is_draft
+    assert target.commit_message == "Commit revised greeting"
+    defaults = PromptVersion.objects.filter(
+        original_template=prompt_template, is_default=True
+    )
+    assert list(defaults.values_list("pk", flat=True)) == [target.pk]

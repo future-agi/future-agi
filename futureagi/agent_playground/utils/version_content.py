@@ -3,6 +3,7 @@ from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import (
@@ -26,11 +27,15 @@ from agent_playground.services.node_crud import (
     _create_ports_from_prompt,
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
+    lock_prompt_templates,
 )
+from tfc.routers import primary_required
 
 logger = structlog.get_logger(__name__)
 
 
+@transaction.atomic
+@primary_required
 def update_version_content(
     graph,
     version: GraphVersion,
@@ -61,7 +66,7 @@ def update_version_content(
 
     Args:
         graph: The Graph instance this version belongs to.
-        version: The GraphVersion instance to update.
+        version: The version to replace, or an unsaved version to insert.
         nodes_data: List of node data dicts with temp_ids.
         new_status: Target status ("draft" or "active").
         commit_message: Optional commit message for the version.
@@ -76,27 +81,51 @@ def update_version_content(
     if node_connections_data is None:
         node_connections_data = []
 
-    now = timezone.now()
-    Edge.no_workspace_objects.filter(graph_version=version).update(
-        deleted=True, deleted_at=now
-    )
-    NodeConnection.no_workspace_objects.filter(graph_version=version).update(
-        deleted=True, deleted_at=now
-    )
-    nodes = Node.no_workspace_objects.filter(graph_version=version)
-    Port.no_workspace_objects.filter(node__in=nodes).update(
-        deleted=True, deleted_at=now
-    )
-    PromptTemplateNode.no_workspace_objects.filter(node__in=nodes).update(
-        deleted=True, deleted_at=now
-    )
-    nodes.update(deleted=True, deleted_at=now)
+    # Resolve node types once, without saving. Only dynamic nodes use the
+    # supplied prompt; new prompts have no existing parent to lock.
+    prepared = [(_build_node(version, data), data) for data in nodes_data]
+    template_ids = set()
+    for node, data in prepared:
+        if node.node_template and node.node_template.input_mode == PortMode.DYNAMIC:
+            template_id = (data.get("prompt_template") or {}).get("prompt_template_id")
+            if template_id:
+                template_ids.add(template_id)
+
+    if not version._state.adding:
+        # A replacement also writes existing nodes. Match PATCH's node-before-
+        # template order rather than waiting on those nodes with a template held.
+        list(
+            Node.no_workspace_objects.filter(graph_version=version)
+            .order_by("pk")
+            .select_for_update(no_key=True)
+            .values_list("pk", flat=True)
+        )
+    lock_prompt_templates(template_ids, organization, workspace)
+
+    if version._state.adding:
+        version.save(force_insert=True)
+    else:
+        now = timezone.now()
+        Edge.no_workspace_objects.filter(graph_version=version).update(
+            deleted=True, deleted_at=now
+        )
+        NodeConnection.no_workspace_objects.filter(graph_version=version).update(
+            deleted=True, deleted_at=now
+        )
+        nodes = Node.no_workspace_objects.filter(graph_version=version)
+        Port.no_workspace_objects.filter(node__in=nodes).update(
+            deleted=True, deleted_at=now
+        )
+        PromptTemplateNode.no_workspace_objects.filter(node__in=nodes).update(
+            deleted=True, deleted_at=now
+        )
+        nodes.update(deleted=True, deleted_at=now)
 
     skip_validation = new_status != GraphVersionStatus.ACTIVE
 
     node_id_to_node: dict[UUID, Node] = {}
-    for node_data in nodes_data:
-        node = create_node(version, node_data, skip_validation=skip_validation)
+    for node, node_data in prepared:
+        node.save(skip_validation=skip_validation)
         node_id_to_node[node.id] = node
 
         prompt_data = node_data.get("prompt_template")
@@ -348,12 +377,18 @@ def create_node(
     Raises:
         ValidationError: If referenced node_template or graph_version not found.
     """
+    node = _build_node(version, node_data)
+    node.save(skip_validation=skip_validation)
+    return node
+
+
+def _build_node(version: GraphVersion, node_data: dict[str, Any]) -> Node:
     node_template = _resolve_node_template(node_data.get("node_template_id"))
     ref_graph_version = _resolve_ref_graph_version(
         node_data.get("ref_graph_version_id")
     )
 
-    node = Node(
+    return Node(
         id=node_data["id"],  # Use frontend-provided UUID
         graph_version=version,
         type=node_data["type"],
@@ -363,9 +398,6 @@ def create_node(
         config=node_data.get("config", {}),
         position=node_data.get("position", {}),
     )
-
-    node.save(skip_validation=skip_validation)
-    return node
 
 
 def _resolve_ref_port(ref_port_id: str | None) -> Port | None:
