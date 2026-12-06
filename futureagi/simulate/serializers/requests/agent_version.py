@@ -7,6 +7,7 @@ from simulate.models.agent_definition import (
 )
 from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
+    SecretReferenceSerializer,
     check_credential_values,
 )
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
@@ -117,14 +118,28 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
         return value
 
 
+MOVE_PROVIDER_CHOICES = (
+    "vapi",
+    "retell",
+    "retell_chat",
+    "livekit",
+    "livekit_bridge",
+)
+
+
 class AgentVersionChangeRequestSerializer(serializers.Serializer):
     """One change to a connected agent, by kind: sync the branch, a new upload, a
-    prompt or settings edit, or changed credentials."""
+    prompt or settings edit, changed credentials, or moving a hosted agent to
+    another platform or ID."""
 
-    kind = serializers.ChoiceField(choices=("sync", "upload", "credentials", "manual"))
+    kind = serializers.ChoiceField(
+        choices=("sync", "upload", "credentials", "manual", "move")
+    )
     archive_artifact_id = serializers.UUIDField(required=False)
     prompt = serializers.CharField(required=False, max_length=65_536)
     settings = HarnessAgentConfigChangeSerializer(required=False)
+    provider = serializers.ChoiceField(choices=MOVE_PROVIDER_CHOICES, required=False)
+    assistant_id = serializers.CharField(required=False, max_length=255)
     secret_values = serializers.DictField(
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
@@ -136,6 +151,12 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         ),
         required=False,
         max_length=MAX_REMOVED_NAMES,
+    )
+    files = serializers.ListField(
+        child=SecretReferenceSerializer(),
+        required=False,
+        max_length=10,
+        help_text="Credential files staged through secret-files/, by their refs.",
     )
 
     def validate_secret_values(self, value):
@@ -149,9 +170,28 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         needed = {
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
-            "credentials": ("secret_values", "remove_names"),
+            "credentials": ("secret_values", "remove_names", "files"),
+            "move": ("provider", "assistant_id"),
         }.get(kind, ())
-        if needed and not any(name in attrs for name in needed):
+        allowed = {
+            "upload": ("archive_artifact_id",),
+            "manual": ("prompt", "settings"),
+            "credentials": ("secret_values", "remove_names", "files"),
+            "move": ("provider", "assistant_id", "secret_values"),
+        }.get(kind, ())
+        if kind == "move":
+            for required_field in needed:
+                if not attrs.get(required_field):
+                    raise serializers.ValidationError(
+                        {required_field: f"required for kind {kind}"}
+                    )
+            trimmed_id = str(attrs.get("assistant_id") or "").strip()
+            if not trimmed_id:
+                raise serializers.ValidationError(
+                    {"assistant_id": "required for kind move"}
+                )
+            attrs["assistant_id"] = trimmed_id
+        elif needed and not any(name in attrs for name in needed):
             raise serializers.ValidationError({needed[0]: f"required for kind {kind}"})
         extra = [
             name
@@ -159,17 +199,22 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                 "archive_artifact_id",
                 "prompt",
                 "settings",
+                "provider",
+                "assistant_id",
                 "secret_values",
                 "remove_names",
+                "files",
             )
-            if name in attrs and name not in needed
+            if name in attrs and name not in allowed
         ]
         if extra:
             raise serializers.ValidationError(
                 {extra[0]: f"not part of a {kind} change"}
             )
         if kind == "credentials":
-            if not attrs.get("secret_values") and not attrs.get("remove_names"):
+            if not any(
+                attrs.get(name) for name in ("secret_values", "remove_names", "files")
+            ):
                 raise serializers.ValidationError(
                     {"secret_values": "nothing to change"}
                 )
