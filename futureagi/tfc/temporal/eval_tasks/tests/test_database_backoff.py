@@ -624,9 +624,8 @@ async def test_idle_floor_reaps_do_not_hold_off_the_periodic_reap(monkeypatch, p
                 "config_summary": "",
             }
         if name == "reap_stale_running_activity":
-            reaps.append(
-                (int((clock[0] - start).total_seconds()), arg.no_dispatch_in_flight)
-            )
+            seconds = int((clock[0] - start).total_seconds())
+            reaps.append((seconds, arg.no_dispatch_in_flight, arg.own_claims_since))
             return {"requeued": 0, "failed": 0}
         if name == "claim_eval_batch_activity":
             return {"entry_ids": []}
@@ -658,12 +657,15 @@ async def test_idle_floor_reaps_do_not_hold_off_the_periodic_reap(monkeypatch, p
 
     # Floor reaps at 0 (start), 350 and 1,050 s; periodic at 700 and 1,400 s.
     # Had the 1,050 s floor reap restarted the interval, 1,400 s would not be due.
+    # A periodic reap carries the run's start, so only rows stamped since then
+    # lose the floor.
+    own = start.isoformat() if patched else None
     assert reaps == [
-        (0, False),
-        (350, False),
-        (700, patched),
-        (1_050, False),
-        (1_400, patched),
+        (0, False, None),
+        (350, False, None),
+        (700, patched, own),
+        (1_050, False, None),
+        (1_400, patched, own),
     ]
 
 

@@ -5,16 +5,20 @@ keeps dying after ``max_attempts`` reclaims, so it can't block task completion.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import structlog
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from tfc.settings.runtime_setting_specs import LONGEST_RUNNING_ENTRY_SECONDS
-from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+from tracer.models.observation_span import (
+    EvalEntryStatus,
+    EvalLogger,
+    EvalRecalculation,
+)
 
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
@@ -70,6 +74,10 @@ def effective_stale_seconds(
     task id while it runs. So nothing of its own is waiting on a RUNNING entry
     there, and the same residual holds: a timed-out evaluation's thread whose
     write the claim-epoch fence refuses, at the price of a second evaluation.
+    That covers only rows the run itself stamped, so ``_reap_sync`` applies
+    this threshold to rows stamped since the run started (``own_claims_since``
+    in ``reap_stale_running``) and keeps the floor for older ones, which a
+    previous execution may have left with an activity still queued.
 
     Without that evidence — a progressing workflow, or a describe that could
     not answer — the floor applies. ``reap_stale_running`` itself stays exact:
@@ -81,19 +89,43 @@ def effective_stale_seconds(
 
 
 def reap_stale_running(
-    task: EvalTask, *, older_than_seconds: int, max_attempts: int
+    task: EvalTask,
+    *,
+    older_than_seconds: int,
+    max_attempts: int,
+    own_claims_since: datetime | None = None,
+    own_older_than_seconds: int | None = None,
 ) -> tuple[int, int]:
     """Reclaim entries stuck in ``running`` longer than ``older_than_seconds``.
 
     Returns ``(requeued, failed)``: under the cap → back to ``pending``
     (attempts incremented); at/over the cap → ``errored`` permanently.
+
+    With ``own_claims_since`` and ``own_older_than_seconds`` (a continuous
+    run's periodic reap), rows last stamped at or after ``own_claims_since``
+    are also reclaimed once older than ``own_older_than_seconds``. Rows of an
+    open Recalculate are not: their replacement is evaluated inside the user's
+    request, and a stale one is finished by
+    ``recalculate.recover_stale_recalculations``. A row a previous execution
+    claimed but whose queued run only started after ``own_claims_since`` is
+    re-stamped by ``run_entry`` and so counts as this run's; the claim-epoch
+    fence still refuses the write it loses.
     """
     now = timezone.now()
     cutoff = now - timedelta(seconds=older_than_seconds)
+    stale_when = Q(updated_at__lt=cutoff)
+    if own_claims_since is not None and own_older_than_seconds is not None:
+        own_cutoff = now - timedelta(seconds=own_older_than_seconds)
+        recalculating = Exists(
+            EvalRecalculation.objects.filter(replacement_id=OuterRef("pk"))
+        )
+        stale_when |= Q(
+            ~recalculating, updated_at__gte=own_claims_since, updated_at__lt=own_cutoff
+        )
     stale = EvalLogger.objects.filter(
+        stale_when,
         eval_task_id=str(task.id),
         status=EvalEntryStatus.RUNNING,
-        updated_at__lt=cutoff,
     )
     failed = stale.filter(attempts__gte=max_attempts).update(
         status=EvalEntryStatus.ERRORED,

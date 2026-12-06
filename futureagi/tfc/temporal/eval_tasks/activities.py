@@ -365,6 +365,7 @@ def _reap_sync(
     *,
     require_running: bool = False,
     no_dispatch_in_flight: bool = False,
+    own_claims_since: str | None = None,
 ) -> dict:
     """Reclaim entries stuck running past ``older_than_seconds`` (e.g. a worker
     crashed mid-eval).
@@ -385,12 +386,20 @@ def _reap_sync(
     ``effective_stale_seconds``, and applying it here rather than in the
     workflow keeps the threshold out of the replayed command stream.
 
+    A continuous run's periodic reap sends ``no_dispatch_in_flight`` with
+    ``own_claims_since``, its start. Rows last stamped at or after that start
+    get the requested threshold (``effective_stale_seconds``); older rows keep
+    the floor, and so does every row when ``own_claims_since`` is missing.
+
     Returns ``{"requeued", "failed", "older_than_seconds"}``, the last being the
     threshold actually applied so the activity logs what it did, not what it
-    was asked for.
+    was asked for. A periodic reap adds ``own_claims_older_than_seconds``, the
+    threshold applied to the run's own rows.
     """
     close_old_connections()
     try:
+        from datetime import datetime
+
         from tracer.models.eval_task import EvalTask
         from tracer.services.eval_tasks.reaper import (
             effective_stale_seconds,
@@ -400,8 +409,17 @@ def _reap_sync(
         stale_seconds = effective_stale_seconds(
             older_than_seconds,
             workflow_confirmed_stopped=workflow_confirmed_stopped,
-            no_dispatch_in_flight=no_dispatch_in_flight,
         )
+        own_since = own_seconds = None
+        if (
+            no_dispatch_in_flight
+            and own_claims_since
+            and not workflow_confirmed_stopped
+        ):
+            own_since = datetime.fromisoformat(own_claims_since)
+            own_seconds = effective_stale_seconds(
+                older_than_seconds, no_dispatch_in_flight=True
+            )
         with transaction.atomic() if require_running else nullcontext():
             if require_running:
                 from tracer.services.eval_tasks.running_task import (
@@ -421,13 +439,20 @@ def _reap_sync(
             else:
                 task = EvalTask.objects.get(id=task_id)
             requeued, failed = reap_stale_running(
-                task, older_than_seconds=stale_seconds, max_attempts=max_attempts
+                task,
+                older_than_seconds=stale_seconds,
+                max_attempts=max_attempts,
+                own_claims_since=own_since,
+                own_older_than_seconds=own_seconds,
             )
-        return {
+        result = {
             "requeued": requeued,
             "failed": failed,
             "older_than_seconds": stale_seconds,
         }
+        if own_seconds is not None:
+            result["own_claims_older_than_seconds"] = own_seconds
+        return result
     finally:
         close_old_connections()
 
@@ -809,6 +834,8 @@ async def reap_stale_running_activity(input: CheckedReapInput) -> ReapOutput:
     )
     if getattr(input, "no_dispatch_in_flight", False):
         guard["no_dispatch_in_flight"] = True
+        if getattr(input, "own_claims_since", None):
+            guard["own_claims_since"] = input.own_claims_since
     async with Heartbeater():
         result = await otel_sync_to_async(_reap_sync, thread_sensitive=False)(
             input.task_id,
@@ -823,6 +850,7 @@ async def reap_stale_running_activity(input: CheckedReapInput) -> ReapOutput:
         requeued=result["requeued"],
         failed=result["failed"],
         older_than_seconds=result["older_than_seconds"],
+        own_claims_older_than_seconds=result.get("own_claims_older_than_seconds"),
     )
     return ReapOutput(
         requeued=result["requeued"],

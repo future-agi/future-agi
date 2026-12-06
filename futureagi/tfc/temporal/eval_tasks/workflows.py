@@ -192,7 +192,10 @@ _CONTINUOUS_IDLE_REAP_PATCH = "continuous-eval-idle-reap-v1"
 # a continue-as-new and then ninety more minutes. The run now also reaps every
 # ``_PERIODIC_REAP_INTERVAL`` of workflow time, before a claim and so after the
 # previous batch has returned: nothing it dispatched is in flight, which is
-# what ``no_dispatch_in_flight`` tells the reaper. Rows still younger than
+# what ``no_dispatch_in_flight`` tells the reaper. That holds only for rows
+# this run stamped, so the reap also sends the run's start
+# (``own_claims_since``): older rows, which a previous execution may have left
+# with an activity still queued, keep the floor. Rows still younger than
 # ``ReapInput.older_than_seconds`` are left alone, and a late write from a
 # timed-out thread is refused by the claim-epoch fence.
 #
@@ -422,6 +425,7 @@ async def _reap(
     workflow_confirmed_stopped: bool = False,
     first_closed: bool = False,
     no_dispatch_in_flight: bool = False,
+    own_claims_since: str | None = None,
 ) -> dict:
     """Reclaim entries a previous execution abandoned in ``running``.
 
@@ -443,6 +447,7 @@ async def _reap(
             task_id=task_id,
             workflow_confirmed_stopped=workflow_confirmed_stopped,
             no_dispatch_in_flight=no_dispatch_in_flight,
+            own_claims_since=own_claims_since,
         )
     )
     reaped: dict = await workflow.execute_activity(
@@ -867,8 +872,10 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
         self._paused = self._paused or state.pause_requested
         labelled = marked_running = reconciled = reaped = False
         polls = 0
-        # When this run last reaped between batches (or started).
-        last_reap = workflow.now()
+        # When this run started, and when it last reaped periodically. Rows
+        # stamped before the start are not this run's own claims, so even its
+        # periodic reap leaves them to the floor.
+        run_started = last_reap = workflow.now()
         while True:
             wait = False
             try:
@@ -911,6 +918,9 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                                 state.task_id,
                                 workflow_confirmed_stopped=state.workflow_confirmed_stopped,
                                 no_dispatch_in_flight=periodic,
+                                own_claims_since=(
+                                    run_started.isoformat() if periodic else None
+                                ),
                             )
                             reaped = True
                             # Moved only once the reap has returned, so a reap

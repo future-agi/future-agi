@@ -441,6 +441,71 @@ class TestReapActivitySync:
         # does not make the reap indiscriminate.
         assert fresh.status == EvalEntryStatus.RUNNING
 
+    def test_a_periodic_reap_takes_only_the_runs_own_stale_rows(
+        self, eval_task, make_pending_entries
+    ):
+        """A live run's periodic reap waives the floor only for rows stamped
+        since the run started. A row from before the start may belong to an
+        execution that left an activity queued, and a Recalculate replacement
+        is evaluated inside the user's request: both keep the floor. Without
+        the run's start, nothing is waived."""
+        from tfc.temporal.eval_tasks.activities import _reap_sync
+        from tfc.temporal.eval_tasks.types import ReapInput
+        from tracer.models.observation_span import EvalRecalculation
+        from tracer.services.eval_tasks.reaper import MIN_STALE_RUNNING_SECONDS
+
+        task_id = str(eval_task.id)
+        asked = ReapInput(task_id=task_id).older_than_seconds
+        now = timezone.now()
+        run_started = now - timedelta(seconds=asked + 300)
+        inherited, own, recalculating, previous = make_pending_entries(
+            eval_task, 4, status=EvalEntryStatus.RUNNING
+        )
+        # Stamped before this run started, 1,000 s ago: under the floor.
+        EvalLogger.objects.filter(id=inherited.id).update(
+            updated_at=run_started - timedelta(seconds=100), attempts=0
+        )
+        EvalLogger.objects.filter(id__in=[own.id, recalculating.id]).update(
+            updated_at=now - timedelta(seconds=asked + 60), attempts=0
+        )
+        EvalLogger.objects.filter(id=previous.id).update(
+            status=EvalEntryStatus.COMPLETED
+        )
+        EvalRecalculation.objects.create(
+            replacement=recalculating,
+            previous=previous,
+            eval_task_id=task_id,
+            started_at=now - timedelta(seconds=asked + 60),
+        )
+
+        def statuses():
+            return dict(
+                EvalLogger.objects.filter(
+                    id__in=[inherited.id, own.id, recalculating.id]
+                ).values_list("id", "status")
+            )
+
+        blind = _reap_sync(task_id, asked, 3, no_dispatch_in_flight=True)
+        assert (blind["requeued"], blind["failed"]) == (0, 0)
+        assert "own_claims_older_than_seconds" not in blind
+
+        out = _reap_sync(
+            task_id,
+            asked,
+            3,
+            no_dispatch_in_flight=True,
+            own_claims_since=run_started.isoformat(),
+        )
+
+        assert (out["requeued"], out["failed"]) == (1, 0)
+        assert out["older_than_seconds"] == MIN_STALE_RUNNING_SECONDS
+        assert out["own_claims_older_than_seconds"] == asked
+        assert statuses() == {
+            inherited.id: EvalEntryStatus.RUNNING,
+            own.id: EvalEntryStatus.PENDING,
+            recalculating.id: EvalEntryStatus.RUNNING,
+        }
+
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
@@ -680,6 +745,18 @@ async def test_the_reap_activity_passes_no_dispatch_in_flight_through(monkeypatc
         ReapInput(task_id="task-id", no_dispatch_in_flight=True)
     )
     assert seen == {"confirmed": False, "no_dispatch_in_flight": True}
+
+    seen.clear()
+    since = "2026-01-01T00:00:00+00:00"
+    await activities.reap_stale_running_activity(
+        ReapInput(task_id="task-id", no_dispatch_in_flight=True, own_claims_since=since)
+    )
+    assert seen == {
+        "confirmed": False,
+        "no_dispatch_in_flight": True,
+        "own_claims_since": since,
+    }
+    assert ReapInput(task_id="t").own_claims_since is None
 
 
 def test_the_periodic_reap_is_due_once_its_interval_has_passed():

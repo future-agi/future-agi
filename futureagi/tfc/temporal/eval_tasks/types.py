@@ -138,6 +138,12 @@ class ReapInput:
     # Defaulted, so older histories replay with False, and a worker that does
     # not know the field yet applies the floor.
     no_dispatch_in_flight: bool = False
+    # Sent with ``no_dispatch_in_flight``: when this run started (workflow
+    # time, ISO 8601). Only rows last stamped at or after it are this run's
+    # own and get the requested threshold; older rows, which a previous
+    # execution may have left with an activity still queued, keep the floor.
+    # Without it ``no_dispatch_in_flight`` applies the floor to every row.
+    own_claims_since: str | None = None
 
 
 @dataclass
