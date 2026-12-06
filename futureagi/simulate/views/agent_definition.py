@@ -79,6 +79,18 @@ try:
     from ee.voice.services.vapi_service import VapiService
 except ImportError:
     VapiService = _ee_stub("VapiService")
+try:
+    from ee.voice.exceptions import VapiApiError
+except ImportError:
+
+    class VapiApiError(Exception):
+        """Placeholder so isinstance checks work when ee/ is absent."""
+
+        def __init__(self, message="", status_code=None, **kwargs):
+            self.status_code = status_code
+            super().__init__(message)
+
+
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -115,6 +127,52 @@ def _conflict(exc: HostedHarnessError) -> Response:
         build_error_envelope(exc.message, status_code=exc.status_code, code=exc.code),
         status=exc.status_code,
     )
+
+
+PROVIDER_FETCH_FAILED_MESSAGE = "Please recheck your API key and assistant ID"
+PROVIDER_TIMEOUT_MESSAGE = (
+    "The provider did not respond in time. Please try again in a moment."
+)
+PROVIDER_UNREACHABLE_MESSAGE = (
+    "Could not reach the provider. Please try again in a moment."
+)
+PROVIDER_UNAVAILABLE_MESSAGE = (
+    "The provider is temporarily unavailable. Please try again in a moment."
+)
+PROVIDER_INVALID_KEY_MESSAGE = (
+    "The provider rejected this API key. Please check the key and try again."
+)
+PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE = (
+    "No assistant with this ID was found for this API key. "
+    "Please check the assistant ID."
+)
+
+
+def _provider_fetch_error_response(gm, exc):
+    """Map a provider lookup failure to a response with an accurate message.
+
+    Never returns 401/403: the web client treats those as its own session
+    failing, so a rejected provider key is reported as a 400.
+    """
+    # ConnectTimeout is both a Timeout and a ConnectionError; check Timeout first.
+    if isinstance(exc, requests.exceptions.Timeout):
+        return gm.custom_error_response(
+            status.HTTP_504_GATEWAY_TIMEOUT, PROVIDER_TIMEOUT_MESSAGE
+        )
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return gm.custom_error_response(
+            status.HTTP_502_BAD_GATEWAY, PROVIDER_UNREACHABLE_MESSAGE
+        )
+    if isinstance(exc, VapiApiError):
+        if exc.status_code in (401, 403):
+            return gm.bad_request(PROVIDER_INVALID_KEY_MESSAGE)
+        if exc.status_code == 404:
+            return gm.bad_request(PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE)
+        if exc.status_code == 429 or (exc.status_code or 0) >= 500:
+            return gm.custom_error_response(
+                status.HTTP_502_BAD_GATEWAY, PROVIDER_UNAVAILABLE_MESSAGE
+            )
+    return gm.bad_request(PROVIDER_FETCH_FAILED_MESSAGE)
 
 
 def soft_delete_agent_definition_and_versions(agent):
@@ -783,7 +841,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.error(
                 "fetch_assistant_from_provider_failed", error_type=type(e).__name__
             )
-            return self._gm.bad_request("Please recheck your API key and assistant ID")
+            return _provider_fetch_error_response(self._gm, e)
 
 
 class EditAgentDefinitionView(APIView):

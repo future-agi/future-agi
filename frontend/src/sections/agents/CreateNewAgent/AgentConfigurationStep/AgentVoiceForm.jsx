@@ -208,11 +208,13 @@ export default function AgentVoiceForm() {
     meta: {
       errorHandled: true,
     },
-    onError: () => {
-      setError("assistantId", {
-        type: "manual",
-        message: `Syncing with ${selectedProvider} failed, Recheck the ID `,
-      });
+    onError: (error) => {
+      // Prefer the backend's reason (timeout, rejected key, unknown ID).
+      const reason =
+        typeof error?.message === "string" && error.message.trim()
+          ? error.message
+          : `Syncing with ${selectedProvider} failed, Recheck the ID `;
+      setError("assistantId", { type: "manual", message: reason });
     },
   });
 
