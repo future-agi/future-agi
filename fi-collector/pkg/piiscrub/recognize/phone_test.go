@@ -1,6 +1,7 @@
 package recognize
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nyaruka/phonenumbers"
@@ -103,6 +104,102 @@ func TestPhoneParityChargesEachCandidateOnce(t *testing.T) {
 	}
 	if found, ok := collectPhonesParity("call 2125550123", nil, func() bool { return false }); ok || found != nil {
 		t.Fatal("a refused candidate must discard the scan")
+	}
+}
+
+// phoneFiller is n one-digit candidates. One digit is below the digit floor,
+// so a filler candidate is neither parsed nor charged and has no split: it
+// costs nothing from the budget and exactly one try of every region pass.
+// That is the cheapest way to use up a pass, about two bytes per try.
+func phoneFiller(n int) string {
+	return strings.Repeat("1,", n)
+}
+
+// The filler is what the try tests below assume.
+func TestPhoneFillerCandidates(t *testing.T) {
+	const n = 5
+	locs := phoneCandidateRE.FindAllStringIndex(phoneFiller(n), -1)
+	if len(locs) != n {
+		t.Fatalf("filler has %d candidates, want %d", len(locs), n)
+	}
+	for _, loc := range locs {
+		if loc[1]-loc[0] != 1 {
+			t.Fatal("a filler candidate is not a single digit")
+		}
+	}
+	if phoneDigitCount("1") >= phoneDigitFloor {
+		t.Fatal("a filler candidate would reach the parser")
+	}
+}
+
+// Python's pass stops silently when its tries run out, between candidates
+// (_find) or between the splits of one candidate (_extract_inner_match). In
+// either place a candidate or split left untried refuses the scan here.
+func TestPhoneParityRunsOutOfTries(t *testing.T) {
+	const number = "2125550123"
+	pass := func(text string, tries int) *phonePass {
+		s := &phoneScan{text: text, admit: func() bool { return true }}
+		return &phonePass{phoneScan: s, region: "US", tries: tries}
+	}
+	filler := phoneFiller(3)
+	text := filler + number
+	if _, _, r := pass(text, 3).find(0); r != phoneRefused {
+		t.Error("a candidate after the last try was not refused")
+	}
+	if s, e, r := pass(text, 4).find(0); r != phoneFound || text[s:e] != number {
+		t.Error("the number on the last try was not found")
+	}
+	// Running out at the end of the text leaves nothing unsearched.
+	if _, _, r := pass(filler, 3).find(0); r != phoneNone {
+		t.Error("filler with no candidate after it was refused")
+	}
+	// "9 9 2125550123" is one candidate, and twelve digits are not a valid US
+	// number. Its white-space splits try "9" (the text before the first
+	// split), "9" and then the number, so two tries stop short of the number
+	// and three find it. find alone would not notice the untried split: the
+	// text ends with this candidate.
+	split := "9 9 " + number
+	if pass(split, 1).verify(split) {
+		t.Fatal("assumption: the whole candidate is not a valid US number")
+	}
+	if _, _, r := pass(split, 2).find(0); r != phoneRefused {
+		t.Error("an untried split was not refused")
+	}
+	if s, e, r := pass(split, 3).find(0); r != phoneFound || split[s:e] != number {
+		t.Error("the number in the last split was not found")
+	}
+}
+
+// End to end at the real limit. phoneMaxTries filler candidates use up the US
+// pass before a valid number; Python returns that text unchanged. Ingest
+// masks the whole value as a per-value refusal instead, and Analyze, which
+// has no refusal result and runs without the limit, reports the number. One
+// filler candidate fewer leaves the US pass its last try for the number. The
+// default superset has no try limit and masks the number as before. The
+// inputs are about 131 KB, the smallest that reach the limit. The parity
+// scans make about fifteen region passes in all, each running a dozen small
+// patterns on each of the 65,535 filler candidates; the candidate pattern
+// itself runs once per position per scan.
+func TestPhoneParityTryLimitFailsClosed(t *testing.T) {
+	const number = "2125550123"
+	over := phoneFiller(phoneMaxTries) + number
+	under := phoneFiller(phoneMaxTries-1) + number
+
+	if got, reason := new(FindingBudget).RedactWith(over, PhoneParity); got != UnscannableValue || reason != ValueLimit {
+		t.Fatal("a number after the try limit was not masked as unscannable")
+	}
+	if got := Anonymize(over, AnalyzeWith(over, PhoneParity)); got != phoneFiller(phoneMaxTries)+"<PHONE_NUMBER>" {
+		t.Fatal("Analyze missed the number after the try limit")
+	}
+
+	// Only the number is charged: the filler never reaches the budget.
+	b := new(FindingBudget)
+	if got, reason := b.RedactWith(under, PhoneParity); got != phoneFiller(phoneMaxTries-1)+"<PHONE_NUMBER>" || reason != WithinLimits || b.used != 1 {
+		t.Fatalf("the number on the last try was not masked (%d candidates charged)", b.used)
+	}
+
+	if got, reason := new(FindingBudget).Redact(over); got != phoneFiller(phoneMaxTries)+"<PHONE_NUMBER>" || reason != WithinLimits {
+		t.Fatal("the superset output changed")
 	}
 }
 

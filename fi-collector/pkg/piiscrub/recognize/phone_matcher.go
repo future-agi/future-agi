@@ -41,7 +41,8 @@ func (m PhoneMatcher) find(text string, other []Finding) []Finding {
 }
 
 // collect runs the selected recognizer under the caller's budget. A false
-// result means the budget refused a candidate and the scan is discarded.
+// result means the budget refused a candidate, or the parity matcher ran out
+// of tries with candidates left, and the scan is discarded.
 func (m PhoneMatcher) collect(text string, other []Finding, admit func() bool) ([]Finding, bool) {
 	if m == PhoneParity {
 		return collectPhonesParity(text, other, admit)

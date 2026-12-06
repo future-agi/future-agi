@@ -30,8 +30,12 @@ import (
 
 const phoneScore = 0.4
 
-// phoneMaxTries is the matcher's default max_tries. After this many failed
-// candidates a region pass stops looking, even if the text goes on.
+// phoneMaxTries is the matcher's default max_tries: a region pass gives up
+// after this many failed attempts. Python then stops silently, so a number
+// placed after enough failing filler is never reported. On the ingest path a
+// pass that runs out with a candidate left refuses the scan instead (see find
+// and extractInnerMatch), so the value is masked rather than stored with the
+// number in clear.
 const phoneMaxTries = 65535
 
 // phoneRegions are Presidio's default regions (US, UK, DE, FE, IL, IN, CA and
@@ -129,7 +133,9 @@ type phoneResult uint8
 const (
 	phoneNone phoneResult = iota
 	phoneFound
-	phoneRefused // the budget refused a candidate: discard the scan
+	// phoneRefused: the budget refused a candidate, or a pass ran out of
+	// tries with text left to search. Either way discard the scan.
+	phoneRefused
 )
 
 // phoneScan is one text's parity scan across all region passes. A distinct
@@ -159,16 +165,26 @@ type phonePass struct {
 }
 
 // findPhonesParity is collectPhonesParity without a budget, for Analyze.
+// Analyze has no refusal result and applies no other limit, so it also runs
+// without the try limit: it reports every match, including those after the
+// point where Python's pass would have stopped. Refusing would instead drop
+// every finding, those of the other entities included. It never refuses.
 func findPhonesParity(text string, out []Finding) []Finding {
-	out, _ = collectPhonesParity(text, out, func() bool { return true })
+	out, _ = scanPhonesParity(text, out, func() bool { return true }, math.MaxInt)
 	return out
 }
 
 // collectPhonesParity appends a finding for each distinct match of the region
 // passes, scored like every other finding: de-duplication and the anonymizer
 // resolve overlaps with other entities. A false result means the budget
-// refused a candidate; the caller discards the whole scan.
+// refused a candidate, or a region pass ran out of tries before it had
+// searched the whole text; the caller discards the whole scan.
 func collectPhonesParity(text string, out []Finding, admit func() bool) ([]Finding, bool) {
+	return scanPhonesParity(text, out, admit, phoneMaxTries)
+}
+
+// scanPhonesParity is collectPhonesParity with maxTries tries per region pass.
+func scanPhonesParity(text string, out []Finding, admit func() bool, maxTries int) ([]Finding, bool) {
 	if strings.IndexFunc(text, unicode.IsDigit) < 0 {
 		return out, true
 	}
@@ -178,7 +194,7 @@ func collectPhonesParity(text string, out []Finding, admit func() bool) ([]Findi
 			phoneScan: s,
 			region:    region,
 			plusOnly:  phonenumbers.GetCountryCodeForRegion(region) == 0,
-			tries:     phoneMaxTries,
+			tries:     maxTries,
 		}
 		for index := 0; ; {
 			start, end, r := p.find(index)
@@ -203,12 +219,18 @@ func collectPhonesParity(text string, out []Finding, admit func() bool) ([]Findi
 	return out, true
 }
 
-// find is the matcher's _find: the next match at or after index.
+// find is the matcher's _find: the next match at or after index. Python's
+// loop ends silently once the tries run out, so any text after that point is
+// never searched and failing filler can hide a number. Here a candidate that
+// is left when the tries run out refuses the scan instead.
 func (p *phonePass) find(index int) (int, int, phoneResult) {
-	for p.tries > 0 {
+	for {
 		start, end, ok := p.candidateAfter(index)
 		if !ok {
-			break
+			return 0, 0, phoneNone
+		}
+		if p.tries <= 0 {
+			return 0, 0, phoneRefused
 		}
 		candidate := p.text[start:end]
 		// A slash or backslash before an "x" starts a second number's
@@ -222,7 +244,6 @@ func (p *phonePass) find(index int) (int, int, phoneResult) {
 		index = start + len(candidate)
 		p.tries--
 	}
-	return 0, 0, phoneNone
 }
 
 // candidateAfter returns the leftmost match of the candidate pattern at or
@@ -274,7 +295,9 @@ func (p *phonePass) extractMatch(candidate string, offset int) (int, int, phoneR
 
 // extractInnerMatch is _extract_inner_match. For the first split of each
 // kind it also tries the text before the split. Every failed attempt uses up
-// a try, as upstream.
+// a try, as upstream. Upstream also stops silently when the tries run out
+// here; a split left untried refuses the scan, as in find. find alone would
+// not notice, because it resumes after this candidate.
 func (p *phonePass) extractInnerMatch(candidate string, offset int) (int, int, phoneResult) {
 	for _, re := range phoneInnerREs {
 		loc := re.FindStringSubmatchIndex(candidate)
@@ -302,6 +325,9 @@ func (p *phonePass) extractInnerMatch(candidate string, offset int) (int, int, p
 					loc[i] += next
 				}
 			}
+		}
+		if loc != nil {
+			return 0, 0, phoneRefused
 		}
 	}
 	return 0, 0, phoneNone

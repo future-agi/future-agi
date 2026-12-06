@@ -180,8 +180,10 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 		case recognize.ValueLimit:
 			c.byCap++
 			// Reaching the per-value limit charges that many candidates, so an
-			// attempt records only a few such values. Keep them even when the
-			// cache is full, so a repeat is masked without being charged again.
+			// attempt records only a few such values. A parity try-limit mask
+			// charges nothing but needs a text of about 130 KB or more, so the
+			// body size bounds those. Keep them even when the cache is full, so
+			// a repeat is masked without being scanned again.
 			if c.capped == nil {
 				c.capped = make(map[string]struct{})
 			}

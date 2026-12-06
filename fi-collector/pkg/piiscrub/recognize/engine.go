@@ -207,6 +207,13 @@ func (b *FindingBudget) RedactWith(text string, phone PhoneMatcher) (string, Lim
 		return true
 	})
 	if !ok {
+		if reason == WithinLimits {
+			// No admit refused, so the parity phone matcher ran out of tries
+			// (phone.go). That depends only on the text, like the per-value
+			// cap, so report it as one: callers then count and cache the mask.
+			// The superset refuses only through admit and never gets here.
+			reason = ValueLimit
+		}
 		return UnscannableValue, reason
 	}
 	return Anonymize(text, removeDuplicates(found)), WithinLimits
