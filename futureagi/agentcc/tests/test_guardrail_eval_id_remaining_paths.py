@@ -586,37 +586,6 @@ def test_key_policy_that_reached_no_gateway_key_starts_running(
     _apply(auth_client, organization, policy, [_key(organization)], refused=True)
 
 
-# Org-config create with rules beside a checks list -------------------------
-
-
-def test_rules_beside_a_checks_list_do_not_write_the_editor_policy(
-    auth_client: APIClient, organization: Organization
-) -> None:
-    AgentccOrgConfig.no_workspace_objects.create(
-        organization=organization, version=1, is_active=True
-    )
-    # Push runs the checks list. The rule never runs, so it neither needs a
-    # template nor reaches the editor's policy, which a sync would run.
-    guardrails = {"checks": [SELECTED], "rules": [ON]}
-    with patch(ORG_PUSH, return_value=True) as push:
-        response = auth_client.post(ORG, {"guardrails": guardrails}, format="json")
-    assert response.status_code == 200, response.json()
-    push.assert_called_once()
-    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
-        organization=organization
-    ).exists()
-    assert _active(organization).guardrails["checks"] == [SELECTED]
-    assert _running(organization)[NAME]["config"]["eval_ids"] == ["7"]
-
-    # A selected rule does not cover a list entry that push runs without one.
-    custom = {"name": "custom", "enabled": True, "config": {"provider": "futureagi"}}
-    guardrails = {"checks": [SELECTED, custom], "rules": [SELECTED]}
-    with patch(ORG_PUSH, return_value=True) as push:
-        response = auth_client.post(ORG, {"guardrails": guardrails}, format="json")
-    _assert_missing(response, "guardrails.checks[1].config.eval_ids")
-    push.assert_not_called()
-
-
 # The policy admin form -------------------------------------------------------
 
 _FORM_FIELDS = (

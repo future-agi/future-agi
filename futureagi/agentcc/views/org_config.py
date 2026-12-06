@@ -94,11 +94,6 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
-            # Push runs a non-empty checks list and ignores rules beside it. A
-            # list alone never writes the editor's policy, so rules beside it
-            # must not either: the policy would hold checks that never ran.
-            if isinstance(raw_checks, list) and raw_checks:
-                raw_rules = None
 
             with transaction.atomic():
                 policy = None
