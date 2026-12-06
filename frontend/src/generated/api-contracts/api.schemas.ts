@@ -24922,6 +24922,57 @@ export const AgentDefinitionResponseApiAuthenticationMethod = {
   api_key: "api_key",
 } as const;
 
+export type AgentEpochConstraintsApiSurfacesItem =
+  (typeof AgentEpochConstraintsApiSurfacesItem)[keyof typeof AgentEpochConstraintsApiSurfacesItem];
+
+export const AgentEpochConstraintsApiSurfacesItem = {
+  prompt: "prompt",
+  tools: "tools",
+  settings: "settings",
+  code: "code",
+} as const;
+
+export type AgentEpochModelConstraintApiMode =
+  (typeof AgentEpochModelConstraintApiMode)[keyof typeof AgentEpochModelConstraintApiMode];
+
+export const AgentEpochModelConstraintApiMode = {
+  locked: "locked",
+  approved: "approved",
+} as const;
+
+export interface AgentEpochModelConstraintApi {
+  mode: AgentEpochModelConstraintApiMode;
+  /** @maxItems 50 */
+  approved: string[];
+}
+
+export interface AgentEpochConstraintsApi {
+  surfaces: AgentEpochConstraintsApiSurfacesItem[];
+  /** @maxItems 200 */
+  locked_paths: string[];
+  model: AgentEpochModelConstraintApi;
+  /**
+   * @minimum 1
+   * @maximum 50000
+   */
+  budget_credits: number;
+  /**
+   * @minimum 1
+   * @maximum 1440
+   */
+  max_minutes: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  cost_margin_pct: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  reply_latency_margin_pct: number;
+}
+
 /**
  * Headers to be sent to the websocket server
  */
@@ -24997,6 +25048,7 @@ export interface AgentDefinitionResponseApi {
   readonly livekit_agent_name?: string;
   readonly livekit_config_json?: string;
   readonly livekit_max_concurrency?: string;
+  epoch_constraints?: AgentEpochConstraintsApi;
 }
 
 export interface AgentDefinitionCreateResponseApi {
@@ -25172,6 +25224,20 @@ export interface AgentFoundCheckApi {
   done_at: string;
 }
 
+export interface AgentMustPassEnvironmentApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+  /** @minimum 0 */
+  readonly count?: number;
+}
+
+export interface AgentMustPassSummaryApi {
+  /** @minimum 0 */
+  readonly total?: number;
+  readonly environments?: readonly AgentMustPassEnvironmentApi[];
+}
+
 export interface AgentDefinitionDetailResponseApi {
   readonly id?: string;
   /**
@@ -25235,6 +25301,7 @@ export interface AgentDefinitionDetailResponseApi {
   readonly livekit_agent_name?: string;
   readonly livekit_config_json?: string;
   readonly livekit_max_concurrency?: string;
+  epoch_constraints?: AgentEpochConstraintsApi;
   readonly versions?: readonly string[];
   readonly active_version?: AgentDefinitionDetailResponseApiActiveVersion;
   readonly version_count?: number;
@@ -25252,6 +25319,7 @@ export interface AgentDefinitionDetailResponseApi {
   found_check?: AgentFoundCheckApi;
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
+  must_pass_summary?: AgentMustPassSummaryApi;
 }
 
 export type AgentBuildPreflightCheckApiStatus =
@@ -25313,6 +25381,57 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
   [key: string]: unknown;
 };
 
+export type AgentEpochConstraintsPatchApiSurfacesItem =
+  (typeof AgentEpochConstraintsPatchApiSurfacesItem)[keyof typeof AgentEpochConstraintsPatchApiSurfacesItem];
+
+export const AgentEpochConstraintsPatchApiSurfacesItem = {
+  prompt: "prompt",
+  tools: "tools",
+  settings: "settings",
+  code: "code",
+} as const;
+
+export type AgentEpochModelConstraintPatchApiMode =
+  (typeof AgentEpochModelConstraintPatchApiMode)[keyof typeof AgentEpochModelConstraintPatchApiMode];
+
+export const AgentEpochModelConstraintPatchApiMode = {
+  locked: "locked",
+  approved: "approved",
+} as const;
+
+export interface AgentEpochModelConstraintPatchApi {
+  mode?: AgentEpochModelConstraintPatchApiMode;
+  /** @maxItems 50 */
+  approved?: string[];
+}
+
+export interface AgentEpochConstraintsPatchApi {
+  surfaces?: AgentEpochConstraintsPatchApiSurfacesItem[];
+  /** @maxItems 200 */
+  locked_paths?: string[];
+  model?: AgentEpochModelConstraintPatchApi;
+  /**
+   * @minimum 1
+   * @maximum 50000
+   */
+  budget_credits?: number;
+  /**
+   * @minimum 1
+   * @maximum 1440
+   */
+  max_minutes?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  cost_margin_pct?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  reply_latency_margin_pct?: number;
+}
+
 export interface AgentDefinitionEditRequestApi {
   production_project_id?: string;
   /**
@@ -25356,6 +25475,7 @@ export interface AgentDefinitionEditRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  epoch_constraints?: AgentEpochConstraintsPatchApi;
 }
 
 export interface AgentDefinitionEditResponseApi {
@@ -27952,11 +28072,13 @@ export interface AgentFixLaunchSurfaceApi {
 
 export interface AgentFixIssueDefaultsApi {
   surfaces: AgentFixLaunchSurfaceApi[];
+  locked_paths?: string[];
   budget_credits: number;
   budget_credits_max: number;
   max_minutes_max: number;
   reply_latency_margin_pct: number;
   cost_margin_pct: number;
+  agent_constraints?: AgentEpochConstraintsApi;
 }
 
 export interface AgentFixIssueJobDetailApi {
@@ -28123,6 +28245,7 @@ export interface AgentFixEnvironmentApi {
 }
 
 export interface AgentFixAgentApi {
+  id?: string | null;
   /** @minLength 1 */
   name: string;
   /** @minLength 1 */
@@ -28551,6 +28674,7 @@ export const AgentFixLaunchDefaultsApiSurfacesItem = {
 
 export interface AgentFixLaunchDefaultsApi {
   surfaces: AgentFixLaunchDefaultsApiSurfacesItem[];
+  locked_paths?: string[];
   budget_credits: number;
   max_minutes: number;
   allowed_models: string[];
@@ -28602,6 +28726,7 @@ export interface AgentFixLaunchOptionsApi {
   /** What chooses the held-back cases: the run's locked version's test split, or a sample of the run's failing cases. */
   held_back_from: AgentFixLaunchOptionsApiHeldBackFrom;
   locked_version_label: string | null;
+  agent_constraints?: AgentEpochConstraintsApi;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
 }
 
