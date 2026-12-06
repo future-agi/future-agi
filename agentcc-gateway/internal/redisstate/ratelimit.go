@@ -60,6 +60,15 @@ type LocalLimiter interface {
 	Stop()
 }
 
+// counterVersion separates these counters from those written before key and
+// organization budgets had their own namespaces: a legacy counter stored under a
+// raw key id such as "org:b" must not be read as organization b's budget.
+const counterVersion = "v2:"
+
+func counterKey(prefix, budgetKey string) string {
+	return prefix + counterVersion + budgetKey
+}
+
 // NewRateLimiter creates a Redis-backed rate limiter.
 // If client is nil, all calls go directly to the local fallback.
 func NewRateLimiter(client *Client, local LocalLimiter, prefix string) *RateLimiter {
@@ -92,7 +101,7 @@ func (r *RateLimiter) allowRequestsAt(now int64, budgets ...rpm.Budget) rpm.Deci
 	keys := make([]string, 0, 2*len(budgets))
 	args := []any{windowSeconds, now}
 	for _, budget := range budgets {
-		key := r.prefix + budget.Key
+		key := counterKey(r.prefix, budget.Key)
 		keys = append(keys, key+curr, key+prev)
 		args = append(args, budget.Limit)
 	}

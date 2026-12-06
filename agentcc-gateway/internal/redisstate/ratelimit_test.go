@@ -320,3 +320,14 @@ func TestRateLimiter_Redis_RefusalResetIsWhenTheWindowReopens(t *testing.T) {
 	}
 	t.Fatal("every attempt straddled a second boundary")
 }
+
+func TestCounterKeyNeverMatchesALegacyCounter(t *testing.T) {
+	// Before versioning, a key id "org:b" was stored as prefix + "org:b".
+	legacy := "agentcc:rl:" + "org:b"
+	if got := counterKey("agentcc:rl:", "org:b"); got == legacy {
+		t.Fatalf("counter key %q collides with the legacy counter", got)
+	}
+	if counterKey("p:", "key:a") == counterKey("p:", "org:a") {
+		t.Fatal("key and organization counters share a name")
+	}
+}
