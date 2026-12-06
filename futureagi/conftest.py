@@ -472,6 +472,8 @@ def _ch_test_apply_v2_schema(
             environ.get("CH25_PASSWORD") or environ.get("CH_PASSWORD") or "",
             "--ch-database",
             database,
+            # Test databases carry the full schema, gated files included.
+            apply_schema.ALLOW_GATED_FLAG,
         ]
     )
     assert rc == 0, f"v2 schema apply failed with rc={rc}"
@@ -553,6 +555,8 @@ def _apply_ch25_schema_for_tests():
                 ch_user,
                 "--ch-database",
                 ch_db,
+                # Test databases carry the full schema, gated files included.
+                _v2_apply.ALLOW_GATED_FLAG,
             ]
         )
         if rc not in (0, 2):
