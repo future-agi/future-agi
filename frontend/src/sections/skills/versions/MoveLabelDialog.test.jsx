@@ -545,7 +545,7 @@ describe("UXF-11: the evidence is one summary line", () => {
 
 describe("UXF-09: the release rule at the point of action", () => {
   const PROTECTED_RULE =
-    "Production is a protected label: only workspace admins can move it, and automation can't.";
+    "Production is a protected label: only workspace or organization admins can move it, and automation can't.";
   // "protected" may appear only as the defined term "protected label(s)".
   const bareProtected = () =>
     document.body.textContent
@@ -643,7 +643,7 @@ describe("UXF-09: the release rule at the point of action", () => {
     );
     expect(
       await screen.findByText(
-        "Release-gate is a protected label: only workspace admins can move it, and automation can't.",
+        "Release-gate is a protected label: only workspace or organization admins can move it, and automation can't.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -673,7 +673,7 @@ describe("UXF-09: the release rule at the point of action", () => {
     );
     expect(
       await screen.findByText(
-        "Only workspace admins can move Production. You can still publish new versions.",
+        "Only workspace or organization admins can move Production. You can still publish new versions.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(PROTECTED_RULE)).toBeInTheDocument();

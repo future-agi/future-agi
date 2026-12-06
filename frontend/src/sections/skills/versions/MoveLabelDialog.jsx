@@ -375,7 +375,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
           {!canMove && (
             <Alert severity="info">
               {labelIsProtected
-                ? `Only workspace admins can move ${labelDisplayName(name)}. You can still publish new versions.`
+                ? `Only workspace or organization admins can move ${labelDisplayName(name)}. You can still publish new versions.`
                 : `You can't move ${labelDisplayName(name)} with your current access. You can still publish new versions.`}
             </Alert>
           )}
