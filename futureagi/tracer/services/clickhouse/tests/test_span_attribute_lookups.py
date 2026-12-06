@@ -7,6 +7,8 @@ import pytest
 from tracer.services.clickhouse.span_attribute_lookups import (
     aggregate_attribute_over_traces,
     list_attribute_keys_for_traces,
+    list_attributes_for_trace,
+    scoped_trace_ids,
     span_id_by_provider_log_id,
     spans_by_eval_attribute_call_execution_ids,
     trace_ids_with_simulator_call_execution_id,
@@ -143,7 +145,7 @@ class TestFormerRawExecuteLookups:
     def test_simulator_trace_lookup_uses_input_bounded_guarded_read(self, mock_ch):
         mock_ch.execute_read.return_value = ([("t1",), ("t2",)], [], 3)
 
-        result = trace_ids_with_simulator_call_execution_id(["t1", "t2"])
+        result = trace_ids_with_simulator_call_execution_id("proj-1", ["t1", "t2"])
 
         assert result == {"t1", "t2"}
         assert_guarded_read(mock_ch, max_result_rows=2)
@@ -170,3 +172,52 @@ class TestFormerRawExecuteLookups:
         assert result == "span-1"
         assert_guarded_read(mock_ch, max_result_rows=1)
         mock_ch.execute.assert_not_called()
+
+
+_TRACE_KEYED_READS = [
+    (list_attributes_for_trace, ("t1",)),
+    (list_attribute_keys_for_traces, (["t1"],)),
+    (scoped_trace_ids, (["t1"], [])),
+    (aggregate_attribute_over_traces, (["t1"], "region")),
+    (trace_ids_with_simulator_call_execution_id, (["t1"],)),
+]
+
+
+class TestTraceKeyedReadsArePinnedToAProject:
+    """Trace ids are unique only within a project: another project can hold
+    spans under the same id. Every trace-keyed read here carries the project,
+    and one called without a project raises instead of reading every project."""
+
+    def test_trace_attributes_pin_every_branch_to_the_project(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+
+        list_attributes_for_trace("proj-2", "t1")
+
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        # One per typed Map branch (string / number / bool).
+        assert query.count("project_id = %(pid)s AND is_deleted = 0") == 3
+        assert query.count("toString(trace_id) = %(trace_id)s") == 3
+        assert params == {"pid": "proj-2", "trace_id": "t1"}
+
+    def test_simulator_lookup_is_pinned_to_the_project(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+
+        trace_ids_with_simulator_call_execution_id("proj-2", ["t1"])
+
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "project_id = %(pid)s" in query
+        assert params == {"pid": "proj-2", "trace_ids": ["t1"]}
+
+    @pytest.mark.parametrize("missing", [None, "", "  "])
+    @pytest.mark.parametrize(
+        ("read", "rest"),
+        _TRACE_KEYED_READS,
+        ids=[read.__name__ for read, _ in _TRACE_KEYED_READS],
+    )
+    def test_a_read_without_a_project_raises(self, mock_ch, read, rest, missing):
+        mock_ch.execute_read.return_value = ([], [], 0)
+
+        with pytest.raises(ValueError, match="project_id is required"):
+            read(missing, *rest)
+
+        mock_ch.execute_read.assert_not_called()

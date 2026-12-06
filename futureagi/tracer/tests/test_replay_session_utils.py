@@ -609,6 +609,29 @@ class TestGetTranscriptsFromTraceQuery:
 
         assert len(result[str(trace_id)]) == 1
 
+    def test_simulator_lookup_is_pinned_to_the_rows_project(self):
+        """The same trace id can exist in another project; the simulator
+        lookup reads only the project of the trace row it answers for."""
+        trace_id = uuid.uuid4()
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = [
+            {
+                "id": trace_id,
+                "input": "Hello",
+                "output": "Hi",
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+        ]
+
+        with patch(
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+            return_value=set(),
+        ) as lookup:
+            _get_transcripts_from_trace_query(mock_queryset)
+
+        assert "project_id" in mock_queryset.values.call_args.args
+        lookup.assert_called_once_with(_PROJECT_ID, [str(trace_id)])
+
 
 @pytest.mark.unit
 class TestGetTranscriptsFromSessionQuery:
