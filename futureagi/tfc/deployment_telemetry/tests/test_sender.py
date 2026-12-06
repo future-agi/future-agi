@@ -41,10 +41,7 @@ def telemetry_buffer_dir(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def telemetry_post(monkeypatch):
-    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
-    monkeypatch.delenv("FUTURE_AGI_ANALYTICS", raising=False)
-    monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+def telemetry_post():
     with (
         patch(
             "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
@@ -565,19 +562,22 @@ def test_flushes_three_buffered_windows_oldest_first(telemetry_buffer_dir):
     assert list(telemetry_buffer_dir.glob("*.json")) == []
 
 
-@pytest.mark.django_db
-def test_disabling_telemetry_clears_heartbeat_and_event_buffers(
-    monkeypatch,
-    telemetry_post,
-):
-    instance_id = str(get_or_create_telemetry_state().instance_id)
+def _store_window_and_event(instance_id):
     window = store_window(
         datetime(2026, 6, 7, 0, tzinfo=UTC),
         datetime(2026, 6, 7, 6, tzinfo=UTC),
         {"instance_id": instance_id},
     )
     event = store_event({"instance_id": instance_id, "event_id": str(uuid4())})
-    assert window.exists() and event.exists()
+    assert window.is_file() and event.is_file()
+    return window, event
+
+
+@pytest.mark.django_db
+def test_disabled_cycle_clears_only_its_own_buffers(monkeypatch, telemetry_post):
+    instance_id = str(get_or_create_telemetry_state().instance_id)
+    window, event = _store_window_and_event(instance_id)
+    other_window, other_event = _store_window_and_event(str(uuid4()))
 
     monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "off")
     assert run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
@@ -585,6 +585,22 @@ def test_disabling_telemetry_clears_heartbeat_and_event_buffers(
     telemetry_post.assert_not_called()
     assert not window.exists()
     assert not event.exists()
+    assert other_window.is_file()
+    assert other_event.is_file()
+
+
+@pytest.mark.django_db
+def test_disabled_cycle_preserves_buffers_without_state(monkeypatch, telemetry_post):
+    window, event = _store_window_and_event(str(uuid4()))
+    assert not DeploymentTelemetryState.objects.exists()
+
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "off")
+    assert run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
+
+    telemetry_post.assert_not_called()
+    assert window.is_file()
+    assert event.is_file()
+    assert not DeploymentTelemetryState.objects.exists()
 
 
 @pytest.mark.django_db
