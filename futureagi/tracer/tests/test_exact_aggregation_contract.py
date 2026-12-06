@@ -2222,11 +2222,34 @@ def test_activation_admission_store_error_records_a_failed_refresh(
         )
         log.info.assert_not_called()
         log.warning.assert_called_once_with(
-            "exact_aggregation_refresh_activation_failed", namespace=namespace
+            "exact_aggregation_refresh_activation_failed",
+            namespace=namespace,
+            exc_info=True,
         )
 
     assert exact_refresh_state(namespace, identity) == "failed"
     assert not refresh_claim_is_current(namespace, identity, token)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_start_with_a_replaced_token_is_not_current_and_leaves_the_new_claim():
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-start-not-current"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    state_key = cache_module._refresh_state_key(namespace, identity)
+    state_before = cache.get(state_key)
+
+    assert (
+        cache_module.start_exact_refresh(namespace, identity, "replaced-token")
+        == "not_current"
+    )
+    assert refresh_claim_is_current(namespace, identity, token)
+    assert cache.get(state_key) == state_before
 
 
 @pytest.mark.unit
