@@ -701,7 +701,9 @@ def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
             if type(trace) is dict:
                 clean = _span_structure(trace)
                 if feed_pass is not None:
-                    fields = _feed_root_fields(event, trace, clean, early=feed_pass == "early")
+                    fields = _feed_root_fields(
+                        event, trace, clean, early=feed_pass == "early"
+                    )
                     if fields:
                         clean.setdefault("data", {}).update(fields)
                 event["contexts"]["trace"] = clean
@@ -1449,7 +1451,8 @@ def init_sentry(
     Returns:
         True if Sentry was initialized, False otherwise
     """
-    global _feed_django_client_ref
+    # Process-approved client identity, not request state.
+    global _feed_django_client_ref  # noqa: PLW0603
 
     # Prevent double initialization
     if component in _initialized_components:
@@ -1545,7 +1548,9 @@ def init_sentry(
             profiles_sample_rate=PROFILES_SAMPLE_RATE,
             # A callable enables the SDK profiler even when the ordinary rate is zero.
             profiles_sampler=(
-                _profiles_sampler if component == "django" and PROFILES_SAMPLE_RATE > 0 else None
+                _profiles_sampler
+                if component == "django" and PROFILES_SAMPLE_RATE > 0
+                else None
             ),
             # Neither framework identities nor explicit scope users belong on issues.
             send_default_pii=False,

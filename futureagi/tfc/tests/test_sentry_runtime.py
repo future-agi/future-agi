@@ -72,7 +72,9 @@ def test_runtime_contract(case, tmp_path):
         # requirements-test and the backend runtime have different SDK pins.
         # Never install packages or silently exercise the older processor order.
         locked = BACKEND / ".venv" / "bin" / "python"
-        assert locked.is_file(), "feed WSGI case requires the backend locked test environment"
+        assert locked.is_file(), (
+            "feed WSGI case requires the backend locked test environment"
+        )
         python = str(locked)
     subprocess.run(
         [

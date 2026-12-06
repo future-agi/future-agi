@@ -62,7 +62,8 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
         finally:
             try:
                 self._stages.finish(response, failure)
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
+                # Fail open for business, closed for fields; no recursive Sentry/log sink.
                 pass  # A partial write must not replace a dispatch result or failure.
 
     def handle_exception(self, exc):

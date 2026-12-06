@@ -21,8 +21,12 @@ from tracer.views.feed import list_view
 @pytest.fixture
 def root(monkeypatch):
     root = SimpleNamespace(
-        timestamp=None, sampled=True, op="http.server", name=feed.ROUTE,
-        source="route", set_data=Mock(),
+        timestamp=None,
+        sampled=True,
+        op="http.server",
+        name=feed.ROUTE,
+        source="route",
+        set_data=Mock(),
     )
     monkeypatch.setenv("SENTRY_FEED_ISSUES_STAGE_TIMING", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
@@ -36,14 +40,29 @@ def active(monkeypatch, root):
     client = object()
     monkeypatch.setattr(feed, "_current_root", lambda: root)
     monkeypatch.setattr(
-        feed, "active_client",
-        lambda: client if os.environ["SENTRY_FEED_ISSUES_STAGE_TIMING"] == "true" else None,
+        feed,
+        "active_client",
+        lambda: (
+            client if os.environ["SENTRY_FEED_ISSUES_STAGE_TIMING"] == "true" else None
+        ),
     )
     return root
 
 
 @pytest.mark.parametrize(
-    "case", ["default", "invalid", "disabled", "inactive", "replaced", "no_root", "unsampled", "finished", "other", "post"]
+    "case",
+    [
+        "default",
+        "invalid",
+        "disabled",
+        "inactive",
+        "replaced",
+        "no_root",
+        "unsampled",
+        "finished",
+        "other",
+        "post",
+    ],
 )
 def test_no_collection_does_not_even_read_clock(monkeypatch, root, case):
     active = root
@@ -52,7 +71,9 @@ def test_no_collection_does_not_even_read_clock(monkeypatch, root, case):
     monkeypatch.setattr(sentry, "SENTRY_DSN", "fixture")
     monkeypatch.setattr(sentry, "_feed_django_client_ref", lambda: client)
     monkeypatch.setattr(sentry_sdk, "get_client", lambda: client)
-    monkeypatch.setattr(sentry_sdk, "get_current_scope", lambda: SimpleNamespace(transaction=root))
+    monkeypatch.setattr(
+        sentry_sdk, "get_current_scope", lambda: SimpleNamespace(transaction=root)
+    )
     clock = Mock(side_effect=AssertionError)
     monkeypatch.setattr(feed, "monotonic_ns", clock)
     request = APIRequestFactory().get(feed.ROUTE)
@@ -67,7 +88,9 @@ def test_no_collection_does_not_even_read_clock(monkeypatch, root, case):
     elif case == "replaced":
         monkeypatch.setattr(sentry, "_feed_django_client_ref", object)
     elif case == "no_root":
-        monkeypatch.setattr(sentry_sdk, "get_current_scope", lambda: SimpleNamespace(transaction=None))
+        monkeypatch.setattr(
+            sentry_sdk, "get_current_scope", lambda: SimpleNamespace(transaction=None)
+        )
     elif case == "unsampled":
         active.sampled = False
     elif case == "finished":
@@ -116,11 +139,18 @@ def fields(root):
 
 
 @pytest.mark.django_db
-def test_populated_response_and_read_parity(monkeypatch, request_list, active, observe_project):
+def test_populated_response_and_read_parity(
+    monkeypatch, request_list, active, observe_project
+):
     project = str(observe_project.pk)
-    monkeypatch.setattr(list_view, "resolve_requested_project_ids", lambda *a: [project])
+    monkeypatch.setattr(
+        list_view, "resolve_requested_project_ids", lambda *a: [project]
+    )
     issue = TraceErrorGroup.objects.create(
-        cluster_id="timing-fixture", project=observe_project, error_type="legacy", issue_group="Example"
+        cluster_id="timing-fixture",
+        project=observe_project,
+        error_type="legacy",
+        issue_group="Example",
     )
     tid = str(uuid4())
     ErrorClusterTraces.objects.create(cluster=issue, trace_id=tid)
@@ -129,9 +159,12 @@ def test_populated_response_and_read_parity(monkeypatch, request_list, active, o
     ticks = 0
     monkeypatch.setattr(feed, "monotonic_ns", lambda: ticks * 1_000_000)
     for name, cost in [
-        ("_base_qs", 1), ("_cluster_member_keys", 4),
-        ("_fetch_users_affected_batch", 8), ("_fetch_sessions_batch", 16),
-        ("_fetch_latest_trace_id_batch", 32), ("voice_project_ids", 64),
+        ("_base_qs", 1),
+        ("_cluster_member_keys", 4),
+        ("_fetch_users_affected_batch", 8),
+        ("_fetch_sessions_batch", 16),
+        ("_fetch_latest_trace_id_batch", 32),
+        ("voice_project_ids", 64),
     ]:
         original = getattr(queries, name)
 
@@ -143,7 +176,9 @@ def test_populated_response_and_read_parity(monkeypatch, request_list, active, o
         monkeypatch.setattr(queries, name, work)
     comparisons = []
     for enabled in (False, True):
-        monkeypatch.setenv("SENTRY_FEED_ISSUES_STAGE_TIMING", "true" if enabled else "false")
+        monkeypatch.setenv(
+            "SENTRY_FEED_ISSUES_STAGE_TIMING", "true" if enabled else "false"
+        )
         reads = 0
 
         def count_read(execute, *args):
@@ -151,30 +186,51 @@ def test_populated_response_and_read_parity(monkeypatch, request_list, active, o
             reads += 1
             return execute(*args)
 
-        with connection.execute_wrapper(count_read), patch.object(queries, "get_reader") as get_reader:
+        with (
+            connection.execute_wrapper(count_read),
+            patch.object(queries, "get_reader") as get_reader,
+        ):
             reader = get_reader.return_value.__enter__.return_value
             reader.distinct_end_users_by_trace_ids.return_value = {tid: {"user"}}
             reader.trace_session_ids_by_trace_ids.return_value = {tid: "session"}
             response = request_list()
             assert response.status_code == 200 and response.data["result"]["total"] == 1
             assert reads > 0 and get_reader.call_count == 2
-            reader.distinct_end_users_by_trace_ids.assert_called_once_with([tid], [project])
-            reader.trace_session_ids_by_trace_ids.assert_called_once_with([tid], [project])
-            comparisons.append((response.render().content, dict(response.items()), reads))
+            reader.distinct_end_users_by_trace_ids.assert_called_once_with(
+                [tid], [project]
+            )
+            reader.trace_session_ids_by_trace_ids.assert_called_once_with(
+                [tid], [project]
+            )
+            comparisons.append(
+                (response.render().content, dict(response.items()), reads)
+            )
         if not enabled:
             active.set_data.assert_not_called()
     assert comparisons[0] == comparisons[1]
     assert fields(active) == {
         **dict(zip(feed.FULL, [0, 5, 24, 32, 64, 0], strict=True)),
-        feed.COUNT: 6, feed.PAGE: 1, feed.MEMBERS: 1, feed.OUTCOME: "ok",
+        feed.COUNT: 6,
+        feed.PAGE: 1,
+        feed.MEMBERS: 1,
+        feed.OUTCOME: "ok",
     }
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("outcome", ["not_admitted", "empty_scope", "empty_page", "error"])
+@pytest.mark.parametrize(
+    "outcome", ["not_admitted", "empty_scope", "empty_page", "error"]
+)
 def test_short_paths(monkeypatch, request_list, active, outcome):
-    projects = {"not_admitted": None, "empty_scope": [], "empty_page": [str(uuid4())], "error": []}
-    monkeypatch.setattr(list_view, "resolve_requested_project_ids", lambda *a: projects[outcome])
+    projects = {
+        "not_admitted": None,
+        "empty_scope": [],
+        "empty_page": [str(uuid4())],
+        "error": [],
+    }
+    monkeypatch.setattr(
+        list_view, "resolve_requested_project_ids", lambda *a: projects[outcome]
+    )
     monkeypatch.setattr(list_view, "is_authorized_empty_feed_scope", lambda _: True)
     if outcome == "error":
         monkeypatch.setattr(queries, "_base_qs", Mock(side_effect=LookupError))
@@ -185,7 +241,10 @@ def test_short_paths(monkeypatch, request_list, active, outcome):
         assert response.status_code == 403
         assert actual == {feed.FULL[0]: 1, feed.COUNT: 1}
     elif outcome == "error":
-        assert response.status_code == 400 and response.data["result"] == "Failed to fetch feed issues"
+        assert (
+            response.status_code == 400
+            and response.data["result"] == "Failed to fetch feed issues"
+        )
         assert actual == {**dict.fromkeys(feed.FULL[:2], 1), feed.COUNT: 2}
     else:
         assert response.status_code == 200
@@ -194,11 +253,15 @@ def test_short_paths(monkeypatch, request_list, active, outcome):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("fault", ["clock", "setter"])
-def test_instrumentation_failure_is_not_a_service_400(monkeypatch, request_list, active, fault):
+def test_instrumentation_failure_is_not_a_service_400(
+    monkeypatch, request_list, active, fault
+):
     monkeypatch.setattr(list_view, "resolve_requested_project_ids", lambda *a: [])
     monkeypatch.setattr(list_view, "is_authorized_empty_feed_scope", lambda _: True)
     if fault == "clock":
-        monkeypatch.setattr(feed, "monotonic_ns", Mock(side_effect=[0, 1, RuntimeError()]))
+        monkeypatch.setattr(
+            feed, "monotonic_ns", Mock(side_effect=[0, 1, RuntimeError()])
+        )
     else:
         active.set_data.side_effect = [None, RuntimeError()]
     response = request_list()
@@ -215,10 +278,14 @@ def test_post_response_unwind_preserves_original(
     from rest_framework.views import APIView
 
     project = str(observe_project.pk)
-    monkeypatch.setattr(list_view, "resolve_requested_project_ids", lambda *a: [project])
+    monkeypatch.setattr(
+        list_view, "resolve_requested_project_ids", lambda *a: [project]
+    )
     TraceErrorGroup.objects.create(
-        cluster_id="unwind-fixture", project=observe_project,
-        error_type="legacy", issue_group="Example",
+        cluster_id="unwind-fixture",
+        project=observe_project,
+        error_type="legacy",
+        issue_group="Example",
     )
     monkeypatch.setattr(APIView, "finalize_response", Mock(side_effect=business))
     if setter_fault:

@@ -34,7 +34,11 @@ def active_client():
         from tfc.deployment_telemetry.config import telemetry_is_disabled
         from tfc.logging import sentry
 
-        if telemetry_is_disabled() or not sentry.SENTRY_ENABLED or not sentry.SENTRY_DSN:
+        if (
+            telemetry_is_disabled()
+            or not sentry.SENTRY_ENABLED
+            or not sentry.SENTRY_DSN
+        ):
             return None
         client = sentry_sdk.get_client()
         if (
@@ -44,7 +48,8 @@ def active_client():
             and client.transport is not None
         ):
             return client
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
+        # Fail open for business, closed for fields; no recursive Sentry/log sink.
         pass  # Fall back to ordinary sampling/scrubbing if the SDK is unavailable.
     return None
 
@@ -72,7 +77,7 @@ def forced_request(context):
     )
 
 
-def project_tuple(data):
+def project_tuple(data) -> dict[str, int | str]:
     """Project a whole tuple or nothing; never coerce or render an SDK value."""
     if type(data) is not dict or len(data) > 128:
         return {}
@@ -84,7 +89,7 @@ def project_tuple(data):
     outcome = data.get(OUTCOME)
     if type(outcome) is not str or len(outcome) > 12 or outcome not in _PATHS:
         return {}
-    selected = {}
+    selected: dict[str, int | str] = {}
     for name, maximum in _LIMITS.items():
         if name in data:
             value = data[name]
@@ -147,7 +152,8 @@ class FeedStages:
                 root = _current_root()
                 if root is not None:
                     return cls(client, root)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
+            # Fail open for business, closed for fields; no recursive Sentry/log sink.
             pass  # Instrumentation is optional even on SDK/clock failure.
         return None
 
@@ -162,13 +168,19 @@ class FeedStages:
                     self.invalid = True
                     return
             now = monotonic_ns()
-            if type(now) is not int or (self.last_ns is not None and now < self.last_ns):
+            if type(now) is not int or (
+                self.last_ns is not None and now < self.last_ns
+            ):
                 self.invalid = True
                 return
             if self.phase is not None:
-                self.values[PREFIX + self.phase + "_ms"] = (now - self.last_ns) // 1_000_000
+                # Non-None phase implies last_ns from the same successful transition.
+                self.values[PREFIX + self.phase + "_ms"] = (
+                    now - self.last_ns  # type: ignore[operator]
+                ) // 1_000_000
             self.phase, self.last_ns = phase, now
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # Fail open for business, closed for fields; no recursive Sentry/log sink.
             self.invalid = True
 
     def page_selected(self, size):

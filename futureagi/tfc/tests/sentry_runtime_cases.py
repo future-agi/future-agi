@@ -372,7 +372,9 @@ def test_request_span_overflow(monkeypatch):
     assert kept[trace["span_id"]]["op"] == "qa.lookup"
 
 
-@override_settings(ROOT_URLCONF=__name__, ALLOWED_HOSTS=["testserver"], MIDDLEWARE=[], DEBUG=False)
+@override_settings(
+    ROOT_URLCONF=__name__, ALLOWED_HOSTS=["testserver"], MIDDLEWARE=[], DEBUG=False
+)
 def test_feed_wsgi(monkeypatch):
     from itertools import count
     from unittest.mock import MagicMock
@@ -388,7 +390,8 @@ def test_feed_wsgi(monkeypatch):
 
     assert VERSION == "2.49.0", "exercise the backend lock, not the legacy test pin"
     monkeypatch.setattr(
-        sys.modules[__name__], "urlpatterns",
+        sys.modules[__name__],
+        "urlpatterns",
         [path("tracer/feed/issues/", list_view.FeedListView.as_view())],
     )
     clear_url_caches()
@@ -454,10 +457,15 @@ def test_feed_wsgi(monkeypatch):
             before = shape(event["spans"], root)
             method = event.get("request", {}).get("method", "absent")
             scrub(event, feed_pass=feed_pass)
-            passes.append((
-                feed_pass, method, before, dict(event["contexts"]["trace"].get("data", {})),
-                event.get("_dropped_spans", 0),
-            ))
+            passes.append(
+                (
+                    feed_pass,
+                    method,
+                    before,
+                    dict(event["contexts"]["trace"].get("data", {})),
+                    event.get("_dropped_spans", 0),
+                )
+            )
         else:
             scrub(event, feed_pass=feed_pass)
 
@@ -468,8 +476,12 @@ def test_feed_wsgi(monkeypatch):
         def fetch(enabled):
             passes.clear()
             wire.items.clear()
-            monkeypatch.setenv("SENTRY_FEED_ISSUES_STAGE_TIMING", "true" if enabled else "false")
-            environ = RequestFactory().get(feed.ROUTE, HTTP_ACCEPT="application/json").environ
+            monkeypatch.setenv(
+                "SENTRY_FEED_ISSUES_STAGE_TIMING", "true" if enabled else "false"
+            )
+            environ = (
+                RequestFactory().get(feed.ROUTE, HTTP_ACCEPT="application/json").environ
+            )
             iterable = handler(environ, lambda status, headers: None)
             try:
                 assert b'"total":1' in b"".join(iterable).replace(b" ", b"")
@@ -479,10 +491,14 @@ def test_feed_wsgi(monkeypatch):
             [event_id] = diagnostics
             diagnostics.clear()
             [issue] = [
-                b for _, kind, b in wire.items if kind == "event" and b["event_id"] == event_id
+                b
+                for _, kind, b in wire.items
+                if kind == "event" and b["event_id"] == event_id
             ]
             root = txn["contexts"]["trace"]
-            assert txn["transaction"] == feed.ROUTE and txn["request"]["method"] == "GET"
+            assert (
+                txn["transaction"] == feed.ROUTE and txn["request"]["method"] == "GET"
+            )
             assert root.get("data", {}) == (expected if enabled else {})
             early, final = passes
             assert early[:2] == ("early", "absent") and final[:2] == ("final", "GET")
@@ -506,7 +522,9 @@ def test_feed_wsgi(monkeypatch):
             on = fetch(True)
             assert on == off
             recorded, dropped = on
-            assert len(recorded) == min(total, 1000) and len(recorded) + dropped == total
+            assert (
+                len(recorded) == min(total, 1000) and len(recorded) + dropped == total
+            )
 
         # Unlike the matched-rate comparisons, this request cannot produce a
         # transaction at all without the exact WSGI sampling override.
