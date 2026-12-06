@@ -7,8 +7,10 @@ import pytest
 
 from agentcc.contracts.gateway_admin import GuardrailConfig
 from agentcc.models import AgentccOrgConfig
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
 from agentcc.services.config_push import _build_payload, _transform_guardrails
+from agentcc.services.guardrail_sync import sync_guardrail_policies
 
 
 @pytest.mark.unit
@@ -482,3 +484,125 @@ def test_new_ambiguous_settings_are_still_refused(auth_client, user, guardrails)
             organization=user.organization
         ).values_list("version", "is_active")
     ) == [(1, True)]
+
+
+# What the Settings tab saves next to the org-wide checks. The policy sync
+# rewrites the checks and must leave these as they were saved.
+PIPELINE_SETTINGS = {
+    "fail_open": True,
+    "pipeline_mode": "sequential",
+    "timeout_ms": 1500,
+}
+SETTINGS_CHECKS = {"keyword-blocklist": {"enabled": True, "action": "block"}}
+GLOBAL_CHECK = {"name": "pii-detector", "action": "block"}
+
+
+def _global_policy(organization):
+    return AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="org-wide",
+        scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        checks=[GLOBAL_CHECK],
+        mode="enforce",
+        is_active=True,
+        runs_on_gateway=True,
+    )
+
+
+def _active_config(organization):
+    return AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True, deleted=False
+    )
+
+
+def _assert_settings_kept_and_checks_replaced(organization):
+    config = _active_config(organization)
+    guardrails = config.guardrails
+    assert {key: guardrails[key] for key in PIPELINE_SETTINGS} == PIPELINE_SETTINGS
+    assert isinstance(guardrails["checks"], list)
+    assert [check["name"] for check in guardrails["checks"]] == ["pii-detector"]
+    assert "rules" not in guardrails
+    wire = _build_payload(str(organization.id), config)["guardrails"]
+    _assert_canonical(wire, True, "sequential")
+    assert wire["timeout_ms"] == 1500
+    assert set(wire["checks"]) == {"pii-detection"}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+def test_global_policy_save_keeps_pipeline_settings(push, auth_client, user):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
+    )
+    response = auth_client.post(
+        "/agentcc/guardrail-policies/",
+        {
+            "name": "org-wide",
+            "scope": "global",
+            "mode": "enforce",
+            "checks": [GLOBAL_CHECK],
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    push.assert_called_once()
+    _assert_settings_kept_and_checks_replaced(user.organization)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.services.config_push.push_org_config", return_value=True)
+def test_manual_policy_sync_keeps_pipeline_settings(push, auth_client, user):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={
+            **PIPELINE_SETTINGS,
+            "checks": {},
+            "rules": [{"name": "keyword-blocklist", "action": "block"}],
+        },
+    )
+    _global_policy(user.organization)
+    response = auth_client.post("/agentcc/guardrail-policies/sync/")
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["gateway_synced"] is True
+    push.assert_called_once()
+    _assert_settings_kept_and_checks_replaced(user.organization)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "saved,expected",
+    [
+        ({"checks": SETTINGS_CHECKS}, {"checks": {}}),
+        ({"enabled": False, "checks": []}, {"checks": {}}),
+        (
+            {"rules": [{"name": "keyword-blocklist", "action": "block"}]},
+            {"checks": {}},
+        ),
+        (
+            {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
+            {**PIPELINE_SETTINGS, "checks": {}},
+        ),
+    ],
+)
+def test_sync_without_global_policies_stores_the_empty_checks_shape(
+    user, saved, expected
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails=deepcopy(saved),
+    )
+    synced = sync_guardrail_policies(user.organization, push=False)
+    assert synced.guardrails == expected
+    assert _active_config(user.organization).guardrails == expected
+    wire = _build_payload(str(user.organization_id), synced)["guardrails"]
+    assert wire["checks"] == {}
+    assert wire.get("timeout_ms") == expected.get("timeout_ms")

@@ -11,6 +11,25 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 
 logger = structlog.get_logger(__name__)
 
+# Keys the sync owns: the org-wide check set. "rules" is the older spelling of
+# that set and wins over an empty checks map at push, so it goes too. The
+# legacy "enabled" flag goes as well: the gateway contract has no
+# guardrails.enabled.
+_SYNC_OWNED_KEYS = ("checks", "rules", "enabled")
+
+
+def _with_synced_checks(saved, checks):
+    """The saved guardrails section with its check set replaced by ``checks``.
+
+    Every other setting saved from the Settings tab (fail_open, pipeline_mode,
+    timeout_ms, inline key policies, ...) is kept as it was stored.
+    """
+    kept = saved if isinstance(saved, dict) else {}
+    return {
+        **{key: value for key, value in kept.items() if key not in _SYNC_OWNED_KEYS},
+        "checks": checks,
+    }
+
 
 def sync_guardrail_policies(org, user=None, *, push=True):
     """
@@ -47,9 +66,7 @@ def sync_guardrail_policies(org, user=None, *, push=True):
 
     # The gateway contract has no guardrails.enabled; an empty map means "no
     # org-wide checks" and keeps the org's payload valid.
-    merged_guardrails = {
-        "checks": list(merged_checks.values()) if merged_checks else {},
-    }
+    checks = list(merged_checks.values()) if merged_checks else {}
 
     with transaction.atomic():
         # Get current active org config with lock
@@ -74,7 +91,7 @@ def sync_guardrail_policies(org, user=None, *, push=True):
         # Update guardrails in-place on the active config instead of creating
         # a new version. This prevents unbounded version accumulation — only
         # explicit user saves from the org config UI should create new versions.
-        active_config.guardrails = merged_guardrails
+        active_config.guardrails = _with_synced_checks(active_config.guardrails, checks)
         active_config.save(update_fields=["guardrails", "updated_at"])
         if push:
             # Checked as every other org-config save is, before the commit, so
