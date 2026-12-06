@@ -46,15 +46,38 @@ OTLP_STATUS_MAP = {
 # --- Helper Functions for Data Transformation ---
 
 
-def _convert_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Convert a list of OTLP key-value pairs to a Python dictionary."""
+def _convert_attributes(
+    attributes: list[dict[str, Any]], *, int_values: bool = False
+) -> dict[str, Any]:
+    """Convert a list of OTLP key-value pairs to a Python dictionary.
+
+    With *int_values*, an ``int_value`` comes back as an int: protobuf
+    ``MessageToDict`` and OTLP/JSON give an int64 as a decimal string.
+    """
     if not attributes:
         return {}
     return {
-        item["key"]: item["value"].get(list(item["value"].keys())[0])
+        item["key"]: _attribute_value(item["value"], int_values)
         for item in attributes
         if "key" in item and "value" in item and item["value"]
     }
+
+
+_INT_VALUE_FIELDS = ("int_value", "intValue")
+
+
+def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
+    """The value an OTLP ``AnyValue`` dict carries in its first field."""
+    field = list(value.keys())[0]
+    raw = value.get(field)
+    if (
+        int_values
+        and field in _INT_VALUE_FIELDS
+        and isinstance(raw, str)
+        and re.fullmatch(r"-?[0-9]{1,19}", raw)
+    ):
+        return int(raw)
+    return raw
 
 
 def _format_id(id_str: str) -> str:
@@ -511,7 +534,11 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                             "dropped_attributes_count": event.get(
                                 "dropped_attributes_count", 0
                             ),
-                            "attributes": _convert_attributes(event.get("attributes")),
+                            # int_value as int: the PII scrub guards ids and epochs.
+                            # A bytes_value is kept as its base64 string.
+                            "attributes": _convert_attributes(
+                                event.get("attributes"), int_values=True
+                            ),
                             "timestamp": (
                                 datetime.fromtimestamp(
                                     int(event.get("time_unix_nano")) / 1e9

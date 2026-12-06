@@ -400,6 +400,28 @@ class HarnessTaskSplit(BaseModel):
         db_table = "simulate_harness_task_split"
 
 
+class HarnessTaskSplitChoice(BaseModel):
+    """The split a user picked for a scenario before its first lock. A lock uses it in
+    place of the planned one and then fixes it as the scenario's HarnessTaskSplit; a
+    scenario that already has one can't be chosen for."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scenario = models.OneToOneField(
+        "simulate.HostedHarnessScenario", on_delete=models.CASCADE, related_name="+"
+    )
+    split = models.CharField(max_length=8, choices=TaskSplit.choices)
+    chosen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "simulate_harness_task_split_choice"
+
+
 class HarnessLockedVersionMember(BaseModel):
     """A scenario a lock covers, with its split, written with the lock and never
     changed. Which tasks can run follows the default bundle, which a lock doesn't
@@ -454,6 +476,7 @@ class HarnessAgentVersionRuntime(BaseModel):
         CONNECT = "connect", "Connect"
         SYNC = "sync", "Sync"
         FIX = "fix", "Fix my agent"
+        SKILLS = "skills", "Skills"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     agent_version = models.OneToOneField(

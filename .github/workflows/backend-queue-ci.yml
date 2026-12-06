@@ -14,6 +14,12 @@ jobs:
     # A queue can mix internal and fork PRs. Run the whole candidate suite
     # without forwarding repository secrets into the reusable workflow.
     uses: ./.github/workflows/backend-ci.yml
+    # Everything the called workflow's jobs ask for. Its queue-pool job also
+    # reads each queued pull request's head repository.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
 
   backend-tests:
     # Reusable workflow checks are prefixed with the caller's job name.
@@ -21,7 +27,9 @@ jobs:
     name: Backend Tests Pass
     needs: backend
     if: always()
-    runs-on: ubuntu-latest
+    # The called workflow's queue-pool answer (no extra API reads here). Empty
+    # when that job skipped or wrote nothing, which keeps the hosted label.
+    runs-on: ${{ (needs.backend.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - env:
           BACKEND_RESULT: ${{ needs.backend.result }}

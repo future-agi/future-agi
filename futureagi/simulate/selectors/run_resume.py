@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
@@ -11,13 +11,17 @@ from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from simulate.constants.hosted_harness import USER_CANCELED
 from simulate.constants.run_unfinished import UnfinishedReason
 from simulate.models import (
+    CallExecution,
     HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
     TestExecution,
 )
-from simulate.services.harness_usage import is_billable_receipt
+from simulate.services.harness_usage import (
+    NATIVE_RUN_BUDGET_KEY,
+    is_billable_receipt,
+)
 from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
 # A Run that ended before every call finished: stopped, over its limit, or lost to a crash.
@@ -25,7 +29,7 @@ INTERRUPTED_JOB_STATES = (
     HostedHarnessJob.State.FAILED,
     HostedHarnessJob.State.CANCELED,
 )
-_TERMINAL_JOB_STATES = (
+TERMINAL_JOB_STATES = (
     HostedHarnessJob.State.COMPLETED,
     HostedHarnessJob.State.FAILED,
     HostedHarnessJob.State.CANCELED,
@@ -145,6 +149,14 @@ def _receipt_unfinished_reason(
     return None
 
 
+def _job_row_has_usage_refusal(job: dict[str, Any]) -> bool:
+    return (
+        job.get("limit_reached_at") is not None
+        or _str_or_none(job.get("usage_limit_allowed")) == "false"
+        or bool(_str_or_none(job.get("usage_limit_error_code")))
+    )
+
+
 def _job_unfinished_reason(job: dict[str, Any]) -> UnfinishedReason:
     cancel_reason = _str_or_none(job.get("cancel_reason"))
     attempt_reason = _str_or_none(job.get("attempt_reason"))
@@ -157,7 +169,11 @@ def _job_unfinished_reason(job: dict[str, Any]) -> UnfinishedReason:
         return UnfinishedReason.STOPPED
     if cancel_reason == _TTL_EXCEEDED or attempt_reason == _TTL_EXCEEDED:
         return UnfinishedReason.TIMED_OUT
-    if usage_limit_allowed == "false" or failure_code in _JOB_USAGE_FAILURE_CODES:
+    if (
+        job.get("limit_reached_at") is not None
+        or usage_limit_allowed == "false"
+        or failure_code in _JOB_USAGE_FAILURE_CODES
+    ):
         return UnfinishedReason.USAGE_LIMIT
     if (
         failure_domain in PLATFORM_FAILURE_DOMAINS
@@ -191,15 +207,18 @@ def unfinished_summaries(
         job=OuterRef("pk"),
         attempt_number=OuterRef("current_attempt_number"),
     ).values("terminal_reason")[:1]
+    usage_limit_transform = KeyTransform(
+        "usage_limit", KeyTransform("metadata", "payload")
+    )
     job_rows = list(
         _run_jobs(settled_ids)
-        .filter(state__in=_TERMINAL_JOB_STATES)
+        .filter(state__in=TERMINAL_JOB_STATES)
         .annotate(
             failure_domain=KeyTextTransform("domain", "failure"),
             failure_code=KeyTextTransform("code", "failure"),
-            usage_limit_allowed=KeyTextTransform(
-                "allowed",
-                KeyTransform("usage_limit", KeyTransform("metadata", "payload")),
+            usage_limit_allowed=KeyTextTransform("allowed", usage_limit_transform),
+            usage_limit_error_code=KeyTextTransform(
+                "error_code", usage_limit_transform
             ),
             attempt_reason=Subquery(attempt_reason_subquery),
         )
@@ -208,9 +227,11 @@ def unfinished_summaries(
             "test_execution_id",
             "state",
             "cancel_reason",
+            "limit_reached_at",
             "failure_domain",
             "failure_code",
             "usage_limit_allowed",
+            "usage_limit_error_code",
             "attempt_reason",
         )
         .order_by()
@@ -269,7 +290,13 @@ def unfinished_summaries(
             count=sum(reason_counts.values()),
             total=total,
             reasons=ordered_reasons,
-            resumable=job_row["state"] in INTERRUPTED_JOB_STATES,
+            resumable=(
+                job_row["state"] in INTERRUPTED_JOB_STATES
+                or (
+                    job_row["state"] in TERMINAL_JOB_STATES
+                    and _job_row_has_usage_refusal(job_row)
+                )
+            ),
         )
     return summaries
 
@@ -284,13 +311,88 @@ def resumable_job(test_execution: TestExecution) -> HostedHarnessJob | None:
 _READ_JOB: Any = object()
 
 
+def _classify_usage_limit(
+    usage_limit: Any,
+) -> Literal["run_limit", "org_limit"] | None:
+    if not isinstance(usage_limit, dict):
+        return None
+    if not (usage_limit.get("allowed") is False or bool(usage_limit.get("error_code"))):
+        return None
+    code = usage_limit.get("error_code")
+    if code == "RUN_CREDIT_LIMIT":
+        return "run_limit"
+    # Transient pricing/DB check errors fail closed without falsely labeling the run
+    # as stopped by the organization's plan allowance.
+    if code == "usage_check_failed":
+        return None
+    return "org_limit"
+
+
+def _has_usage_refusal(usage_limit: Any) -> bool:
+    return isinstance(usage_limit, dict) and (
+        usage_limit.get("allowed") is False or bool(usage_limit.get("error_code"))
+    )
+
+
+def job_stopped_by_usage_limit(
+    job: HostedHarnessJob,
+) -> Literal["run_limit", "org_limit"] | None:
+    """Whether a run-limit or org-allowance refusal stopped this job."""
+    if job.limit_reached_at is not None:
+        return "run_limit"
+    usage_limit = ((job.payload or {}).get("metadata") or {}).get("usage_limit")
+    return _classify_usage_limit(usage_limit)
+
+
+def job_has_usage_refusal(job: HostedHarnessJob) -> bool:
+    """Whether any usage-gate refusal (run limit, org limit, or check failure) stopped this job."""
+    if job.limit_reached_at is not None:
+        return True
+    usage_limit = ((job.payload or {}).get("metadata") or {}).get("usage_limit")
+    return _has_usage_refusal(usage_limit)
+
+
+def native_stopped_by_usage_limit(
+    test_execution: TestExecution,
+) -> Literal["run_limit", "org_limit"] | None:
+    """Whether a run-limit or org-allowance refusal stopped a native voice run."""
+    budget = (test_execution.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY)
+    if not isinstance(budget, dict):
+        return None
+    if budget.get("limit_reached_at"):
+        return "run_limit"
+    return _classify_usage_limit(budget.get("usage_limit"))
+
+
+def native_has_usage_refusal(test_execution: TestExecution) -> bool:
+    """Whether any usage-gate refusal (run limit, org limit, or check failure) stopped a native run."""
+    budget = (test_execution.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY)
+    if not isinstance(budget, dict):
+        return False
+    if budget.get("limit_reached_at"):
+        return True
+    return _has_usage_refusal(budget.get("usage_limit"))
+
+
+def native_unfinished_calls(test_execution: TestExecution) -> list[CallExecution]:
+    """Unstarted calls of a native voice run (refused by usage limit, never billed)."""
+    return list(
+        CallExecution.no_workspace_objects.filter(
+            test_execution=test_execution,
+            deleted=False,
+            call_metadata__failure_code="usage_exhausted",
+        ).order_by("created_at", "id")
+    )
+
+
 def check_resume(
     test_execution: TestExecution, job: HostedHarnessJob | None = _READ_JOB
 ) -> Resumable | ResumeRefused:
     """Whether a run can resume, the one rule its read and the POST share. Its transport and
-    grading have ended, its job stopped or failed before every call finished, and some call
-    was not charged. The job decides, not the run: after an in-run re-run the run settles
-    from its calls, so a resume that was itself cut short leaves a completed run."""
+    grading have ended, its job stopped or failed before every call finished (or reached a
+    usage limit in any terminal state), and some call was not charged. The job decides, not
+    the run: after an in-run re-run the run settles from its calls, so a resume that was
+    itself cut short leaves a completed run."""
     if test_execution.status not in SETTLED_RUN_STATUSES:
         return ResumeRefused(
             "rerun_in_progress",
@@ -300,7 +402,10 @@ def check_resume(
         job = resumable_job(test_execution)
     if job is None:
         return ResumeRefused("run_not_resumable", "this run cannot be resumed")
-    if job.state not in INTERRUPTED_JOB_STATES:
+    stopped_by_limit = job_has_usage_refusal(job)
+    if job.state not in INTERRUPTED_JOB_STATES and not (
+        job.state in TERMINAL_JOB_STATES and stopped_by_limit
+    ):
         return ResumeRefused(
             "run_not_interrupted",
             "only a run that stopped or failed before it finished can be resumed",
@@ -330,6 +435,22 @@ def resume_state(
     history = list((test_execution.execution_metadata or {}).get(RESUMES) or [])
     check = check_resume(test_execution, job)
     if isinstance(check, ResumeRefused):
+        if (
+            job in (_READ_JOB, None)
+            and test_execution.status in SETTLED_RUN_STATUSES
+            and native_has_usage_refusal(test_execution)
+        ):
+            unfinished_calls = native_unfinished_calls(test_execution)
+            if unfinished_calls:
+                total_calls = CallExecution.no_workspace_objects.filter(
+                    test_execution=test_execution, deleted=False
+                ).count()
+                return ResumeState(
+                    True,
+                    max(0, total_calls - len(unfinished_calls)),
+                    len(unfinished_calls),
+                    history,
+                )
         return ResumeState(False, None, None, history)
     total = HostedHarnessExecution.no_workspace_objects.filter(job=check.job).count()
     unfinished = len(check.unfinished)

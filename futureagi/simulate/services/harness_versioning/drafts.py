@@ -1725,7 +1725,8 @@ def save_drafts(
         if not for_agent_fix and must_validate(locked, expected_review_digest):
             raise version_error(
                 "validation_required",
-                "Validate these changes first, then save the validated versions",
+                "Validate these changes first (via Validate in the UI or"
+                " POST .../drafts/validate/), then save the validated versions.",
                 409,
             )
         opened = open_drafts(locked, pieces)
