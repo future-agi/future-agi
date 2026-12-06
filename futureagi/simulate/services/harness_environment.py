@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -35,6 +35,7 @@ from django.db.models import (
     TextField,
     Value,
     When,
+    prefetch_related_objects,
 )
 from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
@@ -569,11 +570,13 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
+    agent_versions: Mapping[Any, Any] | None = None,
     superseded_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
     from simulate.services.harness_agent_versions import environment_policy
+    from simulate.services.hosted_harness import environment_agent_versions
     from simulate.services.public_benchmarks import (
         benchmark_release_metadata,
         benchmark_upstream_update,
@@ -593,6 +596,8 @@ def environment_row(
         runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
+    if agent_versions is None:
+        agent_versions = environment_agent_versions([job])
     return {
         "id": str(job.id),
         "name": environment_name(job),
@@ -606,7 +611,7 @@ def environment_row(
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
         "runs_count": runs_count,
-        "agent_version": version_ref(job.agent_version),
+        "agent_version": version_ref(agent_versions[job.id]),
         "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
         "benchmark_release": benchmark_release_metadata(job),
@@ -622,11 +627,22 @@ def environment_rows(
     jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
 ) -> list[dict[str, Any]]:
     """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
+    from simulate.services.hosted_harness import environment_agent_versions
+
     executions = TestExecution.no_workspace_objects.filter(
         id__in=[job.last_execution_id for job in jobs if job.last_execution_id]
     ).select_related("agent_version", "run_test")
     last_runs = run_summaries(list(executions))
     agents = _agents_by_run_test(jobs)
+    build_agents = _agents_by_version(jobs)
+    prefetch_related_objects(
+        [job for job in jobs if job.agent_version_id is None and job.run_test_id],
+        Prefetch(
+            "run_test__agent_version",
+            queryset=AgentVersion._base_manager.defer("configuration_snapshot"),
+        ),
+    )
+    agent_versions = environment_agent_versions(jobs)
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
@@ -671,9 +687,14 @@ def environment_rows(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
+                agent_versions=agent_versions,
                 superseded_ids=superseded_ids,
             ),
-            "agent": agents.get(job.run_test_id),
+            "agent": (
+                agents.get(job.run_test_id)
+                if job.run_test_id
+                else build_agents.get(job.agent_version_id)
+            ),
             "last_run": last_runs.get(job.last_execution_id),
             "epoch_pickable": job.epoch_pickable,
         }
@@ -711,6 +732,23 @@ def _agents_by_run_test(
                 "name": agent.agent_name or None,
             }
     return agents
+
+
+def _agents_by_version(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[Any, dict[str, Any]]:
+    rows = AgentVersion._base_manager.filter(
+        id__in=[
+            job.agent_version_id
+            for job in jobs
+            if job.run_test_id is None and job.agent_version_id
+        ],
+        agent_definition__deleted=False,
+    ).values_list("id", "agent_definition_id", "agent_definition__agent_name")
+    return {
+        version_id: {"id": str(definition_id), "name": name or None}
+        for version_id, definition_id, name in rows
+    }
 
 
 def version_ref(
@@ -2101,7 +2139,9 @@ def _world_tables(
 
 def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
     """The agent under test, as the platform recorded it for this environment's run."""
-    from simulate.models import RunTest
+    from simulate.models import AgentVersion, RunTest
+    from simulate.services.harness_versioning.versions import default_agent_version_id
+    from simulate.services.hosted_harness import unpinned_agent_version
 
     run_test = (
         RunTest.objects.filter(id=job.run_test_id, deleted=False)
@@ -2115,15 +2155,10 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         definition = job.agent_version.agent_definition
     if definition is None:
         return None
-    from simulate.models import AgentVersion
-    from simulate.services.harness_versioning.versions import default_agent_version_id
-
-    # The environment's own pin, or the version a connected agent was bound for; an
-    # unpinned environment runs the agent's active version.
     pinned = default_agent_version_id(job)
     version = (
         AgentVersion._base_manager.filter(id=pinned).first() if pinned else None
-    ) or definition.active_version
+    ) or (unpinned_agent_version(job) if run_test is not None else None)
     if version is not None and version.agent_definition_id != definition.id:
         version = definition.active_version
     return {

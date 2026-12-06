@@ -7307,7 +7307,7 @@ def prepare_dispatch_payload(
         # Phone targets read the platform URL from simulator secrets. Mirroring
         # it into target config would violate ALK's platform-owned dialer guard.
         and not (connector in {"vapi", "retell"} and config.get("phone_number"))
-        and not config.get("livekit_url")
+        and (connector == "livekit" or not config.get("livekit_url"))
         and livekit_url
     ):
         config["livekit_url"] = livekit_url
