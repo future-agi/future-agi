@@ -227,20 +227,12 @@ func main() {
 					return
 				}
 				for orgID, orgSpend := range summary.Orgs {
-					budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
-						TotalSpend: orgSpend.TotalSpend,
-						PerKey:     orgSpend.PerKey,
-						PerUser:    orgSpend.PerUser,
-						PerModel:   orgSpend.PerModel,
-					})
+					budgetPlugin.SeedOrgSpend(orgID, summary.Period, orgSpend)
 					// Seed global tracker org level.
 					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
 					// Also seed Redis if available.
 					if redisBudgetStore != nil {
 						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
-						for keyName, spend := range orgSpend.PerKey {
-							redisBudgetStore.SeedSpend(orgID, "key", keyName, period, spend, nil)
-						}
 						for userName, spend := range orgSpend.PerUser {
 							redisBudgetStore.SeedSpend(orgID, "user", userName, period, spend, nil)
 						}

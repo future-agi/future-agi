@@ -5,20 +5,16 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// OrgSpendSummary holds spend data for a single org, used to seed
-// per-org hierarchy counters on gateway startup.
-type OrgSpendSummary struct {
-	TotalSpend float64            `json:"total_spend"`
-	PerKey     map[string]float64 `json:"per_key"`
-	PerUser    map[string]float64 `json:"per_user"`
-	PerModel   map[string]float64 `json:"per_model"`
+type spendSeeder interface {
+	SeedSpend(org, level, key, period string, totalSpend float64, modelSpend map[string]float64) bool
 }
 
 // SeedOrgSpend initialises the per-org hierarchy counters from historical
 // spend data retrieved from the control plane.
-func (p *Plugin) SeedOrgSpend(orgID string, summary OrgSpendSummary) {
+func (p *Plugin) SeedOrgSpend(orgID, summaryPeriod string, summary tenant.OrgSpendSummary) {
 	if p.tenantStore == nil {
 		return
 	}
@@ -45,22 +41,27 @@ func (p *Plugin) SeedOrgSpend(orgID string, summary OrgSpendSummary) {
 		seedCounter(bc, orgPeriod, now, summary.TotalSpend, summary.PerModel)
 	}
 
-	// Seed per-key counters.
-	if orgCfg.Budgets.Keys != nil {
-		for keyName, lc := range orgCfg.Budgets.Keys {
-			if lc == nil || lc.Limit <= 0 {
-				continue
-			}
-			spend, ok := summary.PerKey[keyName]
-			if !ok {
-				continue
-			}
-			period := lc.Period
-			if period == "" {
-				period = defaultPeriod
-			}
+	// The summary covers one window. Never put its spend in a key counter
+	// for a different window, whether local or shared across replicas.
+	seeder, _ := p.redisBudget.(spendSeeder)
+	for keyName, lc := range orgCfg.Budgets.Keys {
+		spend, ok := summary.PerKey[keyName]
+		if lc == nil || !ok {
+			continue
+		}
+		period := lc.Period
+		if period == "" {
+			period = defaultPeriod
+		}
+		if period != summaryPeriod {
+			continue
+		}
+		if lc.Limit > 0 {
 			bc := hc.getOrCreateCounter("key", keyName)
 			seedCounter(bc, period, now, spend, nil)
+		}
+		if seeder != nil {
+			seeder.SeedSpend(orgID, "key", keyName, period, spend, nil)
 		}
 	}
 

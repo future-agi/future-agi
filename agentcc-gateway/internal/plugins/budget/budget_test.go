@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 
@@ -435,20 +436,41 @@ func TestPerOrg_KeyLevelBlocks(t *testing.T) {
 	}
 }
 
+type keySeedRecorder struct {
+	scopeRecorder
+	seeds map[[4]string]float64
+}
+
+func (r *keySeedRecorder) SeedSpend(org, level, key, period string, spend float64, _ map[string]float64) bool {
+	r.seeds[[4]string{org, level, key, period}] = spend
+	return true
+}
+
 func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {
 	const orgID = "org-1"
 	store := testTenantStore(orgID, &tenant.BudgetsConfig{
 		Enabled:       true,
-		DefaultPeriod: "monthly",
+		DefaultPeriod: "daily",
 		Keys: map[string]*tenant.BudgetLevelConfig{
-			"build-service": {Limit: 15.75},
-			"batch-service": {Limit: 25},
+			"build-service": {Limit: 15.75, Period: "monthly"},
+			"batch-service": {Limit: 25, Period: "monthly"},
+			"daily-service": {Limit: 10},
 		},
 	})
 	p := New(nil, testPricing(), true, store)
-	p.SeedOrgSpend(orgID, OrgSpendSummary{
-		PerKey: map[string]float64{"build-service": 15.75, "batch-service": 24.25},
+	ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
+	p.SetRedisBudget(ledger)
+	p.SeedOrgSpend(orgID, "monthly", tenant.OrgSpendSummary{
+		PerKey: map[string]float64{"build-service": 15.75, "batch-service": 24.25, "daily-service": 100},
 	})
+	wantSeeds := map[[4]string]float64{
+		{orgID, "key", "build-service", "monthly"}: 15.75,
+		{orgID, "key", "batch-service", "monthly"}: 24.25,
+	}
+	if !maps.Equal(ledger.seeds, wantSeeds) {
+		t.Errorf("Redis seeds = %v, want %v", ledger.seeds, wantSeeds)
+	}
+	p.SetRedisBudget(nil) // Check the independently seeded in-memory counters.
 
 	request := func(id, name string) *models.RequestContext {
 		return makeRC("test-model", "test-provider", map[string]string{
@@ -467,6 +489,13 @@ func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {
 	}
 	if remaining := rc.Metadata["org_budget_remaining"]; remaining != "0.75" {
 		t.Errorf("under-budget key: got %q remaining, want 0.75", remaining)
+	}
+	rc = request("key-3", "daily-service")
+	if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+		t.Fatalf("daily key: got %v, want continue", result)
+	}
+	if remaining := rc.Metadata["org_budget_remaining"]; remaining != "10.00" {
+		t.Errorf("daily key: got %q remaining, want full budget of 10.00", remaining)
 	}
 }
 

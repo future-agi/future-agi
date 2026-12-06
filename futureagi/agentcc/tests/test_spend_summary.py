@@ -127,6 +127,31 @@ class TestSpendSummary:
         per_key = data["result"]["orgs"][str(organization.id)]["per_key"]
         assert per_key == {"build-service": 15.75, "batch-service": 24.25}
 
+    def test_per_key_spend_keeps_request_name_after_rename(
+        self, admin_client, organization, workspace, now
+    ):
+        key = AgentccAPIKey.objects.create(
+            organization=organization, gateway_key_id="key-1", name="build-service"
+        )
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-before-rename",
+            api_key_id=key.gateway_key_id,
+            metadata={"auth_key_name": key.name},
+            model="gpt-4o",
+            cost=Decimal("3.25"),
+            started_at=now,
+            status_code=200,
+        )
+        key.name = "renamed-service"
+        key.save(update_fields=["name"])
+
+        response = admin_client.get("/agentcc/spend-summary/?period=total")
+        assert response.status_code == status.HTTP_200_OK
+        org_data = response.json()["result"]["orgs"][str(organization.id)]
+        assert org_data["per_key"] == {"build-service": 3.25}
+
     def test_per_key_spend_without_key_id(
         self, admin_client, organization, workspace, now
     ):
