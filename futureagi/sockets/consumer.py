@@ -491,6 +491,11 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         self._guard.expire()
         if not await self._membership.ensure_member(force=True):
             return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset). Checked after membership: a removal that retired the user's
+        # tokens still closes as a membership change.
+        if not await self._guard.ensure_token_live():
+            return
         if self._pending_subscription_frames and await self._guard.ensure_live(
             inbound=False
         ):

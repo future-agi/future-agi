@@ -86,6 +86,12 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         if not await self._membership.ensure_member(force=True):
             if self._membership.closed:
                 await self._stop_subscriber()
+            return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset). Checked after membership: a removal that retired the user's
+        # tokens still closes as a membership change.
+        if not await self._guard.ensure_token_live():
+            await self._stop_subscriber()
 
     async def disconnect(self, close_code):
         self._guard.stop()

@@ -5,7 +5,7 @@ from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 
-from accounts.authentication import INFRASTRUCTURE_ERRORS, decode_token
+from accounts.authentication import INFRASTRUCTURE_ERRORS, decode_token, decrypt_message
 
 logger = structlog.get_logger(__name__)
 
@@ -32,6 +32,20 @@ AUTH_PATHS = {
 # Emitted once per handshake that authenticates with ``?token=``. Carries the
 # path only, never the token.
 QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
+
+
+def _access_token_id(token: str) -> str | None:
+    """Return the id of the access row behind an accepted token, or ``None``.
+
+    Open sockets recheck that row, so a logout or password reset closes them.
+    The token was already validated; this only reads its payload.
+    """
+
+    try:
+        token_id = decrypt_message(token).get("id")
+    except Exception:  # noqa: BLE001 - an unreadable payload names no row
+        return None
+    return str(token_id) if token_id else None
 
 
 class JWTAuthMiddleware:
@@ -106,7 +120,10 @@ class JWTAuthMiddleware:
         user, auth_scope, _token = auth_result
         scope["user"] = user
         scope["auth_scope"] = auth_scope
-        scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+        # A SAML scope carries its token id; any other sign-in has no auth
+        # scope, so the id comes from the token itself.
+        token_id = getattr(auth_scope, "token_id", None)
+        scope["auth_token_id"] = token_id or _access_token_id(_token)
         return await self.inner(scope, receive, reply)
 
     @database_sync_to_async

@@ -17,6 +17,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const __testDir = path.dirname(fileURLToPath(import.meta.url));
 
+// runPromptOverSocket reads the stored access token; keep the REST client and
+// its dependencies out of these tests.
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn() },
+  endpoints: { auth: { me: "/accounts/user-info/" } },
+}));
+vi.mock("src/utils/recaptchaService", () => ({
+  getRecaptchaToken: vi.fn(),
+}));
+
 import { WS_CLOSE_CODES } from "src/utils/constants";
 import {
   authFailMessage,
@@ -110,10 +120,12 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
 
   beforeEach(() => {
     sockets = [];
+    localStorage.clear();
     originalWebSocket = globalThis.WebSocket;
     class FakeWebSocket {
-      constructor(url) {
+      constructor(url, protocols) {
         this.url = url;
+        this.protocols = protocols;
         this.readyState = 0;
         this.onopen = null;
         this.onmessage = null;
@@ -131,6 +143,50 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
+    localStorage.clear();
+  });
+
+  const openRun = (token) =>
+    runPromptOverSocket({
+      url: "ws://test/ws/prompt-stream/?workspace_id=w",
+      payload: { type: "run_template" },
+      onMessage: vi.fn(),
+      onError: vi.fn(),
+      onClose: vi.fn(),
+      token,
+    });
+
+  it("offers the stored access token in the subprotocol, never in the URL", () => {
+    // The REST client refreshed storage; the auth context still holds the
+    // previous token.
+    localStorage.setItem("accessToken", "stored-token==");
+
+    openRun("stale-context-token");
+
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.stored-token%3D%3D",
+    ]);
+    const url = new URL(sockets[0].url);
+    expect(url.searchParams.has("token")).toBe(false);
+    expect(url.searchParams.get("workspace_id")).toBe("w");
+  });
+
+  it("falls back to the given token when none is stored", () => {
+    openRun("context-token");
+
+    expect(sockets[0].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.context-token",
+    ]);
+  });
+
+  it("opens without an offer when there is no token, so the server refuses it", () => {
+    openRun(undefined);
+
+    expect(sockets[0].protocols).toBeUndefined();
+    expect(new URL(sockets[0].url).searchParams.has("token")).toBe(false);
   });
 
   it("stops the spinner, clears the fallback timer, closes the socket, and settles the Promise on a 4003 close", async () => {

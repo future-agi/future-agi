@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeConfigurationForSave } from "src/sections/workbench/createPrompt/common";
 import { arrayToLabelValueMap } from "../common";
 import { runPromptEventFields } from "../runPromptEventFields";
+
+// The workbench common module reads the stored access token for its socket
+// helper; keep the REST client and its dependencies out of this pure test.
+vi.mock("src/utils/axios", () => ({ default: {}, endpoints: {} }));
+vi.mock("src/utils/recaptchaService", () => ({ getRecaptchaToken: vi.fn() }));
 
 const PROMPT_TEXT = "SYNTHETIC PROMPT TEXT 41e7";
 const SCHEMA_TEXT = "SYNTHETIC SCHEMA FIELD 0b9d";

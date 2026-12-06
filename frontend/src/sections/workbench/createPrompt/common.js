@@ -2,6 +2,8 @@ import { enqueueSnackbar } from "notistack";
 import { PromptRoles, WS_CLOSE_CODES } from "src/utils/constants";
 import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
 import { normalizeContentBlocks } from "src/components/PromptCards/common";
+import { authProtocols } from "src/components/websocket/open-authenticated-socket";
+import { getCurrentAccessToken } from "src/components/websocket/socket-auth";
 import { extractVariables } from "./Playground/common";
 
 export function normalizeMessagesForLoad(messages) {
@@ -236,14 +238,26 @@ export function normalizeConfigurationForLoad(configuration) {
   return result;
 }
 
+/**
+ * Open the prompt-stream socket and send `payload` once it opens.
+ *
+ * The access token travels in the subprotocol offer, never in `url`. The
+ * stored token wins over `token` (for example a stale auth-context value),
+ * because the REST client refreshes storage only. Without any token the
+ * socket opens without an offer and the server closes it with 4003.
+ */
 export function runPromptOverSocket({
   url,
   payload,
   onMessage,
   onError,
   onClose,
+  token,
 }) {
-  const socket = new WebSocket(url);
+  const accessToken = getCurrentAccessToken(token);
+  const socket = accessToken
+    ? new WebSocket(url, authProtocols(accessToken))
+    : new WebSocket(url);
 
   socket.onopen = () => {
     socket.send(JSON.stringify(payload));

@@ -1,4 +1,4 @@
-"""Database-authoritative liveness checks for SAML WebSocket sessions."""
+"""Database-authoritative liveness checks for WebSocket sign-ins."""
 
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ from channels.db import database_sync_to_async
 from django.conf import settings
 from django.utils import timezone
 
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
+from tfc.middleware.jwt_auth import INVALID_TOKEN_CLOSE_CODE
 
 security_logger = structlog.get_logger("saml2_auth.security")
 
@@ -21,18 +22,30 @@ security_logger = structlog.get_logger("saml2_auth.security")
 # not refused: retry is possible, according to the client's policy.
 UNAVAILABLE_CLOSE_CODE = 1011
 DEFAULT_UNAVAILABLE_CLOSE_SECONDS = 60
+# A refused SAML credential. Clients do not reconnect after it.
+SAML_REVOKED_CLOSE_CODE = 4001
+DEFAULT_TOKEN_REVALIDATE_SECONDS = 30
 
 
 class SamlSocketGuard:
-    """Revalidate SAML credentials before inbound frames and periodic pushes.
+    """Revalidate the sign-in before inbound frames and periodic pushes.
 
-    A refused credential closes the socket with 4001. A check that cannot
-    complete (for example a database error) refuses nothing. Before the first
-    successful check, the transport is accepted and immediately closed with
-    1011; no group is joined and no application frame is sent. After a prior
-    success, the socket stays open but pending, so no frame is delivered or
-    answered until a check succeeds. If that outage lasts longer than
+    SAML sockets: a refused credential closes the socket with 4001. A check that
+    cannot complete (for example a database error) refuses nothing. Before the
+    first successful check, the transport is accepted and immediately closed
+    with 1011; no group is joined and no application frame is sent. After a
+    prior success, the socket stays open but pending, so no frame is delivered
+    or answered until a check succeeds. If that outage lasts longer than
     ``SAML_SOCKET_UNAVAILABLE_CLOSE_SECONDS``, the socket closes with 1011.
+
+    Other sockets opened with an access token: once that token's row is no
+    longer active (logout, password reset, deactivation), the socket closes
+    with 4003, the code clients answer by refreshing and reconnecting. Inbound
+    frames always check; pushes reuse a check for
+    ``SOCKET_TOKEN_REVALIDATE_SECONDS``. The check only reads the row, so an
+    open socket never extends the session. A check that cannot complete keeps
+    the socket open and records nothing. A scope without a token id is not
+    checked.
     """
 
     def __init__(self, consumer):
@@ -90,7 +103,7 @@ class SamlSocketGuard:
 
         auth_scope = self.consumer.scope.get("auth_scope")
         if auth_scope is None:
-            return True
+            return await self._ensure_token_active(inbound=inbound)
         if self._is_inactive():
             return False
 
@@ -121,6 +134,84 @@ class SamlSocketGuard:
         if generation == self._generation:
             self._last_validated_at = now_monotonic
         return True
+
+    async def ensure_token_live(self) -> bool:
+        """Recheck a non-SAML socket's access token now, closing it if retired.
+
+        Called when the user's sessions may have ended. SAML sockets keep their
+        own checks, so this returns True for them.
+        """
+
+        if self.consumer.scope.get("auth_scope") is not None:
+            return True
+        return await self._ensure_token_active(inbound=True)
+
+    async def _ensure_token_active(self, *, inbound: bool) -> bool:
+        token_id = self.consumer.scope.get("auth_token_id")
+        if token_id is None:
+            return True
+        if self._is_inactive() or self._closed_for_membership():
+            return False
+
+        now_monotonic = time.monotonic()
+        interval = getattr(
+            settings,
+            "SOCKET_TOKEN_REVALIDATE_SECONDS",
+            DEFAULT_TOKEN_REVALIDATE_SECONDS,
+        )
+        if (
+            not inbound
+            and self._last_validated_at is not None
+            and now_monotonic - self._last_validated_at < interval
+        ):
+            return True
+
+        generation = self._generation
+        try:
+            active = await self._token_is_active(token_id)
+        except Exception as exc:  # noqa: BLE001 - an unchecked token is not refused
+            security_logger.warning(
+                "socket_token_check_unavailable",
+                error_type=type(exc).__name__,
+                transport="websocket",
+            )
+            return True
+
+        # The socket may have closed while the row was read.
+        if self._is_inactive() or self._closed_for_membership():
+            return False
+        if not active:
+            await self._revoke(
+                "token_inactive",
+                code=INVALID_TOKEN_CLOSE_CODE,
+                event="socket_token_revoked",
+            )
+            return False
+        if generation == self._generation:
+            self._last_validated_at = now_monotonic
+        return True
+
+    def _closed_for_membership(self) -> bool:
+        """Whether the consumer's membership guard already closed the socket.
+
+        Ending an organization membership also retires the user's tokens; a
+        socket closed for membership must not be closed again here.
+        """
+
+        membership = getattr(self.consumer, "_membership", None)
+        return getattr(membership, "closed", False) is True
+
+    @database_sync_to_async
+    def _token_is_active(self, token_id) -> bool:
+        # Read only: an open socket must not extend the session's inactivity
+        # window, so ``last_used_at`` is neither checked nor moved.
+        return AuthToken.objects.filter(
+            id=token_id,
+            user_id=self.consumer.scope["user"].id,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            user__is_active=True,
+        ).exists()
 
     async def _check_unavailable(self, error_type: str) -> None:
         """Close with 1011 at connect; allow a recovery window after admission."""
@@ -225,17 +316,19 @@ class SamlSocketGuard:
         if task is not None and task is not asyncio.current_task():
             task.cancel()
 
-    async def _revoke(self, reason: str) -> None:
+    async def _revoke(
+        self,
+        reason: str,
+        *,
+        code: int = SAML_REVOKED_CLOSE_CODE,
+        event: str = "saml_socket_revoked",
+    ) -> None:
         if self._is_inactive():
             return
         self.revoked = True
         self._cancel_window_check()
-        security_logger.warning(
-            "saml_socket_revoked",
-            reason=reason,
-            transport="websocket",
-        )
-        await self.consumer.close(code=4001)
+        security_logger.warning(event, reason=reason, transport="websocket")
+        await self.consumer.close(code=code)
         # Whichever path found the refusal (a frame, a push or the window
         # timer), the consumer stops its work for this sign-in now.
         await self._notify_consumer("_on_saml_revoked")

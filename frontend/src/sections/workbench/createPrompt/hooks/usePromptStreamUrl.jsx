@@ -4,6 +4,10 @@ import { useAuthContext } from "src/auth/hooks";
 import { SS_KEY_WORKSPACE_ID } from "src/utils/sessionKeys";
 
 /**
+ * The URL carries no credential: runPromptOverSocket sends the access token in
+ * the subprotocol offer. An empty string (no signed-in user) makes callers fall
+ * back to HTTP polling.
+ *
  * @returns {string} - Full WebSocket URL
  */
 export const usePromptStreamUrl = () => {
@@ -21,9 +25,8 @@ export const usePromptStreamUrl = () => {
     const isSecure = HOST_API.includes("https");
     const wsHost = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
     const protocol = isSecure ? "wss" : "ws";
-    const params = new URLSearchParams({ token });
-    if (workspaceId) params.set("workspace_id", workspaceId);
-    const baseUrl = `${protocol}://${wsHost}/ws/prompt-stream/?${params.toString()}`;
-    return baseUrl;
+    const url = new URL(`${protocol}://${wsHost}/ws/prompt-stream/`);
+    if (workspaceId) url.searchParams.set("workspace_id", workspaceId);
+    return url.href;
   }, [hostApi, token, workspaceId]);
 };

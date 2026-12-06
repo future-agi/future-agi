@@ -293,7 +293,13 @@ def test_open_socket_closes_when_member_is_deactivated_in_bulk():
     assert User.objects.get(pk=member.pk).is_active
 
 
-def test_socket_for_a_remaining_membership_stays_open():
+def test_socket_for_a_remaining_membership_is_not_closed_for_membership(settings):
+    # The removal notification does not close a socket for another
+    # organization. Removal also retires every access token of the user, so the
+    # socket closes as signed out on its next inbound frame, or on pushes once
+    # this interval has passed since the connect-time check; pin it so the
+    # pushes below stay inside it.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
     org, owner, workspace, _ = create_organization()
     elsewhere, _, elsewhere_workspace, elsewhere_key = create_organization()
     member = create_member(org, workspace)

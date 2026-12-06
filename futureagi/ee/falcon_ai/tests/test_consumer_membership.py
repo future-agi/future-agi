@@ -152,7 +152,9 @@ def test_falcon_socket_rechecks_membership_after_the_default_interval(
     asyncio.run(run())
 
 
-def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment):
+def test_falcon_socket_for_a_remaining_membership_is_not_closed_for_membership(
+    falcon_environment,
+):
     from sockets.tests.test_membership_revalidation import add_membership
 
     org, owner, workspace, _ = create_organization()
@@ -165,14 +167,54 @@ def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment)
         try:
             agent_run = await start_agent_run(remaining, falcon_environment)
             await sync_to_async(remove_member)(owner, member)
+            # The membership that ended is in another organization.
             assert await remaining.receive_nothing(timeout=0.5)
             assert not agent_run.done()
+            # Removal also retires every access token of the user, as for
+            # HTTP requests, so the next frame closes the socket as signed out
+            # rather than as a membership change. Production does the same on
+            # the next inbound frame, or on pushes once
+            # SOCKET_TOKEN_REVALIDATE_SECONDS has passed since the last check.
             await remaining.send_json_to({"type": "ping"})
-            assert await remaining.receive_json_from(timeout=10) == {"type": "pong"}
+            events = await outputs(remaining)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            assert agent_run.cancelled()
         finally:
             for task in falcon_environment:
                 task.cancel()
             await remaining.disconnect()
+
+    asyncio.run(run())
+
+
+def test_falcon_socket_closes_and_stops_its_run_when_the_session_ends(
+    falcon_environment,
+):
+    from accounts.models.auth_token import AuthToken
+    from sockets.membership import revalidate_user_sockets
+
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    def end_sessions():
+        # As a password reset does: retire every token, then notify.
+        AuthToken.objects.filter(user=member, is_active=True).update(is_active=False)
+        revalidate_user_sockets(member.pk)
+
+    async def run():
+        socket = await open_falcon_socket(member, workspace)
+        try:
+            agent_run = await start_agent_run(socket, falcon_environment)
+            await sync_to_async(end_sessions)()
+            events = await outputs(socket)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            assert agent_run.cancelled()
+        finally:
+            for task in falcon_environment:
+                task.cancel()
+            await socket.disconnect()
 
     asyncio.run(run())
 

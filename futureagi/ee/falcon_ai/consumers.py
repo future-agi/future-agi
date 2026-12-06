@@ -404,8 +404,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         return False
 
     async def _on_saml_revoked(self):
-        """The guard refused the sign-in, possibly from its window timer with
-        no frame in flight: stop every run now, as ``_ensure_live`` does."""
+        """The guard refused the sign-in (a SAML credential or a retired access
+        token), possibly with no frame in flight: stop every run now, as
+        ``_ensure_live`` does."""
 
         await self._stop_all_agent_runs()
 
@@ -416,7 +417,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if organization_id is not None and organization_id != self.organization_id:
             return
         self._guard.expire()
-        await self._ensure_member(force=True)
+        if not await self._ensure_member(force=True):
+            return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset); a refusal stops the runs through ``_on_saml_revoked``.
+        # Checked after membership: a removal that retired the user's tokens
+        # still closes as a membership change.
+        await self._guard.ensure_token_live()
 
     async def _handle_feedback(self, content):
         message_id = content.get("message_id")

@@ -7,6 +7,11 @@ revalidate; a socket that no longer belongs to its organization closes itself.
 ``MembershipSocketGuard`` also revalidates before delivery on a short interval,
 which covers changes made without a notification (bulk updates, other
 processes).
+
+The same notification makes each socket recheck the access token it was opened
+with (see ``SamlSocketGuard``), so ``revalidate_user_sockets`` closes the
+sockets of a session that ended, for example at logout or a password reset.
+``PromptStreamConsumer`` joins the per-user group for that check only.
 """
 
 from __future__ import annotations
@@ -60,6 +65,16 @@ def close_sockets_for_membership(user_id, organization_id=None) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - membership changes must not fail on this
         logger.warning("socket_membership_notify_failed", error_type=type(exc).__name__)
+
+
+def revalidate_user_sockets(user_id) -> None:
+    """After commit, ask every open socket of the user to recheck its sign-in.
+
+    A socket whose access token is no longer active closes; the others stay
+    open. Never raises into the caller.
+    """
+
+    close_sockets_for_membership(user_id)
 
 
 def _notify_user_sockets(user_id: str, organization_id: str | None) -> None:

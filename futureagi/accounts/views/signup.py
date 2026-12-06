@@ -622,6 +622,11 @@ def user_logout(request):
         auth_token_obj.is_active = False
         auth_token_obj.save()
         cache.delete(f"access_token_{token_id}")
+        # Sockets opened with this token close; the user's other sessions
+        # keep theirs.
+        from sockets.membership import revalidate_user_sockets
+
+        revalidate_user_sockets(auth_token_obj.user_id)
 
         # The session's refresh credential, when the client sends it, ends with
         # it. Only a refresh row of this same account is retired, so other
@@ -1030,6 +1035,11 @@ def reset_password_confirm(request, uidb64, token):
                 ).values_list("id", flat=True)
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+            # Close the sessions' open sockets once this commits.
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user.pk)
 
         for refresh_id in refresh_ids:
             cache.delete(f"refresh_token_{refresh_id}")

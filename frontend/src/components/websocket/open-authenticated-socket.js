@@ -1,5 +1,15 @@
 import { HOST_API } from "src/config-global";
 
+// The subprotocol offer that carries the access token. The server expects
+// exactly these two offers, in this order; build it only here.
+export function authProtocols(token) {
+  // Subprotocol offers must be HTTP tokens, including for padded credentials.
+  const encoded = encodeURIComponent(token)
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29");
+  return ["fi.auth.v1", `bearer.${encoded}`];
+}
+
 // The server selects the fixed protocol on both acceptance and auth rejection.
 export function openAuthenticatedSocket(path, token, query = {}) {
   const scheme = HOST_API.startsWith("https://") ? "wss" : "ws";
@@ -12,9 +22,5 @@ export function openAuthenticatedSocket(path, token, query = {}) {
     if (value) url.searchParams.set(key, value);
   });
 
-  // Subprotocol offers must be HTTP tokens, including for padded credentials.
-  const encoded = encodeURIComponent(token)
-    .replace(/\(/g, "%28")
-    .replace(/\)/g, "%29");
-  return new WebSocket(url.href, ["fi.auth.v1", `bearer.${encoded}`]);
+  return new WebSocket(url.href, authProtocols(token));
 }

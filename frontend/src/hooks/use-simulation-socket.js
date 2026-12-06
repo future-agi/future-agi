@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from "react";
 import { useAuthContext } from "src/auth/hooks";
-import { HOST_API } from "src/config-global";
+import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
+import { getCurrentAccessToken } from "src/components/websocket/socket-auth";
 import logger from "src/utils/logger";
 
 /**
@@ -22,7 +23,9 @@ export const useSimulationSocket = (testId, onUpdate) => {
   const mountedRef = useRef(true);
 
   const connect = useCallback(() => {
-    const token = user?.accessToken;
+    // The REST client refreshes the stored token without updating the auth
+    // context, so each attempt, including a reconnect, reads the current one.
+    const token = getCurrentAccessToken(user?.accessToken);
     if (!token || !testId) return;
 
     // Don't open a second socket if one is already connecting/open
@@ -34,12 +37,10 @@ export const useSimulationSocket = (testId, onUpdate) => {
       return;
     }
 
-    const isSecure = HOST_API.includes("https");
-    const wsHost = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    const protocol = isSecure ? "wss" : "ws";
-    const url = `${protocol}://${wsHost}/ws/simulation-updates/?token=${token}&test_id=${testId}`;
-
-    const ws = new WebSocket(url);
+    // The token travels in the subprotocol offer, never in the URL.
+    const ws = openAuthenticatedSocket("/ws/simulation-updates/", token, {
+      test_id: testId,
+    });
     socketRef.current = ws;
 
     ws.onopen = () => {
