@@ -1,4 +1,8 @@
-"""Every issuer of access rows still signs in, and a reset row does not."""
+"""Every issuer of access rows still signs in, and a reset row does not.
+
+Password, second-step, SOS, marketplace and refresh rows come from the real
+issuing code. The OAuth and SAML rows are built in the shape their callbacks
+store, so a change to those callbacks is not covered here."""
 
 from unittest.mock import patch
 from uuid import uuid4

@@ -1003,6 +1003,11 @@ def reset_password_confirm(request, uidb64, token):
             if consumed != 1:
                 return _gm.forbidden_response("Token has expired.")
 
+            # Mark open second-step challenges as ended before the password
+            # changes: if the mark cannot be written the reset is rolled back.
+            # It is written again after commit, below.
+            invalidate_challenges(user)
+
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
             user.save()
@@ -1034,7 +1039,7 @@ def reset_password_confirm(request, uidb64, token):
         # against the account's second-factor limits.
         clear_account_limits(user)
         # A sign-in that passed the old password and still waits for its
-        # second factor cannot finish now.
+        # second factor cannot finish now (marked again, after the commit).
         invalidate_challenges(user)
 
         return _gm.success_response(
