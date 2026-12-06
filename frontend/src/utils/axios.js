@@ -2599,6 +2599,13 @@ export const endpoints = {
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
   },
+  // Functions: these paths join the generated contract when it next
+  // regenerates, and apiPath throws for a path it does not list yet.
+  credentialsSinceInvite: {
+    list: () => apiPath("/accounts/credentials-since-invite/"),
+    revoke: () => apiPath("/accounts/credentials-since-invite/revoke/"),
+    revokeAll: () => apiPath("/accounts/credentials-since-invite/revoke-all/"),
+  },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),
     conversation: (id) =>

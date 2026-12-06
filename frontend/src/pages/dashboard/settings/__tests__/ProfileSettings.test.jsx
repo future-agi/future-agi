@@ -52,6 +52,10 @@ vi.mock("src/sections/settings/Security/RecoveryCodesSection", () => ({
   ),
 }));
 
+vi.mock("src/sections/settings/Account/CredentialsSinceInviteSection", () => ({
+  default: () => null,
+}));
+
 vi.mock("src/utils/Mixpanel", () => ({
   trackEvent: vi.fn(),
   Events: {

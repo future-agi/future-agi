@@ -124,6 +124,10 @@ class TestLinks:
             ("existing_user_invite.html", "/auth/jwt/login"),
             ("user_onboard.html", "/dashboard"),
             ("send_credentials.html", "/auth/jwt/login"),
+            (
+                "credentials_since_invite.html",
+                "/dashboard/settings/profile-settings",
+            ),
         ],
     )
     @override_settings(
