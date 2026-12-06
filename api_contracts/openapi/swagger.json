@@ -265687,6 +265687,11 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },

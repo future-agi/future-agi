@@ -10,7 +10,8 @@ import { fDateTime } from "src/utils/format-time";
 import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
-import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { traceTagsBody } from "src/components/traceDetail/traceTagPayload";
+import { useCallTraceTags } from "src/components/traceDetail/useCallTraceTags";
 import VoiceActionsDropdown, { VOICE_ACTIONS } from "./VoiceActionsDropdown";
 
 // Action ids that operate strictly on the trace record (and therefore
@@ -81,7 +82,7 @@ const formatCost = (cost) => {
  * calls persist tags on the underlying trace record via the same endpoint
  * trace tags use.
  */
-const InlineTagsRow = ({ tags = [], traceId }) => {
+const InlineTagsRow = ({ tags = [], traceId, projectId, canEdit = true }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -89,9 +90,10 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
 
   const { mutate: saveTags, isPending } = useMutation({
     mutationFn: (newTags) =>
-      axios.patch(apiPath("/tracer/trace/{id}/tags/", { id: traceId }), {
-        tags: newTags,
-      }),
+      axios.patch(
+        apiPath("/tracer/trace/{id}/tags/", { id: traceId }),
+        traceTagsBody(newTags, projectId),
+      ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["voiceCallDetail"] });
       queryClient.invalidateQueries({ queryKey: ["trace-detail"] });
@@ -119,12 +121,10 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          // A save replaces the trace's whole list, so edits wait until it
+          // is known. Trace tags are names only: no colour picker.
+          readOnly={!canEdit}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
-          onColorChange={(c) =>
-            persist(
-              normalized.map((t, i) => (i === idx ? { ...t, color: c } : t)),
-            )
-          }
           onRename={(n) => {
             if (normalized.some((t, i) => i !== idx && t.name === n)) return;
             persist(
@@ -133,7 +133,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           }}
         />
       ))}
-      {isAdding ? (
+      {!canEdit ? null : isAdding ? (
         <Box
           sx={{ minWidth: 130 }}
           onBlur={(e) => {
@@ -168,6 +168,8 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
 InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
+  projectId: PropTypes.string,
+  canEdit: PropTypes.bool,
 };
 
 const PROVIDER_LABELS = {
@@ -255,20 +257,15 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
   // (not the call_execution_id that `data.id` carries in simulate mode).
   const traceId = data?.trace_id;
   // The voice call detail endpoint does not ship a `tags` field for
-  // observe calls, so we fall back to fetching the canonical trace
-  // record. Only do this for the observe (project) module — simulate
-  // call IDs aren't real tracer traces and the endpoint 404s, which
-  // surfaces a nasty "Unable to retrieve trace" toast.
-  const isObserve = data?.module === "project";
-  const { data: traceDetail } = useGetTraceDetail(isObserve ? traceId : null, {
-    projectId: data?.project_id,
-  });
-  const tags =
-    traceDetail?.trace?.tags ||
-    traceDetail?.tags ||
-    data?.tags ||
-    data?.trace?.tags ||
-    [];
+  // observe calls, so they are read from the project-scoped trace record
+  // (shared with the drawer's Add tags popover). Simulate call IDs aren't
+  // read that way: the endpoint 404s with an "Unable to retrieve trace"
+  // toast.
+  const {
+    tags,
+    known: tagsKnown,
+    projectId: tagsProjectId,
+  } = useCallTraceTags(data);
 
   const actions = useMemo(() => {
     const hiddenIds = new Set(hiddenActionIds);
@@ -322,7 +319,12 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
           persist against. Mirrors trace drawer InlineTagsRow exactly. */}
       {traceId && (
         <Box sx={{ mt: 0.75 }}>
-          <InlineTagsRow tags={tags} traceId={traceId} />
+          <InlineTagsRow
+            tags={tags}
+            traceId={traceId}
+            projectId={tagsProjectId}
+            canEdit={tagsKnown}
+          />
         </Box>
       )}
     </Box>

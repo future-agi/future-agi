@@ -5,6 +5,7 @@ import VersionCellRenderer from "src/sections/workbench/createPrompt/Metrics/Cel
 import LabelCellRenderer from "src/sections/workbench/createPrompt/Metrics/CellRenderers/LabelCellRenderer";
 import { interpolateColorTokenBasedOnScore } from "src/utils/utils";
 import { normalizeEvalCellValue } from "src/sections/develop-detail/DataTab/common";
+import { reloadServerSideGrid } from "src/utils/gridApi";
 import { RENDERER_CONFIG, CELL_TYPES } from "./common";
 import {
   EvaluationCell,
@@ -102,12 +103,14 @@ const CustomTraceRenderer = (params) => {
         value={value}
         traceId={data?.trace_id}
         spanId={data?.span_id}
+        projectId={data?.project_id}
         entityType={params.context?.entityType}
         canEditTags={params.context?.canEditTags}
         // This grid is AG-Grid server-side, not React Query, so the popover's
-        // cache invalidation can't refresh it — pull the saved tags via the
-        // grid api instead.
-        onTagsUpdated={() => params.api?.refreshServerSide()}
+        // cache invalidation can't refresh it. Use the grid's own reload: a
+        // bare refreshServerSide() is answered from the cursor page memory,
+        // so a reopened cell would merge into the pre-edit tags.
+        onTagsUpdated={() => reloadServerSideGrid(params.api)}
       />
     );
   }
