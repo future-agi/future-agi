@@ -5,6 +5,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import requests
 import structlog
@@ -143,7 +144,7 @@ def fetch_observability_logs(
                 "created_at",
                 "poll_state__retell_started_at",
             )
-            provider_ids = []
+            provider_ids: list[Any] = []
             for pid, kind, watermark, created_at, started_at in rows.iterator():
                 provider_ids.append(pid)
                 if kind == ProviderChoices.RETELL:

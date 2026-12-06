@@ -418,8 +418,9 @@ def _check_action_limit(schedule_id: str, state: ScheduleState) -> None:
 
 
 async def _delete_if_unchanged(
-    client: Client, schedule_id: str, source: str, seen: tuple
+    client: Client, schedule_id: str, source: str, seen: tuple | None
 ) -> None:
+    current: tuple | None
     try:
         if source == "describe":
             described = await a_describe_schedule(client, schedule_id)
