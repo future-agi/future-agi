@@ -17,6 +17,9 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 
 from mcp_server.constants import (
+    DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE,
+    DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE,
+    DEFAULT_OAUTH_TOKEN_CLIENT_KNOWN_SOURCE_TTL_SECONDS,
     DEFAULT_OAUTH_TOKEN_CLIENT_THROTTLE_RATE,
     DEFAULT_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT,
     DEFAULT_OAUTH_TOKEN_INVALID_ATTEMPT_WINDOW_SECONDS,
@@ -24,7 +27,11 @@ from mcp_server.constants import (
     DEFAULT_OAUTH_TOKEN_IP_THROTTLE_RATE,
 )
 from mcp_server.exceptions import RateLimitBackendUnavailableError
-from mcp_server.rate_limiter import check_sliding_window
+from mcp_server.rate_limiter import (
+    check_sliding_window,
+    release_sliding_window,
+    reserve_sliding_window,
+)
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 logger = structlog.get_logger(__name__)
@@ -168,6 +175,35 @@ def record_invalid_token_attempt(request: Request) -> int:
     return lockout_seconds
 
 
+def _known_client_source_key(request: Request) -> str:
+    client_id = request_data_value(request, "client_id") or "unknown"
+    ident = stable_hash(f"{client_ident(request)}:{client_id}")
+    return f"mcp_oauth_token_client_known_source:{ident}"
+
+
+def mark_known_client_source(request: Request) -> None:
+    """Remember that this address authenticated this client successfully."""
+    ttl_seconds = int(
+        _setting(
+            "MCP_OAUTH_TOKEN_CLIENT_KNOWN_SOURCE_TTL_SECONDS",
+            DEFAULT_OAUTH_TOKEN_CLIENT_KNOWN_SOURCE_TTL_SECONDS,
+        )
+    )
+    try:
+        cache.set(_known_client_source_key(request), 1, timeout=ttl_seconds)
+    except (ConnectionInterrupted, RedisError) as exc:
+        logger.error("mcp_oauth_token_throttle_cache_unavailable", exc_info=True)
+        raise RateLimitBackendUnavailableError() from exc
+
+
+def is_known_client_source(request: Request) -> bool:
+    try:
+        return bool(cache.get(_known_client_source_key(request)))
+    except (ConnectionInterrupted, RedisError) as exc:
+        logger.error("mcp_oauth_token_throttle_cache_unavailable", exc_info=True)
+        raise RateLimitBackendUnavailableError() from exc
+
+
 class MCPOAuthTokenThrottled(Throttled):
     """OAuth-shaped 429 exception that still receives DRF retry headers."""
 
@@ -212,6 +248,7 @@ class AtomicRateThrottle(SimpleRateThrottle):
     rate_setting: str = ""
     default_rate: str = ""
     _wait: int | None = None
+    _reservation: str | None = None
 
     def get_rate(self) -> str | None:
         return _setting(self.rate_setting, self.default_rate)
@@ -248,6 +285,44 @@ class AtomicRateThrottle(SimpleRateThrottle):
         self._wait = max(int(self.duration - (self.now - oldest)) + 1, 1)
         return False
 
+    def reserve_request(self, request: Request, view: object) -> bool:
+        """Count this request like ``allow_request``, as a slot it can give back."""
+        self._reservation = None
+        if self.rate is None:
+            return True
+
+        self.key = self.get_cache_key(request, view)
+        if self.key is None:
+            return True
+
+        self.now = self.timer()
+        allowed, self._reservation, wait = reserve_sliding_window(
+            self.key,
+            self.num_requests,
+            self.duration,
+            now=self.now,
+        )
+        self._wait = None if allowed else wait
+        return allowed
+
+    def release_reservation(self) -> None:
+        """Give back the slot taken by ``reserve_request``.
+
+        A backend error is logged, not raised. The slot then stays counted
+        until it leaves the window, which only over-counts.
+        """
+        member, self._reservation = self._reservation, None
+        if member is None:
+            return
+        try:
+            release_sliding_window(self.key, member, self.now, self.duration)
+        except (RateLimitBackendUnavailableError, ConnectionInterrupted, RedisError):
+            logger.warning(
+                "mcp_oauth_token_throttle_release_failed",
+                throttle_scope=self.scope,
+                exc_info=True,
+            )
+
     def wait(self) -> int | None:
         return self._wait
 
@@ -264,7 +339,11 @@ class MCPOAuthTokenIPThrottle(AtomicRateThrottle):
 
 
 class MCPOAuthTokenClientThrottle(AtomicRateThrottle):
-    """Rate-limit token exchange attempts for the same client and grant type."""
+    """Rate-limit client-authenticated token requests per client and grant type.
+
+    The token view calls this only after the client secret has been verified,
+    so callers without the secret cannot use up the shared per-client budget.
+    """
 
     scope = "mcp_oauth_token_client"
     rate_setting = "MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE"
@@ -277,3 +356,38 @@ class MCPOAuthTokenClientThrottle(AtomicRateThrottle):
 
         grant_type = request_data_value(request, "grant_type") or "unknown"
         return f"{grant_type}:{client_id}"
+
+
+class MCPOAuthTokenClientAuthFailureThrottle(AtomicRateThrottle):
+    """Rate-limit failed client authentication per client and source address.
+
+    The token view calls this only when client authentication fails, so each
+    source address has its own budget and cannot affect other callers.
+    """
+
+    scope = "mcp_oauth_token_client_auth_failure"
+    rate_setting = "MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE"
+    default_rate = DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE
+
+    def get_raw_ident(self, request: Request) -> str:
+        client_id = request_data_value(request, "client_id") or "unknown"
+        return f"{client_ident(request)}:{client_id}"
+
+
+class MCPOAuthTokenClientAuthFailureGlobalThrottle(AtomicRateThrottle):
+    """Cap failed client authentication per client.
+
+    The budget is shared by every source address and both grant types, so
+    spreading repeated failed sign-ins over many addresses or grants does not
+    raise how many secrets get checked. The token view reserves a slot before
+    checking a secret from an address that has not authenticated this client
+    before, and gives it back when the secret is correct. Other addresses are
+    counted only when client authentication fails.
+    """
+
+    scope = "mcp_oauth_token_client_auth_failure_global"
+    rate_setting = "MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE"
+    default_rate = DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE
+
+    def get_raw_ident(self, request: Request) -> str:
+        return request_data_value(request, "client_id") or "unknown"
