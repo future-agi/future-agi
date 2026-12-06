@@ -2449,6 +2449,16 @@ class HarnessValidationErrorSerializer(serializers.Serializer):
     )
 
 
+class HarnessKeptAsWrittenScenarioSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="Scenario key kept as written.")
+    warning = serializers.CharField(
+        help_text="Warning code explaining why validation kept this scenario as written."
+    )
+    warning_text = serializers.CharField(
+        help_text="Human-readable warning shown before saving the validated version."
+    )
+
+
 class HarnessDraftValidationSerializer(serializers.Serializer):
     """Where the validation of the reviewed changes stands."""
 
@@ -2482,6 +2492,11 @@ class HarnessDraftValidationSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="Scenarios certifying left out of the suite.",
+    )
+    kept_as_written_scenarios = HarnessKeptAsWrittenScenarioSerializer(
+        many=True,
+        required=False,
+        help_text="Scenarios kept as written with a validation warning (such as a judged rule conflict).",
     )
 
 
@@ -3574,16 +3589,22 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         "scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused.",
     )
     runnable = serializers.BooleanField(
-        help_text="False when every selected scenario needs a blocked tool: the run would be refused."
+        help_text=(
+            "False when every selected scenario is blocked by a production-only tool"
+            " or readiness gate: the run would be refused."
+        )
     )
     blocked_code = serializers.ChoiceField(
-        choices=("production_only",),
+        choices=("production_only", "all_cases_blocked"),
         allow_null=True,
         help_text="Why the run would be refused; null when it is runnable.",
     )
     held_back = serializers.IntegerField(
         min_value=0,
-        help_text="Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+        help_text=(
+            "Selected scenarios held back by blocked tools or readiness when the"
+            " run would be refused; 0 when it runs."
+        ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),

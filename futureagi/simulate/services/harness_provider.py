@@ -1188,8 +1188,8 @@ _SOURCE_FIX_HINTS = {
 }
 
 
-def _check(check_id, label, status, detail, *, missing=(), fix=None):
-    return {
+def _check(check_id, label, status, detail, *, missing=(), fix=None, reason_code=""):
+    item = {
         "id": check_id,
         "label": label,
         "status": status,
@@ -1197,6 +1197,9 @@ def _check(check_id, label, status, detail, *, missing=(), fix=None):
         "missing": list(missing),
         "fix": fix,
     }
+    if reason_code:
+        item["reason_code"] = reason_code
+    return item
 
 
 def _probe_check(check_id, label, results, skipped_detail, fix_template):
@@ -1216,6 +1219,18 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
             for alias in item.get("aliases") or []
         }
     )
+    non_retryable = [item for item in failed if not item.get("retryable")]
+    ordered_failed = non_retryable or failed
+    reason_code = next(
+        (
+            str(item.get("reason_code") or "")
+            for item in ordered_failed
+            if item.get("reason_code")
+        ),
+        "",
+    )
+    if not reason_code and not non_retryable:
+        reason_code = "unreachable"
     return _check(
         check_id,
         label,
@@ -1223,6 +1238,7 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         "; ".join(str(item.get("message") or "") for item in failed),
         missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
+        reason_code=reason_code,
     )
 
 

@@ -213,7 +213,9 @@ type RetryConfig struct {
 	OnTimeout     bool    `json:"on_timeout,omitempty"`
 }
 
-// MirrorConfig controls traffic mirroring per org.
+// MirrorConfig is accepted in an org's routing config but not used: the
+// gateway mirrors traffic only by its own routing.mirror config, and nothing
+// reads RoutingConfig.Mirror.
 type MirrorConfig struct {
 	Enabled bool         `json:"enabled"`
 	Rules   []MirrorRule `json:"rules,omitempty"`

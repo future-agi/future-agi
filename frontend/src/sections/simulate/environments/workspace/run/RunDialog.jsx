@@ -433,7 +433,7 @@ export default function RunDialog({
   const hasPlanBlockers = planBlockers.length > 0;
   const hasPlanChecks =
     planReadinessLines.length > 0 || planBlockers.length > 0;
-  // Tools that reach production are blocked in this controlled test.
+  // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (
     !blocked &&
@@ -441,7 +441,10 @@ export default function RunDialog({
     !plan.data.runnable &&
     (!liveViewEnabled || blockedTools.length > 0 || !hasPlanBlockers)
   ) {
-    blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+    blocked =
+      plan.data.blocked_code === "all_cases_blocked"
+        ? COPY.allHeld
+        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
   if (

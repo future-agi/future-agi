@@ -248,7 +248,12 @@ export function useRunDetail(
                 : summary?.outcomes?.passed > 0
                   ? "passed"
                   : "failed",
-      runState: runStateFor(execution.status, execution.stop),
+      runState: runStateFor(execution.status, execution.stop, {
+        errored: summary?.outcomes?.error ?? 0,
+        passed: summary?.outcomes?.passed ?? 0,
+        failed: summary?.outcomes?.failed ?? 0,
+        connectedCalls: execution?.connected_calls ?? 0,
+      }),
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
