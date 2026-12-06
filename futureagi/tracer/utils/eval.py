@@ -34,6 +34,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.ee_gates import jev_error_message
+from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
@@ -1462,6 +1463,7 @@ def _execute_composite_on_span(
     return logger_kwargs
 
 
+@restores_workspace_context
 def _execute_composite_on_trace(
     *,
     trace: Trace,
@@ -1594,6 +1596,7 @@ def _execute_composite_on_trace(
     return logger_kwargs
 
 
+@restores_workspace_context
 def _execute_composite_on_session(
     *,
     trace_session: TraceSession,
@@ -4002,6 +4005,7 @@ def _process_session_mapping(
 # ── Eval execution: trace ──
 
 
+@restores_workspace_context
 def _execute_evaluation_for_trace(
     *,
     trace: Trace,
@@ -4269,6 +4273,7 @@ def _execute_evaluation_for_trace(
     _persist_eval_logger(logger_kwargs)
 
 
+@restores_workspace_context
 def _execute_evaluation_for_session(
     *,
     trace_session: TraceSession,
