@@ -331,3 +331,92 @@ if LIVE_VIEW_BACKEND_LOG_PATH or LIVE_VIEW_WORKER_LOG_PATH:
                 {"handlers": ["console"], "level": "INFO", "propagate": True},
             )
             _logger_cfg.setdefault("handlers", []).append("e2e_live_view_worker")
+
+# Request-scoped Cloud billing fixture (e2e/lib/cloud-billing-customer.ts):
+# enables real per-run credit limits, estimates, run cost breakdowns and
+# workspace run-policy enforcement ONLY for requests carrying the synthetic
+# E2E Cloud-Billing User-Agent. Every ordinary E2E actor stays in OSS mode
+# (billing_off) so existing flows and entitlement checks remain untouched.
+import threading as _threading
+from contextvars import ContextVar as _ContextVar
+from decimal import Decimal as _Decimal
+
+E2E_CLOUD_BILLING_UA = "FutureAGI-E2E-Cloud-Billing"
+_e2e_cloud_billing_active: _ContextVar[bool] = _ContextVar(
+    "_e2e_cloud_billing_active", default=False
+)
+_e2e_cloud_billing_lock = _threading.Lock()
+_e2e_cloud_billing_installed = False
+
+
+def _ensure_e2e_cloud_billing_hooks() -> None:
+    global _e2e_cloud_billing_installed
+    if _e2e_cloud_billing_installed:
+        return
+    with _e2e_cloud_billing_lock:
+        if _e2e_cloud_billing_installed:
+            return
+        from ee.usage.schemas.billing_config import PricingTier
+        from ee.usage.services.config import BillingConfig
+        from simulate.selectors import run_cost as _run_cost_selector
+        from simulate.services import harness_usage as _harness_usage
+        from simulate.services import native_run_budget as _native_run_budget
+        from simulate.views import run_policy as _run_policy_view
+
+        _tiers = {
+            "text_sim_tokens": [
+                PricingTier(up_to=_Decimal("100000"), price_per_unit=_Decimal("0")),
+                PricingTier(up_to=None, price_per_unit=_Decimal("0.000002")),
+            ],
+            "voice_sim_minutes": [
+                PricingTier(up_to=_Decimal("100"), price_per_unit=_Decimal("0")),
+                PricingTier(up_to=None, price_per_unit=_Decimal("0.08")),
+            ],
+        }
+        _orig_is_oss = _harness_usage.is_oss
+        _orig_cloud_active = _harness_usage.is_cloud_billing_active
+        _orig_get_tiers = BillingConfig.get_pricing_tiers
+
+        def _is_oss() -> bool:
+            if _e2e_cloud_billing_active.get():
+                return False
+            return _orig_is_oss()
+
+        def _is_cloud_billing_active() -> bool:
+            if _e2e_cloud_billing_active.get():
+                return True
+            return _orig_cloud_active()
+
+        def _get_pricing_tiers(self, dim_key: str):
+            if _e2e_cloud_billing_active.get() and dim_key in _tiers:
+                return list(_tiers[dim_key])
+            return _orig_get_tiers(self, dim_key)
+
+        _harness_usage.is_oss = _is_oss
+        _harness_usage.is_cloud_billing_active = _is_cloud_billing_active
+        _run_cost_selector.is_cloud_billing_active = _is_cloud_billing_active
+        _run_policy_view.is_cloud_billing_active = _is_cloud_billing_active
+        _native_run_budget.is_cloud_billing_active = _is_cloud_billing_active
+        BillingConfig.get_pricing_tiers = _get_pricing_tiers
+        _e2e_cloud_billing_installed = True
+
+
+class E2ECloudBillingMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        active = request.headers.get("User-Agent") == E2E_CLOUD_BILLING_UA
+        if active:
+            _ensure_e2e_cloud_billing_hooks()
+        token = _e2e_cloud_billing_active.set(active)
+        try:
+            return self.get_response(request)
+        finally:
+            _e2e_cloud_billing_active.reset(token)
+
+
+MIDDLEWARE = [
+    "tfc.settings.e2e.E2ECloudBillingMiddleware",
+    *production_settings.MIDDLEWARE,
+]

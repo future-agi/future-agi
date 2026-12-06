@@ -277,7 +277,7 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       },
     });
 
-    expect(planCalls.at(-1).trials).toBeUndefined();
+    expect(planCalls.at(-1).trials).toBe(3);
     expect(screen.queryByTestId("run-plan-conversations")).toBeNull();
     expect(screen.queryByTestId("run-plan-checks")).toBeNull();
     expect(screen.queryByTestId("run-submit-not-created")).toBeNull();

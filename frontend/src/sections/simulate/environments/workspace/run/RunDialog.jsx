@@ -28,6 +28,7 @@ import {
   inlineRunError,
   isRunNotCreatedError,
   planRefusal,
+  runLimitRefusal,
   seedRefusal,
 } from "./runErrors";
 import {
@@ -44,6 +45,8 @@ import { SplitRow, TrialsRow, VersionPickerRow } from "./PlanPickerRows";
 import RunPlanChecksSection from "./RunPlanChecksSection";
 import RunSubmitOutcomeBanner from "./RunSubmitOutcomeBanner";
 import RunBlockedLine from "./RunBlockedLine";
+import RunCostSection from "./RunCostSection";
+import { validateRunMaxCredits } from "./runCostValidation";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
@@ -91,6 +94,7 @@ export default function RunDialog({
   onViewWorkers,
   initialPicks,
   initialSeed = null,
+  initialMaxCredits = null,
   onClose,
   onOpenAgentVersions,
   onGoToChat,
@@ -158,6 +162,13 @@ export default function RunDialog({
   // Empty keeps the environment's seed; sent as typed so the server validates it.
   const [seed, setSeed] = useState(() => initialSeed ?? "");
   const seedValue = seed.trim() || null;
+  // Per-run credit limit at list rates; seeded from initialMaxCredits or the workspace max.
+  const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
+    initialMaxCredits != null ? String(initialMaxCredits) : "",
+  );
+  const [maxCreditsTouched, setMaxCreditsTouched] = useState(
+    () => initialMaxCredits != null,
+  );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
   // The Ready to run line Held back's Fix asked for; a new object each ask, so the same line opens again.
@@ -270,9 +281,28 @@ export default function RunDialog({
     scenarioKeys: askKeys,
     excludeKeys: askLeftOut,
     split: runSplit,
-    ...(liveViewEnabled ? { trials: effectiveTrials } : {}),
+    trials: effectiveTrials,
     keepPrevious: true,
   });
+  const planCost = plan.data?.cost ?? null;
+  useEffect(() => {
+    if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
+      return;
+    }
+    if (planCost.max_allowed != null) {
+      setMaxCreditsInput(String(planCost.max_allowed));
+    }
+  }, [maxCreditsTouched, planCost]);
+  useEffect(() => {
+    if (
+      initialMaxCredits != null &&
+      planCost?.max_allowed != null &&
+      initialMaxCredits > planCost.max_allowed &&
+      maxCreditsInput === String(initialMaxCredits)
+    ) {
+      setMaxCreditsInput(String(planCost.max_allowed));
+    }
+  }, [initialMaxCredits, planCost?.max_allowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -442,8 +472,15 @@ export default function RunDialog({
       ? inlineRunError(error)
       : null;
   const seedError = submitError ? seedRefusal(submitError) : null;
+  const limitServerError = submitError ? runLimitRefusal(submitError) : null;
+  const voice = env?.agentType != null ? env.agentType === "voice" : undefined;
+  const maxCreditsValidation = validateRunMaxCredits(
+    maxCreditsInput,
+    planCost,
+    voice,
+  );
   const shownError =
-    (seedError ? null : submitError) ||
+    (seedError || limitServerError ? null : submitError) ||
     (rerun === "checking" ? null : refusedPlan);
   const pickerError =
     shownError?.error === "version_not_pickable" &&
@@ -543,6 +580,7 @@ export default function RunDialog({
     !isSubmitUnconfirmed &&
     (!liveViewEnabled || runnableScenarioCount !== 0) &&
     !seedError &&
+    !maxCreditsValidation.error &&
     !trialsProblem &&
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
     !readyView?.holdsRun &&
@@ -592,8 +630,15 @@ export default function RunDialog({
       runSplit,
       leftOut,
     ];
-    // A benchmark release's locked repeats override the trials the run plan holds.
-    if (benchmarkLockedRepeats != null) submitted.push(effectiveTrials);
+    if (maxCreditsValidation.value != null) {
+      submitted.push(
+        benchmarkLockedRepeats != null ? effectiveTrials : undefined,
+        maxCreditsValidation.value,
+      );
+    } else if (benchmarkLockedRepeats != null) {
+      // A benchmark release's locked repeats override the trials the run plan holds.
+      submitted.push(effectiveTrials);
+    }
     onSubmit?.(...submitted);
   };
 
@@ -645,6 +690,18 @@ export default function RunDialog({
   const scenarioCount = Number.isInteger(selection?.running)
     ? selection.running
     : pickedCount;
+  const effectiveScenarioCount =
+    scenarioCount != null
+      ? scenarioCount
+      : !runAll && runIds
+        ? runIds.length
+        : runSplit && (splitKeys?.length ?? lockedVersion?.[runSplit])
+          ? (splitKeys?.length ?? lockedVersion[runSplit])
+          : listed?.length || null;
+  const totalCalls =
+    effectiveScenarioCount != null && effectiveScenarioCount > 0
+      ? effectiveScenarioCount * effectiveTrials
+      : null;
   const scenarioLine = () => {
     const repeats =
       effectiveTrials > 1 ? ` ${COPY.trials(effectiveTrials)}` : "";
@@ -909,6 +966,19 @@ export default function RunDialog({
             }}
           />
         </Box>
+        <RunCostSection
+          cost={planCost}
+          value={maxCreditsInput}
+          onChange={(next) => {
+            setMaxCreditsInput(next);
+            setMaxCreditsTouched(true);
+            setDismissedError(error);
+          }}
+          totalCalls={totalCalls}
+          voice={voice}
+          disabled={submitting}
+          serverError={limitServerError}
+        />
         {!showIntegratedReadiness && heldNotes}
         {checklist && (
           <ScenarioChecklist
@@ -1421,6 +1491,7 @@ RunDialog.propTypes = {
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
+  initialMaxCredits: PropTypes.number,
   onClose: PropTypes.func,
   // Opens the agent's versions for a fix made on the agent; absent where that can't open.
   onOpenAgentVersions: PropTypes.func,

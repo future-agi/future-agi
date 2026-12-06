@@ -64,6 +64,7 @@ export const STATUS_META = {
   inconclusive: { role: "neutral", label: "Inconclusive" },
   no_score: { role: "neutral", label: "No score" },
   not_applicable: { role: "neutral", label: "Not applicable" },
+  not_started: { role: "neutral", label: "Not started" },
   queued: { role: "neutral", label: "Queued" },
   booting: { role: "info", label: "Provisioning" },
   running: { role: "info", label: "Running" },

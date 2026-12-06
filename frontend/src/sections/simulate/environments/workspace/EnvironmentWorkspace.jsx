@@ -345,6 +345,7 @@ export default function EnvironmentWorkspace() {
       seed,
       split,
       exclude,
+      maxCredits,
       targetEnvId,
       targetScope,
       unscorableKeys,
@@ -384,6 +385,7 @@ export default function EnvironmentWorkspace() {
           seed ?? null,
           split ?? null,
           excludeIds ?? null,
+          maxCredits ?? null,
         ]);
         if (pendingSubmission.current?.selection !== selection) {
           pendingSubmission.current = {
@@ -402,6 +404,7 @@ export default function EnvironmentWorkspace() {
           seed,
           split,
           excludeIds,
+          maxCredits,
         );
         if (
           (liveViewAtDispatch ?? liveViewEnabled) &&
@@ -457,6 +460,7 @@ export default function EnvironmentWorkspace() {
             run.run_test_id,
             run.test_execution_id,
           ),
+          run.job_id ? { state: { harnessJobId: run.job_id } } : undefined,
         );
       }
     },
@@ -574,7 +578,11 @@ export default function EnvironmentWorkspace() {
   // The open plan's scenarios, as ticked in its list or in the scenarios table; both read them from here.
   const setRunPlanKeys = (ids, exclude) =>
     setRunDialog((open) => open && { ...open, ids, exclude });
-  const startRun = (ids, trials = 1, { initialPicks, seed, exclude } = {}) => {
+  const startRun = (
+    ids,
+    trials = 1,
+    { initialPicks, seed, exclude, maxCredits } = {},
+  ) => {
     if (submitUnconfirmed || runPendingForCurrent) return;
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
@@ -591,11 +599,12 @@ export default function EnvironmentWorkspace() {
         trials: effectiveTrials,
         initialPicks,
         seed,
+        maxCredits,
         request: runRequests.current,
       });
       return;
     }
-    dispatchRun({ ids, trials: effectiveTrials, seed, exclude });
+    dispatchRun({ ids, trials: effectiveTrials, seed, exclude, maxCredits });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
   const startRunFromTab = (ids, trials, options = {}) => {
@@ -682,6 +691,7 @@ export default function EnvironmentWorkspace() {
       }
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
+      initialMaxCredits={runDialog.maxCredits}
       onClose={() => {
         setRunDialog(null);
       }}
@@ -719,6 +729,7 @@ export default function EnvironmentWorkspace() {
         split,
         exclude,
         submittedTrials,
+        maxCredits,
       ) =>
         dispatchRun({
           ids,
@@ -728,6 +739,7 @@ export default function EnvironmentWorkspace() {
           picks: resolved,
           seed,
           split,
+          maxCredits,
         })
       }
       submitting={runPendingForCurrent}

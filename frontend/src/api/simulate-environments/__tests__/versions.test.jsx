@@ -606,8 +606,8 @@ describe("useRunPlan", () => {
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { trials: 3 } },
     );
-    expect(runPlanKey("env-1", {}, null, null, 3)).not.toEqual(
-      runPlanKey("env-1", {}, null, null, 1),
+    expect(runPlanKey("env-1", {}, null, null, null, 3)).not.toEqual(
+      runPlanKey("env-1", {}, null, null, null, 1),
     );
   });
 
