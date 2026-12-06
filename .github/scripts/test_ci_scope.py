@@ -1139,9 +1139,12 @@ class CandidateScope(unittest.TestCase):
 
         dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
         with self.subTest(case="required dependencies"):
+            # queue-pool only picks this job's runner; the verdict never reads it.
             self.assertEqual(
-                set(re.findall(r"[a-z][a-z0-9-]*", dependencies)), set(required)
+                set(re.findall(r"[a-z][a-z0-9-]*", dependencies)),
+                set(required) | {"queue-pool"},
             )
+            self.assertNotIn("queue-pool", verdict)
         for overlay in (None, "success", "skipped", "failure", "cancelled"):
             with self.subTest(extended_overlay=overlay):
                 needs = dict(required)
