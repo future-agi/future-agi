@@ -194,3 +194,7 @@ export const runEvaluationsAgain = async (
       }),
     })
   ).data;
+
+
+export const updateHarnessEnvironmentSurfaceSites = async (id, body) =>
+  (await axios.patch(`${environmentPath(id)}surface-sites/`, body)).data;

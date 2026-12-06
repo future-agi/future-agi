@@ -51,6 +51,30 @@ const FRAMEWORKS = [
   ],
   ["crewai", "CrewAI", { icon: "simple-icons:crewai" }, "crew ai python"],
   [
+    "playwright",
+    "Playwright",
+    { icon: "simple-icons:playwright" },
+    "browser page dom typescript python",
+  ],
+  [
+    "browser-use",
+    "Browser Use",
+    { icon: "solar:global-linear" },
+    "browser agent web automation python",
+  ],
+  [
+    "claude-computer-use",
+    "Claude Computer Use",
+    { icon: "simple-icons:claude" },
+    "anthropic cua screen desktop pixels mouse keyboard",
+  ],
+  [
+    "openai-cua",
+    "OpenAI Computer Use",
+    { icon: "simple-icons:openai" },
+    "openai cua computer_use_preview screen browser desktop",
+  ],
+  [
     "claude-agent-sdk",
     "Claude Agent SDK",
     { icon: "simple-icons:claude" },

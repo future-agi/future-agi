@@ -1132,6 +1132,12 @@ class RunCallsV3View(APIView):
         return Response(response)
 
 
+def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import build_visual_evidence
+
+    return build_visual_evidence(call)
+
+
 def build_call_execution_detail(
     call: CallExecution, request=None, workspace=None
 ) -> dict[str, Any]:
@@ -1198,6 +1204,7 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "visual_evidence": _visual_evidence_for_call(call),
         }
     )
     return data

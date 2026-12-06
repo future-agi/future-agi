@@ -35,6 +35,7 @@ import {
 } from "./trace/traceTable.constants";
 import AgentLogsPane from "./AgentLogsPane";
 import ChatTranscriptPane from "./ChatTranscriptPane";
+import VisualReplayPane from "./VisualReplayPane";
 import TrialPicker from "./TrialPicker";
 import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
@@ -132,6 +133,7 @@ export default function ChatCallDrawer({
   }, [hasNext, hasPrev, onNext, onPrev, shareOpen, traceOpen]);
   const [side, setSide] = useState("analytics");
   const [chosenArtifact, setChosenArtifact] = useState(openingTab);
+  const [userPickedArtifact, setUserPickedArtifact] = useState(false);
   const [focusTurn, setFocusTurn] = useState(null);
   const [openStep, setOpenStep] = useState(null);
   const [logFocus, setLogFocus] = useState(null);
@@ -144,6 +146,7 @@ export default function ChatCallDrawer({
     setOpenStep(null);
     setAttempt(null);
     setFocusTurn(null);
+    setUserPickedArtifact(false);
     setLogFocus(null);
   }
   const isTrialLive =
@@ -164,6 +167,7 @@ export default function ChatCallDrawer({
   const showLogsTab = Boolean(task?.id);
   const openLogLine = (lineId) => {
     setLogFocus(lineId || null);
+    setUserPickedArtifact(true);
     setChosenArtifact("logs");
   };
   const { callDetail, isLoading, error: detailError } = useCallDetail(task.id);
@@ -177,15 +181,28 @@ export default function ChatCallDrawer({
   const attempt = chosen ? chosenAttempt : null;
   const openTrace = (traceId, spanId) => {
     setOpenStep({ traceId, spanId });
+    setUserPickedArtifact(true);
     setChosenArtifact("traces");
   };
   const hasWorkers = useHasWorkers(task.id, task.status);
+  const visualEvidence = chosen
+    ? chosen.visualEvidence ?? chosen.visual_evidence ?? null
+    : callDetail?.visualEvidence ?? null;
+  const hasVisualReplay = Boolean(visualEvidence);
+  // Auto-open Replay & Actions on browser/desktop trials unless the user picked another tab.
+  // When moving to a call without visual evidence, coerce back to transcript so Tabs stays valid.
+  const effectiveChosen =
+    !userPickedArtifact && hasVisualReplay
+      ? "visual_replay"
+      : chosenArtifact === "visual_replay" && !hasVisualReplay
+        ? "transcript"
+        : chosenArtifact;
   // Stays on Participants while the next call's record is unread; a call known to have none falls back, unless an
   // earlier attempt is chosen, whose record is read on its own.
   const artifact =
-    chosenArtifact === "workers" && hasWorkers === false && !attempt
+    effectiveChosen === "workers" && hasWorkers === false && !attempt
       ? "transcript"
-      : chosenArtifact;
+      : effectiveChosen;
   // An earlier attempt's record is read on its own, whatever the latest attempt kept.
   const showWorkers = hasWorkers || artifact === "workers" || Boolean(attempt);
   const callTraces = useCallTraces(executionId, task.id);
@@ -193,6 +210,7 @@ export default function ChatCallDrawer({
     () => callTraces.traces.map((trace) => trace.traceId),
     [callTraces.traces],
   );
+  const showVisualReplay = hasVisualReplay && artifact === "visual_replay";
   const showTraces = artifact === "traces";
   const showChanges = artifact === "world_changes";
   const showLogs = artifact === "logs";
@@ -244,6 +262,53 @@ export default function ChatCallDrawer({
       ? `${stats.aiPct}/${stats.userPct}`
       : "-";
 
+  const isScreenSurface =
+    visualEvidence?.works_by === "screen" ||
+    visualEvidence?.surface === "desktop";
+  const surfaceTypeLabel = isScreenSurface
+    ? "Desktop (Screen)"
+    : "Browser (Page)";
+  const cuaSteps = Array.isArray(visualEvidence?.steps)
+    ? visualEvidence.steps
+    : [];
+  const cuaActionCount = visualEvidence?.step_count ?? cuaSteps.length;
+  const cuaGuards = visualEvidence?.cua_guards || {};
+  const cuaBlockedAttempts = Math.max(
+    (cuaGuards.cdp_blocked_count || 0) + (cuaGuards.egress_blocked_count || 0),
+    Array.isArray(cuaGuards.blocked_actions)
+      ? cuaGuards.blocked_actions.length
+      : 0,
+  );
+  const cuaSublayers = (() => {
+    const explicit = Array.isArray(visualEvidence?.cua_sublayers)
+      ? visualEvidence.cua_sublayers
+      : Array.isArray(cuaGuards.cua_sublayers)
+        ? cuaGuards.cua_sublayers
+        : [];
+    if (explicit.length > 0) return explicit.map(String).filter(Boolean);
+    if (Array.isArray(cuaGuards.blocked_actions)) {
+      return [
+        ...new Set(
+          cuaGuards.blocked_actions
+            .map((entry) => entry?.rule)
+            .filter(Boolean)
+            .map(String),
+        ),
+      ];
+    }
+    return [];
+  })();
+  const cuaGuardFlagged =
+    cuaGuards.passed_guards === false ||
+    cuaBlockedAttempts > 0 ||
+    cuaSublayers.length > 0;
+  const cuaGuardStatus = cuaGuardFlagged ? "Guard flagged" : "All passed";
+  const cuaViewport = visualEvidence?.viewport || { width: 1280, height: 800 };
+  const cuaViewportLabel = `${cuaViewport.width ?? 1280} × ${cuaViewport.height ?? 800}`;
+  const cuaScreenshotCount = Array.isArray(visualEvidence?.screenshots)
+    ? visualEvidence.screenshots.length
+    : 0;
+
   return (
     <Stack sx={{ height: "100%" }}>
       <Stack
@@ -260,12 +325,15 @@ export default function ChatCallDrawer({
       >
         <TrialPicker trials={trials} currentId={task.id} onPick={onPickTrial} />
         <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
-          Conversation ID :{" "}
+          {hasVisualReplay ? "Trial ID : " : "Conversation ID : "}
           <Box component="span" sx={{ color: "text.primary" }}>
             {task.id}
           </Box>
         </Typography>
-        <Tooltip arrow title="Copy conversation id">
+        <Tooltip
+          arrow
+          title={hasVisualReplay ? "Copy trial id" : "Copy conversation id"}
+        >
           <IconButton
             size="small"
             onClick={() => navigator.clipboard?.writeText(task.id)}
@@ -335,9 +403,10 @@ export default function ChatCallDrawer({
           }}
         >
           <CustomTabs
-            value={artifact}
+            value={showVisualReplay ? "visual_replay" : artifact}
             onChange={(_, value) => {
               setOpenStep(null);
+              setUserPickedArtifact(true);
               setChosenArtifact(value);
             }}
             sx={{
@@ -346,6 +415,9 @@ export default function ChatCallDrawer({
               borderColor: "divider",
             }}
           >
+            {hasVisualReplay ? (
+              <Tab value="visual_replay" label="Replay & Actions" />
+            ) : null}
             <Tab value="transcript" label="Transcript" />
             <Tab value="traces" label={CALL_TRACES_COPY.tab} />
             {showLogsTab && <Tab value="logs" label="Agent logs" />}
@@ -390,6 +462,7 @@ export default function ChatCallDrawer({
                   callerName={callDetail?.persona || task.persona}
                   onShowInTranscript={({ turn }) => {
                     setFocusTurn({ turn });
+                    setUserPickedArtifact(true);
                     setChosenArtifact("transcript");
                   }}
                 />
@@ -404,7 +477,9 @@ export default function ChatCallDrawer({
                 {ATTEMPT_COPY.latestOnly}
               </Typography>
             ) : null}
-            {artifact === "workers" ? null : showLogs ? (
+            {artifact === "workers" ? null : showVisualReplay ? (
+              <VisualReplayPane visualEvidence={visualEvidence} />
+            ) : showLogs ? (
               <AgentLogsPane
                 trialLog={trialLog}
                 focusLineId={logFocus}
@@ -457,6 +532,7 @@ export default function ChatCallDrawer({
               </Box>
             ) : null}
             {artifact === "workers" ||
+            showVisualReplay ||
             showLogs ||
             showChanges ||
             showTraces ? null : isLoading && turns.length === 0 ? (
@@ -482,7 +558,10 @@ export default function ChatCallDrawer({
         <Stack sx={{ flex: 1, minWidth: 0 }}>
           <Box sx={{ px: 2, pt: 1.75, pb: 1.25 }}>
             <Stack direction="row" flexWrap="wrap" gap={0.75}>
-              <Meta label="Type" value="Chat" />
+              <Meta
+                label="Type"
+                value={hasVisualReplay ? surfaceTypeLabel : "Chat"}
+              />
               <Meta label="Status" value={runOutcome(task.status).label} />
               {task.requiredEvalsFailed?.length > 0 && (
                 <Meta
@@ -491,7 +570,11 @@ export default function ChatCallDrawer({
                 />
               )}
               <Meta label="Duration" value={secs(durationMs)} />
-              <Meta label="Turns" value={turnCount ?? "-"} />
+              {hasVisualReplay ? (
+                <Meta label="Actions" value={num(cuaActionCount)} />
+              ) : (
+                <Meta label="Turns" value={turnCount ?? "-"} />
+              )}
               <Meta
                 label="Provider"
                 value={callDetail?.provider || task.provider || "-"}
@@ -594,7 +677,10 @@ export default function ChatCallDrawer({
               borderColor: "divider",
             }}
           >
-            <Tab value="analytics" label="Chat analytics" />
+            <Tab
+              value="analytics"
+              label={hasVisualReplay ? "CUA telemetry" : "Chat analytics"}
+            />
             <Tab value="evals" label={`Evals (${evalResults.length})`} />
             <Tab value="messages" label="Messages" />
             <Tab value="attributes" label="Attributes" />
@@ -604,25 +690,54 @@ export default function ChatCallDrawer({
             {...ownsArrowKeys}
             sx={{ flex: 1, minHeight: 0, overflow: "auto", outline: "none" }}
           >
-            {side === "analytics" && (
-              <Box
-                sx={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))",
-                }}
-              >
-                <Cell label="Duration" value={secs(durationMs)} />
-                <Cell label="Turns" value={turnCount ?? "-"} />
-                <Cell label="Words" value={num(stats.words)} />
-                <Cell
-                  label="Latency"
-                  value={stats.latencyMs != null ? `${stats.latencyMs}ms` : "-"}
-                />
-                <Cell label="Talk ratio" value={talkRatio} />
-                <Cell label="Tool calls" value={num(stats.toolCalls)} />
-                <Cell label="Tokens" value={num(tokens)} />
-              </Box>
-            )}
+            {side === "analytics" &&
+              (hasVisualReplay ? (
+                <Box
+                  data-testid="cua-telemetry-grid"
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fill, minmax(120px, 1fr))",
+                  }}
+                >
+                  <Cell label="Actions" value={num(cuaActionCount)} />
+                  <Cell label="Guard status" value={cuaGuardStatus} />
+                  <Cell
+                    label="Blocked attempts"
+                    value={num(cuaBlockedAttempts)}
+                  />
+                  <Cell label="Viewport" value={cuaViewportLabel} />
+                  <Cell label="Screenshots" value={num(cuaScreenshotCount)} />
+                  <Cell label="Duration" value={secs(durationMs)} />
+                  {cuaSublayers.length > 0 && (
+                    <Cell
+                      label="Failure sublayers"
+                      value={cuaSublayers.join(", ")}
+                    />
+                  )}
+                </Box>
+              ) : (
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fill, minmax(120px, 1fr))",
+                  }}
+                >
+                  <Cell label="Duration" value={secs(durationMs)} />
+                  <Cell label="Turns" value={turnCount ?? "-"} />
+                  <Cell label="Words" value={num(stats.words)} />
+                  <Cell
+                    label="Latency"
+                    value={
+                      stats.latencyMs != null ? `${stats.latencyMs}ms` : "-"
+                    }
+                  />
+                  <Cell label="Talk ratio" value={talkRatio} />
+                  <Cell label="Tool calls" value={num(stats.toolCalls)} />
+                  <Cell label="Tokens" value={num(tokens)} />
+                </Box>
+              ))}
 
             {side === "evals" && (
               <EvalsTabView

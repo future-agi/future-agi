@@ -582,3 +582,146 @@ describe("ChatCallDrawer trial picker", () => {
     expect(onPickTrial).toHaveBeenCalledWith("c1");
   });
 });
+
+
+describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
+  it("opens Replay & Actions by default without rendering transcript underneath and resets cleanly on non-visual call", async () => {
+    const user = userEvent.setup();
+    mocks.callDetail = {
+      ...mocks.callDetail,
+      turns: [{ role: "assistant", text: "SECRET_TRANSCRIPT_TURN_MARKER" }],
+      visualEvidence: {
+        surface: "desktop",
+        works_by: "screen",
+        viewport: { width: 1280, height: 800 },
+        video_url: "https://cdn.futureagi.com/demo.mp4",
+        steps: [{ step: 1, action: "click", x: 880, y: 345, changed: true }],
+        cua_guards: { passed_guards: true, cdp_blocked_count: 0, egress_blocked_count: 0 },
+      },
+    };
+    const { rerender } = render(
+      <ChatCallDrawer
+        task={{ id: "c-visual", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /Replay & Actions/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByTestId("visual-replay-pane")).toBeInTheDocument();
+    // P1-3 regression guard: transcript must NOT render under replay!
+    expect(screen.queryByText("SECRET_TRANSCRIPT_TURN_MARKER")).not.toBeInTheDocument();
+
+    // Clicking Transcript switches cleanly
+    await user.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect(screen.getByText("SECRET_TRANSCRIPT_TURN_MARKER")).toBeInTheDocument();
+    expect(screen.queryByTestId("visual-replay-pane")).not.toBeInTheDocument();
+
+    // Switching back to Replay then moving to a call without visualEvidence coerces back to Transcript
+    await user.click(screen.getByRole("tab", { name: /Replay & Actions/i }));
+    expect(screen.getByTestId("visual-replay-pane")).toBeInTheDocument();
+
+    mocks.callDetail = {
+      ...mocks.callDetail,
+      turns: [{ role: "assistant", text: "PLAIN_TEXT_CALL_TURN" }],
+      visualEvidence: null,
+    };
+    rerender(
+      <ChatCallDrawer
+        task={{ id: "c-plain", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("tab", { name: /Replay & Actions/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("PLAIN_TEXT_CALL_TURN")).toBeInTheDocument();
+  });
+
+  it("renders surface-native Desktop (Screen) and Browser (Page) CUA telemetry without chat/voice leakage", () => {
+    mocks.callDetail = {
+      turns: [],
+      stats: { words: 46, aiPct: 64, userPct: 36, turnCount: 4 },
+      durationS: 12.4,
+      visualEvidence: {
+        surface: "desktop",
+        works_by: "screen",
+        viewport: { width: 1280, height: 800 },
+        step_count: 10,
+        steps: [
+          { step: 1, action: "click", x: 100, y: 200 },
+          { step: 2, action: "type", x: 120, y: 240 },
+        ],
+        screenshots: [
+          { step: 1, url: "/media/s1.png" },
+          { step: 2, url: "/media/s2.png" },
+          { step: 3, url: "/media/s3.png" },
+        ],
+        cua_guards: {
+          passed_guards: true,
+          cdp_blocked_count: 0,
+          egress_blocked_count: 0,
+        },
+      },
+    };
+    const { rerender } = render(
+      <ChatCallDrawer
+        task={{ id: "trial-desktop-1", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Trial ID :/)).toBeInTheDocument();
+    expect(screen.queryByText(/Conversation ID :/)).not.toBeInTheDocument();
+    expect(screen.getByText("Desktop (Screen)")).toBeInTheDocument();
+    expect(screen.queryByText("Chat")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "CUA telemetry" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Chat analytics" })).not.toBeInTheDocument();
+
+    const grid = screen.getByTestId("cua-telemetry-grid");
+    expect(grid).toHaveTextContent("Actions");
+    expect(grid).toHaveTextContent("10");
+    expect(grid).toHaveTextContent("Guard status");
+    expect(grid).toHaveTextContent("All passed");
+    expect(grid).toHaveTextContent("Blocked attempts");
+    expect(grid).toHaveTextContent("1280 × 800");
+    expect(grid).toHaveTextContent("Screenshots");
+    expect(grid).toHaveTextContent("3");
+    expect(grid).toHaveTextContent("12.4s");
+    expect(screen.queryByText("Talk ratio")).not.toBeInTheDocument();
+    expect(screen.queryByText("Words")).not.toBeInTheDocument();
+
+    // Browser (Page) trial with flagged guards and failure sublayers
+    mocks.callDetail = {
+      turns: [],
+      stats: { words: 22, aiPct: 50, userPct: 50 },
+      durationS: 8.2,
+      visualEvidence: {
+        surface: "browser",
+        works_by: "page",
+        viewport: { width: 1280, height: 800 },
+        steps: [{ step: 1, action: "navigate", blocked: true }],
+        screenshots: [{ step: 1, url: "/media/b1.png" }],
+        cua_guards: {
+          passed_guards: false,
+          cdp_blocked_count: 1,
+          egress_blocked_count: 1,
+          cua_sublayers: ["cdp_guard", "egress_policy"],
+        },
+      },
+    };
+    rerender(
+      <ChatCallDrawer
+        task={{ id: "trial-browser-2", status: "failed" }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Browser (Page)")).toBeInTheDocument();
+    const browserGrid = screen.getByTestId("cua-telemetry-grid");
+    expect(browserGrid).toHaveTextContent("Guard flagged");
+    expect(browserGrid).toHaveTextContent("2");
+    expect(browserGrid).toHaveTextContent("Failure sublayers");
+    expect(browserGrid).toHaveTextContent("cdp_guard, egress_policy");
+    mocks.callDetail = null;
+  });
+});

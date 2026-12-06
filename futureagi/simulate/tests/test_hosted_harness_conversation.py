@@ -1116,7 +1116,7 @@ def test_conversation_runtime_lease_starts_once_and_reuses_warm_sandbox(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
 
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
@@ -3583,7 +3583,7 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
     gateway.client = Client()

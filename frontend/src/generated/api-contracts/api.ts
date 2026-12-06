@@ -755,6 +755,8 @@ import type {
   HarnessEnvironmentRunEvaluationQueuedApi,
   HarnessEnvironmentRunEvaluationsApi,
   HarnessEnvironmentRunEvaluationsQueuedApi,
+  HarnessEnvironmentSurfaceSitesApi,
+  HarnessEnvironmentSurfaceSitesResponseApi,
   HarnessEnvironmentTagsApi,
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
@@ -90262,6 +90264,61 @@ export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUpload =
       },
     );
   };
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse200 = {
+  data: HarnessEnvironmentSurfaceSitesResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseSuccess =
+  simulateApiHarnessEnvironmentsSurfaceSitesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseError = (
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponse403
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse =
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseSuccess
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSurfaceSitesUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/surface-sites/`;
+};
+
+/**
+ * Update allowed/simulated sites and Browser/CUA surface overrides on an environment.
+ */
+export const simulateApiHarnessEnvironmentsSurfaceSites = async (
+  id: string,
+  harnessEnvironmentSurfaceSitesApi: HarnessEnvironmentSurfaceSitesApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSurfaceSitesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSurfaceSitesResponse>(
+    getSimulateApiHarnessEnvironmentsSurfaceSitesUrl(id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentSurfaceSitesApi),
+    },
+  );
+};
 
 export type simulateApiHarnessEnvironmentsVerifyResponse202 = {
   data: HarnessVerifyCreateResponseApi;

@@ -118,6 +118,46 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
       comingSoon: true,
     },
   ],
+  browser: [
+    {
+      id: "browserbase",
+      name: "Browserbase",
+      icon: "solar:global-linear",
+      idLabel: "Project ID",
+      idPlaceholder: "proj_9f2c…",
+      keyLabel: "Browserbase API key",
+      comingSoon: true,
+    },
+    {
+      id: "browser_use_cloud",
+      name: "Browser Use Cloud",
+      icon: "solar:cursor-linear",
+      idLabel: "Agent ID",
+      idPlaceholder: "bu_9f2c…",
+      keyLabel: "Browser Use API key",
+      comingSoon: true,
+    },
+  ],
+  computer: [
+    {
+      id: "anthropic_cua",
+      name: "Claude Computer Use",
+      icon: "solar:monitor-linear",
+      idLabel: "Agent ID",
+      idPlaceholder: "cua_9f2c…",
+      keyLabel: "Anthropic API key",
+      comingSoon: true,
+    },
+    {
+      id: "openai_cua",
+      name: "OpenAI Computer Use",
+      icon: "solar:laptop-linear",
+      idLabel: "Assistant ID",
+      idPlaceholder: "asst_9f2c…",
+      keyLabel: "OpenAI API key",
+      comingSoon: true,
+    },
+  ],
 };
 
 export const HOSTED_EMPTY_ROSTER_COPY =

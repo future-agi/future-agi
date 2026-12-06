@@ -66500,7 +66500,7 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
       "failed",
     ])
     .optional(),
-  agent_type: zod.enum(["voice", "chat"]).optional(),
+  agent_type: zod.enum(["voice", "chat", "browser", "computer"]).optional(),
 });
 
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMin = 0;
@@ -66519,7 +66519,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
       description: zod.string().min(1),
       domain: zod.string().min(1),
       source_kind: zod.string().min(1),
-      agent_type: zod.enum(["voice", "chat"]),
+      agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
       status: zod.enum([
         "reading",
         "building",
@@ -67140,7 +67140,7 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
     description: zod.string().min(1),
     domain: zod.string().min(1),
     source_kind: zod.string().min(1),
-    agent_type: zod.enum(["voice", "chat"]),
+    agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
     status: zod.enum([
       "reading",
       "building",
@@ -67732,6 +67732,10 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       }),
     ),
     total_rows: zod.number().describe("The seeded rows across `tables`."),
+    surface: zod
+      .record(zod.string(), zod.string())
+      .optional()
+      .describe("Browser/desktop surface configuration when present."),
   }),
   scenarios: zod.array(
     zod.object({
@@ -67884,6 +67888,12 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       outcome: zod.string().min(1),
       status: zod.string().min(1),
       call_execution_id: zod.string().uuid(),
+      surface_task: zod
+        .record(
+          zod.string(),
+          zod.object({}).passthrough().describe("Any valid JSON value."),
+        )
+        .optional(),
     }),
   ),
   evaluations: zod.object({
@@ -68093,7 +68103,7 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
     description: zod.string().min(1),
     domain: zod.string().min(1),
     source_kind: zod.string().min(1),
-    agent_type: zod.enum(["voice", "chat"]),
+    agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
     status: zod.enum([
       "reading",
       "building",
@@ -68685,6 +68695,10 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       }),
     ),
     total_rows: zod.number().describe("The seeded rows across `tables`."),
+    surface: zod
+      .record(zod.string(), zod.string())
+      .optional()
+      .describe("Browser/desktop surface configuration when present."),
   }),
   scenarios: zod.array(
     zod.object({
@@ -68837,6 +68851,12 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       outcome: zod.string().min(1),
       status: zod.string().min(1),
       call_execution_id: zod.string().uuid(),
+      surface_task: zod
+        .record(
+          zod.string(),
+          zod.object({}).passthrough().describe("Any valid JSON value."),
+        )
+        .optional(),
     }),
   ),
   evaluations: zod.object({
@@ -79668,7 +79688,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
       description: zod.string().min(1),
       domain: zod.string().min(1),
       source_kind: zod.string().min(1),
-      agent_type: zod.enum(["voice", "chat"]),
+      agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
       status: zod.enum([
         "reading",
         "building",
@@ -80264,6 +80284,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         }),
       ),
       total_rows: zod.number().describe("The seeded rows across `tables`."),
+      surface: zod
+        .record(zod.string(), zod.string())
+        .optional()
+        .describe("Browser/desktop surface configuration when present."),
     }),
     scenarios: zod.array(
       zod.object({
@@ -80418,6 +80442,12 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         outcome: zod.string().min(1),
         status: zod.string().min(1),
         call_execution_id: zod.string().uuid(),
+        surface_task: zod
+          .record(
+            zod.string(),
+            zod.object({}).passthrough().describe("Any valid JSON value."),
+          )
+          .optional(),
       }),
     ),
     evaluations: zod.object({
@@ -80864,7 +80894,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
       description: zod.string().min(1),
       domain: zod.string().min(1),
       source_kind: zod.string().min(1),
-      agent_type: zod.enum(["voice", "chat"]),
+      agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
       status: zod.enum([
         "reading",
         "building",
@@ -81460,6 +81490,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         }),
       ),
       total_rows: zod.number().describe("The seeded rows across `tables`."),
+      surface: zod
+        .record(zod.string(), zod.string())
+        .optional()
+        .describe("Browser/desktop surface configuration when present."),
     }),
     scenarios: zod.array(
       zod.object({
@@ -81614,6 +81648,12 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         outcome: zod.string().min(1),
         status: zod.string().min(1),
         call_execution_id: zod.string().uuid(),
+        surface_task: zod
+          .record(
+            zod.string(),
+            zod.object({}).passthrough().describe("Any valid JSON value."),
+          )
+          .optional(),
       }),
     ),
     evaluations: zod.object({
@@ -88253,6 +88293,44 @@ export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadResp
   });
 
 /**
+ * Update allowed/simulated sites and Browser/CUA surface overrides on an environment.
+ */
+export const SimulateApiHarnessEnvironmentsSurfaceSitesParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsSurfaceSitesBodyActionLimitMax = 500;
+
+export const simulateApiHarnessEnvironmentsSurfaceSitesBodyMaxParallelBrowsersMax = 100;
+
+export const SimulateApiHarnessEnvironmentsSurfaceSitesBody = zod.object({
+  browser_allowed_sites: zod.array(zod.string().min(1)).optional(),
+  browser_host_overrides: zod
+    .record(zod.string(), zod.string().min(1))
+    .optional(),
+  browser_first_page: zod.string().optional(),
+  browser_viewport: zod.record(zod.string(), zod.string()).optional(),
+  browser_local_world: zod.boolean().optional(),
+  browser_read_only_writes: zod.boolean().optional(),
+  surface_works_by: zod.enum(["page", "screen"]).optional(),
+  simulated_sites: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  action_limit: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsSurfaceSitesBodyActionLimitMax)
+    .optional(),
+  max_parallel_browsers: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsSurfaceSitesBodyMaxParallelBrowsersMax)
+    .optional(),
+});
+
+export const SimulateApiHarnessEnvironmentsSurfaceSitesResponse = zod.object({
+  surface: zod.record(zod.string(), zod.string()),
+});
+
+/**
  * Verify an agent version on the held-back cases, in a run no user read shows.
 Its live or completed verify is final: asking again returns it. After one that
 failed or was canceled, asking again starts a new one.
@@ -91333,6 +91411,10 @@ export const simulateApiHarnessJobsCreateBodySecurityDefault = {
   allow_host_runtime_control: false,
   allowed_egress_domains: [],
 };
+export const simulateApiHarnessJobsCreateBodyBrowserAllowedSitesItemMax = 253;
+
+export const simulateApiHarnessJobsCreateBodyBrowserAllowedSitesMax = 100;
+
 export const simulateApiHarnessJobsCreateBodyRetryMaxInfrastructureAttemptsDefault = 2;
 export const simulateApiHarnessJobsCreateBodyRetryMaxInfrastructureAttemptsMax = 5;
 
@@ -91586,6 +91668,20 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         ),
     })
     .default(simulateApiHarnessJobsCreateBodySecurityDefault),
+  browser: zod
+    .object({
+      allowed_sites: zod
+        .array(
+          zod
+            .string()
+            .max(simulateApiHarnessJobsCreateBodyBrowserAllowedSitesItemMax),
+        )
+        .max(simulateApiHarnessJobsCreateBodyBrowserAllowedSitesMax)
+        .describe(
+          "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+        ),
+    })
+    .optional(),
   retry: zod
     .object({
       max_infrastructure_attempts: zod
@@ -91761,6 +91857,10 @@ export const simulateApiHarnessJobsPreflightBodySecurityDefault = {
   allow_host_runtime_control: false,
   allowed_egress_domains: [],
 };
+export const simulateApiHarnessJobsPreflightBodyBrowserAllowedSitesItemMax = 253;
+
+export const simulateApiHarnessJobsPreflightBodyBrowserAllowedSitesMax = 100;
+
 export const simulateApiHarnessJobsPreflightBodyRetryMaxInfrastructureAttemptsDefault = 2;
 export const simulateApiHarnessJobsPreflightBodyRetryMaxInfrastructureAttemptsMax = 5;
 
@@ -92020,6 +92120,20 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         ),
     })
     .default(simulateApiHarnessJobsPreflightBodySecurityDefault),
+  browser: zod
+    .object({
+      allowed_sites: zod
+        .array(
+          zod
+            .string()
+            .max(simulateApiHarnessJobsPreflightBodyBrowserAllowedSitesItemMax),
+        )
+        .max(simulateApiHarnessJobsPreflightBodyBrowserAllowedSitesMax)
+        .describe(
+          "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+        ),
+    })
+    .optional(),
   retry: zod
     .object({
       max_infrastructure_attempts: zod

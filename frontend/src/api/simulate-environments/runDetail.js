@@ -90,12 +90,14 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  */
 export function buildRunIdentity(row, envName = null) {
   if (!row) return null;
+  const ordinal = row.ordinal ?? null;
   return {
     id: row.id,
     executionId: row.executionId,
-    ordinal: row.ordinal,
-    letter: String(row.ordinal),
-    color: runColor(row.ordinal),
+    ordinal,
+    runNumber: row.runNumber ?? row.run_number ?? ordinal,
+    letter: ordinal != null ? String(ordinal) : "R",
+    color: runColor(ordinal ?? 1),
     name: envName,
     agentVersion: row.agentVersion ?? null,
     startedAt: row.startedAt ?? null,
@@ -213,12 +215,14 @@ export function useRunDetail(
   const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
+    const ordinal = execution.ordinal ?? null;
     return {
       id: execution.id,
       executionId: execution.id,
-      ordinal: execution.ordinal,
-      letter: String(execution.ordinal),
-      color: runColor(execution.ordinal),
+      ordinal,
+      runNumber: execution.run_number ?? ordinal,
+      letter: ordinal != null ? String(ordinal) : "R",
+      color: runColor(ordinal ?? 1),
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
@@ -746,6 +750,7 @@ export function mapCallDetail(raw) {
       raw.recordings && typeof raw.recordings === "object"
         ? raw.recordings
         : {},
+    visualEvidence: raw.visual_evidence ?? null,
     evalResults,
   };
 }

@@ -39,6 +39,7 @@ from simulate.services.hosted_harness import (
     ResolvedPins,
     VersionPicks,
     job_pins,
+    refuse_unpaired_pins,
     resolve_run_pins,
 )
 
@@ -436,6 +437,8 @@ def preview_run(
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     pins = resolve_run_pins(environment, picks=picks)
+    # The run would be refused, so the preview is too.
+    refuse_unpaired_pins(environment, pins)
     locked_version = None
     if split is not None:
         selection = select_split(environment, pins, split, scenario_keys)

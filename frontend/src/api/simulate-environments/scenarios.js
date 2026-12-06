@@ -231,20 +231,26 @@ export const scenarioFromApi = (row = {}) => {
     // {code, message} when the scenario cannot work as set, else null.
     doorProblem: row.door_problem,
     faults: Array.isArray(row.faults) ? row.faults : [],
-    persona: persona
-      ? {
-          name: persona.name,
-          accent: persona.accent,
-          languages: persona.languages,
-          ageGroup: persona.age_group,
-          gender: persona.gender,
-          location: persona.location,
-          personality: persona.personality,
-          communicationStyle: persona.communication_style,
-          occupation: persona.occupation,
-          initialMessage: persona.initial_message,
-        }
-      : null,
+    surfaceTask: row.surface_task || null,
+    persona:
+      typeof persona === "string"
+        ? persona.trim()
+          ? { name: persona.trim() }
+          : null
+        : persona
+          ? {
+              name: persona.name,
+              accent: persona.accent,
+              languages: persona.languages,
+              ageGroup: persona.age_group,
+              gender: persona.gender,
+              location: persona.location,
+              personality: persona.personality,
+              communicationStyle: persona.communication_style,
+              occupation: persona.occupation,
+              initialMessage: persona.initial_message,
+            }
+          : null,
     coverage: row.coverage,
     keywords: Array.isArray(row.keywords) ? row.keywords : [],
     backgroundNoise: row.background_noise,

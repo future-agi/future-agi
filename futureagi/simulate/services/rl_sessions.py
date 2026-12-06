@@ -1127,6 +1127,7 @@ def _forget_timed_out_sandbox(session_id) -> bool:
 
 
 def _boot(session_id) -> None:
+    from simulate.services.browser_sites import browser_sites_at_pin
     from simulate.services.hosted_harness_gateway import (
         _CHAT_RUNTIME_PATH,
         _SIMULATOR_SECRETS_PATH,
@@ -1156,10 +1157,12 @@ def _boot(session_id) -> None:
     provider = hosted_sandbox.get_sandbox_provider()
     simulator_env = _platform_simulator_material()
     # A ready environment has no job of the organization's: no customer egress of its own.
+    env_payload = playable.lock.environment.payload if playable.lock is not None else {}
     allowed_domains = _resolved_egress_domains(
-        playable.lock.environment.payload if playable.lock is not None else {},
+        env_payload,
         {},
         simulator_env,
+        browser_sites=browser_sites_at_pin(env_payload),
     )
     _validate_resolved_egress_domains(
         allowed_domains, max_domains=provider.max_egress_domains
