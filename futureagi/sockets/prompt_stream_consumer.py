@@ -134,8 +134,13 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         result into an error frame + the right WS_CLOSE_CODE_* and close the
         socket. Returns ``(None, None)`` on failure, ``(workspace, org_id)``
         on success.
+
+        Every execute path saves shared rows or calls a model, so the user
+        must be allowed to write in the workspace, as the REST endpoints for
+        the same actions require. A Viewer gets the error frame and a
+        WS_CLOSE_CODE_PERMISSION_DENIED close before anything is saved.
         """
-        result = await self._access_gate().resolve()
+        result = await self._access_gate().resolve(require_write=True)
         if not result.ok:
             await self._send_ws_error(result.message, correlation=correlation)
             close_code = (
@@ -266,6 +271,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             # Legacy/org-wide template — fall back to the looser org check.
             await self._send_ws_error(
                 "Template does not belong to the selected workspace's organization.",
+                correlation=correlation,
+            )
+            await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
+            return None
+        elif not getattr(workspace, "is_default", False):
+            # A template with no workspace belongs to its organization's
+            # default workspace: the REST views only show it there
+            # (_default_workspace_q in tfc/utils/base_viewset.py).
+            await self._send_ws_error(
+                "Template does not belong to the selected workspace.",
                 correlation=correlation,
             )
             await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
