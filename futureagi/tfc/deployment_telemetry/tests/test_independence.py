@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.apps import AppConfig
 from django.test import override_settings
 
@@ -92,9 +93,12 @@ def test_opted_out_registration_never_claims_or_posts(monkeypatch):
     post.assert_not_called()
 
 
+@pytest.mark.django_db
 def test_opted_out_cycle_clears_buffers_without_collecting_or_posting(monkeypatch):
     from tfc.deployment_telemetry import event_buffer, sender
+    from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
+    instance_id = str(get_or_create_telemetry_state().instance_id)
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
     with (
         patch.object(sender, "is_self_hosted_deployment", return_value=True),
@@ -108,8 +112,8 @@ def test_opted_out_cycle_clears_buffers_without_collecting_or_posting(monkeypatc
     ):
         assert sender.run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
 
-    clear_buffer.assert_called_once()
-    clear_events.assert_called_once()
+    clear_buffer.assert_called_once_with(instance_id=instance_id)
+    clear_events.assert_called_once_with(instance_id=instance_id)
     collect_counts.assert_not_called()
     store_window.assert_not_called()
     flush.assert_not_called()
