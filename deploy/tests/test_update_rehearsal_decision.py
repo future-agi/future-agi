@@ -721,6 +721,9 @@ class RehearsalWorkflowTest(unittest.TestCase):
             resolve,
         )
         self.assertIn('tag=$(cat "$out/source-tag")\n', resolve)
+        # A fallback is named in the run summary, never quiet.
+        self.assertIn('if [[ -f $out/upgrade-source.json ]]; then\n', resolve)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"\n', resolve)
         self.assertIn("[[ $tag =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]\n", resolve)
         self.assertIn('printf \'tag=%s\\n\' "$tag" >> "$GITHUB_OUTPUT"', resolve)
         # The fallback record is kept; it is not a proof marker.

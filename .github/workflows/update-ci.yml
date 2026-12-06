@@ -882,6 +882,13 @@ jobs:
           rm -rf merge-ref
           tag=$(cat "$out/source-tag")
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # A fallback is never quiet: the run summary names both releases.
+          if [[ -f $out/upgrade-source.json ]]; then
+            latest=$(jq -r .latest "$out/upgrade-source.json")
+            [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            printf '### Upgrade source: %s, not %s\n\n%s has no complete image set on Docker Hub yet, so these trials start from %s.\n' \
+              "$tag" "$latest" "$latest" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          fi
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
       - name: Retain the upgrade source record
         # upgrade-source.json exists only when the source fell back; the other
