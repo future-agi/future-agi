@@ -30,7 +30,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils.helper import get_default_project_session_config
-from tracer.utils.otel import convert_otel_span_to_observation_span
+from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
     PIIScrubError,
     scrub_pii_in_id,
@@ -107,18 +107,29 @@ def _leads_to_adapter_key(path: str) -> bool:
     return any(prefix.startswith(stem) for prefix in _ADAPTER_CONTENT_KEY_PREFIXES)
 
 
-def _scrub_adapter_value(path: str, value: object) -> object:
+# How many nested dicts and lists the walk to an adapter key goes through. A
+# value on the way to one that is nested deeper is scrubbed whole.
+_ADAPTER_WALK_MAX_DEPTH = 8
+
+
+def _scrub_adapter_value(path: str, value: object, depth: int = 0) -> object:
     """*value*, sent under *path*, scrubbed strictly when *path* is an adapter
     key. A dict on the way to one, as in ``{"langfuse": {"observation":
-    {"input": ...}}}``, has its keys matched the same way; keys are kept."""
+    {"input": ...}}}``, has its keys matched the same way, and a list on the way
+    has each item matched under the same path; keys and order are kept. Past
+    ``_ADAPTER_WALK_MAX_DEPTH`` levels, such a dict or list is scrubbed whole."""
     if _is_adapter_key(path):
         return scrub_pii_in_value(value, strict=True)
-    if not isinstance(value, dict) or not _leads_to_adapter_key(path):
+    if not isinstance(value, dict | list) or not _leads_to_adapter_key(path):
         return value
+    if depth >= _ADAPTER_WALK_MAX_DEPTH:
+        return scrub_pii_in_value(value, strict=True)
+    if isinstance(value, list):
+        return [_scrub_adapter_value(path, item, depth + 1) for item in value]
     scrubbed = {}
     for key, item in value.items():
         if isinstance(key, str):
-            scrubbed[key] = _scrub_adapter_value(f"{path}.{key}", item)
+            scrubbed[key] = _scrub_adapter_value(f"{path}.{key}", item, depth + 1)
         else:
             scrubbed[key] = item
     return scrubbed
@@ -127,7 +138,7 @@ def _scrub_adapter_value(path: str, value: object) -> object:
 def _scrub_adapter_keys(attributes: dict) -> dict:
     """*attributes* with the values of the keys named by
     ``_ADAPTER_CONTENT_KEY_PREFIXES`` scrubbed strictly, matched in any letter
-    case and through nested dicts; the dict is not edited."""
+    case and through nested dicts and lists; the dict is not edited."""
     scrubbed = {}
     for key, value in attributes.items():
         if isinstance(key, str):
@@ -155,6 +166,28 @@ def _scrub_event_values(view: dict) -> None:
         view["events"] = [_scrub_event(entry) for entry in events]
 
 
+# Top-level span fields conversion stores as sent, each in the column of the same
+# name. Bulk create scrubs those columns whole (``_SPAN_ROW_CONTENT_FIELDS``).
+_OTEL_SPAN_CONTENT_FIELDS = ("name", "status_message", "metadata")
+
+
+def _scrub_span_fields(span: dict, view: dict) -> None:
+    """Scrub the span's name, status message and metadata whole, as bulk create
+    scrubs those columns. The metadata attribute, which conversion stores as the
+    metadata column when the span has none, is scrubbed whole too: it is not a
+    content key of the batch scrubber."""
+    for field in _OTEL_SPAN_CONTENT_FIELDS:
+        if span.get(field) is not None:
+            span[field] = _scrub_whole(field, span[field])
+    attributes = view["attributes"]
+    if not isinstance(attributes, dict):
+        return
+    metadata = attributes.get(SpanAttributes.METADATA)
+    if metadata is not None:
+        scrubbed = _scrub_whole("metadata", metadata)
+        view["attributes"] = {**attributes, SpanAttributes.METADATA: scrubbed}
+
+
 def _write_back(span: dict, view: dict) -> None:
     """Keep the scrubbed copies: the scrubber replaces dicts and never edits them."""
     if view["attributes"] is not span.get("attributes"):
@@ -178,7 +211,9 @@ def scrub_pii_in_otel_spans(
     conversion reads into the input and output columns, and also scrubs the
     adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``)
     and every other value of each span event, as bulk create does: conversion
-    stores the events as sent unless a producer profile applies.
+    stores the events as sent unless a producer profile applies. The span's name,
+    status message and metadata, and the metadata attribute, are scrubbed whole,
+    as bulk create scrubs those columns.
     Raises ``PIIScrubError`` when a span of such a project cannot be scrubbed, and
     ``ValueError`` when its resource attributes are not an object; the caller must
     then store none of them. Other malformed payloads are left for conversion to
@@ -206,10 +241,11 @@ def scrub_pii_in_otel_spans(
     if any(_unscannable(view, pii_settings) for view in views):
         raise ValueError("resource.attributes must be an object")
     scrub_pii_in_span_batch(views, pii_settings)
-    for view in views:
+    for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
             _scrub_adapter_content(view)
             _scrub_event_values(view)
+            _scrub_span_fields(span, view)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
 

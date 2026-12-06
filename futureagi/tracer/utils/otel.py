@@ -800,6 +800,25 @@ def _as_number(field: str, value: Any, convert: type) -> Any:
         raise NumberFieldError(field) from None
 
 
+def _as_count(field: str, value: Any) -> int | None:
+    """A token count as an ``int``, or None when it is absent. Raises
+    ``NumberFieldError`` naming *field* when it is not a number, before it can
+    reach the row, whose error would quote it."""
+    return None if value is None else _as_number(field, value, int)
+
+
+# A span's events must be a list, or absent; the message names the field only.
+EVENTS_NOT_A_LIST = "events must be a list"
+
+
+def _check_events(otel_span: dict) -> None:
+    """Raise ``ValueError`` with fixed text unless the span's events are a list
+    or absent. Conversion reads and stores them only as a list."""
+    events = otel_span.get("events")
+    if events is not None and not isinstance(events, list):
+        raise ValueError(EVENTS_NOT_A_LIST)
+
+
 DECODER = AttributeDecoder()
 
 
@@ -814,6 +833,8 @@ def convert_otel_span_to_observation_span(
     column values and raw attributes for future-proofing.
     """
     try:
+        # Before anything reads the events, for every project.
+        _check_events(otel_span)
         normalize_span(otel_span)
         if requires_immutable_admission(otel_span["attributes"]):
             raise ValueError(CONTRACT["admission_error"])
@@ -920,9 +941,15 @@ def convert_otel_span_to_observation_span(
             }
 
         # Use AttributeRegistry for token counts (supports multiple conventions)
-        prompt_tokens = get_attribute(attributes, "input_tokens")
-        completion_tokens = get_attribute(attributes, "output_tokens")
-        total_tokens = get_attribute(attributes, "total_tokens")
+        prompt_tokens = _as_count(
+            "prompt_tokens", get_attribute(attributes, "input_tokens")
+        )
+        completion_tokens = _as_count(
+            "completion_tokens", get_attribute(attributes, "output_tokens")
+        )
+        total_tokens = _as_count(
+            "total_tokens", get_attribute(attributes, "total_tokens")
+        )
 
         # Use AttributeRegistry for model name (supports multiple conventions)
         model = get_attribute(attributes, "model_name")
@@ -1512,6 +1539,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     Supports multiple semantic conventions through attribute aliasing and
     implements dual storage for future-proofing.
     """
+    # Before anything reads the events, for every project.
+    _check_events(otel_span)
     normalize_span(otel_span)
     if requires_immutable_admission(otel_span["attributes"]):
         raise ValueError(CONTRACT["admission_error"])
@@ -1609,9 +1638,13 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     latency = otel_span.get("latency")
 
     # Use AttributeRegistry for token counts (supports multiple conventions)
-    prompt_tokens = get_attribute(attributes, "input_tokens")
-    completion_tokens = get_attribute(attributes, "output_tokens")
-    total_tokens = get_attribute(attributes, "total_tokens")
+    prompt_tokens = _as_count(
+        "prompt_tokens", get_attribute(attributes, "input_tokens")
+    )
+    completion_tokens = _as_count(
+        "completion_tokens", get_attribute(attributes, "output_tokens")
+    )
+    total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
 
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")

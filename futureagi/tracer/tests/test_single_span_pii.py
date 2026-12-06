@@ -20,10 +20,21 @@ from tracer.utils.create_otel_span import (
     create_single_otel_span,
     scrub_pii_in_otel_spans,
 )
+from tracer.utils.otel import NumberFieldError, _convert_single_span
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 EMAIL = "jane.doe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
+# The endpoint's fixed answer to a payload conversion refuses.
+PAYLOAD_UNREADABLE = "The span payload could not be read."
+# Conversion's fixed message for events that are not a list.
+EVENTS_NOT_A_LIST = "events must be a list"
+# Token count attributes, each with the field conversion reads it into.
+TOKEN_COUNT_KEYS = [
+    ("llm.token_count.prompt", "prompt_tokens"),
+    ("llm.token_count.completion", "completion_tokens"),
+    ("llm.token_count.total", "total_tokens"),
+]
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -117,6 +128,13 @@ _EVENTS_WITH_UNREADABLE_ATTRIBUTES = [
     [{"name": "exception", "attributes": f"Failed for {EMAIL}"}],
 ]
 _UNREADABLE_EVENTS = _EVENTS_NOT_A_LIST + _EVENTS_WITH_UNREADABLE_ATTRIBUTES
+# Events that are not a list, refused for every project: text, a JSON text of a
+# list, and an object.
+_EVENTS_OF_ANOTHER_TYPE = [
+    f"Failed for {EMAIL}",
+    json.dumps([_event(f"Failed for {EMAIL}")]),
+    {"attributes": {"exception.message": f"Failed for {EMAIL}"}},
+]
 
 
 def _ingest(project, organization, user, workspace):
@@ -339,6 +357,10 @@ def test_every_value_of_an_event_is_scrubbed_only_for_the_redacting_project(
         {"langfuse": {"observation": {"input": f"Contact {EMAIL}"}}},
         {"langfuse.observation": {"input": f"Contact {EMAIL}"}},
         {"traceloop": {"association": {"properties": {"to": f"Contact {EMAIL}"}}}},
+        # Lists on the way to an adapter key are walked too.
+        {"langfuse": [{"observation": {"input": f"Contact {EMAIL}"}}]},
+        {"langfuse.observation": [[{"input": f"Contact {EMAIL}"}]]},
+        {"traceloop": {"association": [{"properties": {"to": f"Contact {EMAIL}"}}]}},
     ],
 )
 def test_adapter_keys_match_in_any_case_and_through_nested_objects(
@@ -351,6 +373,27 @@ def test_adapter_keys_match_in_any_case_and_through_nested_objects(
     scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
 
     assert probe["attributes"] == {"fi.span.kind": "CHAIN", **_with_tokens(attributes)}
+
+
+@pytest.mark.django_db
+def test_a_value_nested_past_the_adapter_walk_bound_is_scrubbed_whole(
+    organization, workspace, engines
+):
+    """Within the bound, text directly under ``langfuse`` is no adapter key and is
+    kept; nested past it, the walk stops and scrubs the value whole."""
+    project = _project(organization, workspace, redaction=True)
+    shallow = _span(project)
+    deep = _span(project)
+    shallow["attributes"] = {"langfuse": [[f"Contact {EMAIL}"]]}
+    nested = f"Contact {EMAIL}"
+    for _level in range(12):
+        nested = [nested]
+    deep["attributes"] = {"langfuse": nested}
+
+    scrub_pii_in_otel_spans([shallow, deep], str(organization.id), workspace.id)
+
+    assert shallow["attributes"] == {"langfuse": [[f"Contact {EMAIL}"]]}
+    assert deep["attributes"] == {"langfuse": _with_tokens(nested)}
 
 
 @pytest.mark.django_db
@@ -678,3 +721,162 @@ def test_a_scrub_failure_stores_no_span_of_the_request(
     assert log.warning.call_args.args == ("pii_scrub_span_rejected",)
     log.exception.assert_not_called()
     assert EMAIL not in json.dumps(response.json())
+
+
+# --- Typed fields, events of another type and the top-level text fields -------
+
+
+def _with_token_count(project, key):
+    """A span that reports its own cost, so no cost is estimated from its token
+    counts, with a token count under *key* that is not a number."""
+    data = _span(project)
+    data["attributes"].update({"gen_ai.cost.total": 0.5, key: f"count {EMAIL}"})
+    return data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("key,field", TOKEN_COUNT_KEYS)
+def test_a_token_count_that_is_not_a_number_is_refused_without_its_value(
+    organization, user, workspace, key, field
+):
+    """Refused where it is read, before the row's own error could quote it."""
+    data = _with_token_count(_project(organization, workspace, redaction=False), key)
+
+    with pytest.raises(NumberFieldError) as raised:
+        create_single_otel_span(
+            data, str(organization.id), str(user.id), str(workspace.id)
+        )
+
+    assert str(raised.value) == f"{field} must be a number"
+    assert raised.value.__cause__ is None
+    assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("key,field", TOKEN_COUNT_KEYS)
+def test_the_batch_converter_refuses_a_token_count_that_is_not_a_number(
+    organization, workspace, key, field
+):
+    project = _project(organization, workspace, redaction=False)
+    data = _with_token_count(project, key)
+    organization_id = str(organization.id)
+    projects = {(project.name, organization_id, "observe"): project}
+
+    with pytest.raises(NumberFieldError) as raised:
+        _convert_single_span(data, projects, {}, organization_id)
+
+    assert str(raised.value) == f"{field} must be a number"
+
+
+@pytest.mark.django_db
+def test_the_endpoint_answers_a_payload_error_with_fixed_text(
+    auth_client, organization, workspace
+):
+    """Conversion wraps the text of any error, which can quote the request."""
+    payload = [_span(_project(organization, workspace, redaction=False))]
+
+    with mock.patch(
+        "tracer.views.observation_span.create_single_otel_span",
+        side_effect=ValueError(f"cannot read {EMAIL}"),
+    ):
+        response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    body = json.dumps(response.json())
+    assert PAYLOAD_UNREADABLE in body
+    assert EMAIL not in body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("events", _EVENTS_OF_ANOTHER_TYPE)
+def test_events_that_are_not_a_list_are_refused_for_every_project(
+    organization, user, workspace, engines, redaction, events
+):
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    data["events"] = events
+
+    with pytest.raises(ValueError, match=EVENTS_NOT_A_LIST) as raised:
+        create_single_otel_span(
+            data, str(organization.id), str(user.id), str(workspace.id)
+        )
+
+    assert EMAIL not in str(raised.value)
+    assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _EVENTS_OF_ANOTHER_TYPE)
+def test_the_batch_converter_refuses_events_that_are_not_a_list(
+    organization, workspace, events
+):
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["events"] = events
+    organization_id = str(organization.id)
+    projects = {(project.name, organization_id, "observe"): project}
+
+    with pytest.raises(ValueError, match=EVENTS_NOT_A_LIST):
+        _convert_single_span(data, projects, {}, organization_id)
+
+
+@pytest.mark.django_db
+def test_the_endpoint_refuses_events_that_are_not_a_list_with_fixed_text(
+    auth_client, organization, workspace
+):
+    payload = [_span(_project(organization, workspace, redaction=False))]
+    payload[0]["events"] = f"Failed for {EMAIL}"
+
+    response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    body = json.dumps(response.json())
+    assert PAYLOAD_UNREADABLE in body
+    assert EMAIL not in body
+    assert not ObservationSpan.objects.filter(id=payload[0]["span_id"]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_name_status_message_and_metadata_are_tokens_only_when_redacting(
+    organization, user, workspace, engines, redaction
+):
+    """Conversion stores these top-level fields in their columns as they reach
+    it; bulk create scrubs the same columns whole."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    data["name"] = f"call for {EMAIL}"
+    data["status_message"] = f"Failed for {EMAIL}"
+    data["metadata"] = {"contact": f"Write to {EMAIL}"}
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    value = TOKEN if redaction else EMAIL
+    assert span.name == f"call for {value}"
+    assert span.status_message == f"Failed for {value}"
+    assert span.metadata == {"contact": f"Write to {value}"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_the_metadata_attribute_is_a_token_only_when_redacting(
+    organization, user, workspace, engines, redaction
+):
+    """Without top-level metadata, conversion stores this attribute as the
+    metadata column; it is not a content key of the batch scrubber."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    data["attributes"]["metadata"] = f"Write to {EMAIL}"
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    value = TOKEN if redaction else EMAIL
+    assert span.metadata == f"Write to {value}"
+    assert span.span_attributes["metadata"] == f"Write to {value}"

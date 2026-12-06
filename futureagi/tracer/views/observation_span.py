@@ -236,8 +236,11 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 
+# The answer to a span payload conversion refuses. Fixed: the error's own text
+# can quote a value from the request.
+OTEL_SPAN_PAYLOAD_UNREADABLE = "The span payload could not be read."
 
-SPAN_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+SPAN_LIST_WALL_DEADLINE_MS =settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # A cursor page stops acquiring rows here and publishes the rows found so far
@@ -1981,10 +1984,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request(str(e))
         except ValueError as e:
-            # The class only: conversion wraps the text of any error, which can
-            # quote a value from the request.
+            # The class only, and fixed text in the answer: conversion wraps the
+            # text of any error, which can quote a value from the request.
             logger.warning("otel_span_payload_rejected", error_type=type(e).__name__)
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
         except PIIScrubError as e:
             # Nothing was stored. No traceback: its frames hold the raw request.
             logger.warning("pii_scrub_span_rejected", error_type=type(e).__name__)

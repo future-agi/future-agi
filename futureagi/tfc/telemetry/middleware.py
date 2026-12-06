@@ -73,6 +73,18 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # A bulk span create carries every span's raw content, before PII redaction.
+    "/tracer/observation-span/bulk_create/",
+    # A bulk trace create carries each trace's raw input, output and metadata.
+    "/tracer/trace/bulk_create/",
+)
+# Collection paths whose bodies are never recorded, matched as the path itself
+# only: the list and query actions routed below each one are still recorded.
+SENSITIVE_BODY_EXACT_PATHS = (
+    # A REST span create carries the span's raw input, output and metadata.
+    "/tracer/observation-span/",
+    # A REST trace create carries the trace's raw input, output and metadata.
+    "/tracer/trace/",
 )
 
 
@@ -85,10 +97,18 @@ def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
     return re.compile(stem + r"(?:[/.?#]|$)")
 
 
-# The prefixes as patterns: ``match`` a path, ``search`` a full URL.
+def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
+    """``path`` as a pattern for that path alone, never a path below it. Its
+    routed forms are covered as for a prefix: with or without the trailing slash,
+    with a format suffix such as ".json", and before a query."""
+    stem = re.escape(path.rstrip("/"))
+    return re.compile(stem + r"(?:\.[a-z0-9]+)?/?(?:[?#]|$)")
+
+
+# Both as patterns: ``match`` a path, ``search`` a full URL.
 SENSITIVE_BODY_PATHS = tuple(
     sensitive_path_pattern(prefix) for prefix in SENSITIVE_BODY_PATH_PREFIXES
-)
+) + tuple(sensitive_exact_path_pattern(path) for path in SENSITIVE_BODY_EXACT_PATHS)
 
 
 def is_sensitive_body_path(path: str) -> bool:

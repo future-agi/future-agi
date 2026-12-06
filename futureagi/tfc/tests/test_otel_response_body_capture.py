@@ -9,6 +9,7 @@ from django.test import RequestFactory
 
 from tfc.telemetry.middleware import (
     SENSITIVE_BODY_PATH_PREFIXES,
+    SENSITIVE_BODY_PATHS,
     OTelContextMiddleware,
 )
 
@@ -20,6 +21,12 @@ ROUTED_PREFIXES = [
 LANGFUSE_INGESTION = "/api/public/ingestion"
 # The single-span OTel ingest endpoint; its body is a JSON list of spans.
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
+# The bulk create endpoints; their bodies hold lists of raw spans or traces.
+BULK_SPAN_CREATE = "/tracer/observation-span/bulk_create/"
+BULK_TRACE_CREATE = "/tracer/trace/bulk_create/"
+# The collection paths a REST span or trace create posts to.
+SPAN_COLLECTION = "/tracer/observation-span/"
+TRACE_COLLECTION = "/tracer/trace/"
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
@@ -199,3 +206,82 @@ def test_a_single_span_ingest_request_body_is_not_captured(settings, path, captu
     assert attributes["http.route"] == path
     assert ("http.request.body" in attributes) is captured
     assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,captured",
+    [
+        (BULK_SPAN_CREATE, False),
+        (BULK_SPAN_CREATE.rstrip("/"), False),
+        (BULK_TRACE_CREATE, False),
+        (BULK_TRACE_CREATE.rstrip("/"), False),
+        (SPAN_COLLECTION, False),
+        (SPAN_COLLECTION.rstrip("/"), False),
+        ("/tracer/observation-span.json", False),
+        (TRACE_COLLECTION, False),
+        (TRACE_COLLECTION.rstrip("/"), False),
+        # The other actions routed below a collection path are still captured.
+        ("/tracer/observation-span/list_spans/", True),
+        ("/tracer/trace/list_traces/", True),
+        ("/tracer/trace-session/", True),
+        ("/tracer/example/", True),
+    ],
+)
+def test_a_span_or_trace_create_body_is_not_captured(settings, path, captured):
+    """A bulk or REST create carries raw span and trace content, before PII
+    redaction. Other paths, as controls, still have the same body captured."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    body = {
+        "observation_spans": [{"input": marker, "span_attributes": {"q": marker}}],
+        "traces": [{"input": marker, "output": marker}],
+        "input": marker,
+    }
+    request = RequestFactory().post(
+        path, data=json.dumps(body), content_type="application/json"
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert attributes["http.route"] == path
+    assert ("http.request.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,excluded",
+    [
+        (SPAN_COLLECTION, True),
+        (TRACE_COLLECTION, True),
+        ("/tracer/observation-span/list_spans/", False),
+        ("/tracer/trace/list_traces/", False),
+    ],
+)
+def test_a_collection_error_response_body_is_not_captured(settings, path, excluded):
+    """Only the collection path itself is excluded, for responses as well."""
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    response = JsonResponse({"result": marker}, status=400)
+    request = RequestFactory().post(path)
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: response)._capture_response(
+        span, request, response, 1.0
+    )
+    assert ("http.response.body" in _attributes(span)) is not excluded
+
+
+@pytest.mark.parametrize(
+    "url,matched",
+    [
+        (f"https://api.example.com{SPAN_COLLECTION}?page=2", True),
+        (f"https://api.example.com{TRACE_COLLECTION}", True),
+        (f"https://api.example.com{BULK_SPAN_CREATE}", True),
+        ("https://api.example.com/tracer/observation-span/list_spans/", False),
+        ("https://api.example.com/tracer/trace-session/", False),
+    ],
+)
+def test_a_full_url_of_a_create_path_is_found(url, matched):
+    """Sentry reads the same patterns with ``search`` over a full URL."""
+    assert any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS) is matched
