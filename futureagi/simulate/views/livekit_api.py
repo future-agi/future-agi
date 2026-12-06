@@ -506,7 +506,15 @@ class LiveCallListenerTokenView(APIView):
     def get(self, request: Request, call_id: str) -> Response:
         from tfc.ee_gates import voice_sim_gate_response
 
-        denial = voice_sim_gate_response(request.user.organization)
+        # The plan of the organization authentication resolved (always set
+        # outside /accounts/), not of the legacy User.organization FK.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            refused: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
+            return refused
+        denial = voice_sim_gate_response(organization)
         if denial is not None:
             return denial
 
@@ -600,7 +608,14 @@ class ValidateLiveKitCredentialsView(APIView):
     def post(self, request: Request) -> Response:
         from tfc.ee_gates import voice_sim_gate_response
 
-        denial = voice_sim_gate_response(request.user.organization)
+        # The plan of the organization authentication resolved, as above.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            no_organization: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
+            return no_organization
+        denial = voice_sim_gate_response(organization)
         if denial is not None:
             return denial
 
