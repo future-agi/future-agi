@@ -1686,8 +1686,8 @@ class AgentccGatewayViewSet(ViewSet):
                 try:
                     cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
                 except Exception as e:  # noqa: BLE001 - cache errors vary by backend
-                    if not unknown:
-                        raise
+                    # The gateway has the batch either way: answer with what it
+                    # said, never the cache's error text or a prompt to resubmit.
                     logger.warning(
                         "submit_batch_cache_set_failed", error_type=type(e).__name__
                     )

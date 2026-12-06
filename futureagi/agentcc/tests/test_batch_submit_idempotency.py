@@ -73,3 +73,37 @@ def test_batch_submit_gateway_error(
         )
     else:
         cache.set.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_batch_submit_keeps_an_accepted_batch_when_the_cache_write_fails(
+    auth_client, monkeypatch
+):
+    sent = []
+    accepted = {"batch_id": "batch-2", "status": "processing"}
+
+    def transport(request):
+        sent.append(request)
+        return httpx.Response(202, json=accepted)
+
+    monkeypatch.setattr(
+        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(transport))
+    )
+    with (
+        patch.object(AgentccGatewayViewSet, "_current_org_id", return_value="org-a"),
+        patch("agentcc.views.gateway.cache") as cache,
+    ):
+        cache.set.side_effect = ConnectionError("cache-host.internal:6379 refused")
+        response = auth_client.post(
+            "/agentcc/gateways/default/submit-batch/",
+            {"requests": [{"model": "m"}]},
+            format="json",
+        )
+
+    assert len(sent) == 1
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["result"]["batch_id"] == "batch-2"
+    assert "cache-host" not in json.dumps(body)
+    assert "submitting again" not in json.dumps(body)
