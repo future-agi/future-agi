@@ -2,42 +2,23 @@ from __future__ import annotations
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from rest_framework.test import APIClient, force_authenticate
 
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
 from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
-from tfc.middleware.workspace_context import (
-    clear_workspace_context,
-    set_workspace_context,
-)
+from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
 
 
 def _bind_org(user, organization):
-    """Match API-key auth on the request the handler actually dispatches.
+    """``user`` signed in, acting in ``organization``.
 
-    force_authenticate skips request.organization and the workspace ContextVar.
-    WorkspaceContextMiddleware clears that ContextVar in process_request, which
-    runs inside super().get_response, so the bind has to happen there too.
+    Changing IdP settings needs the user's own sign-in, which a forced login is
+    not, so the client carries a session token and names the organization.
     """
-
-    class _Handler(type(APIClient().handler)):
-        def get_response(self, request):
-            force_authenticate(request, user, None)
-            request.organization = organization
-            set_workspace_context(organization=organization, user=user, workspace=None)
-            try:
-                return super().get_response(request)
-            finally:
-                clear_workspace_context()
-
-    client = APIClient()
-    client.handler = _Handler(enforce_csrf_checks=client.handler.enforce_csrf_checks)
-    client.force_authenticate(user=user)
-    return client
+    return sign_in(user, organization=organization)
 
 
 def _as_org_owner(user, organization=None):

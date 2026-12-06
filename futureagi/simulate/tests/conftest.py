@@ -156,3 +156,15 @@ def source_review_tasks_inline(request, monkeypatch):
         tasks.accept_environment_source_review,
     ):
         monkeypatch.setattr(task, "apply_async", run_inline(task))
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)

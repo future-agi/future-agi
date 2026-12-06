@@ -10,7 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
@@ -191,7 +191,11 @@ class MCPOAuthAuthorizeView(APIView):
 class MCPOAuthConsentView(APIView):
     """POST /mcp/oauth/consent/ — Process user consent decision."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
 
     @validated_request(
         request_serializer=MCPOAuthConsentRequestSerializer,
