@@ -1,0 +1,255 @@
+"""
+User.organization_role writes and the last-owner checks.
+
+User.organization_role is one value per account and describes the account's
+own organization (User.organization). The last-owner checks on the
+update-user, delete-user and deactivate-user routes count active Owner
+membership rows, so a legacy field that disagrees with the rows neither
+blocks nor allows the change.
+"""
+
+import pytest
+from rest_framework import status
+
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+
+UPDATE_USER_URL = "/accounts/update-user/"
+DELETE_USER_URL = "/accounts/user/delete/"
+DEACTIVATE_USER_URL = "/accounts/user/deactivate/"
+ROLE_UPDATE_URL = "/accounts/user/role/update/"
+
+# (legacy field on the sole Owner, legacy field on an account whose row is
+# Admin). Only the membership rows decide who is an Owner.
+LAST_OWNER_SHAPES = [
+    pytest.param("Owner", "Admin", id="fields-agree-with-rows"),
+    pytest.param("Admin", "Admin", id="owner-field-reads-admin"),
+    pytest.param("Owner", "Owner", id="admin-field-reads-owner"),
+]
+
+
+@pytest.fixture
+def org(db):
+    return Organization.objects.create(name="Owner Org", display_name="Owner Org")
+
+
+def _account(org, email, field_role, level):
+    """An account whose own organization is ``org``, with legacy field
+    ``field_role`` and an active membership row at ``level``."""
+    account = User.objects.create_user(
+        email=email,
+        password="testpass123",
+        name=email.split("@")[0],
+        organization=org,
+        organization_role=field_role,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=account,
+        organization=org,
+        role=Level.to_org_string(level),
+        level=level,
+        is_active=True,
+    )
+    return account
+
+
+def _row(account, org):
+    return OrganizationMembership.no_workspace_objects.get(
+        user=account, organization=org
+    )
+
+
+def _workspace(org, creator):
+    return Workspace.objects.create(
+        name="Default",
+        organization=org,
+        is_default=True,
+        is_active=True,
+        created_by=creator,
+    )
+
+
+def _message(response):
+    return response.json()["message"]
+
+
+# ── update-user ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestUpdateUserLastOwner:
+    @pytest.mark.parametrize(("owner_field", "admin_field"), LAST_OWNER_SHAPES)
+    def test_last_owner_cannot_be_demoted(
+        self, api_client, org, owner_field, admin_field
+    ):
+        owner = _account(org, "sole-owner@futureagi.com", owner_field, Level.OWNER)
+        _account(org, "admin@futureagi.com", admin_field, Level.ADMIN)
+        api_client.force_authenticate(user=owner)
+
+        response = api_client.post(
+            UPDATE_USER_URL,
+            {
+                "user_id": str(owner.id),
+                "organization_role": OrganizationRoles.MEMBER,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _message(response) == "Cannot demote the last owner."
+        assert _row(owner, org).level == Level.OWNER
+
+    def test_one_of_two_owners_can_be_demoted(self, api_client, org):
+        first = _account(org, "owner-1@futureagi.com", "Owner", Level.OWNER)
+        second = _account(org, "owner-2@futureagi.com", "Owner", Level.OWNER)
+        api_client.force_authenticate(user=first)
+
+        response = api_client.post(
+            UPDATE_USER_URL,
+            {
+                "user_id": str(second.id),
+                "organization_role": OrganizationRoles.MEMBER,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _row(second, org).level == Level.MEMBER
+        assert _row(first, org).level == Level.OWNER
+
+
+# ── delete-user (organization level: no workspace on the request) ──────────
+
+
+@pytest.mark.django_db
+class TestDeleteUserLastOwner:
+    @pytest.mark.parametrize(("owner_field", "admin_field"), LAST_OWNER_SHAPES)
+    def test_last_owner_cannot_be_removed(
+        self, api_client, org, owner_field, admin_field
+    ):
+        owner = _account(org, "sole-owner@futureagi.com", owner_field, Level.OWNER)
+        admin = _account(org, "admin@futureagi.com", admin_field, Level.ADMIN)
+        api_client.force_authenticate(user=admin)
+
+        response = api_client.post(
+            DELETE_USER_URL, {"user_id": str(owner.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _message(response) == "Cannot delete the last owner"
+        assert User.objects.filter(id=owner.id).exists()
+        assert _row(owner, org).is_active is True
+
+    def test_one_of_two_owners_can_be_removed(self, api_client, org):
+        first = _account(org, "owner-1@futureagi.com", "Owner", Level.OWNER)
+        second = _account(org, "owner-2@futureagi.com", "Owner", Level.OWNER)
+        api_client.force_authenticate(user=first)
+
+        response = api_client.post(
+            DELETE_USER_URL, {"user_id": str(second.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert response.json()["result"]["level"] == "organization"
+        assert not User.objects.filter(id=second.id).exists()
+
+
+# ── deactivate-user ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestDeactivateUserLastOwner:
+    @pytest.mark.parametrize(("owner_field", "admin_field"), LAST_OWNER_SHAPES)
+    def test_last_owner_cannot_be_deactivated(
+        self, api_client, org, owner_field, admin_field
+    ):
+        owner = _account(org, "sole-owner@futureagi.com", owner_field, Level.OWNER)
+        admin = _account(org, "admin@futureagi.com", admin_field, Level.ADMIN)
+        api_client.force_authenticate(user=admin)
+
+        response = api_client.post(
+            DEACTIVATE_USER_URL, {"user_id": str(owner.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _message(response) == "Cannot deactivate the last owner"
+        assert _row(owner, org).is_active is True
+        owner.refresh_from_db()
+        assert owner.is_active is True
+
+    def test_one_of_two_owners_can_be_deactivated(self, api_client, org):
+        first = _account(org, "owner-1@futureagi.com", "Owner", Level.OWNER)
+        second = _account(org, "owner-2@futureagi.com", "Owner", Level.OWNER)
+        api_client.force_authenticate(user=first)
+
+        response = api_client.post(
+            DEACTIVATE_USER_URL, {"user_id": str(second.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _row(second, org).is_active is False
+        assert _row(first, org).is_active is True
+
+
+# ── user role update: the legacy field follows its own organization ────────
+
+
+@pytest.mark.django_db
+class TestUserRoleUpdateLegacyField:
+    def _client(self, actor, workspace):
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=actor)
+        client.set_workspace(workspace)
+        return client
+
+    def _post(self, client, target, new_role, workspace):
+        return client.post(
+            ROLE_UPDATE_URL,
+            {
+                "user_id": str(target.id),
+                "new_role": new_role,
+                "workspace_id": str(workspace.id),
+            },
+            format="json",
+        )
+
+    def test_account_of_another_organization_is_not_found(self, org):
+        other = Organization.objects.create(name="Other Org", display_name="Other")
+        other_owner = _account(other, "b-owner@futureagi.com", "Owner", Level.OWNER)
+        other_ws = _workspace(other, other_owner)
+        # Its own organization is ``org``; it is a Member of ``other`` too.
+        account = _account(org, "two-orgs@futureagi.com", "Member", Level.MEMBER)
+        OrganizationMembership.no_workspace_objects.create(
+            user=account,
+            organization=other,
+            role="Member",
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        client = self._client(other_owner, other_ws)
+
+        response = self._post(client, account, OrganizationRoles.ADMIN, other_ws)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        account.refresh_from_db()
+        assert account.organization_role == "Member"
+        assert _row(account, other).level == Level.MEMBER
+
+    def test_account_of_this_organization_gets_the_field(self, org):
+        owner = _account(org, "owner@futureagi.com", "Owner", Level.OWNER)
+        workspace = _workspace(org, owner)
+        account = _account(org, "member@futureagi.com", "Member", Level.MEMBER)
+        client = self._client(owner, workspace)
+
+        response = self._post(client, account, OrganizationRoles.ADMIN, workspace)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        account.refresh_from_db()
+        assert account.organization_role == OrganizationRoles.ADMIN
+        assert _row(account, org).level == Level.ADMIN

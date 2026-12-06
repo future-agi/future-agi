@@ -4,6 +4,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -256,7 +257,10 @@ def _apply_org_level_change(
             changes=changes,
         )
 
-    User.objects.filter(id=target_user_id).update(
+    # User.organization_role is one value per account and describes the
+    # account's own organization (User.organization). A change in any other
+    # organization lives on that organization's membership row only.
+    User.objects.filter(id=target_user_id, organization_id=organization.id).update(
         organization_role=Level.to_org_string(new_level)
     )
 
@@ -298,24 +302,24 @@ def _apply_org_level_change(
 
 
 def _enforce_not_last_owner(organization: Organization) -> None:
-    """``select_for_update`` so a concurrent demote can't push the org below
-    one owner."""
-    owner_count = (
-        OrganizationMembership.objects.select_for_update()
-        .filter(organization=organization, is_active=True, level__gte=Level.OWNER)
-        .count()
-    )
-    legacy_owner_count = (
+    """Refuse when the organization has at most one active Owner.
+
+    The Owner rows are locked and then counted, so a concurrent demotion or
+    removal waits here and then counts what the first one left. (A
+    ``count()`` on a ``select_for_update`` queryset drops ``FOR UPDATE``, so
+    the rows are fetched under the lock instead.) Must run inside a
+    transaction."""
+    owner_ids = list(
         OrganizationMembership.objects.select_for_update()
         .filter(
+            Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner"),
             organization=organization,
             is_active=True,
-            level__isnull=True,
-            role="Owner",
         )
-        .count()
+        .order_by("pk")
+        .values_list("pk", flat=True)
     )
-    if (owner_count + legacy_owner_count) <= 1:
+    if len(owner_ids) <= 1:
         raise MemberRoleUpdateError("LAST_OWNER_DEMOTE")
 
 

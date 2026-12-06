@@ -70,7 +70,10 @@ from accounts.utils import (
     first_signup,
     refresh_pending_invite_expiration,
 )
-from accounts.views.workspace_management import clear_user_redis_cache
+from accounts.views.workspace_management import (
+    clear_user_redis_cache,
+    is_last_active_owner,
+)
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -1479,33 +1482,36 @@ def update_user(request):
         if _org_role != OrganizationRoles.OWNER:
             return _gm.bad_request("Only owners can change roles in organization")
 
-        # Prevent demoting the last owner
-        if data["organization_role"] != OrganizationRoles.OWNER:
-            owner_count = User.objects.filter(
-                organization=user.organization,
-                organization_role=OrganizationRoles.OWNER,
-                is_active=True,
-            ).count()
-            if owner_count <= 1 and user.organization_role == OrganizationRoles.OWNER:
-                return _gm.bad_request("Cannot demote the last owner.")
+        # ``user`` is looked up in this organization above, so
+        # User.organization_role here describes this organization.
         user.organization_role = data["organization_role"]
         update_fields.append("organization_role")
 
-    if update_fields:
-        user.save(update_fields=update_fields)
+    with transaction.atomic():
+        # Prevent demoting the last owner, counted from the membership rows
+        # before anything is written.
+        if (
+            "organization_role" in data
+            and data["organization_role"] != OrganizationRoles.OWNER
+            and is_last_active_owner(user, user.organization)
+        ):
+            return _gm.bad_request("Cannot demote the last owner.")
 
-    if "organization_role" in data:
-        from accounts.models.organization_membership import OrganizationMembership
+        if update_fields:
+            user.save(update_fields=update_fields)
 
-        # Organization-scope mapping, and the role moves with the level, so a
-        # workspace role string never sets organization Admin here.
-        new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
-        if new_level is not None:
-            OrganizationMembership.objects.filter(
-                user=user,
-                organization=user.organization,
-                is_active=True,
-            ).update(level=new_level, role=Level.to_org_string(new_level))
+        if "organization_role" in data:
+            from accounts.models.organization_membership import OrganizationMembership
+
+            # Organization-scope mapping, and the role moves with the level, so
+            # a workspace role string never sets organization Admin here.
+            new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
+            if new_level is not None:
+                OrganizationMembership.objects.filter(
+                    user=user,
+                    organization=user.organization,
+                    is_active=True,
+                ).update(level=new_level, role=Level.to_org_string(new_level))
 
     return _gm.success_response("User updated successfully.")
 

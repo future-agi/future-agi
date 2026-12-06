@@ -331,9 +331,66 @@ class TestLegacyOrganizationRoleIsNotAGrant:
             org_level=Level.ADMIN,
         )
         user.refresh_from_db()
-        assert user.organization_role == "Admin"
+        # The account's own organization is ``org``, so its legacy field is
+        # not written by a change in ``other``.
+        assert user.organization_role == "workspace_admin"
         assert user.get_membership_level(other) == Level.ADMIN
         assert _membership(user, org).level_or_legacy == Level.MEMBER
+
+
+# ── The legacy organization_role field is written for its own organization ──
+
+
+@pytest.mark.django_db
+class TestLegacyOrganizationRoleWrittenForItsOwnOrganization:
+    """User.organization_role describes User.organization only. A role change
+    in another organization is kept on that organization's membership row."""
+
+    def test_admin_grant_elsewhere_leaves_the_field_and_its_fallback(self, org):
+        from accounts.services.member_role_service import update_member_role
+
+        other = Organization.objects.create(name="Other Org", display_name="Other")
+        # Its own organization is ``org``, where it has no membership row.
+        user = _user(org, "no-row-here@test.com", "Member")
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=other,
+            role="Member",
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        owner = _member(other, "other-owner@test.com", "Owner", Level.OWNER)
+
+        update_member_role(
+            actor=owner,
+            organization=other,
+            target_user_id=user.id,
+            org_level=Level.ADMIN,
+        )
+
+        user.refresh_from_db()
+        assert user.organization_role == "Member"
+        assert user.get_membership_level(other) == Level.ADMIN
+        # With no row in ``org`` its level there is read from the legacy
+        # field, which still says Member.
+        assert user.get_membership_level(org) == Level.MEMBER
+
+    def test_admin_grant_in_its_own_organization_writes_the_field(self, org):
+        from accounts.services.member_role_service import update_member_role
+
+        user = _member(org, "own-org@test.com", "Member", Level.MEMBER)
+        owner = _member(org, "own-owner@test.com", "Owner", Level.OWNER)
+
+        update_member_role(
+            actor=owner,
+            organization=org,
+            target_user_id=user.id,
+            org_level=Level.ADMIN,
+        )
+
+        user.refresh_from_db()
+        assert user.organization_role == "Admin"
+        assert user.get_membership_level(org) == Level.ADMIN
 
 
 # ── The query filter reads Admin the way level_or_legacy does ───────────────
