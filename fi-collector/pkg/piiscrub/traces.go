@@ -73,7 +73,11 @@ func ScanDemand(rs ptrace.ResourceSpans) int {
 // ProjectDemand estimates the scan work of ScrubResourceSpans across the
 // resource groups of one project, which share one Cache, for ordering the
 // projects of a request. Use one ProjectDemand per project; the zero value
-// is ready to use. It retains the texts it has counted.
+// is ready to use. It records the distinct texts it has counted as references
+// to the request's own strings, not copies, at most as many as the request
+// cache holds per project. Projects never share a resource group, so all
+// estimates together record at most one entry per leaf of the request.
+// Discard them before the walk.
 type ProjectDemand struct {
 	texts    map[string]struct{} // text passed to a scan as it is
 	docs     map[string]struct{} // possible JSON documents
