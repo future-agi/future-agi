@@ -20,8 +20,10 @@ pool, sized as before. Same routing mechanism as
 
 import concurrent.futures
 import contextvars
+import asyncio
 import os
 import threading
+import time
 from typing import NamedTuple
 
 import structlog
@@ -126,51 +128,111 @@ class CountingPool(concurrent.futures.ThreadPoolExecutor):
     A concurrent future finishes only when its thread returns, or when a still
     queued call is cancelled. Cancelling the asyncio side of a running call
     does neither, so an orphaned thread keeps counting until it really ends.
+
+    It also keeps what the occupancy report needs, all under one lock and
+    O(1) per call: calls running, calls still waiting for a thread (and since
+    when), the longest wait for a thread since the last report, and since when
+    every thread has been taken.
     """
 
-    def __init__(self, name: str, spec: PoolSpec):
+    def __init__(
+        self, name: str, spec: PoolSpec, *, thread_name_prefix: str | None = None
+    ):
         super().__init__(
-            max_workers=spec.threads, thread_name_prefix=f"activity-{name}"
+            max_workers=spec.threads,
+            thread_name_prefix=thread_name_prefix or f"activity-{name}",
         )
         self.name = name
-        self.spec = spec
+        # ``threads`` None (the stdlib default) is resolved to the real size.
+        self.spec = PoolSpec(self._max_workers, spec.admission_cap)
         self.admitted = 0
         self.rejected_total = 0
         self._in_flight = 0
+        self._running = 0
         self._count_lock = threading.Lock()
+        self._next_call = 0
+        # Call number -> when it was submitted, for calls not started yet.
+        # Insertion order is submit order, and the pool is FIFO, so the first
+        # value is the oldest wait.
+        self._waiting_since: dict[int, float] = {}
+        self._max_wait = 0.0
+        self._full_since: float | None = None
 
     @property
     def in_flight(self) -> int:
         with self._count_lock:
             return self._in_flight
 
-    def _release(self, _future) -> None:
+    def _release(self, call: int | None) -> None:
         with self._count_lock:
+            # Still here only if a queued call was cancelled before it ran.
+            self._waiting_since.pop(call, None)
             self._in_flight -= 1
+            if self._in_flight < self.spec.threads:
+                self._full_since = None
+
+    def _run(self, call: int, fn, args, kwargs):
+        with self._count_lock:
+            submitted = self._waiting_since.pop(call, None)
+            if submitted is not None:
+                self._max_wait = max(self._max_wait, time.monotonic() - submitted)
+            self._running += 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with self._count_lock:
+                self._running -= 1
 
     def submit(self, fn, /, *args, **kwargs):
         with self._count_lock:
+            call = self._next_call
+            self._next_call += 1
+            self._waiting_since[call] = time.monotonic()
             self._in_flight += 1
+            if self._in_flight >= self.spec.threads and self._full_since is None:
+                self._full_since = time.monotonic()
         try:
-            future = super().submit(fn, *args, **kwargs)
+            future = super().submit(self._run, call, fn, args, kwargs)
         except BaseException:
-            self._release(None)
+            self._release(call)
             raise
-        future.add_done_callback(self._release)
+        future.add_done_callback(lambda _future: self._release(call))
         return future
 
+    def snapshot(self) -> dict:
+        """Occupancy now; resets the longest wait for the next report."""
+        now = time.monotonic()
+        with self._count_lock:
+            oldest = next(iter(self._waiting_since.values()), None)
+            max_wait = max(self._max_wait, 0.0 if oldest is None else now - oldest)
+            self._max_wait = 0.0
+            full_for = 0.0 if self._full_since is None else now - self._full_since
+            return {
+                "pool": self.name,
+                "threads": self.spec.threads,
+                "in_flight": self._in_flight,
+                "running": self._running,
+                "queued": len(self._waiting_since),
+                "admitted": self.admitted,
+                "rejected_total": self.rejected_total,
+                "max_wait_s": round(max_wait, 3),
+                "full_for_s": round(full_for, 1),
+            }
 
-class RoutingExecutor(concurrent.futures.ThreadPoolExecutor):
+
+class RoutingExecutor(CountingPool):
     """Default executor of the worker loop.
 
     ``run_in_executor(None, ...)`` made inside a pooled activity runs on that
     activity's pool; anything else (unlisted activities, SDK internals,
     registration, a nested call of a pooled activity) runs on this executor's
-    own threads.
+    own threads, which are counted and reported as the ``default`` pool.
     """
 
     def __init__(self, pools: dict[str, CountingPool], max_workers: int | None):
-        super().__init__(max_workers=max_workers, thread_name_prefix="asyncio")
+        super().__init__(
+            "default", PoolSpec(max_workers, None), thread_name_prefix="asyncio"
+        )
         self.pools = pools
 
     def submit(self, fn, /, *args, **kwargs):
@@ -232,19 +294,61 @@ class PoolInbound(ActivityInboundInterceptor):
 
 
 class PoolInterceptor(Interceptor):
-    def __init__(self, pools: dict[str, CountingPool]):
+    def __init__(
+        self, pools: dict[str, CountingPool], default: CountingPool | None = None
+    ):
         self.pools = pools
+        self.default = default
+        # The running occupancy reporter, held so it is not collected.
+        self.reporter: asyncio.Task | None = None
 
     def intercept_activity(self, next):
         return PoolInbound(next, self.pools)
+
+    def report(self, saturated_after: float) -> list[dict]:
+        """Log one ``activity_pool_occupancy`` line per pool, the default
+        included, and a WARNING for each pool whose threads have all been
+        taken for longer than ``saturated_after`` seconds."""
+        pools = [*self.pools.values(), *([self.default] if self.default else [])]
+        snapshots = [pool.snapshot() for pool in pools]
+        for snapshot in snapshots:
+            logger.info("activity_pool_occupancy", **snapshot)
+            if snapshot["full_for_s"] > saturated_after:
+                logger.warning(
+                    "activity_pool_saturated",
+                    saturated_after_s=saturated_after,
+                    **snapshot,
+                )
+        return snapshots
+
+
+REPORT_SECONDS_SETTING = "TEMPORAL_ACTIVITY_POOL_REPORT_SECONDS"
+SATURATED_SECONDS_SETTING = "TEMPORAL_ACTIVITY_POOL_SATURATED_WARN_SECONDS"
+DEFAULT_REPORT_SECONDS = 30
+DEFAULT_SATURATED_SECONDS = 60
+
+
+async def _report_forever(
+    interceptor: PoolInterceptor, every: float, saturated_after: float
+) -> None:
+    # A standalone task, not part of the worker's TaskGroup: it must neither
+    # hold up shutdown nor take the workers down if a report fails.
+    while True:
+        await asyncio.sleep(every)
+        try:
+            interceptor.report(saturated_after)
+        except Exception:
+            logger.exception("activity_pool_report_failed")
 
 
 # A thread count or cap outside this range is a typo, not a size.
 MAX_POOL_SETTING = 256
 
 
-def _env_count(env, name: str, default: int | None) -> int | None:
-    """``name`` as a whole number from 1 to ``MAX_POOL_SETTING``; unset or
+def _env_count(
+    env, name: str, default: int | None, *, maximum: int = MAX_POOL_SETTING
+) -> int | None:
+    """``name`` as a whole number from 1 to ``maximum``; unset or
     blank gives ``default``. Anything else (not a whole number, out of range)
     is logged and also gives ``default``: a bad override must never stop the
     worker from starting."""
@@ -252,7 +356,7 @@ def _env_count(env, name: str, default: int | None) -> int | None:
     if raw is None or not str(raw).strip():
         return default
     try:
-        return env_int(name, 1, env=env, minimum=1, maximum=MAX_POOL_SETTING)
+        return env_int(name, 1, env=env, minimum=1, maximum=maximum)
     except ImproperlyConfigured as exc:
         logger.error("activity_pools_setting_invalid", setting=name, reason=str(exc))
         return default
@@ -314,12 +418,26 @@ def install_from_env(loop, env=None) -> "PoolInterceptor | None":
         logger.warning("activity_pools_disabled", setting=ENABLED_SETTING)
         return None
     try:
-        return install(
+        interceptor = install(
             loop, specs=load_specs(env), default_max_workers=default_threads(env)
         )
     except Exception:
         logger.exception("activity_pools_install_failed")
         return None
+    try:
+        every = _env_count(
+            env, REPORT_SECONDS_SETTING, DEFAULT_REPORT_SECONDS, maximum=3600
+        )
+        after = _env_count(
+            env, SATURATED_SECONDS_SETTING, DEFAULT_SATURATED_SECONDS, maximum=86400
+        )
+        interceptor.reporter = loop.create_task(
+            _report_forever(interceptor, every, after), name="activity-pool-report"
+        )
+    except Exception:
+        # The pools work without their report.
+        logger.exception("activity_pool_report_unavailable")
+    return interceptor
 
 
 def install(
@@ -334,7 +452,7 @@ def install(
         default_max_workers = default_threads()
     pools = {name: CountingPool(name, spec) for name, spec in specs.items()}
     executor = RoutingExecutor(pools, default_max_workers)
-    interceptor = PoolInterceptor(pools)
+    interceptor = PoolInterceptor(pools, default=executor)
     # Last, so a failure above leaves the stock executor in place.
     loop.set_default_executor(executor)
     logger.info(

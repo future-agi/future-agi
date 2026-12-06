@@ -374,3 +374,104 @@ def test_an_unreadable_kill_switch_is_logged_and_keeps_the_default():
     with capture_logs() as records:
         assert ap.pools_enabled({ap.ENABLED_SETTING: "maybe"}) is True
     assert [r["event"] for r in records] == ["activity_pools_setting_invalid"]
+
+
+def test_a_pool_reports_running_queued_and_the_longest_wait():
+    release = threading.Event()
+    pool = ap.CountingPool("eval_run", PoolSpec(threads=1, admission_cap=None))
+    try:
+        first = pool.submit(release.wait)
+        second = pool.submit(lambda: "done")
+        time.sleep(0.05)
+        busy = pool.snapshot()
+        release.set()
+        assert second.result(timeout=5) == "done"
+        first.result(timeout=5)
+        idle = pool.snapshot()
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+    assert busy["in_flight"] == 2
+    assert busy["running"] == 1
+    assert busy["queued"] == 1
+    assert busy["threads"] == 1
+    # The queued call has waited about 50 ms so far, and the pool is full.
+    assert busy["max_wait_s"] >= 0.04
+    assert busy["full_for_s"] >= 0
+    assert pool._full_since is None
+    assert idle["in_flight"] == idle["running"] == idle["queued"] == 0
+    assert idle["full_for_s"] == 0
+
+
+def test_a_cancelled_queued_call_stops_counting_as_waiting():
+    release = threading.Event()
+    pool = ap.CountingPool("feed_sweeps", PoolSpec(threads=1, admission_cap=2))
+    try:
+        first = pool.submit(release.wait)
+        queued = pool.submit(lambda: None)
+        assert queued.cancel()
+        snapshot = pool.snapshot()
+    finally:
+        release.set()
+        first.result(timeout=5)
+        pool.shutdown(wait=True)
+
+    assert snapshot["in_flight"] == 1
+    assert snapshot["queued"] == 0
+
+
+def test_every_pool_is_reported_and_a_long_full_one_warned_about():
+    from structlog.testing import capture_logs
+
+    release = threading.Event()
+    eval_run = ap.CountingPool("eval_run", PoolSpec(threads=1, admission_cap=None))
+    default = ap.CountingPool("default", PoolSpec(threads=2, admission_cap=None))
+    interceptor = ap.PoolInterceptor({"eval_run": eval_run}, default=default)
+    try:
+        blocked = eval_run.submit(release.wait)
+        # Full for two minutes, as if the threads had been taken that long.
+        eval_run._full_since = time.monotonic() - 120
+        with capture_logs() as records:
+            snapshots = interceptor.report(saturated_after=60)
+    finally:
+        release.set()
+        blocked.result(timeout=5)
+        eval_run.shutdown(wait=True)
+        default.shutdown(wait=True)
+
+    assert [s["pool"] for s in snapshots] == ["eval_run", "default"]
+    occupancy = [r for r in records if r["event"] == "activity_pool_occupancy"]
+    assert [r["pool"] for r in occupancy] == ["eval_run", "default"]
+    saturated = [r for r in records if r["event"] == "activity_pool_saturated"]
+    assert [(r["pool"], r["log_level"]) for r in saturated] == [
+        ("eval_run", "warning")
+    ]
+    assert saturated[0]["in_flight"] == saturated[0]["threads"] == 1
+
+
+def test_the_worker_gets_a_standalone_reporter_that_survives_a_failed_report():
+    from structlog.testing import capture_logs
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install_from_env(loop, env={})
+        interceptor.reporter.cancel()
+        reports = []
+
+        def failing_report(saturated_after):
+            reports.append(saturated_after)
+            raise RuntimeError("report failed")
+
+        interceptor.report = failing_report
+        task = asyncio.ensure_future(ap._report_forever(interceptor, 0.01, 60))
+        assert await _until(lambda: len(reports) >= 3)
+        alive = not task.done()
+        task.cancel()
+        return alive, isinstance(interceptor.reporter, asyncio.Task)
+
+    with capture_logs() as records:
+        alive, has_reporter = asyncio.run(run())
+    assert alive
+    assert has_reporter
+    assert "activity_pool_report_failed" in [r["event"] for r in records]
