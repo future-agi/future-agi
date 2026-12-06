@@ -76,28 +76,39 @@ test('hosted by default; the off-pool label only for an opted-in merge group in 
   }
 });
 
+// The GCE watchdog's term in the shard condition: the hosted shards run unless
+// it ran and chose the GCE pool (or failed). Skipped on every run outside a
+// routed merge group, so the shards are as before.
+const GCE_HOSTED = "(needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted')";
+
 test('the shard condition is implicit success() over changes and plan whatever the pool jobs did', () => {
-  assert.deepEqual(shard.needs, ['changes', 'plan', 'shard-runner', 'queue-pool']);
+  assert.deepEqual(shard.needs, ['changes', 'plan', 'shard-runner', 'queue-pool', 'gce']);
   // saml-multiworker needs changes and plan too (and queue-pool for its own
   // label), so it names the same results: it runs only when the run is not
-  // cancelled, both succeeded, and the plan selected the backend suite.
+  // cancelled, both succeeded, and the plan selected the backend suite. The
+  // shards add only the GCE watchdog's term.
   const sibling = ci.jobs['saml-multiworker'];
   assert.deepEqual(sibling.needs, ['changes', 'plan', 'queue-pool']);
-  assert.equal(sibling.if, shard.if);
+  assert.equal(shard.if, sibling.if.replace(/ \}\}$/, ` && ${GCE_HOSTED} }}`));
   const condition = inner(shard.if);
+  const watchdog = [['skipped', ''], ['success', 'hosted'], ['success', 'gce'], ['success', ''], ['failure', ''],
+    ['cancelled', '']];
   for (const changes of ['success', 'failure', 'cancelled', 'skipped'])
     for (const plan of ['success', 'failure', 'cancelled', 'skipped'])
       for (const routed of ['success', 'failure', 'cancelled', 'skipped'])
         for (const pooled of ['success', 'failure', 'skipped'])
           for (const backend of ['true', 'false', ''])
-            for (const cancelled of [false, true]) {
-              const ctx = { cancelled: () => cancelled, needs: {
-                changes: { result: changes, outputs: { backend } }, plan: { result: plan },
-                'shard-runner': { result: routed, outputs: { runner: '' } },
-                'queue-pool': { result: pooled, outputs: { pool: '' } } } };
-              const implicitSuccess = !cancelled && changes === 'success' && plan === 'success';
-              assert.equal(evaluate(condition, ctx), implicitSuccess && backend === 'true', JSON.stringify(ctx));
-            }
+            for (const cancelled of [false, true])
+              for (const [watched, leg] of watchdog) {
+                const ctx = { cancelled: () => cancelled, needs: {
+                  changes: { result: changes, outputs: { backend } }, plan: { result: plan },
+                  'shard-runner': { result: routed, outputs: { runner: '' } },
+                  'queue-pool': { result: pooled, outputs: { pool: '' } },
+                  gce: { result: watched, outputs: { leg } } } };
+                const implicitSuccess = !cancelled && changes === 'success' && plan === 'success';
+                const hostedLeg = watched === 'skipped' || (watched === 'success' && leg === 'hosted');
+                assert.equal(evaluate(condition, ctx), implicitSuccess && backend === 'true' && hostedLeg, JSON.stringify(ctx));
+              }
   assert.doesNotMatch(shard.if, /shard-runner|queue-pool/);
   // The required aggregate does not wait for the route job.
   assert.equal(ci.jobs['backend-tests'].needs.includes('shard-runner'), false);
@@ -188,10 +199,13 @@ test('shard and route jobs hold read-only tokens and no path forwards a secret',
 });
 
 test('the route job answers hosted unless the queue is saturated, and on any error', () => {
-  assert.equal(route.if, "github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow'");
-  for (const ctx of contexts())
-    assert.equal(evaluate(route.if, ctx), ctx.github.event_name === 'merge_group' && ctx.github.repository === UPSTREAM
+  // !cancelled() first: a skipped ancestor of the calling job (backend-queue-ci's route) must not skip it.
+  assert.equal(route.if, "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}");
+  for (const ctx of contexts()) {
+    assert.equal(evaluate(inner(route.if), ctx), ctx.github.event_name === 'merge_group' && ctx.github.repository === UPSTREAM
       && ctx.vars.BACKEND_QUEUE_RUNNER.toLowerCase() === 'blacksmith-overflow');
+    assert.equal(evaluate(inner(route.if), { ...ctx, cancelled: () => true }), false);
+  }
   assert.equal(route['runs-on'], 'ubuntu-latest');
   assert.equal(route['timeout-minutes'], 5);
   assert.equal(route.needs, undefined);
