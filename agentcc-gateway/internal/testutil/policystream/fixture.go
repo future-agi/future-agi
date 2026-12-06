@@ -68,6 +68,13 @@ func Reply(w http.ResponseWriter, provider string, forced bool) {
 		emit("message", `{"candidates":[{"index":0,"content":{"role":"model","parts":[`+part+`]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}`)
 	case "cohere":
 		emit("message-start", `{"type":"message-start","id":"synthetic"}`)
+		if forced {
+			emit("tool-call-start", `{"type":"tool-call-start","index":0,"delta":{"message":{"tool_calls":{"id":"call_synthetic","type":"function","function":{"name":"permitted_tool","arguments":""}}}}}`)
+			emit("tool-call-delta", `{"type":"tool-call-delta","index":0,"delta":{"message":{"tool_calls":{"function":{"arguments":"{}"}}}}}`)
+			emit("tool-call-end", `{"type":"tool-call-end","index":0}`)
+			emit("message-end", `{"type":"message-end","finish_reason":"TOOL_CALL","usage":{"tokens":{"input_tokens":1,"output_tokens":1}}}`)
+			break
+		}
 		emit("content-start", `{"type":"content-start","index":0,"delta":{"message":{"content":{"type":"text","text":""}}}}`)
 		emit("content-delta", `{"type":"content-delta","index":0,"delta":{"message":{"content":{"text":"ok"}}}}`)
 		emit("content-end", `{"type":"content-end","index":0}`)

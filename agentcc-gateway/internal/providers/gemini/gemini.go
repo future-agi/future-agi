@@ -269,17 +269,23 @@ func validateToolPolicy(req *models.ChatCompletionRequest) error {
 	// only to function declarations that we translate ourselves.
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
-			return models.ErrBadRequest("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
+			return models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
 		}
 	}
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	if allowed != nil {
 		if _, err := allowed.Filter(req.Tools); err != nil {
-			return models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
+		return nil
+	}
+	// Any other tool_choice must map to a Gemini function-calling config or be
+	// refused. The message is constant so the 400 does not reflect the request.
+	if _, err := parseToolChoice(req.ToolChoice); err != nil {
+		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	return nil
 }

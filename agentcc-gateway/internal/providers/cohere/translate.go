@@ -22,6 +22,7 @@ type cohereRequest struct {
 	StopSequences  []string          `json:"stop_sequences,omitempty"`
 	Stream         bool              `json:"stream,omitempty"`
 	Tools          []cohereTool      `json:"tools,omitempty"`
+	ToolChoice     string            `json:"tool_choice,omitempty"`
 	ResponseFormat *cohereRespFormat `json:"response_format,omitempty"`
 }
 
@@ -152,6 +153,23 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 					Parameters:  t.Function.Parameters,
 				},
 			})
+		}
+	}
+
+	// Cohere v2 tool_choice is "REQUIRED" or "NONE"; omitting it means auto.
+	// prepareToolPolicy has already reduced the caller's choice to "required"
+	// or "none", kept only for models that accept the field (any other model
+	// arrives with none already expressed by stripped tools), and narrowed the
+	// declared tools. The field is never sent without tools.
+	if len(cr.Tools) > 0 && len(req.ToolChoice) > 0 {
+		var choice string
+		if json.Unmarshal(req.ToolChoice, &choice) == nil {
+			switch choice {
+			case "required":
+				cr.ToolChoice = "REQUIRED"
+			case "none":
+				cr.ToolChoice = "NONE"
+			}
 		}
 	}
 

@@ -98,6 +98,11 @@ func (p *Provider) releaseSemaphore() {
 
 // ChatCompletion sends a non-streaming request to Bedrock.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	normalized, choiceErr := normalizeToolChoice(req)
+	if choiceErr != nil {
+		return nil, choiceErr
+	}
+	req = normalized
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "bedrock", ParallelCalls: !isInferenceProfile(resolveModelName(req.Model)), RequiredChoice: true, NamedChoice: true})
 	if policyErr != nil {
 		return nil, policyErr
@@ -169,6 +174,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
+		normalized, choiceErr := normalizeToolChoice(req)
+		if choiceErr != nil {
+			errs <- choiceErr
+			return
+		}
+		req = normalized
 		prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "bedrock", ParallelCalls: !isInferenceProfile(resolveModelName(req.Model)), RequiredChoice: true, NamedChoice: true})
 		if policyErr != nil {
 			errs <- policyErr

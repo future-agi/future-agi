@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -199,7 +200,7 @@ func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) 
 // caller was billed for a reply that could not use the capability it asked
 // for. A tool is a capability, not a hint.
 func UnsupportedToolError(tool models.Tool) *models.APIError {
-	return models.ErrBadRequest("unsupported_tool", fmt.Sprintf(
+	return models.ErrToolRefusal("unsupported_tool", fmt.Sprintf(
 		"gemini does not support %s. Supported: a function tool, google_search, "+
 			"google_search_retrieval, url_context, code_execution.", toolName(tool)))
 }
@@ -1113,40 +1114,81 @@ func buildVertexURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta1/models/%s:%s", baseURL, model, action)
 }
 
-// translateToolChoice maps OpenAI tool_choice to Gemini functionCallingConfig.
-// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
-// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+// errUnsupportedToolChoice is constant on purpose: the 400 built from it must not
+// reflect request content.
+var errUnsupportedToolChoice = errors.New("unsupported tool_choice")
+
+// translateToolChoice maps tool_choice to Gemini functionCallingConfig, or nil
+// when there is none to send. The request has already been checked by
+// parseToolChoice (validateToolPolicy), so an unrecognised value only gives nil here.
 func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
+	tc, _ := parseToolChoice(raw)
+	return tc
+}
+
+// parseToolChoice maps tool_choice to Gemini functionCallingConfig.
+// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
+// (also the Responses-style flat {"type":"function","name":"X"}).
+// Anthropic-native objects sent by older SDKs: {"type":"auto"}, {"type":"none"},
+// {"type":"any"} and {"type":"tool","name":"X"}.
+// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+// A missing or null value and an allowed_tools object (handled by the caller)
+// return nil, nil; any other value is an error, never silently dropped, since
+// that would turn a forced tool call into an optional one.
+func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
 	// Try as string first: "auto", "none", "required".
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
 		case "none":
-			return &geminiFunctionCallingConfig{Mode: "NONE"}
+			return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
 		case "auto":
-			return &geminiFunctionCallingConfig{Mode: "AUTO"}
+			return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
 		case "required":
-			return &geminiFunctionCallingConfig{Mode: "ANY"}
+			return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
 		}
-		return nil
+		return nil, errUnsupportedToolChoice
 	}
 
-	// Try as object: {"type":"function","function":{"name":"X"}}.
 	var obj struct {
 		Type     string `json:"type"`
+		Name     string `json:"name"`
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		// ANY mode with allowedFunctionNames restricts to the named function.
-		return &geminiFunctionCallingConfig{
-			Mode:                 "ANY",
-			AllowedFunctionNames: []string{obj.Function.Name},
-		}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, errUnsupportedToolChoice
 	}
-
-	return nil
+	// ANY mode with allowedFunctionNames restricts to the named function.
+	named := func(name string) (*geminiFunctionCallingConfig, error) {
+		return &geminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{name}}, nil
+	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return named(obj.Function.Name)
+		}
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "tool":
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "auto":
+		return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
+	case "none":
+		return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
+	case "any":
+		return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
+	case "allowed_tools":
+		return nil, nil
+	}
+	return nil, errUnsupportedToolChoice
 }
 
 // --- Helpers ---
