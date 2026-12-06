@@ -3559,12 +3559,20 @@ def delete_environment(
     job: HostedHarnessJob, *, reason: str = DELETE_CANCEL_REASON
 ) -> None:
     """Hide an environment and request cleanup for every live hosted sandbox. One still
-    waiting for its design to be approved never started, so it is closed in place."""
+    waiting for its design to be approved never started, so it is closed in place. Its
+    active Epoch is asked to stop, so its engine makes no more billed model calls."""
+    from simulate.models import AgentFixRun
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
     parent_cancel_id = None
+    active_fixes = AgentFixRun.no_workspace_objects.filter(
+        environment_id=job.id, state__in=AgentFixRun.ACTIVE_STATES
+    ).order_by("id")
     with transaction.atomic():
+        # The Epochs before the environment: an engine's check run locks its Epoch, then
+        # the environment, and the same order here cannot deadlock with it.
+        list(active_fixes.select_for_update())
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
@@ -3589,6 +3597,11 @@ def delete_environment(
             code="environment_deleted",
             message="The environment was deleted",
         )
+        # Once the environment is gone its Epoch can no longer be reached to stop it.
+        from simulate.services.agent_fix_runs import request_stop
+
+        for fix_run in list(active_fixes):
+            request_stop(fix_run)
 
         # Its evidence imports go with it, and a transcript's stored text with them.
         # One still drafting keeps its drafting chat until that is forgotten too.

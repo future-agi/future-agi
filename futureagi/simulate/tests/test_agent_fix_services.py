@@ -2863,6 +2863,41 @@ class TestStop:
 
         temporal.cancel.assert_not_called()
 
+    @pytest.mark.parametrize("state", [State.QUEUED, State.RUNNING])
+    def test_deleting_the_environment_stops_its_active_fix(
+        self, source_run, temporal, django_capture_on_commit_callbacks, state
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=state)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.STOPPING
+        temporal.cancel.assert_called_once_with(str(fix_run.id))
+
+    def test_deleting_the_environment_leaves_an_ended_fix_as_it_is(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.READY)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.READY
+        temporal.cancel.assert_not_called()
+
 
 class TestMakeDefault:
     def test_a_proven_candidate_becomes_the_default_once_the_fix_ended(
