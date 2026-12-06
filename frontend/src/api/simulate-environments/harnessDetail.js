@@ -203,6 +203,7 @@ export function harnessDetailToEnvironment(detail) {
     seed: derivedWorld.seed,
     evalPreset: contract?.chosen_evals || undefined,
     testSubject: overview.agent ?? null,
+    agentVersion: overview.agent_version ?? null,
     agentPolicy: overview.agent_policy ?? null,
     platform: {
       runTestId: overview.run?.run_test_id,

@@ -1546,8 +1546,14 @@ class TestExecutionCancelView(APIView):
                 )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
 
-            # Check if Temporal test execution is enabled
-            if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
+            from simulate.models import HostedHarnessJob
+
+            hosted_job = HostedHarnessJob.no_workspace_objects.filter(
+                test_execution_id=test_execution.id
+            ).first()
+            if hosted_job is not None:
+                result = self._cancel_hosted_harness_job(test_execution, hosted_job)
+            elif getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
                 result = self._cancel_with_temporal(test_execution)
             else:
                 # Cancel using legacy test executor (Celery)
@@ -1583,6 +1589,37 @@ class TestExecutionCancelView(APIView):
                 f"Failed to cancel test: {str(e)}"
             )
 
+    def _cancel_hosted_harness_job(self, test_execution, hosted_job) -> dict:
+        """Record cancellation for a hosted harness job and signal its runner."""
+        from simulate.services.hosted_harness import request_cancellation
+        from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+        reason = "user_canceled"
+        request_cancellation(hosted_job, reason)
+        signal_sent = True
+        try:
+            cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+        except Exception:
+            signal_sent = False
+            logger.exception(
+                "hosted simulation workflow cancellation signal failed job=%s",
+                hosted_job.id,
+            )
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_deferred_harness_cancel,
+            )
+
+            schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason)
+        return {
+            "success": True,
+            "message": (
+                "Cancellation signal sent to hosted simulation"
+                if signal_sent
+                else "Cancellation recorded; cleanup deferred"
+            ),
+            "test_execution_id": str(test_execution.id),
+        }
+
     def _cancel_with_temporal(self, test_execution) -> dict:
         """Cancel test execution via Temporal workflow, with DB fallback.
 
@@ -1590,9 +1627,7 @@ class TestExecutionCancelView(APIView):
         SimulationRunnerWorkflow, and any active RerunCoordinatorWorkflow.
         """
         from simulate.models import HostedHarnessJob
-        from simulate.services.hosted_harness import request_cancellation
         from simulate.temporal.client import (
-            cancel_hosted_harness_gateway_workflow,
             cancel_simulation_runner_workflow,
             cancel_test_execution,
             cancel_workflow,
@@ -1604,27 +1639,7 @@ class TestExecutionCancelView(APIView):
             test_execution_id=test_execution.id
         ).first()
         if hosted_job is not None:
-            reason = "user_canceled"
-            request_cancellation(hosted_job, reason)
-            try:
-                cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
-            except Exception:
-                logger.exception(
-                    "hosted simulation workflow cancellation signal failed job=%s",
-                    hosted_job.id,
-                )
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
-
-                HostedHarnessGateway(require_provider=False).cancel(
-                    hosted_job, reason=reason
-                )
-            return {
-                "success": True,
-                "message": "Cancellation signal sent to hosted simulation",
-                "test_execution_id": test_execution_id,
-            }
+            return self._cancel_hosted_harness_job(test_execution, hosted_job)
 
         any_cancelled = False
 

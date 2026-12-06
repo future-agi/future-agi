@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,7 +40,16 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
-import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
+import {
+  liveRunKey,
+  liveRunTrialsKeyPrefix,
+  useLiveRun,
+} from "src/api/simulate-environments/liveRun";
+import { isTerminalLiveRunStatus } from "src/api/simulate-environments/liveRun.constants";
+import {
+  formatRunCreditsWithUnit,
+  runCostKey,
+} from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -52,7 +61,7 @@ import {
 import StatusChip from "../StatusChip";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
-import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
+import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
 import AddEvaluationDrawer from "../../evals/AddEvaluationDrawer";
@@ -84,6 +93,7 @@ import { useHarnessRunReport } from "src/api/harness/releases";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import { isCodeSource } from "../../overview/agentLine";
 import { formatAgentVersionLabel } from "../agentVersionLabel";
+import LiveRunGroupBar from "./live/LiveRunGroupBar";
 import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
@@ -99,6 +109,33 @@ import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
+const LiveRunView = lazy(() => import("./live/LiveRunView"));
+import LiveStopBanner from "./live/LiveStopBanner";
+import {
+  LIVE_STOP_BANNER_VARIANT,
+  resolveStopBannerModel,
+} from "./live/liveStop.constants";
+import RunResultsHeader from "./live/RunResultsHeader";
+import { RunShareButton } from "./live/RunShareDialog";
+import RunStopHistoryLine from "./live/RunStopHistoryLine";
+import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
+import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
+
+function LiveRunViewFallback() {
+  return (
+    <Stack
+      data-testid="live-run-view-loading"
+      spacing={2}
+      sx={{ p: 2.5, width: "100%" }}
+    >
+      <Skeleton variant="rounded" height={56} />
+      <Stack direction="row" spacing={2} sx={{ minHeight: 360 }}>
+        <Skeleton variant="rounded" width={260} height={360} />
+        <Skeleton variant="rounded" sx={{ flex: 1 }} height={360} />
+      </Stack>
+    </Stack>
+  );
+}
 
 function BenchmarkRunOfficialScore({ envId, executionId, live }) {
   const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
@@ -139,6 +176,7 @@ export default function RunDetail({
   trialsInPlan = false,
   runStarting = false,
   creditBanner = null,
+  liveSlots = null,
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -179,13 +217,59 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
+  const liveRun = useLiveRun(executionId, {
+    enabled: liveViewAllowed && Boolean(executionId),
+  });
+  const liveGroup =
+    liveRun?.run?.group ??
+    (location.state?.groupId
+      ? {
+          id: location.state.groupId,
+          member_count: location.state.memberCount ?? 0,
+          position: null,
+        }
+      : null);
+  const liveRunMatchesCurrent =
+    Boolean(liveRun?.run) &&
+    (!liveRun.run.test_execution_id ||
+      liveRun.run.test_execution_id === executionId);
+  const liveGroupBar =
+    liveViewAllowed && liveGroup?.id ? (
+      <LiveRunGroupBar
+        group={liveGroup}
+        currentExecutionId={executionId}
+        currentEnvironmentId={env?.id}
+        currentRunCounts={
+          liveRunMatchesCurrent ? liveRun.run.counts ?? null : null
+        }
+        currentRunStatus={
+          liveRunMatchesCurrent ? liveRun.run.status ?? null : null
+        }
+      />
+    ) : null;
+  const isLiveRunTerminal = Boolean(
+    liveRun.isTerminal || isTerminalLiveRunStatus(liveRun.run?.status),
+  );
+  const liveSnapshotActive = Boolean(
+    liveViewAllowed && liveRun.run?.status && !isLiveRunTerminal,
+  );
+  const liveSnapshotPending = Boolean(
+    liveViewAllowed &&
+      Boolean(executionId) &&
+      liveRun.isLoading &&
+      !liveRun.snapshot &&
+      !liveRun.error,
+  );
   const {
     identity,
     stats,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    callsShown: tab === "tasks" || liveSnapshotActive,
   });
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
@@ -232,6 +316,7 @@ export default function RunDetail({
     const gradingChanged =
       was.executionStatus !== executionStatus &&
       (was.executionStatus === "evaluating" ||
+        executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
@@ -241,8 +326,35 @@ export default function RunDetail({
       });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+      queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: liveRunTrialsKeyPrefix(executionId),
+      });
+      queryClient.invalidateQueries({ queryKey: runCostKey(executionId) });
     }
   }, [executionStatus, scoringPending, executionId, queryClient]);
+
+  const previousLiveViewRef = useRef({ executionId, wasLiveActive: false });
+  useEffect(() => {
+    const previousLive = previousLiveViewRef.current;
+    previousLiveViewRef.current = {
+      executionId,
+      wasLiveActive: liveSnapshotActive,
+    };
+    if (
+      previousLive.executionId === executionId &&
+      previousLive.wasLiveActive &&
+      liveRun.isTerminal
+    ) {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
+      queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
+      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+    }
+  }, [executionId, liveSnapshotActive, liveRun.isTerminal, queryClient]);
 
   const openOptimization = (row) =>
     navigate(
@@ -257,13 +369,38 @@ export default function RunDetail({
   // A fix's check run is not one of the user's runs: it has no run number, and
   // only the fix acts on it, so it offers no Stop, Re-run or Debug failures.
   const fixRun = identity?.fixRun ?? null;
+  const liveHandoff = useLiveToResultsHandoff({
+    executionId,
+    run: liveRun.run,
+    trials: liveRun.trials,
+  });
+  const isRegrading = executionStatus === "evaluating";
+  const showLiveResultsHeader = Boolean(
+    liveViewAllowed &&
+      backed &&
+      !fixRun &&
+      liveRun.run &&
+      liveHandoff.viewMode === LIVE_RUN_VIEW_MODE.RESULTS &&
+      !isRegrading,
+  );
   // A live run has no final results yet, so its header actions wait for it to
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
+  const showLiveView =
+    liveSnapshotActive || (liveSnapshotPending && (!identity || live));
+  const stopBannerVariant = live
+    ? LIVE_STOP_BANNER_VARIANT.LIVE
+    : LIVE_STOP_BANNER_VARIANT.RESULTS;
+  const hasStopNotice = Boolean(
+    identity?.stop &&
+      resolveStopBannerModel(identity.stop, {
+        voice: Boolean(identity?.voice),
+        variant: stopBannerVariant,
+      }),
+  );
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
   const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
-  const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
   // is the guard, and the drawer shows it. An unknown connected count fails closed
@@ -390,263 +527,98 @@ export default function RunDetail({
     }
   };
 
-  return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        minHeight: 0,
-      }}
-    >
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={2}
-        sx={{
-          px: 3,
-          py: 1.25,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-          flexShrink: 0,
-        }}
-      >
-        <IconButton size="small" onClick={back} aria-label="Back">
-          <Iconify
-            icon="solar:alt-arrow-left-linear"
-            width={18}
-            sx={{ color: "text.subtitle" }}
-          />
-        </IconButton>
-
-        <Box flex={1} minWidth={0}>
-          <Stack direction="row" alignItems="center" spacing={1}>
-            {identity && !fixRun && (
-              <Box
-                sx={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: "4px",
-                  flexShrink: 0,
-                  display: "grid",
-                  placeItems: "center",
-                  typography: "s3",
-                  fontWeight: 600,
-                  color: identity.color,
-                  bgcolor: (theme) =>
-                    alpha(runColorValue(theme, identity.ordinal), 0.12),
-                }}
-              >
-                {identity.letter}
-              </Box>
-            )}
-            {runPending ? (
-              <Skeleton
-                variant="rounded"
-                width={72}
-                height={18}
-                data-testid="run-title-skeleton"
-              />
-            ) : (
-              <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
-                {fixRun ? (
-                  <>
-                    {`Check run ${fixRun.label} for `}
-                    <Link
-                      component={RouterLink}
-                      href={paths.dashboard.simulate.environments.improvement(
-                        env.id,
-                        fixRun.id,
-                      )}
-                      color="inherit"
-                      underline="always"
-                    >
-                      this Epoch
-                    </Link>
-                  </>
-                ) : identity ? (
-                  `Run ${identity.ordinal}`
-                ) : (
-                  "Run"
-                )}
-              </Typography>
-            )}
-            {identity?.agentDiffers && (
-              <AgentDiffersTag
-                agentVersion={identity.pinnedAgentVersion}
-                environmentVersion={identity.environmentVersion}
-              />
-            )}
-            {status && (
-              <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
-            )}
-            {showRunCost && (
-              <Tooltip
-                arrow
-                title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
-              >
-                <ButtonBase
-                  data-testid="run-header-cost"
-                  onClick={() => setCostDrawerOpen(true)}
-                  sx={{
-                    px: 0.75,
-                    py: 0.25,
-                    borderRadius: 1,
-                    color: "text.secondary",
-                    "&:hover": {
-                      bgcolor: "action.hover",
-                      color: "text.primary",
-                    },
-                  }}
-                >
-                  <Typography
-                    noWrap
-                    sx={{
-                      typography: "s2",
-                      color: "inherit",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {runCost.credits == null
-                      ? "Cost unavailable"
-                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}`}
-                  </Typography>
-                </ButtonBase>
-              </Tooltip>
-            )}
-            {!fixRun && (
-              <StopRunControl
-                executionId={executionId}
-                stoppable={!!identity?.stoppable}
-                label="Stop simulation"
-              />
-            )}
-          </Stack>
-          {runPending ? (
-            <Box sx={{ height: 16, display: "flex", alignItems: "center" }}>
-              <Skeleton variant="rounded" width={200} height={10} />
-            </Box>
-          ) : (
-            <Tooltip
-              arrow
-              describeChild
-              placement="bottom-start"
-              title={runDetails}
-            >
-              <Typography
-                noWrap
-                sx={{
-                  typography: "s3",
-                  color: "text.subtitle",
-                  width: "fit-content",
-                  maxWidth: "100%",
-                  borderRadius: 0.5,
-                  "&:focus-visible": {
-                    outline: "2px solid",
-                    outlineColor: "border.focus",
-                    outlineOffset: 2,
-                  },
-                }}
-                tabIndex={0}
-              >
-                {/* No summary yet: name the environment, not 'agent -'. */}
-                {identity ? `agent ${agentLabel}` : env.name}
-                {envLabel ? ` · ${envLabel}` : ""}
-                {/* Before the time, so a narrow header cuts the time, not this. */}
-                {resumeState?.resumable
-                  ? ` · ${resumeState.unfinished} not finished`
-                  : ""}
-                {startedLabel ? ` · ${startedLabel}` : ""}
-                {lastResume ? ` · resumed ${fToNow(lastResume.at)}` : ""}
-              </Typography>
-            </Tooltip>
-          )}
-          {identity?.buildNotice && (
-            <Alert
-              severity="warning"
-              sx={{ mt: 1 }}
-              data-testid="run-build-notice"
-            >
-              {identity.buildNotice}
-            </Alert>
-          )}
-        </Box>
-
-        <ReliabilityHeadline
+  if (showLiveView) {
+    return (
+      <Suspense fallback={<LiveRunViewFallback />}>
+        <LiveRunView
+          env={env}
           executionId={executionId}
-          enabled={!!identity && !live}
+          liveRun={liveRun}
+          onBack={back}
+          creditBanner={creditBanner}
+          groupBarSlot={liveGroupBar}
+          {...liveSlots}
         />
+      </Suspense>
+    );
+  }
 
-        {/* A backed run opens its evals, to grade again or add to; a
+  const headerActions = (
+    <>
+      <ReliabilityHeadline
+        executionId={executionId}
+        enabled={!!identity && !live}
+      />
+
+      {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}
-        <ViewerLock
-          locked={!backed && !access.canEdit}
-          title={WORKSPACE_COPY.viewer.evals}
+      <ViewerLock
+        locked={!backed && !access.canEdit}
+        title={WORKSPACE_COPY.viewer.evals}
+      >
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() =>
+            backed
+              ? (setAllEvalsKey((k) => k + 1), setAllEvalsOpen(true))
+              : setAddingEvals(true)
+          }
+          // A re-grade reads as running, but its evals stay reachable so the
+          // drawer can say why they are locked until grading finishes.
+          disabled={
+            (!backed && !access.canEdit) ||
+            (live && executionStatus !== "evaluating")
+          }
+          startIcon={
+            <Iconify
+              icon={
+                backed ? "solar:play-circle-linear" : "solar:add-circle-linear"
+              }
+              width={15}
+            />
+          }
         >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() =>
-              backed
-                ? (setAllEvalsKey((k) => k + 1), setAllEvalsOpen(true))
-                : setAddingEvals(true)
-            }
-            // A re-grade reads as running, but its evals stay reachable so the
-            // drawer can say why they are locked until grading finishes.
-            disabled={
-              (!backed && !access.canEdit) ||
-              (live && executionStatus !== "evaluating")
-            }
-            startIcon={
-              <Iconify
-                icon={
-                  backed
-                    ? "solar:play-circle-linear"
-                    : "solar:add-circle-linear"
-                }
-                width={15}
-              />
-            }
-          >
-            {backed ? "Run evals" : "Add evals"}
-          </Button>
-        </ViewerLock>
-        <ViewerLock
-          locked={!access.canEdit}
-          title={WORKSPACE_COPY.viewer.export}
+          {backed ? "Run evals" : "Add evals"}
+        </Button>
+      </ViewerLock>
+      <ViewerLock locked={!access.canEdit} title={WORKSPACE_COPY.viewer.export}>
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={exportResults}
+          disabled={!access.canEdit || live || exporting}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={15} />
+          }
         >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={exportResults}
-            disabled={!access.canEdit || live || exporting}
-            startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={15} />
-            }
-          >
-            {exporting ? "Exporting…" : "Export"}
-          </Button>
-        </ViewerLock>
-        {resumeState?.resumable &&
-          (fixRun ||
-            (runCost?.stopped_by !== "run_limit" &&
-              runCost?.stopped_by !== "org_limit")) && (
-            <ViewerLock
-              locked={!access.canRun}
-              title={WORKSPACE_COPY.viewer.run}
+          {exporting ? "Exporting…" : "Export"}
+        </Button>
+      </ViewerLock>
+      {!liveViewAllowed &&
+        resumeState?.resumable &&
+        (fixRun ||
+          (runCost?.stopped_by !== "run_limit" &&
+            runCost?.stopped_by !== "org_limit")) && (
+          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!access.canRun || live || resume.isPending}
+              startIcon={<Iconify icon="solar:play-linear" width={15} />}
+              onClick={() => resume.mutate()}
             >
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={!access.canRun || live || resume.isPending}
-                startIcon={<Iconify icon="solar:play-linear" width={15} />}
-                onClick={() => resume.mutate()}
-              >
-                {resume.isPending ? "Resuming…" : "Resume"}
-              </Button>
-            </ViewerLock>
-          )}
-        {!!identity && !live && !fixRun && onStartRun && (
+              {resume.isPending ? "Resuming…" : "Resume"}
+            </Button>
+          </ViewerLock>
+        )}
+      {!!identity &&
+        !live &&
+        !fixRun &&
+        (onStartRun ||
+          (liveViewAllowed &&
+            resumeState?.resumable &&
+            resumeState.unfinished > 0)) && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <RunAgainMenu
               executionId={executionId}
@@ -656,84 +628,327 @@ export default function RunDetail({
               trials={identity?.trials || 1}
               scenarioIds={identity?.scenarioIds}
               statsFailed={stats?.failed}
-              onStartRun={(keys, trials) =>
-                onStartRun(keys, trials, rerunOptions)
+              resume={resumeState}
+              onReevaluate={
+                backed
+                  ? () => {
+                      setAllEvalsKey((current) => current + 1);
+                      setAllEvalsOpen(true);
+                    }
+                  : undefined
+              }
+              onStartRun={
+                onStartRun
+                  ? (keys, trials) => onStartRun(keys, trials, rerunOptions)
+                  : undefined
+              }
+              onStartRunWithCurrentVersions={
+                onStartRun
+                  ? (keys, trials) => onStartRun(keys, trials)
+                  : undefined
               }
             />
           </ViewerLock>
         )}
-        {canOfferEpoch && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Tooltip
-              describeChild
-              title={
-                !access.canRun
-                  ? ""
-                  : importedCount
-                    ? `Starts an epoch from the ${importedCount} failing scenario${importedCount === 1 ? "" : "s"} that came from imported evidence.`
-                    : "Start from this run’s failing scenarios without requesting a diagnosis."
+      {canOfferEpoch && (
+        <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
+          <Tooltip
+            describeChild
+            title={
+              !access.canRun
+                ? ""
+                : importedCount
+                  ? `Starts an epoch from the ${importedCount} failing scenario${importedCount === 1 ? "" : "s"} that came from imported evidence.`
+                  : "Start from this run’s failing scenarios without requesting a diagnosis."
+            }
+          >
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!access.canRun}
+              onClick={() => {
+                setFixTargets({
+                  keys: importedCount ? epoch.keys : undefined,
+                  note: importedCount ? epochTargetsNote(epoch) : undefined,
+                });
+                setFixLaunching(true);
+              }}
+              startIcon={
+                <Iconify icon="solar:magic-stick-3-linear" width={15} />
               }
             >
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={!access.canRun}
-                onClick={() => {
-                  setFixTargets({
-                    keys: importedCount ? epoch.keys : undefined,
-                    note: importedCount ? epochTargetsNote(epoch) : undefined,
-                  });
-                  setFixLaunching(true);
-                }}
-                startIcon={
-                  <Iconify icon="solar:magic-stick-3-linear" width={15} />
-                }
-              >
-                Run Epoch
-              </Button>
-            </Tooltip>
-          </ViewerLock>
-        )}
-        {canOfferCodingAgent && (
-          <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
-            <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
+              Run Epoch
+            </Button>
           </Tooltip>
-        )}
-        {!fixRun && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Tooltip
-              arrow
-              describeChild
-              placement="bottom-end"
-              title={debugTooltip}
-            >
-              {/* A disabled button takes no focus; its wrapper does, so the reason
+        </ViewerLock>
+      )}
+      {canOfferCodingAgent && (
+        <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
+          <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
+        </Tooltip>
+      )}
+      {!fixRun && (
+        <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
+          <Tooltip
+            arrow
+            describeChild
+            placement="bottom-end"
+            title={debugTooltip}
+          >
+            {/* A disabled button takes no focus; its wrapper does, so the reason
                   reaches the keyboard and screen readers. */}
-              <Box
-                component="span"
-                tabIndex={debugBlocked ? 0 : undefined}
-                sx={{ display: "inline-flex" }}
+            <Box
+              component="span"
+              tabIndex={debugBlocked ? 0 : undefined}
+              sx={{ display: "inline-flex" }}
+            >
+              <Button
+                variant="contained"
+                color="primary"
+                size="small"
+                onClick={() => setDebugging(true)}
+                // Until the run's counts arrive, the rule can't be judged.
+                disabled={!access.canRun || live || !!debugBlocked || !identity}
+                startIcon={<Iconify icon="solar:magnifer-linear" width={15} />}
               >
-                <Button
-                  variant="contained"
-                  color="primary"
-                  size="small"
-                  onClick={() => setDebugging(true)}
-                  // Until the run's counts arrive, the rule can't be judged.
-                  disabled={
-                    !access.canRun || live || !!debugBlocked || !identity
-                  }
-                  startIcon={
-                    <Iconify icon="solar:magnifer-linear" width={15} />
-                  }
+                Debug failures
+              </Button>
+            </Box>
+          </Tooltip>
+        </ViewerLock>
+      )}
+    </>
+  );
+
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        minHeight: 0,
+      }}
+    >
+      {showLiveResultsHeader ? (
+        <>
+          <RunResultsHeader
+            executionId={executionId}
+            run={liveRun.run}
+            trials={liveRun.trials}
+            envName={env?.name}
+            onBack={back}
+            stopHistorySlot={
+              liveRun.run?.stops?.length ? (
+                <RunStopHistoryLine stops={liveRun.run.stops} />
+              ) : null
+            }
+            shareSlot={
+              <RunShareButton
+                executionId={executionId}
+                runStatus={liveRun.run?.status}
+                runLabel={
+                  [
+                    Number.isFinite(liveRun.run?.ordinal)
+                      ? `Run ${liveRun.run.ordinal}`
+                      : null,
+                    env?.name || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || null
+                }
+                iconOnly
+              />
+            }
+            actions={headerActions}
+          />
+          {identity?.buildNotice && (
+            <Alert
+              severity="warning"
+              sx={{ mx: 2, mt: 1.5 }}
+              data-testid="run-build-notice"
+            >
+              {identity.buildNotice}
+            </Alert>
+          )}
+        </>
+      ) : (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={2}
+          sx={{
+            px: 3,
+            py: 1.25,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
+        >
+          <IconButton size="small" onClick={back} aria-label="Back">
+            <Iconify
+              icon="solar:alt-arrow-left-linear"
+              width={18}
+              sx={{ color: "text.subtitle" }}
+            />
+          </IconButton>
+
+          <Box flex={1} minWidth={0}>
+            <Stack direction="row" alignItems="center" spacing={1}>
+              {identity && !fixRun && (
+                <Box
+                  sx={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: "4px",
+                    flexShrink: 0,
+                    display: "grid",
+                    placeItems: "center",
+                    typography: "s3",
+                    fontWeight: 600,
+                    color: identity.color,
+                    bgcolor: (theme) =>
+                      alpha(runColorValue(theme, identity.ordinal), 0.12),
+                  }}
                 >
-                  Debug failures
-                </Button>
+                  {identity.letter}
+                </Box>
+              )}
+              {runPending ? (
+                <Skeleton
+                  variant="rounded"
+                  width={72}
+                  height={18}
+                  data-testid="run-title-skeleton"
+                />
+              ) : (
+                <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
+                  {fixRun ? (
+                    <>
+                      {`Check run ${fixRun.label} for `}
+                      <Link
+                        component={RouterLink}
+                        href={paths.dashboard.simulate.environments.improvement(
+                          env.id,
+                          fixRun.id,
+                        )}
+                        color="inherit"
+                        underline="always"
+                      >
+                        this Epoch
+                      </Link>
+                    </>
+                  ) : identity ? (
+                    `Run ${identity.ordinal}`
+                  ) : (
+                    "Run"
+                  )}
+                </Typography>
+              )}
+              {identity?.agentDiffers && (
+                <AgentDiffersTag
+                  agentVersion={identity.pinnedAgentVersion}
+                  environmentVersion={identity.environmentVersion}
+                />
+              )}
+              {status && (
+                <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
+              )}
+              {showRunCost && (
+                <Tooltip
+                  arrow
+                  title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
+                >
+                  <ButtonBase
+                    data-testid="run-header-cost"
+                    onClick={() => setCostDrawerOpen(true)}
+                    sx={{
+                      px: 0.75,
+                      py: 0.25,
+                      borderRadius: 1,
+                      color: "text.secondary",
+                      "&:hover": {
+                        bgcolor: "action.hover",
+                        color: "text.primary",
+                      },
+                    }}
+                  >
+                    <Typography
+                      noWrap
+                      sx={{
+                        typography: "s2",
+                        color: "inherit",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {runCost.credits == null
+                        ? "Cost unavailable"
+                        : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}`}
+                    </Typography>
+                  </ButtonBase>
+                </Tooltip>
+              )}
+              {!fixRun && (
+                <StopRunControl
+                  executionId={executionId}
+                  stoppable={!!identity?.stoppable}
+                  runStatus={identity?.status}
+                  label="Stop simulation"
+                />
+              )}
+            </Stack>
+            {runPending ? (
+              <Box sx={{ height: 16, display: "flex", alignItems: "center" }}>
+                <Skeleton variant="rounded" width={200} height={10} />
               </Box>
-            </Tooltip>
-          </ViewerLock>
-        )}
-      </Stack>
+            ) : (
+              <Tooltip
+                arrow
+                describeChild
+                placement="bottom-start"
+                title={runDetails}
+              >
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: "text.subtitle",
+                    width: "fit-content",
+                    maxWidth: "100%",
+                    borderRadius: 0.5,
+                    "&:focus-visible": {
+                      outline: "2px solid",
+                      outlineColor: "border.focus",
+                      outlineOffset: 2,
+                    },
+                  }}
+                  tabIndex={0}
+                >
+                  {/* No summary yet: name the environment, not 'agent -'. */}
+                  {identity ? `agent ${agentLabel}` : env.name}
+                  {envLabel ? ` · ${envLabel}` : ""}
+                  {/* Before the time, so a narrow header cuts the time, not this. */}
+                  {resumeState?.resumable
+                    ? ` · ${resumeState.unfinished} not finished`
+                    : ""}
+                  {startedLabel ? ` · ${startedLabel}` : ""}
+                  {lastResume ? ` · resumed ${fToNow(lastResume.at)}` : ""}
+                </Typography>
+              </Tooltip>
+            )}
+            {identity?.buildNotice && (
+              <Alert
+                severity="warning"
+                sx={{ mt: 1 }}
+                data-testid="run-build-notice"
+              >
+                {identity.buildNotice}
+              </Alert>
+            )}
+          </Box>
+
+          {headerActions}
+        </Stack>
+      )}
       {creditBanner}
 
       {!fixRun && (
@@ -754,53 +969,20 @@ export default function RunDetail({
         />
       )}
 
-      {stopNotice?.live && (
-        <Typography
+      {hasStopNotice && (
+        <Box
           data-testid="run-stop-notice"
-          sx={{
-            mx: 2,
-            mt: 1.5,
-            px: 1.5,
-            py: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "8px",
-            typography: "s2",
-            color: "text.secondary",
-            flexShrink: 0,
-          }}
+          sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
         >
-          {stopNotice.body}
-        </Typography>
+          <LiveStopBanner
+            stop={identity.stop}
+            voice={Boolean(identity?.voice)}
+            variant={stopBannerVariant}
+          />
+        </Box>
       )}
-      {stopNotice && !stopNotice.live && (
-        <Alert
-          data-testid="run-stop-notice"
-          severity={stopNotice.bad ? "warning" : "info"}
-          icon={
-            <Iconify
-              icon={
-                stopNotice.bad
-                  ? "solar:danger-triangle-linear"
-                  : "solar:stop-circle-linear"
-              }
-              width={16}
-            />
-          }
-          sx={{
-            mx: 2,
-            mt: 1.5,
-            flexShrink: 0,
-          }}
-        >
-          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            {stopNotice.title}
-          </Typography>
-          <Typography sx={{ typography: "s2", mt: 0.25 }}>
-            {stopNotice.body}
-          </Typography>
-        </Alert>
-      )}
+
+      {liveGroupBar}
 
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {/* The tabs sit close under the header's divider; 16px above them
@@ -825,7 +1007,13 @@ export default function RunDetail({
           >
             <Tab
               value="tasks"
-              label={identity ? `Test runs (${stats.total})` : "Test runs"}
+              label={
+                showLiveResultsHeader
+                  ? `Results (${liveHandoff.summary.evaluated})`
+                  : identity
+                    ? `Test runs (${stats.total})`
+                    : "Test runs"
+              }
             />
             {hasTrials && (
               <Tab
@@ -866,6 +1054,13 @@ export default function RunDetail({
               <RunTraceTable
                 key={tableHandoff.seq}
                 executionId={executionId}
+                finishedOnly={
+                  showLiveResultsHeader && liveHandoff.summary.unfinished > 0
+                }
+                liveTrials={showLiveResultsHeader ? liveRun.trials : null}
+                finishedCount={
+                  showLiveResultsHeader ? liveHandoff.summary.evaluated : null
+                }
                 onOpenCall={(task) =>
                   showCall({ task, source: "table", page: null })
                 }
@@ -1187,18 +1382,5 @@ RunDetail.propTypes = {
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
+  liveSlots: PropTypes.object,
 };
-
-function stopNoticeOf(identity, live) {
-  const stop = identity?.stop;
-  if (!stop) return null;
-  const voice = Boolean(identity?.voice);
-  if (live) return { live: true, body: stopLiveLineOf(stop, { voice }) };
-  const note = stopNoteOf(stop, { voice });
-  return note
-    ? {
-        ...note,
-        bad: ["unconfirmed", "cleanup_failed"].includes(stop.status),
-      }
-    : null;
-}

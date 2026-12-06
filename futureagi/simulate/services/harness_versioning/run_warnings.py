@@ -423,9 +423,12 @@ def preview_run(
 ) -> dict[str, Any]:
     """The versions a run of ``picks`` would use, its warnings, whether its bundle
     is cached (``None`` when the run is not assembled), ``run_verdict`` for
-    ``scenario_keys``, and the history-based credit estimate; without versioning only
-    the verdict and estimate are filled. A ``split`` the run could not take is refused
-    as the run would refuse it; one it could take names the scenarios it would run."""
+    ``scenario_keys``, run-plan additions (``conversations``, ``readiness_lines``,
+    ``blockers``), and the history-based credit estimate; without versioning only the
+    verdict, additions, and estimate are filled. A ``split`` the run could not take is
+    refused as the run would refuse it; one it could take names the scenarios it would
+    run."""
+    from simulate.selectors.harness_run_plan import build_run_plan_additions
     from simulate.selectors.run_cost import _unavailable_estimate, estimate_run
     from simulate.services.harness_tool_reach import (
         _version_documents,
@@ -452,6 +455,14 @@ def preview_run(
             verdict["runnable"] = False
             verdict["blocked_code"] = "all_cases_blocked"
             verdict["held_back"] = blocked_count
+    additions = build_run_plan_additions(
+        environment,
+        pins,
+        verdict=verdict,
+        scenario_keys=scenario_keys,
+        hidden=hidden,
+        trials=trials,
+    )
     if scenario_keys is not None:
         selected_count = len([key for key in scenario_keys if key not in hidden])
     else:
@@ -487,6 +498,7 @@ def preview_run(
             pins.cached if pins is not None and _assembles(pins) else None
         ),
         **verdict,
+        **additions,
         **({"scenario_keys": scenario_keys} if split is not None else {}),
         "cost": cost,
     }

@@ -6,6 +6,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
+from django.db.models.fields.json import KeyTextTransform
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -241,6 +242,19 @@ class HostedHarnessJob(BaseModel):
     # again reads that grading, and its winner tops up any finished call that still lacks
     # a verdict (runs_lacking_verdicts). Whether grading finished is never stored here.
     graded_at = models.DateTimeField(null=True, blank=True)
+    # Monotonic platform-assigned counter across attempts for contiguous live-view event cursors.
+    # db_default too: older containers during rolling deploys insert jobs without this column.
+    live_event_seq = models.BigIntegerField(default=0, db_default=0)
+    run_group = models.ForeignKey(
+        "simulate.SimulationRunGroup",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="jobs",
+        db_constraint=False,
+        db_index=False,
+    )
+    run_group_position = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_hosted_harness_job"
@@ -274,6 +288,11 @@ class HostedHarnessJob(BaseModel):
                 fields=["state", "deadline_at"], name="idx_hjob_state_deadline"
             ),
             models.Index(fields=["locked_version"], name="idx_hjob_locked_version"),
+            models.Index(
+                fields=["run_group"],
+                condition=models.Q(run_group__isnull=False),
+                name="idx_hjob_run_group",
+            ),
         ]
 
 
@@ -322,6 +341,7 @@ class HostedHarnessAttempt(BaseModel):
     source_digest = models.CharField(max_length=71, null=True, blank=True)
     bundle_digest = models.CharField(max_length=71, null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
+    last_guest_event_at = models.DateTimeField(null=True, blank=True)
     diagnostics_object_key = models.CharField(max_length=1024, null=True, blank=True)
     diagnostics_sha256 = models.CharField(max_length=64, null=True, blank=True)
     diagnostics_size = models.BigIntegerField(null=True, blank=True)
@@ -333,6 +353,7 @@ class HostedHarnessAttempt(BaseModel):
     authoring_usage_report = models.JSONField(null=True, blank=True)
     sandbox_runtime = models.JSONField(default=dict, blank=True)
     receipt_history = models.JSONField(default=dict, blank=True)
+    uploaded_tool_traces = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_hosted_harness_attempt"
@@ -506,6 +527,7 @@ class HostedHarnessEvent(BaseModel):
         HostedHarnessAttempt, on_delete=models.CASCADE, related_name="events"
     )
     sequence = models.PositiveBigIntegerField()
+    live_seq = models.BigIntegerField(null=True, blank=True)
     stage = models.CharField(max_length=64)
     event_type = models.CharField(max_length=64)
     payload = models.JSONField(null=True, blank=True)
@@ -523,7 +545,24 @@ class HostedHarnessEvent(BaseModel):
             )
         ]
         indexes = [
-            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq")
+            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq"),
+            models.Index(
+                fields=["attempt", "live_seq"],
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_live_seq",
+            ),
+            models.Index(
+                models.F("attempt"),
+                KeyTextTransform("scenario_key", "payload"),
+                models.F("live_seq"),
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_scen_lseq",
+            ),
+            models.Index(
+                fields=["created_at", "event_id"],
+                condition=models.Q(event_type__in=("heartbeat", "scenario_turn")),
+                name="idx_hevent_prunable_created",
+            ),
         ]
 
 
@@ -936,4 +975,76 @@ class HostedHarnessConversationLease(BaseModel):
         db_table = "simulate_hosted_harness_conversation_lease"
         indexes = [
             models.Index(fields=["state", "expires_at"], name="idx_hconv_lease_exp")
+        ]
+
+
+class RunStopRecord(BaseModel):
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        CONFIRMED = "confirmed", "Confirmed"
+        UNCONFIRMED = "unconfirmed", "Unconfirmed"
+        CLEANUP_FAILED = "cleanup_failed", "Cleanup failed"
+
+    class Kind(models.TextChoices):
+        SANDBOX = "sandbox", "Sandbox"
+        PROVIDER = "provider", "Provider"
+        ENDPOINT = "endpoint", "Endpoint"
+
+    class UncheckedReason(models.TextChoices):
+        NO_KEY = "no_key", "No provider key"
+        KEY_REJECTED = "key_rejected", "Provider rejected key"
+        NO_TARGET = "no_target", "No provider agent ID"
+        NO_CALLS = "no_calls", "No provider calls listed"
+        TOO_MANY_CALLS = "too_many_calls", "More calls than one page"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job = models.ForeignKey(
+        HostedHarnessJob,
+        on_delete=models.CASCADE,
+        related_name="stop_records",
+    )
+    stop_number = models.PositiveIntegerField(default=1)
+    attempt_number = models.PositiveIntegerField(default=0)
+    status = models.CharField(
+        max_length=32,
+        choices=Status.choices,
+        default=Status.REQUESTED,
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=Kind.choices,
+    )
+    provider = models.CharField(max_length=64, null=True, blank=True)
+    requested_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.CharField(
+        max_length=32,
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        blank=True,
+        default="",
+    )
+    reason = models.CharField(
+        max_length=32,
+        choices=UncheckedReason.choices,
+        null=True,
+        blank=True,
+    )
+    cancel_reason = models.CharField(max_length=32, null=True, blank=True)
+    check_window_minutes = models.PositiveSmallIntegerField()
+    cleanup_grace_minutes = models.PositiveSmallIntegerField()
+
+    class Meta:
+        db_table = "simulate_run_stop_record"
+        ordering = ["-requested_at", "-stop_number", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "stop_number"],
+                name="uniq_run_stop_job_number",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["job", "-requested_at", "-stop_number"],
+                name="idx_run_stop_job_requested",
+            )
         ]

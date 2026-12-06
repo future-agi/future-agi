@@ -200,13 +200,18 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
-    HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
     RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
+)
+from simulate.serializers.live_view import (
+    HarnessRunSubmitResponseSerializer,
+    RunByIdempotencyKeyQuerySerializer,
+    RunByIdempotencyKeyResponseSerializer,
+    RunNotCreatedErrorSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
 from simulate.serializers.sandbox_logs import (
@@ -262,6 +267,7 @@ from simulate.services.harness_verify import (
 )
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
 from simulate.views.sandbox_logs import (
@@ -3013,13 +3019,25 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         reject_unknown_fields=True,
     )
     def partial_update(self, request, pk=None):
-        """Rename an environment.
+        """Rename an environment or patch a single inline blocker setting (start_command / session_id)."""
+        from simulate.constants.run_plan import RunPlanEditableField
+        from simulate.services.harness_agent_settings import patch_environment_settings
 
-        The name is the only editable field: everything else on an environment
-        records how it was built, and editing that would make the provenance the
-        contract tab shows a claim rather than a record.
-        """
-        job = self._job(request, pk, designs=True)
+        data = request.validated_data
+        editing_agent = (
+            RunPlanEditableField.START_COMMAND.value in data
+            or RunPlanEditableField.SESSION_ID.value in data
+        )
+        if editing_agent and not live_view_enabled(org=request_organization(request)):
+            return Response(
+                build_error_envelope(
+                    "Simulation live view is not enabled for this organization.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="live_view_disabled",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        job = self._job(request, pk, designs=not editing_agent)
         if job is None:
             return Response(
                 {"detail": "Environment not found"},
@@ -3028,13 +3046,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.services.public_benchmarks import assert_benchmark_mutable
 
         assert_benchmark_mutable(job)
-        job.name = request.validated_data["name"]
-        # The list sorts and reports "last updated" from this column, so a
-        # rename that left it alone would show a stale time on the row it just
-        # changed.
-        job.content_updated_at = timezone.now()
-        job.save(update_fields=["name", "content_updated_at", "updated_at"])
-        return Response(environment_detail(job))
+        updated = patch_environment_settings(
+            job,
+            name=data.get("name"),
+            start_command=data.get(RunPlanEditableField.START_COMMAND.value),
+            session_id=data.get(RunPlanEditableField.SESSION_ID.value),
+            user=request.user,
+        )
+        return Response(environment_detail(updated))
 
     @viewer_denied("delete an environment")
     @swagger_auto_schema(responses={204: "Deleted", 409: HarnessLockRefusalSerializer})
@@ -3063,8 +3082,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
         responses={
-            202: HarnessRunCreateResponseSerializer,
+            202: HarnessRunSubmitResponseSerializer,
             422: RunLimitRefusalSerializer,
+            503: RunNotCreatedErrorSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -3072,6 +3092,61 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def run(self, request, pk=None):
         """Create one new Run for the selected scenarios and trial count."""
         return get_harness_provider().run(request, pk)
+
+    @validated_request(
+        query_serializer=RunByIdempotencyKeyQuerySerializer,
+        responses={
+            200: RunByIdempotencyKeyResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            501: ApiErrorResponseSerializer,
+        },
+        operation_id="simulate_api_harness_environments_runs_by_idempotency_key",
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["get"], url_path="runs/by-idempotency-key")
+    def runs_by_idempotency_key(self, request, pk=None):
+        """Resolve a previously submitted run from its Idempotency-Key header value."""
+        organization = request_organization(request)
+        if not live_view_enabled(org=organization):
+            return Response(
+                build_error_envelope(
+                    "Simulation live view is not enabled for this organization.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="live_view_disabled",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        from simulate.selectors.harness_submit import (
+            derive_live_run_status,
+            find_submitted_run_by_idempotency_key,
+        )
+        from simulate.selectors.held_back import coding_agent_key
+
+        coder = coding_agent_key(request)
+        run = find_submitted_run_by_idempotency_key(
+            organization=organization,
+            environment_id=pk,
+            idempotency_key=request.validated_query_data["key"],
+            workspace=request_workspace(request),
+            coding_agent_key_id=str(coder.id) if coder is not None else None,
+        )
+        if run is None:
+            return Response(
+                build_error_envelope(
+                    "Submitted run not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="not_found",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {
+                "run_test_id": str(run.run_test_id),
+                "test_execution_id": str(run.test_execution_id),
+                "status": derive_live_run_status(run).value,
+            },
+            status=status.HTTP_200_OK,
+        )
 
     @validated_request(
         query_serializer=HarnessRunReportQuerySerializer,

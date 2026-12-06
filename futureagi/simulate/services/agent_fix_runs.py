@@ -721,6 +721,11 @@ def close_fix_run(
                     "updated_at",
                 ]
             )
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
             logger.info("agent_fix_run_closed", fix_run=str(locked.id), state=state)
     _cancel_open_check_runs(locked)
     _set_aside_rejected(locked)

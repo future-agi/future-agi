@@ -20,6 +20,16 @@ import ReadinessLine from "./ReadinessLine";
 import SavedCredentials from "./SavedCredentials";
 import Spinner from "./Spinner";
 import useMissingCredentials from "./useMissingCredentials";
+import {
+  BLOCKER_TO_CHECK_ID,
+  READINESS_LINE_STATUS,
+  dedupeReadinessLines,
+  formatReadinessCheckLabel,
+} from "../liveRunPlan.constants";
+import {
+  RunPlanBlockersList,
+  RunPlanReadinessRows,
+} from "../RunPlanChecksSection";
 import { boxSx, lineSx } from "./readinessStyles";
 import { READY_TO_RUN_COPY as COPY } from "./readiness.constants";
 
@@ -100,6 +110,12 @@ export default function ReadyToRunSection({
   onSendingChange,
   onOpenAgentVersions,
   onGoToChat,
+  planBlockers = [],
+  planReadinessLines = [],
+  canEdit = true,
+  disabled = false,
+  onAfterBlockerSave,
+  onAfterRecheck,
   stale = false,
   nothingPicked = false,
   selection = null,
@@ -116,6 +132,7 @@ export default function ReadyToRunSection({
   const [openArea, setOpenArea] = useState(undefined);
   // After an agent retry, until the report has been read again.
   const [refreshing, setRefreshing] = useState(false);
+  const [savingBlocker, setSavingBlocker] = useState(false);
   const cardRef = useRef(null);
   const picksKey = JSON.stringify(picks || {});
   const agentId = readiness.data?.pairing?.agent_version?.id;
@@ -126,7 +143,11 @@ export default function ReadyToRunSection({
     Boolean(view?.groups),
   );
   const sending =
-    recheck.isPending || retryAgent.isPending || refreshing || missing.checking;
+    recheck.isPending ||
+    retryAgent.isPending ||
+    refreshing ||
+    missing.checking ||
+    savingBlocker;
   useEffect(() => {
     onSendingChange?.(sending);
   }, [sending, onSendingChange]);
@@ -253,7 +274,11 @@ export default function ReadyToRunSection({
   const runRecheck = (from = null) => {
     setPressed(from);
     retryAgent.reset();
-    recheck.mutate(picks);
+    if (onAfterRecheck) {
+      recheck.mutate(picks, { onSettled: () => onAfterRecheck() });
+    } else {
+      recheck.mutate(picks);
+    }
   };
   const runRetryAgent = (from = null) => {
     setPressed(from);
@@ -272,12 +297,97 @@ export default function ReadyToRunSection({
       },
     );
   };
-  const blockers = view.open.filter(isBlocked).length;
+  const hasPlanAdditions =
+    planBlockers.length > 0 || planReadinessLines.length > 0;
+  const planBlockerCheckIds = new Set(
+    planBlockers
+      .map((blocker) => BLOCKER_TO_CHECK_ID[blocker.code])
+      .filter(Boolean),
+  );
+  const keepCapabilityLine = (line) =>
+    !(line.rowId && planBlockerCheckIds.has(line.rowId));
+  const visibleOpen = view.open.filter(keepCapabilityLine);
+  const visibleLimits = view.limits.filter(keepCapabilityLine);
+  const visibleGroups = view.groups
+    ? Object.fromEntries(
+        Object.entries(view.groups).map(([groupName, items]) => [
+          groupName,
+          items.filter(keepCapabilityLine),
+        ]),
+      )
+    : null;
+  const hasVisibleGroups = Boolean(
+    visibleGroups &&
+      Object.values(visibleGroups).some((items) => items.length > 0),
+  );
+  const renderedCapabilityCheckIds = new Set([
+    ...planBlockerCheckIds,
+    ...visibleOpen.map((line) => line.rowId).filter(Boolean),
+    ...visibleLimits.map((line) => line.rowId).filter(Boolean),
+  ]);
+  const renderedAreaIds = new Set([
+    ...visibleOpen.map((line) => line.area).filter(Boolean),
+    ...visibleLimits.map((line) => line.area).filter(Boolean),
+  ]);
+  const renderedAreaLabels = new Set(
+    [...renderedAreaIds].map((areaId) => areaLabel(areaId)),
+  );
+  const readyAreaSet = new Set(view.ready);
+  const rowAreaById = new Map();
+  (readiness.data?.areas || []).forEach((area) => {
+    (area.rows || []).forEach((rowId) => {
+      if (rowId && area.id) rowAreaById.set(rowId, area.id);
+    });
+  });
+  const supportedCapabilityCheckIds = new Set(
+    (readiness.data?.rows || [])
+      .filter((row) => {
+        if (!row?.id || row.status !== READINESS_LINE_STATUS.SUPPORTED) {
+          return false;
+        }
+        const areaId = row.area || rowAreaById.get(row.id);
+        return Boolean(areaId && readyAreaSet.has(areaId));
+      })
+      .map((row) => row.id),
+  );
+  const extraPlanReadinessLines = dedupeReadinessLines(
+    planReadinessLines,
+    renderedCapabilityCheckIds,
+  ).filter((line) => {
+    if (
+      line.status === READINESS_LINE_STATUS.SUPPORTED &&
+      supportedCapabilityCheckIds.has(line.check)
+    ) {
+      return false;
+    }
+    const lineLabel = formatReadinessCheckLabel(line.check);
+    const lineAreaId = rowAreaById.get(line.check);
+    if (
+      lineAreaId &&
+      renderedAreaIds.has(lineAreaId) &&
+      lineLabel === areaLabel(lineAreaId)
+    ) {
+      return false;
+    }
+    if (renderedAreaLabels.has(lineLabel)) {
+      return false;
+    }
+    return true;
+  });
+  const openBlockers = visibleOpen.filter(
+    (line) =>
+      isBlocked(line) && !(line.rowId && planBlockerCheckIds.has(line.rowId)),
+  ).length;
+  const blockers = planBlockers.length + openBlockers;
   // The first blocker with a fix to show, in the card's order; it starts open, and is the drawer's primary action
   // while nothing can run.
-  const listed = view.groups
-    ? [...view.groups.needs_you, ...view.groups.builder, ...view.groups.recheck]
-    : view.open;
+  const listed = visibleGroups
+    ? [
+        ...visibleGroups.needs_you,
+        ...visibleGroups.builder,
+        ...visibleGroups.recheck,
+      ]
+    : visibleOpen;
   const firstFix = listed.find(
     (line) =>
       isBlocked(line) &&
@@ -296,15 +406,22 @@ export default function ReadyToRunSection({
   const cantCheck = answer?.state === "unavailable";
   // A pair already certified starts no check: ready, with no job.
   const alreadyChecked = answer?.state === "ready" && !answer.job_id;
-  let noteState = view.state;
+  const suppressUncheckedNote =
+    hasPlanAdditions &&
+    !readiness.data?.validation &&
+    !(readiness.data?.areas?.length > 0);
+  let noteState =
+    suppressUncheckedNote && view.state === "unchecked" ? null : view.state;
   if (checking) noteState = "checking";
   else if (refusal) noteState = "refused";
   else if (cantCheck) noteState = "unavailable";
   else if (alreadyChecked) noteState = "alreadyChecked";
-  const note = stateText(
-    noteState,
-    refusal ? refusalText(refusal, "") : view.stateReason,
-  );
+  const note = noteState
+    ? stateText(
+        noteState,
+        refusal ? refusalText(refusal, "") : view.stateReason,
+      )
+    : null;
 
   const renderLine = (line, chatFix = null) => {
     const asksValues = Boolean(view.groups) && line.fix?.type === "preflight";
@@ -356,20 +473,22 @@ export default function ReadyToRunSection({
     );
   };
 
-  const hasGroupLines = Object.values(view.groups || {}).some(
-    (lines) => lines.length > 0,
-  );
   const limitCount =
-    view.limits.length + (view.grading.notGradable > 0 ? 1 : 0);
+    visibleLimits.length + (view.grading.notGradable > 0 ? 1 : 0);
   // The card shows only while there is something to do, to know, or the check has something to say.
   const showCard =
     checking ||
     Boolean(note) ||
-    view.open.length > 0 ||
-    hasGroupLines ||
-    limitCount > 0;
+    visibleOpen.length > 0 ||
+    hasVisibleGroups ||
+    limitCount > 0 ||
+    planBlockers.length > 0 ||
+    extraPlanReadinessLines.length > 0;
   const verdict = verdictOf({ selection, checking, blockers, view, noteState });
-  const allReady = view.open.length === 0 && view.limits.length === 0;
+  const allReady =
+    visibleOpen.length === 0 &&
+    visibleLimits.length === 0 &&
+    planBlockers.length === 0;
 
   return (
     <Box
@@ -397,6 +516,7 @@ export default function ReadyToRunSection({
           )
         }
       >
+
         <Stack
           direction="row"
           spacing={1}
@@ -456,7 +576,7 @@ export default function ReadyToRunSection({
   function limitRows() {
     return (
       <>
-        {view.limits.map((line) => (
+        {visibleLimits.map((line) => (
           <Stack
             key={line.area}
             direction="row"
@@ -515,7 +635,9 @@ export default function ReadyToRunSection({
         >
           <Typography noWrap sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
             <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
-              {COPY.title}
+              {!checking && (blockers > 0 || view.holdsRun)
+                ? COPY.cantStartTitle
+                : COPY.title}
             </Box>
             <Box component="span" sx={{ color: "text.secondary" }}>
               {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}
@@ -524,7 +646,7 @@ export default function ReadyToRunSection({
           <Button
             size="small"
             variant="outlined"
-            disabled={checking}
+            disabled={checking || disabled}
             startIcon={checking ? <Spinner /> : null}
             onClick={() => runRecheck()}
             sx={{ py: 0, flexShrink: 0 }}
@@ -549,20 +671,38 @@ export default function ReadyToRunSection({
             </Typography>
           </Stack>
         )}
-        {view.groups ? (
-          <FixGroups
+        {planBlockers.length > 0 && (
+          <RunPlanBlockersList
             envId={envId}
-            picks={picks}
-            groups={view.groups}
-            checking={checking}
-            renderLine={renderLine}
-            onRecheck={() => runRecheck()}
-            onGoToChat={onGoToChat}
+            blockers={planBlockers}
+            busy={checking}
+            disabled={disabled}
+            canEdit={canEdit}
+            onAfterSave={onAfterBlockerSave}
+            onOpenAgentVersions={onOpenAgentVersions}
+            onSavingChange={setSavingBlocker}
           />
-        ) : (
-          view.open.map((line) => renderLine(line))
         )}
+        {visibleGroups
+          ? hasVisibleGroups && (
+              <FixGroups
+                envId={envId}
+                picks={picks}
+                groups={visibleGroups}
+                checking={checking}
+                renderLine={renderLine}
+                onRecheck={() => runRecheck()}
+                onGoToChat={onGoToChat}
+              />
+            )
+          : visibleOpen.map((line) => renderLine(line))}
         {limitRows()}
+        {extraPlanReadinessLines.length > 0 && (
+          <RunPlanReadinessRows
+            readinessLines={extraPlanReadinessLines}
+            busy={checking}
+          />
+        )}
         {readyLabels.length > 0 && (
           <Stack
             direction="row"
@@ -612,6 +752,25 @@ ReadyToRunSection.propTypes = {
   onOpenAgentVersions: PropTypes.func,
   // Set where the page has no builder chat to follow a fix in.
   onGoToChat: PropTypes.func,
+  planBlockers: PropTypes.arrayOf(
+    PropTypes.shape({
+      code: PropTypes.string.isRequired,
+      field: PropTypes.string,
+      message: PropTypes.string.isRequired,
+      fix: PropTypes.string,
+    }),
+  ),
+  planReadinessLines: PropTypes.arrayOf(
+    PropTypes.shape({
+      check: PropTypes.string.isRequired,
+      status: PropTypes.string.isRequired,
+      detail: PropTypes.string,
+    }),
+  ),
+  canEdit: PropTypes.bool,
+  disabled: PropTypes.bool,
+  onAfterBlockerSave: PropTypes.func,
+  onAfterRecheck: PropTypes.func,
   // The report is the last pick's while a changed pick of scenarios is read: shown dimmed.
   stale: PropTypes.bool,
   // No scenario is picked, so there is nothing to ask readiness about.

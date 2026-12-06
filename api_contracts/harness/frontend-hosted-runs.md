@@ -8,11 +8,20 @@ invents — Azain owns the final paths/field names).
 **Owners:** Khushal (vocabularies, this doc) · Azain (platform ingestion +
 read endpoints — everything marked PROPOSED/UNCONFIRMED needs his
 confirmation) · Nosang (consumer).
-**Companion:** `frontend-contract.md` v0 (the interactive authoring UI —
-sessions/stages/SSE via `/simulate/harness/`) is unchanged and stays valid.
-This doc covers the NEW surface: watching a hosted execution job and reading
-its results. Pinned against: hosted-execution-seams.md v1.9,
-outbound-channels.md v1.2, world-handle-interface.md v3.2.
+**Updated:** 2026-12-04 (LV-03 / B28 reconciliation) — Reconciled drifted
+vocabularies against production `dev` (`FailureDomain` includes `artifact`,
+`parallelism_degraded.reason` has 5 members, Channel 1 accepts 10 baseline +
+6 v1.4 live-view event types) and cross-referenced the frozen live-view
+contract in `api_contracts/harness/live-view.md` (REST snapshot/events/trials
+
+- WebSocket push behind `simulate.liveView`).
+  **Companion:** `frontend-contract.md` v0 (the interactive authoring UI —
+  sessions/stages/SSE via `/simulate/harness/`) is unchanged and stays valid;
+  `live-view.md` (frozen v1) defines the live simulation run view, WebSocket
+  push, submit outcomes, resume plan, cost breakdown, run groups, and share
+  links. This doc covers the foundational hosted execution job vocabulary and
+  result receipt rules. Pinned against: hosted-execution-seams.md v1.9,
+  outbound-channels.md v1.4 (live-view addendum), world-handle-interface.md v3.2.
 
 ## Selected run size
 
@@ -141,22 +150,22 @@ present an `errored` scenario as the agent failing its test.**
 ### Failure attribution — `FailureDomain`
 
 `agent` · `simulator` · `environment` · `connectivity` · `infrastructure` ·
-`grading` · `platform_sync`. Every failure object is
+`grading` · `platform_sync` · `artifact`. Every failure object is
 `{domain, stage, code, message}` — display `message` (human sentence),
 badge the `domain`, keep `code` for tooltips/support (code tables:
 hosted-execution-seams.md §2e/§2f; world-handle-interface.md for errored
-receipts).
+receipts; `outbound-channels.md` v1.4 for `provider_rate_limited`).
 
-### Event `type` (closed, 9 members — the live-timeline vocabulary)
+### Event `type` (closed, 16 members as of outbound vocabulary v1.4)
 
-Payload keys per type:
+Payload keys per type (baseline 10 + 6 live-view v1.4 events):
 
 - `stage_changed` `{from, to}` — `from` always present, `null` on the
   first transition (present-with-null, not optional); the event-level
   `stage` equals `to`.
 - `parallelism_degraded` `{requested, effective, reason}` — `effective` ∈
-  `1..requested-1` (V1 always emits 1); `reason` ∈
-  `conformance_gate_failed | fixed_port`.
+  `1..requested-1`; `reason` ∈
+  `resource_limited | literal_local_endpoint | world_start_failed | fixed_port | conformance_gate_failed` (C4 §2, 5 members).
 - `baseline_frozen` `{inputs_digest, baseline_ref}`.
 - `baseline_inputs_changed` `{previous_digest, current_digest}` —
   `previous_digest` null when there was no prior baseline.
@@ -164,10 +173,14 @@ Payload keys per type:
 - `scenario_started` `{scenario_key, world_index, scenario_attempt}`.
 - `scenario_retried` `{scenario_key, from_world, to_world}`.
 - `call_connected` `{scenario_key, provider_call_id}`: the provider's id
-  for the call a try placed; both nonblank strings ≤255 chars.
+  for the call a try placed; both nonblank strings ≤255 chars; emitted for
+  `vapi`, `retell`, `phone`, and `livekit` in v1.4.
+- `heartbeat`, `scenario_turn`, `scenario_grading`, `provider_paused`,
+  `provider_resumed`, `call_monitor` — v1.4 live-view events; see
+  `outbound-channels.md` (Outbound Vocabulary v1.4) and `live-view.md`.
 - `log` `{level, message}` — `level` ∈ `debug|info|warning|error`;
   long messages arrive pre-truncated with a trailing `…[truncated]`
-  marker.
+  marker. Excluded from `/live/events/` and live-view WebSocket push.
 - `terminal` `{stage, reason, failure, scenario_counts}` — at most one per
   attempt, last emitted; `reason` ∈ `null | ttl_exceeded | user_canceled`;
   `scenario_counts` `{passed, failed, errored, skipped}` (advisory). A
@@ -195,13 +208,13 @@ must handle mp4 audio. Track mapping vs the authoring UI's vocabulary:
 **Artifact level** (closed, 5 members) caps what exists — the UI must
 degrade, not assume:
 
-| level | UI can expect |
-|---|---|
-| `metadata-only` | verdicts + `build`/`result`/`log` only — no `transcript`, `tool_trace`, `trace`, or recordings |
-| `traces` | + `transcript`, `tool_trace`, `trace` |
-| `traces-and-recordings` | + recordings (playback) |
-| `full` | + `other` (never required at any level) |
-| `local-only` | never appears on a hosted job (rejected at admission) |
+| level                   | UI can expect                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `metadata-only`         | verdicts + `build`/`result`/`log` only — no `transcript`, `tool_trace`, `trace`, or recordings |
+| `traces`                | + `transcript`, `tool_trace`, `trace`                                                          |
+| `traces-and-recordings` | + recordings (playback)                                                                        |
+| `full`                  | + `other` (never required at any level)                                                        |
+| `local-only`            | never appears on a hosted job (rejected at admission)                                          |
 
 The enum is frozen, but the job's level VALUE only reaches the frontend via
 the PROPOSED poll payload (`artifacts_level`) — degradation logic is
@@ -249,21 +262,28 @@ full wire shape is outbound-channels.md §Channel 2):
 
 ```jsonc
 {
-  "scenario_key": "suspended-account-blocked",  // stable id, joins everything
-  "scenario_id": "<platform id>",               // the pre-allocated row (its
-                                                // relation to execution_id: Q1)
-  "scenario_attempt": 1,                        // 1 or 2; 2 = was retried
-  "world_index": 2,                             // null for skipped
-  "status": "passed",                           // 4-way above
-  "sub_goals": [ { "name": "…", "held": true, "reason": null, "judged": false } ],
-  "evaluations": [                              // may be empty; two closed variants
-    { "name": "…", "kind": "metric",     "score": 0.86, "reason": "…" },  // score 0.0–1.0
-    { "name": "…", "kind": "checkpoint", "passed": true, "reason": "…" } ],
-  "call": {                                     // null when never called
-    "started_at": "…", "ended_at": "…", "duration_ms": 184211, "turns": 5,
-    "transcript_artifact": "sha256:<id>",       // null when level/budget excluded it
-    "recording_artifacts": ["sha256:<id>"] },
-  "failure": null                               // {domain, stage, code, message} when errored
+  "scenario_key": "suspended-account-blocked", // stable id, joins everything
+  "scenario_id": "<platform id>", // the pre-allocated row (its
+  // relation to execution_id: Q1)
+  "scenario_attempt": 1, // 1 or 2; 2 = was retried
+  "world_index": 2, // null for skipped
+  "status": "passed", // 4-way above
+  "sub_goals": [{ "name": "…", "held": true, "reason": null, "judged": false }],
+  "evaluations": [
+    // may be empty; two closed variants
+    { "name": "…", "kind": "metric", "score": 0.86, "reason": "…" }, // score 0.0–1.0
+    { "name": "…", "kind": "checkpoint", "passed": true, "reason": "…" },
+  ],
+  "call": {
+    // null when never called
+    "started_at": "…",
+    "ended_at": "…",
+    "duration_ms": 184211,
+    "turns": 5,
+    "transcript_artifact": "sha256:<id>", // null when level/budget excluded it
+    "recording_artifacts": ["sha256:<id>"],
+  },
+  "failure": null, // {domain, stage, code, message} when errored
 }
 ```
 
@@ -330,18 +350,21 @@ carries a `result` key, so branch on the boolean `status`, never on
 
 - `GET /simulate/api/harness/jobs/<job_id>/` →
   ```jsonc
-  { "stage": "running",            // terminal value once terminal is set
-    "terminal": null,              // null | completed | failed | canceled
-    "reason": null,                // null | ttl_exceeded | user_canceled
-    "failure": null,               // {domain, stage, code, message}
+  {
+    "stage": "running", // terminal value once terminal is set
+    "terminal": null, // null | completed | failed | canceled
+    "reason": null, // null | ttl_exceeded | user_canceled
+    "failure": null, // {domain, stage, code, message}
     "evidence_partial": false,
     "attempt_number": 1,
-    "scenario_total": 30,            // denominator for progress display
-    "scenario_counts": {"passed": 0, "failed": 0, "errored": 0, "skipped": 0},
-    "run_test_id": "…",              // handle into the existing run-detail
-                                     // views (§UNCONFIRMED); inert until Q1
-    "artifacts_level": "traces-and-recordings",  // the job's artifact level
-    "started_at": "…", "updated_at": "…" }
+    "scenario_total": 30, // denominator for progress display
+    "scenario_counts": { "passed": 0, "failed": 0, "errored": 0, "skipped": 0 },
+    "run_test_id": "…", // handle into the existing run-detail
+    // views (§UNCONFIRMED); inert until Q1
+    "artifacts_level": "traces-and-recordings", // the job's artifact level
+    "started_at": "…",
+    "updated_at": "…",
+  }
   ```
   Poll every 2–5s for the progress view.
 - `GET /simulate/api/harness/jobs/<job_id>/timeline/` → recent ingested
@@ -354,6 +377,7 @@ carries a `result` key, so branch on the boolean `status`, never on
 ## Build order
 
 Today, mock-fed (nothing blocks these):
+
 1. Enums/types for the six closed vocabularies (stages, statuses, domains,
    event types, kinds, levels).
 2. Job progress component: skip-tolerant stage stepper + terminal states +
@@ -365,13 +389,11 @@ Today, mock-fed (nothing blocks these):
    banner, driven by `evidence_partial`/`reason` from the same mocked
    poll payload as item 2.
 
-Blocked on Azain:
-4. Results drill-in: extend the existing run-detail views as the LIKELY
-   surface (Q1), with the mp4 player, mapping the four recording kinds
-   onto the authoring player's track labels (hosted has no `track` param
-   — four separate artifacts by kind).
-5. Wire the poll endpoint, timeline, and artifact-byte serving (Q2/Q3)
-   when they land.
+Blocked on Azain: 4. Results drill-in: extend the existing run-detail views as the LIKELY
+surface (Q1), with the mp4 player, mapping the four recording kinds
+onto the authoring player's track labels (hosted has no `track` param
+— four separate artifacts by kind). 5. Wire the poll endpoint, timeline, and artifact-byte serving (Q2/Q3)
+when they land.
 
 (How the frontend obtains a `job_id` to poll at all — job submission and
 job list — is Q0, undefined today.)
@@ -394,11 +416,11 @@ job list — is Q0, undefined today.)
 3. How are artifact bytes served to the browser?
 4. Confirm the new endpoints use the standard `api_errors` envelope.
 
-## Not in v1
+## Not in v1 (superseded for Live View)
 
-- V1 assumes polling; SSE/websocket for hosted progress is out of scope
-  regardless of what Azain lands.
-- No cancel control in the frontend (note for later: cancellation has a
-  120s flush window — results keep landing up to ~2 min after a cancel).
+- Real-time live simulation streaming (WebSocket push over Django Channels
+  - REST snapshot/cursor catch-up), Stop confirmation states, and live
+    per-trial evidence are now specified in `api_contracts/harness/live-view.md`
+    behind the `simulate.liveView` feature flag.
 - No per-world visualization; no artifact browsing beyond
   transcript/recording playback.

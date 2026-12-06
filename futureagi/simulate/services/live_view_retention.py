@@ -1,0 +1,168 @@
+"""Retention pruning for high-volume Simulation Live View event rows."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+import structlog
+from django.conf import settings
+from django.db.models import Exists, OuterRef, Q
+from django.db.models.fields.json import KeyTextTransform
+from django.utils import timezone
+
+from simulate.constants.live_view import AlkV14EventType
+from simulate.models import HostedHarnessEvent, HostedHarnessJob, HostedHarnessReceipt
+
+logger = structlog.get_logger(__name__)
+
+DEFAULT_LIVE_VIEW_EVENT_RETENTION_DAYS = 14
+_DEFAULT_BATCH_SIZE = 5000
+_DEFAULT_MAX_SECONDS = 180.0
+
+PRUNABLE_LIVE_VIEW_EVENT_TYPES: tuple[str, ...] = (
+    AlkV14EventType.HEARTBEAT.value,
+    AlkV14EventType.SCENARIO_TURN.value,
+)
+TERMINAL_HARNESS_JOB_STATES: tuple[str, ...] = (
+    HostedHarnessJob.State.COMPLETED.value,
+    HostedHarnessJob.State.FAILED.value,
+    HostedHarnessJob.State.CANCELED.value,
+)
+
+
+def configured_live_view_event_retention_days() -> int:
+    raw_days = getattr(
+        settings,
+        "LIVE_VIEW_EVENT_RETENTION_DAYS",
+        DEFAULT_LIVE_VIEW_EVENT_RETENTION_DAYS,
+    )
+    try:
+        parsed_days = int(raw_days)
+    except (TypeError, ValueError):
+        return DEFAULT_LIVE_VIEW_EVENT_RETENTION_DAYS
+    return max(1, parsed_days)
+
+
+def prune_old_live_view_events_rows(
+    *,
+    retention_days: int | None = None,
+    batch_size: int = _DEFAULT_BATCH_SIZE,
+    max_batches: int | None = None,
+    max_seconds: float = _DEFAULT_MAX_SECONDS,
+    now: datetime | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> dict[str, int]:
+    """Delete aged heartbeat rows and receipt-backed scenario_turn rows for terminal jobs."""
+    resolved_days = (
+        max(1, int(retention_days))
+        if retention_days is not None
+        else configured_live_view_event_retention_days()
+    )
+    resolved_batch_size = max(1, int(batch_size))
+    resolved_max_batches = max(1, int(max_batches)) if max_batches is not None else None
+    resolved_max_seconds = max(0.0, float(max_seconds))
+    reference_time = now if now is not None else timezone.now()
+    cutoff = reference_time - timedelta(days=resolved_days)
+
+    receipt_exists = Exists(
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            attempt_id=OuterRef("attempt_id"),
+        ).filter(
+            Q(
+                execution_id__isnull=False,
+                execution__execution_key=OuterRef("_payload_scenario_key"),
+            )
+            | Q(
+                execution_id__isnull=True,
+                scenario__scenario_key=OuterRef("_payload_scenario_key"),
+            )
+        )
+    )
+
+    candidate_queryset = (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            event_type__in=PRUNABLE_LIVE_VIEW_EVENT_TYPES,
+            attempt__job__state__in=TERMINAL_HARNESS_JOB_STATES,
+        )
+        .filter(
+            Q(attempt__job__terminal_at__lt=cutoff)
+            | Q(
+                attempt__job__terminal_at__isnull=True,
+                attempt__job__updated_at__lt=cutoff,
+            )
+        )
+        .annotate(
+            _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
+            _has_receipt=receipt_exists,
+        )
+        .filter(
+            Q(event_type=AlkV14EventType.HEARTBEAT.value)
+            | Q(
+                event_type=AlkV14EventType.SCENARIO_TURN.value,
+                _has_receipt=True,
+            )
+        )
+        .order_by("created_at", "event_id")
+    )
+
+    started_at = monotonic()
+    total_deleted = 0
+    batches = 0
+    budget_exhausted = False
+    cursor_created_at: datetime | None = None
+    cursor_event_id: str | None = None
+
+    while True:
+        if resolved_max_batches is not None and batches >= resolved_max_batches:
+            break
+        if batches > 0 and (monotonic() - started_at) >= resolved_max_seconds:
+            budget_exhausted = True
+            break
+
+        batch_queryset = candidate_queryset
+        if cursor_created_at is not None and cursor_event_id is not None:
+            batch_queryset = batch_queryset.filter(
+                Q(created_at__gt=cursor_created_at)
+                | Q(created_at=cursor_created_at, event_id__gt=cursor_event_id)
+            )
+
+        batch_rows = list(
+            batch_queryset.values_list("event_id", "created_at")[:resolved_batch_size]
+        )
+        if not batch_rows:
+            break
+
+        event_ids = [event_id for event_id, _ in batch_rows]
+        cursor_event_id, cursor_created_at = batch_rows[-1]
+        deleted_count, _ = HostedHarnessEvent.no_workspace_objects.filter(
+            event_id__in=event_ids
+        ).delete()
+        total_deleted += deleted_count
+        batches += 1
+        if len(batch_rows) < resolved_batch_size:
+            break
+
+    summary = {
+        "deleted": total_deleted,
+        "batches": batches,
+        "retention_days": resolved_days,
+    }
+    if total_deleted > 0 or budget_exhausted:
+        logger.info(
+            "live_view_events_pruned",
+            **summary,
+            budget_exhausted=budget_exhausted,
+            elapsed_seconds=round(max(0.0, monotonic() - started_at), 3),
+        )
+    return summary
+
+
+__all__ = [
+    "DEFAULT_LIVE_VIEW_EVENT_RETENTION_DAYS",
+    "PRUNABLE_LIVE_VIEW_EVENT_TYPES",
+    "TERMINAL_HARNESS_JOB_STATES",
+    "configured_live_view_event_retention_days",
+    "prune_old_live_view_events_rows",
+]

@@ -7,6 +7,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from simulate.services.live_view_flag import (
+    SIMULATE_LIVE_VIEW_CAPABILITY_ID,
+    live_view_enabled,
+)
 from tfc.capabilities import service
 from tfc.capabilities.contracts import CapabilitiesResponseSerializer
 from tfc.capabilities.registry import FEATURE_REGISTRY
@@ -44,6 +48,15 @@ class CapabilitiesView(APIView):
                 "requires_network": decision.requires_network,
                 "oss_baseline": feature_def.oss_baseline,
             }
+
+        live_view_allowed = live_view_enabled(org=org)
+        features[SIMULATE_LIVE_VIEW_CAPABILITY_ID] = {
+            "display_name": "Simulation Live View",
+            "allowed": live_view_allowed,
+            "reason_code": None,
+            "requires_network": False,
+            "oss_baseline": True,
+        }
 
         response_data: dict[str, object] = {
             "deployment_flavor": flavor.value,

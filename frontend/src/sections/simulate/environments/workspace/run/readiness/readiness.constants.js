@@ -3,6 +3,7 @@ const LINES_CHANGED = "These lines changed. Re-check, then try again.";
 
 export const READY_TO_RUN_COPY = {
   title: "Ready to run",
+  cantStartTitle: "Can't start",
   blockers: (n) =>
     n ? `${plural(n, "blocker", "blockers")} to fix` : "No blocker",
   namesMore: (n) => `and ${n} more`,

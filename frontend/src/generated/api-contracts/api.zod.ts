@@ -35502,12 +35502,13 @@ export const ModelHubSkillsContextsReadResponse = zod.object({
       }),
       zod.null(),
     ]),
-    own_draft: zod
-      .object({
+    own_draft: zod.union([
+      zod.object({
         revision: zod.number().min(1),
         base_version: zod.number().min(1).nullable(),
-      })
-      .nullable(),
+      }),
+      zod.null(),
+    ]),
     context: zod.object({
       id: zod.string().uuid(),
       kind: zod.enum(["agent_context"]),
@@ -44770,8 +44771,8 @@ export const ModelHubSkillsLoadsListQueryParams = zod.object({
 export const ModelHubSkillsLoadsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    load: zod
-      .object({
+    load: zod.union([
+      zod.object({
         version: zod.number().min(1),
         agent: zod.object({
           key: zod.array(zod.string()),
@@ -44786,16 +44787,18 @@ export const ModelHubSkillsLoadsListResponse = zod.object({
           name: zod.string().min(1),
         }),
         received_at: zod.string().datetime({ offset: true }),
-      })
-      .nullable(),
-    fetch: zod
-      .object({
+      }),
+      zod.null(),
+    ]),
+    fetch: zod.union([
+      zod.object({
         sdk_version: zod.string().min(1).nullable(),
         tracing_mode: zod.string().min(1).nullable(),
         can_record: zod.boolean(),
         client: zod.string(),
-      })
-      .nullable(),
+      }),
+      zod.null(),
+    ]),
   }),
 });
 
@@ -68061,10 +68064,7 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
 });
 
 /**
- * The name is the only editable field: everything else on an environment
-records how it was built, and editing that would make the provenance the
-contract tab shows a claim rather than a record.
- * @summary Rename an environment.
+ * Rename an environment or patch a single inline blocker setting (start_command / session_id).
  */
 export const SimulateApiHarnessEnvironmentsPartialUpdateParams = zod.object({
   id: zod.string(),
@@ -68072,11 +68072,33 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax = 255;
 
+export const simulateApiHarnessEnvironmentsPartialUpdateBodyStartCommandMax = 1000;
+
+export const simulateApiHarnessEnvironmentsPartialUpdateBodySessionIdMax = 255;
+
 export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
   name: zod
     .string()
     .min(1)
-    .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax),
+    .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax)
+    .optional()
+    .describe("Updated display name for the environment."),
+  start_command: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsPartialUpdateBodyStartCommandMax)
+    .optional()
+    .describe(
+      "Command that starts the agent server (fixes runtime_native_command_missing).",
+    ),
+  session_id: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsPartialUpdateBodySessionIdMax)
+    .optional()
+    .describe(
+      "Session ID field name used to keep conversation context across turns.",
+    ),
 });
 
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMin = 0;
@@ -75479,17 +75501,23 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionS
   [];
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionTrialsDefault = 1;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeFinishedMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeUnfinishedMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeHistoryItemCallsMin = 0;
+
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableRegradeCallCountMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin = 0;
 
-export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneCreditsOneMin = 0;
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneCreditsMin = 0;
 
-export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneMaxCreditsOneMax = 2147483647;
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneMaxCreditsMax = 2147483647;
 
-export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneNotStartedMin = 0;
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneNotStartedMin = 0;
 
-export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneFinalCreditsOneMin = 0;
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneFinalCreditsMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringNotApplicableMin = 0;
 
@@ -76139,21 +76167,38 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
               .describe(
                 "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
               ),
-            provider: zod.string().min(1),
-            requested_at: zod.string().datetime({ offset: true }),
-            confirmed_at: zod.string().datetime({ offset: true }),
-            confirmed_by: zod.enum([
-              "sandbox_absent",
-              "provider_call_ended",
-              "cleanup_failed",
-              "provider_call_open",
-              "provider_unchecked",
-              "unchecked_no_key",
-              "unchecked_key_rejected",
-              "unchecked_no_target",
-              "unchecked_no_calls",
-              "unchecked_too_many_calls",
-            ]),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod
+              .string()
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod
+              .string()
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
             reason: zod
               .enum([
                 "no_key",
@@ -76199,16 +76244,57 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         seed: zod.string().min(1).optional(),
         agent_type: zod.string().min(1),
         resume: zod.object({
-          resumable: zod.boolean(),
-          finished: zod.number(),
-          unfinished: zod.number(),
-          history: zod.array(
-            zod.object({
-              at: zod.string().datetime({ offset: true }),
-              by: zod.string().uuid(),
-              calls: zod.number(),
-            }),
-          ),
+          resumable: zod
+            .boolean()
+            .describe(
+              "True when the run ended early with at least one unbilled unfinished trial.",
+            ),
+          finished: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeFinishedMin,
+            )
+            .describe(
+              "Count of finished trials that will not be re-run or re-charged; null unless resumable.",
+            ),
+          unfinished: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeUnfinishedMin,
+            )
+            .describe(
+              "Count of unfinished trials eligible to resume; null unless resumable.",
+            ),
+          history: zod
+            .array(
+              zod
+                .object({
+                  at: zod
+                    .string()
+                    .datetime({ offset: true })
+                    .describe("Timestamp when the run was resumed."),
+                  by: zod
+                    .string()
+                    .uuid()
+                    .describe(
+                      "User ID who triggered the resume, or null when system-initiated.",
+                    ),
+                  calls: zod
+                    .number()
+                    .min(
+                      simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeHistoryItemCallsMin,
+                    )
+                    .describe(
+                      "Number of unfinished calls queued by this resume.",
+                    ),
+                })
+                .describe(
+                  "Chronological history of prior resume actions on this run.",
+                ),
+            )
+            .describe(
+              "Chronological history of prior resume actions on this run.",
+            ),
         }),
         summary: zod.object({
           total: zod.number(),
@@ -76301,63 +76387,54 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           ),
         cost: zod
           .union([
-            zod.object({
-              credits: zod.union([
-                zod
+            zod.union([
+              zod.object({
+                credits: zod
                   .number()
                   .min(
-                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneCreditsOneMin,
-                  ),
-                zod.null(),
-              ]),
-              basis: zod.enum(["list_rate"]),
-              state: zod.enum(["running", "provisional", "final"]),
-              max_credits: zod.union([
-                zod
+                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneCreditsMin,
+                  )
+                  .nullable(),
+                basis: zod.enum(["list_rate"]),
+                state: zod.enum(["running", "provisional", "final"]),
+                max_credits: zod
                   .number()
                   .min(1)
                   .max(
-                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneMaxCreditsOneMax,
-                  ),
-                zod.null(),
-              ]),
-              limit_reached_at: zod.union([
-                zod.string().datetime({ offset: true }),
-                zod.null(),
-              ]),
-              stopped_by: zod.union([
-                zod.enum(["run_limit", "org_limit"]),
-                zod.null(),
-              ]),
-              not_started: zod
-                .number()
-                .min(
-                  simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneNotStartedMin,
-                ),
-              final_credits: zod.union([
-                zod
+                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneMaxCreditsMax,
+                  )
+                  .nullable(),
+                limit_reached_at: zod
+                  .string()
+                  .datetime({ offset: true })
+                  .nullable(),
+                stopped_by: zod.enum(["run_limit", "org_limit"]).nullable(),
+                not_started: zod
                   .number()
                   .min(
-                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneFinalCreditsOneMin,
+                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneNotStartedMin,
                   ),
-                zod.null(),
-              ]),
-              cost_final_at: zod.union([
-                zod.string().datetime({ offset: true }),
-                zod.null(),
-              ]),
-              cost_adjusted_at: zod.union([
-                zod.string().datetime({ offset: true }),
-                zod.null(),
-              ]),
-              late_usage_credits: zod.union([zod.number(), zod.null()]),
-              reason: zod
-                .union([
-                  zod.enum(["billing_off", "pricing_unavailable"]),
-                  zod.null(),
-                ])
-                .optional(),
-            }),
+                final_credits: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneOneFinalCreditsMin,
+                  )
+                  .nullable(),
+                cost_final_at: zod
+                  .string()
+                  .datetime({ offset: true })
+                  .nullable(),
+                cost_adjusted_at: zod
+                  .string()
+                  .datetime({ offset: true })
+                  .nullable(),
+                late_usage_credits: zod.number().nullable(),
+                reason: zod
+                  .enum(["billing_off", "pricing_unavailable"])
+                  .nullish(),
+              }),
+              zod.null(),
+            ]),
             zod.null(),
           ])
           .optional(),
@@ -86595,10 +86672,27 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .number()
     .min(1)
     .max(simulateApiHarnessEnvironmentsRunPlanQueryTrialsMax)
-    .default(simulateApiHarnessEnvironmentsRunPlanQueryTrialsDefault),
+    .default(simulateApiHarnessEnvironmentsRunPlanQueryTrialsDefault)
+    .describe(
+      "Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1).",
+    ),
 });
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseConversationsMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemCheckMax = 64;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemDetailMax = 500;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemCodeMax = 128;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemFieldMax = 128;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemMessageMax = 500;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemFixMax = 500;
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
 
@@ -86709,6 +86803,99 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .optional()
     .describe(
       "The scenarios a run of the split would run, in suite order; absent without a split.",
+    ),
+  conversations: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsRunPlanResponseConversationsMin)
+    .optional()
+    .describe(
+      "Total conversations this run will execute (runnable scenarios multiplied by trials).",
+    ),
+  readiness_lines: zod
+    .array(
+      zod
+        .object({
+          check: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemCheckMax,
+            )
+            .describe(
+              "Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
+            ),
+          status: zod
+            .enum([
+              "supported",
+              "partial",
+              "blocked",
+              "unavailable",
+              "untested",
+              "stale",
+            ])
+            .describe("Measured readiness status for this check."),
+          detail: zod
+            .string()
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemDetailMax,
+            )
+            .describe("Plain-English status detail displayed in the run plan."),
+        })
+        .describe(
+          "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+        ),
+    )
+    .optional()
+    .describe(
+      "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+    ),
+  blockers: zod
+    .array(
+      zod
+        .object({
+          code: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemCodeMax,
+            )
+            .describe(
+              "Machine-readable blocker code (e.g. runtime_native_command_missing).",
+            ),
+          field: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemFieldMax,
+            )
+            .nullable()
+            .describe(
+              "Inline editable agent field name (e.g. start_command, session_id), or null.",
+            ),
+          message: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemMessageMax,
+            )
+            .describe("Plain-English explanation of what blocks this run."),
+          fix: zod
+            .string()
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemFixMax,
+            )
+            .nullable()
+            .describe(
+              "Actionable fix instruction shown beside the inline control, or null.",
+            ),
+        })
+        .describe(
+          "Actionable preflight blockers surfaced with optional inline field repair metadata.",
+        ),
+    )
+    .optional()
+    .describe(
+      "Actionable preflight blockers surfaced with optional inline field repair metadata.",
     ),
   cost: zod.object({
     available: zod.boolean(),
@@ -86829,6 +87016,52 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     ])
     .optional(),
 });
+
+/**
+ * Resolve a previously submitted run from its Idempotency-Key header value.
+ */
+export const SimulateApiHarnessEnvironmentsRunsByIdempotencyKeyParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsRunsByIdempotencyKeyQueryKeyMax = 255;
+
+export const SimulateApiHarnessEnvironmentsRunsByIdempotencyKeyQueryParams =
+  zod.object({
+    key: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsRunsByIdempotencyKeyQueryKeyMax)
+      .describe(
+        "Idempotency-Key header value originally submitted to POST .../run/.",
+      ),
+  });
+
+export const SimulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse =
+  zod.object({
+    run_test_id: zod
+      .string()
+      .uuid()
+      .describe("RunTest ID of the submitted run."),
+    test_execution_id: zod
+      .string()
+      .uuid()
+      .describe("TestExecution ID of the submitted run."),
+    status: zod
+      .enum([
+        "queued",
+        "running",
+        "stop_requested",
+        "stopped",
+        "stop_unconfirmed",
+        "cleanup_failed",
+        "completed",
+        "failed",
+        "interrupted",
+      ])
+      .describe("Current derived LiveRunStatus of the submitted run."),
+  });
 
 /**
  * Add an eval to the environment and grade this run's already-finished calls with it.
@@ -90871,21 +91104,21 @@ export const simulateApiHarnessJobsListResponseConsumptionAiCreditsMin = 0;
 
 export const simulateApiHarnessJobsListResponseConsumptionSandboxSecondsMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneCreditsOneMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneCreditsMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneMaxCreditsOneMax = 2147483647;
+export const simulateApiHarnessJobsListResponseCostOneOneMaxCreditsMax = 2147483647;
 
-export const simulateApiHarnessJobsListResponseCostOneNotStartedMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneNotStartedMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneFinalCreditsOneMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneFinalCreditsMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneByActionItemQuantityOneMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemQuantityMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneByActionItemRateCreditsOneMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemRateCreditsMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneByActionItemCreditsMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemCreditsMin = 0;
 
-export const simulateApiHarnessJobsListResponseCostOneNotInTotalItemCountMin = 0;
+export const simulateApiHarnessJobsListResponseCostOneOneNotInTotalItemCountMin = 0;
 
 export const SimulateApiHarnessJobsListResponseItem = zod.object({
   job: zod.object({
@@ -91134,90 +91367,71 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
     .optional(),
   cost: zod
     .union([
-      zod.object({
-        credits: zod.union([
-          zod
+      zod.union([
+        zod.object({
+          credits: zod
             .number()
-            .min(simulateApiHarnessJobsListResponseCostOneCreditsOneMin),
-          zod.null(),
-        ]),
-        basis: zod.enum(["list_rate"]),
-        state: zod.enum(["running", "provisional", "final"]),
-        max_credits: zod.union([
-          zod
+            .min(simulateApiHarnessJobsListResponseCostOneOneCreditsMin)
+            .nullable(),
+          basis: zod.enum(["list_rate"]),
+          state: zod.enum(["running", "provisional", "final"]),
+          max_credits: zod
             .number()
             .min(1)
-            .max(simulateApiHarnessJobsListResponseCostOneMaxCreditsOneMax),
-          zod.null(),
-        ]),
-        limit_reached_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        stopped_by: zod.union([
-          zod.enum(["run_limit", "org_limit"]),
-          zod.null(),
-        ]),
-        not_started: zod
-          .number()
-          .min(simulateApiHarnessJobsListResponseCostOneNotStartedMin),
-        final_credits: zod.union([
-          zod
+            .max(simulateApiHarnessJobsListResponseCostOneOneMaxCreditsMax)
+            .nullable(),
+          limit_reached_at: zod.string().datetime({ offset: true }).nullable(),
+          stopped_by: zod.enum(["run_limit", "org_limit"]).nullable(),
+          not_started: zod
             .number()
-            .min(simulateApiHarnessJobsListResponseCostOneFinalCreditsOneMin),
-          zod.null(),
-        ]),
-        cost_final_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        cost_adjusted_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        late_usage_credits: zod.union([zod.number(), zod.null()]),
-        reason: zod
-          .union([zod.enum(["billing_off", "pricing_unavailable"]), zod.null()])
-          .optional(),
-        by_action: zod.array(
-          zod.object({
-            action: zod.enum(["simulation", "evaluations"]),
-            quantity: zod.union([
-              zod
+            .min(simulateApiHarnessJobsListResponseCostOneOneNotStartedMin),
+          final_credits: zod
+            .number()
+            .min(simulateApiHarnessJobsListResponseCostOneOneFinalCreditsMin)
+            .nullable(),
+          cost_final_at: zod.string().datetime({ offset: true }).nullable(),
+          cost_adjusted_at: zod.string().datetime({ offset: true }).nullable(),
+          late_usage_credits: zod.number().nullable(),
+          reason: zod.enum(["billing_off", "pricing_unavailable"]).nullish(),
+          by_action: zod.array(
+            zod.object({
+              action: zod.enum(["simulation", "evaluations"]),
+              quantity: zod
                 .number()
                 .min(
-                  simulateApiHarnessJobsListResponseCostOneByActionItemQuantityOneMin,
-                ),
-              zod.null(),
-            ]),
-            unit: zod.union([zod.enum(["tokens", "minutes"]), zod.null()]),
-            rate_credits: zod.union([
-              zod
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemQuantityMin,
+                )
+                .nullable(),
+              unit: zod.enum(["tokens", "minutes"]).nullable(),
+              rate_credits: zod
                 .number()
                 .min(
-                  simulateApiHarnessJobsListResponseCostOneByActionItemRateCreditsOneMin,
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemRateCreditsMin,
+                )
+                .nullable(),
+              credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemCreditsMin,
                 ),
-              zod.null(),
-            ]),
-            credits: zod
-              .number()
-              .min(
-                simulateApiHarnessJobsListResponseCostOneByActionItemCreditsMin,
-              ),
-          }),
-        ),
-        not_in_total: zod.array(
-          zod.object({
-            item: zod.enum(["not_started", "platform_failure"]),
-            count: zod
-              .number()
-              .min(
-                simulateApiHarnessJobsListResponseCostOneNotInTotalItemCountMin,
-              ),
-          }),
-        ),
-        uncounted: zod.array(zod.enum(["error_localizer", "eval_only_reruns"])),
-      }),
+            }),
+          ),
+          not_in_total: zod.array(
+            zod.object({
+              item: zod.enum(["not_started", "platform_failure"]),
+              count: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneOneNotInTotalItemCountMin,
+                ),
+            }),
+          ),
+          uncounted: zod.array(
+            zod.enum(["error_localizer", "eval_only_reruns"]),
+          ),
+        }),
+        zod.null(),
+      ]),
       zod.null(),
     ])
     .optional(),
@@ -92247,21 +92461,21 @@ export const simulateApiHarnessJobsReadResponseConsumptionAiCreditsMin = 0;
 
 export const simulateApiHarnessJobsReadResponseConsumptionSandboxSecondsMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneCreditsOneMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneCreditsMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneMaxCreditsOneMax = 2147483647;
+export const simulateApiHarnessJobsReadResponseCostOneOneMaxCreditsMax = 2147483647;
 
-export const simulateApiHarnessJobsReadResponseCostOneNotStartedMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneNotStartedMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneFinalCreditsOneMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneFinalCreditsMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneByActionItemQuantityOneMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemQuantityMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneByActionItemRateCreditsOneMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemRateCreditsMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneByActionItemCreditsMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemCreditsMin = 0;
 
-export const simulateApiHarnessJobsReadResponseCostOneNotInTotalItemCountMin = 0;
+export const simulateApiHarnessJobsReadResponseCostOneOneNotInTotalItemCountMin = 0;
 
 export const SimulateApiHarnessJobsReadResponse = zod.object({
   job: zod.object({
@@ -92510,90 +92724,71 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
     .optional(),
   cost: zod
     .union([
-      zod.object({
-        credits: zod.union([
-          zod
+      zod.union([
+        zod.object({
+          credits: zod
             .number()
-            .min(simulateApiHarnessJobsReadResponseCostOneCreditsOneMin),
-          zod.null(),
-        ]),
-        basis: zod.enum(["list_rate"]),
-        state: zod.enum(["running", "provisional", "final"]),
-        max_credits: zod.union([
-          zod
+            .min(simulateApiHarnessJobsReadResponseCostOneOneCreditsMin)
+            .nullable(),
+          basis: zod.enum(["list_rate"]),
+          state: zod.enum(["running", "provisional", "final"]),
+          max_credits: zod
             .number()
             .min(1)
-            .max(simulateApiHarnessJobsReadResponseCostOneMaxCreditsOneMax),
-          zod.null(),
-        ]),
-        limit_reached_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        stopped_by: zod.union([
-          zod.enum(["run_limit", "org_limit"]),
-          zod.null(),
-        ]),
-        not_started: zod
-          .number()
-          .min(simulateApiHarnessJobsReadResponseCostOneNotStartedMin),
-        final_credits: zod.union([
-          zod
+            .max(simulateApiHarnessJobsReadResponseCostOneOneMaxCreditsMax)
+            .nullable(),
+          limit_reached_at: zod.string().datetime({ offset: true }).nullable(),
+          stopped_by: zod.enum(["run_limit", "org_limit"]).nullable(),
+          not_started: zod
             .number()
-            .min(simulateApiHarnessJobsReadResponseCostOneFinalCreditsOneMin),
-          zod.null(),
-        ]),
-        cost_final_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        cost_adjusted_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        late_usage_credits: zod.union([zod.number(), zod.null()]),
-        reason: zod
-          .union([zod.enum(["billing_off", "pricing_unavailable"]), zod.null()])
-          .optional(),
-        by_action: zod.array(
-          zod.object({
-            action: zod.enum(["simulation", "evaluations"]),
-            quantity: zod.union([
-              zod
+            .min(simulateApiHarnessJobsReadResponseCostOneOneNotStartedMin),
+          final_credits: zod
+            .number()
+            .min(simulateApiHarnessJobsReadResponseCostOneOneFinalCreditsMin)
+            .nullable(),
+          cost_final_at: zod.string().datetime({ offset: true }).nullable(),
+          cost_adjusted_at: zod.string().datetime({ offset: true }).nullable(),
+          late_usage_credits: zod.number().nullable(),
+          reason: zod.enum(["billing_off", "pricing_unavailable"]).nullish(),
+          by_action: zod.array(
+            zod.object({
+              action: zod.enum(["simulation", "evaluations"]),
+              quantity: zod
                 .number()
                 .min(
-                  simulateApiHarnessJobsReadResponseCostOneByActionItemQuantityOneMin,
-                ),
-              zod.null(),
-            ]),
-            unit: zod.union([zod.enum(["tokens", "minutes"]), zod.null()]),
-            rate_credits: zod.union([
-              zod
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemQuantityMin,
+                )
+                .nullable(),
+              unit: zod.enum(["tokens", "minutes"]).nullable(),
+              rate_credits: zod
                 .number()
                 .min(
-                  simulateApiHarnessJobsReadResponseCostOneByActionItemRateCreditsOneMin,
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemRateCreditsMin,
+                )
+                .nullable(),
+              credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemCreditsMin,
                 ),
-              zod.null(),
-            ]),
-            credits: zod
-              .number()
-              .min(
-                simulateApiHarnessJobsReadResponseCostOneByActionItemCreditsMin,
-              ),
-          }),
-        ),
-        not_in_total: zod.array(
-          zod.object({
-            item: zod.enum(["not_started", "platform_failure"]),
-            count: zod
-              .number()
-              .min(
-                simulateApiHarnessJobsReadResponseCostOneNotInTotalItemCountMin,
-              ),
-          }),
-        ),
-        uncounted: zod.array(zod.enum(["error_localizer", "eval_only_reruns"])),
-      }),
+            }),
+          ),
+          not_in_total: zod.array(
+            zod.object({
+              item: zod.enum(["not_started", "platform_failure"]),
+              count: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneOneNotInTotalItemCountMin,
+                ),
+            }),
+          ),
+          uncounted: zod.array(
+            zod.enum(["error_localizer", "eval_only_reruns"]),
+          ),
+        }),
+        zod.null(),
+      ]),
       zod.null(),
     ])
     .optional(),
@@ -92665,21 +92860,21 @@ export const simulateApiHarnessJobsCancelResponseConsumptionAiCreditsMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseConsumptionSandboxSecondsMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneCreditsOneMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneCreditsMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneMaxCreditsOneMax = 2147483647;
+export const simulateApiHarnessJobsCancelResponseCostOneOneMaxCreditsMax = 2147483647;
 
-export const simulateApiHarnessJobsCancelResponseCostOneNotStartedMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneNotStartedMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneFinalCreditsOneMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneFinalCreditsMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneByActionItemQuantityOneMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemQuantityMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneByActionItemRateCreditsOneMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemRateCreditsMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneByActionItemCreditsMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemCreditsMin = 0;
 
-export const simulateApiHarnessJobsCancelResponseCostOneNotInTotalItemCountMin = 0;
+export const simulateApiHarnessJobsCancelResponseCostOneOneNotInTotalItemCountMin = 0;
 
 export const SimulateApiHarnessJobsCancelResponse = zod.object({
   job: zod.object({
@@ -92928,90 +93123,71 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
     .optional(),
   cost: zod
     .union([
-      zod.object({
-        credits: zod.union([
-          zod
+      zod.union([
+        zod.object({
+          credits: zod
             .number()
-            .min(simulateApiHarnessJobsCancelResponseCostOneCreditsOneMin),
-          zod.null(),
-        ]),
-        basis: zod.enum(["list_rate"]),
-        state: zod.enum(["running", "provisional", "final"]),
-        max_credits: zod.union([
-          zod
+            .min(simulateApiHarnessJobsCancelResponseCostOneOneCreditsMin)
+            .nullable(),
+          basis: zod.enum(["list_rate"]),
+          state: zod.enum(["running", "provisional", "final"]),
+          max_credits: zod
             .number()
             .min(1)
-            .max(simulateApiHarnessJobsCancelResponseCostOneMaxCreditsOneMax),
-          zod.null(),
-        ]),
-        limit_reached_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        stopped_by: zod.union([
-          zod.enum(["run_limit", "org_limit"]),
-          zod.null(),
-        ]),
-        not_started: zod
-          .number()
-          .min(simulateApiHarnessJobsCancelResponseCostOneNotStartedMin),
-        final_credits: zod.union([
-          zod
+            .max(simulateApiHarnessJobsCancelResponseCostOneOneMaxCreditsMax)
+            .nullable(),
+          limit_reached_at: zod.string().datetime({ offset: true }).nullable(),
+          stopped_by: zod.enum(["run_limit", "org_limit"]).nullable(),
+          not_started: zod
             .number()
-            .min(simulateApiHarnessJobsCancelResponseCostOneFinalCreditsOneMin),
-          zod.null(),
-        ]),
-        cost_final_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        cost_adjusted_at: zod.union([
-          zod.string().datetime({ offset: true }),
-          zod.null(),
-        ]),
-        late_usage_credits: zod.union([zod.number(), zod.null()]),
-        reason: zod
-          .union([zod.enum(["billing_off", "pricing_unavailable"]), zod.null()])
-          .optional(),
-        by_action: zod.array(
-          zod.object({
-            action: zod.enum(["simulation", "evaluations"]),
-            quantity: zod.union([
-              zod
+            .min(simulateApiHarnessJobsCancelResponseCostOneOneNotStartedMin),
+          final_credits: zod
+            .number()
+            .min(simulateApiHarnessJobsCancelResponseCostOneOneFinalCreditsMin)
+            .nullable(),
+          cost_final_at: zod.string().datetime({ offset: true }).nullable(),
+          cost_adjusted_at: zod.string().datetime({ offset: true }).nullable(),
+          late_usage_credits: zod.number().nullable(),
+          reason: zod.enum(["billing_off", "pricing_unavailable"]).nullish(),
+          by_action: zod.array(
+            zod.object({
+              action: zod.enum(["simulation", "evaluations"]),
+              quantity: zod
                 .number()
                 .min(
-                  simulateApiHarnessJobsCancelResponseCostOneByActionItemQuantityOneMin,
-                ),
-              zod.null(),
-            ]),
-            unit: zod.union([zod.enum(["tokens", "minutes"]), zod.null()]),
-            rate_credits: zod.union([
-              zod
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemQuantityMin,
+                )
+                .nullable(),
+              unit: zod.enum(["tokens", "minutes"]).nullable(),
+              rate_credits: zod
                 .number()
                 .min(
-                  simulateApiHarnessJobsCancelResponseCostOneByActionItemRateCreditsOneMin,
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemRateCreditsMin,
+                )
+                .nullable(),
+              credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemCreditsMin,
                 ),
-              zod.null(),
-            ]),
-            credits: zod
-              .number()
-              .min(
-                simulateApiHarnessJobsCancelResponseCostOneByActionItemCreditsMin,
-              ),
-          }),
-        ),
-        not_in_total: zod.array(
-          zod.object({
-            item: zod.enum(["not_started", "platform_failure"]),
-            count: zod
-              .number()
-              .min(
-                simulateApiHarnessJobsCancelResponseCostOneNotInTotalItemCountMin,
-              ),
-          }),
-        ),
-        uncounted: zod.array(zod.enum(["error_localizer", "eval_only_reruns"])),
-      }),
+            }),
+          ),
+          not_in_total: zod.array(
+            zod.object({
+              item: zod.enum(["not_started", "platform_failure"]),
+              count: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneOneNotInTotalItemCountMin,
+                ),
+            }),
+          ),
+          uncounted: zod.array(
+            zod.enum(["error_localizer", "eval_only_reruns"]),
+          ),
+        }),
+        zod.null(),
+      ]),
       zod.null(),
     ])
     .optional(),
@@ -96481,7 +96657,7 @@ export const SimulateApiLivekitCallConfigReadResponse = zod.object({
   provider_call_data: zod.record(zod.string(), zod.object({}).passthrough()),
   status: zod.string().min(1),
   ended_reason: zod.string(),
-  duration_seconds: zod.number(),
+  duration_seconds: zod.number().nullable(),
 });
 
 /**
@@ -98248,6 +98424,266 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
     base_url: zod.string().min(1),
   }),
   state: zod.string().min(1),
+});
+
+export const simulateApiRunGroupsCreateBodyEnvironmentIdsMax = 20;
+
+export const simulateApiRunGroupsCreateBodyScenarioIdsItemMax = 255;
+
+export const simulateApiRunGroupsCreateBodyScenarioIdsMax = 1000;
+
+export const simulateApiRunGroupsCreateBodyTrialsDefault = 1;
+export const simulateApiRunGroupsCreateBodyTrialsMax = 20;
+
+export const SimulateApiRunGroupsCreateBody = zod.object({
+  environment_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(simulateApiRunGroupsCreateBodyEnvironmentIdsMax)
+    .describe("One to twenty environment IDs to run together in a group."),
+  scenario_ids: zod
+    .array(
+      zod.string().min(1).max(simulateApiRunGroupsCreateBodyScenarioIdsItemMax),
+    )
+    .max(simulateApiRunGroupsCreateBodyScenarioIdsMax)
+    .optional()
+    .describe(
+      "Optional scenario keys to run in each environment; omit for all scenarios.",
+    ),
+  split: zod
+    .enum(["train", "test"])
+    .nullish()
+    .describe("Optional locked-version split to run across the group."),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiRunGroupsCreateBodyTrialsMax)
+    .default(simulateApiRunGroupsCreateBodyTrialsDefault)
+    .describe("Number of repeat trials per scenario (1..20, default 1)."),
+  seed: zod
+    .string()
+    .min(1)
+    .nullish()
+    .describe(
+      "Optional 63-bit unsigned decimal seed shared across group members.",
+    ),
+  agent_version_id: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe(
+      "Optional agent version ID override applied to compatible group members.",
+    ),
+  environment_version_id: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe("Optional environment version ID override."),
+  suite_version_id: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe("Optional scenario suite version ID override."),
+});
+
+export const SimulateApiRunGroupsRetrieveParams = zod.object({
+  group_id: zod.string(),
+});
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemEnvironmentNameMax = 255;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneTotalMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneQueuedMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneRunningMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneGradingMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneDoneMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOnePassedMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneFailedMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneNotScoredMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneInterruptedMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemCountsOneNotStartedMin = 0;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemErrorOneCodeMax = 128;
+
+export const simulateApiRunGroupsRetrieveResponseMembersItemErrorOneMessageMax = 500;
+
+export const SimulateApiRunGroupsRetrieveResponse = zod.object({
+  group_id: zod.string().uuid().describe("RunGroup ID."),
+  created_at: zod
+    .string()
+    .datetime({ offset: true })
+    .describe("Timestamp when the run group was created."),
+  member_count: zod
+    .number()
+    .min(1)
+    .describe("Total environments included in this group."),
+  members: zod
+    .array(
+      zod
+        .object({
+          environment_id: zod
+            .string()
+            .uuid()
+            .describe("Environment ID for this group member."),
+          environment_name: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiRunGroupsRetrieveResponseMembersItemEnvironmentNameMax,
+            )
+            .describe("Display name of the environment."),
+          position: zod
+            .number()
+            .min(1)
+            .describe("One-based position of this member in the group."),
+          run_test_id: zod
+            .string()
+            .uuid()
+            .nullable()
+            .describe("RunTest ID for this member, or null if launch failed."),
+          test_execution_id: zod
+            .string()
+            .uuid()
+            .nullable()
+            .describe(
+              "TestExecution ID for this member, or null if launch failed.",
+            ),
+          status: zod
+            .enum([
+              "queued",
+              "running",
+              "stop_requested",
+              "stopped",
+              "stop_unconfirmed",
+              "cleanup_failed",
+              "completed",
+              "failed",
+              "interrupted",
+            ])
+            .describe("Current derived live status of this member run."),
+          counts: zod.union([
+            zod
+              .object({
+                total: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneTotalMin,
+                  )
+                  .describe("Total trials allocated to this run."),
+                queued: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneQueuedMin,
+                  )
+                  .describe("Trials waiting to start."),
+                running: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneRunningMin,
+                  )
+                  .describe("Trials with an active call or conversation."),
+                grading: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneGradingMin,
+                  )
+                  .describe(
+                    "Trials whose call ended and are currently grading.",
+                  ),
+                done: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneDoneMin,
+                  )
+                  .describe(
+                    "Completed trials (always equals passed + failed + not_scored).",
+                  ),
+                passed: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOnePassedMin,
+                  )
+                  .describe("Done trials whose agent verdict is passed."),
+                failed: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneFailedMin,
+                  )
+                  .describe("Done trials whose agent verdict is failed."),
+                not_scored: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneNotScoredMin,
+                  )
+                  .describe(
+                    "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
+                  ),
+                interrupted: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneInterruptedMin,
+                  )
+                  .describe(
+                    "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
+                  ),
+                not_started: zod
+                  .number()
+                  .min(
+                    simulateApiRunGroupsRetrieveResponseMembersItemCountsOneNotStartedMin,
+                  )
+                  .describe(
+                    "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
+                  ),
+              })
+              .describe(
+                "Live trial summary counts for this member, or null if launch failed.",
+              ),
+            zod.null(),
+          ]),
+          error: zod.union([
+            zod
+              .object({
+                code: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateApiRunGroupsRetrieveResponseMembersItemErrorOneCodeMax,
+                  )
+                  .describe(
+                    "Machine-readable refusal or failure code for this member.",
+                  ),
+                message: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateApiRunGroupsRetrieveResponseMembersItemErrorOneMessageMax,
+                  )
+                  .describe(
+                    "Plain-English explanation of why this environment did not start.",
+                  ),
+              })
+              .describe(
+                "Per-member refusal details when status is failed; null otherwise.",
+              ),
+            zod.null(),
+          ]),
+        })
+        .describe(
+          "Ordered list of group members with their live status and counts.",
+        ),
+    )
+    .describe(
+      "Ordered list of group members with their live status and counts.",
+    ),
 });
 
 /**
@@ -103235,21 +103671,38 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
               .describe(
                 "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
               ),
-            provider: zod.string().min(1),
-            requested_at: zod.string().datetime({ offset: true }),
-            confirmed_at: zod.string().datetime({ offset: true }),
-            confirmed_by: zod.enum([
-              "sandbox_absent",
-              "provider_call_ended",
-              "cleanup_failed",
-              "provider_call_open",
-              "provider_unchecked",
-              "unchecked_no_key",
-              "unchecked_key_rejected",
-              "unchecked_no_target",
-              "unchecked_no_calls",
-              "unchecked_too_many_calls",
-            ]),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod
+              .string()
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod
+              .string()
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
             reason: zod
               .enum([
                 "no_key",
@@ -107748,6 +108201,401 @@ export const SimulateV3CallExecutionWorkersResponse = zod.object({
   state: zod.enum(["recorded", "not_kept", "unreadable"]),
 });
 
+export const SimulateV3SharedRunRetrieveParams = zod.object({
+  token: zod.string(),
+});
+
+export const simulateV3SharedRunRetrieveResponseEnvironmentNameMax = 255;
+
+export const simulateV3SharedRunRetrieveResponseVersionsAgentLabelMax = 255;
+
+export const simulateV3SharedRunRetrieveResponseVersionsEnvironmentLabelMax = 255;
+
+export const simulateV3SharedRunRetrieveResponseVersionsSuiteLabelMax = 255;
+
+export const simulateV3SharedRunRetrieveResponseCountsTotalMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsQueuedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsRunningMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsGradingMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsDoneMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsPassedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsFailedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsNotScoredMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsInterruptedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCountsNotStartedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCriticalTotalMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCriticalPassedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseCriticalFailedMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemScenarioKeyMax = 255;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemScenarioNameMax = 512;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemPersonaLabelMax = 255;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemEndedReasonOneCodeMax = 128;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemEndedReasonOneTextMax = 500;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemDurationMsMin = 0;
+
+export const simulateV3SharedRunRetrieveResponseTrialsItemTurnCountMin = 0;
+
+export const SimulateV3SharedRunRetrieveResponse = zod.object({
+  test_execution_id: zod.string().uuid().describe("Shared TestExecution ID."),
+  environment_name: zod
+    .string()
+    .min(1)
+    .max(simulateV3SharedRunRetrieveResponseEnvironmentNameMax)
+    .describe("Display name of the simulated environment."),
+  ordinal: zod
+    .number()
+    .min(1)
+    .describe("One-based run ordinal within the environment."),
+  status: zod
+    .enum([
+      "queued",
+      "running",
+      "stop_requested",
+      "stopped",
+      "stop_unconfirmed",
+      "cleanup_failed",
+      "completed",
+      "failed",
+      "interrupted",
+    ])
+    .describe("Final derived status of the shared run."),
+  started_at: zod
+    .string()
+    .datetime({ offset: true })
+    .nullable()
+    .describe("Timestamp when the run started."),
+  ended_at: zod
+    .string()
+    .datetime({ offset: true })
+    .nullable()
+    .describe("Timestamp when the run ended."),
+  versions: zod
+    .object({
+      agent_label: zod
+        .string()
+        .min(1)
+        .max(simulateV3SharedRunRetrieveResponseVersionsAgentLabelMax)
+        .nullable()
+        .describe("Pinned agent version label, or null when unversioned."),
+      environment_label: zod
+        .string()
+        .min(1)
+        .max(simulateV3SharedRunRetrieveResponseVersionsEnvironmentLabelMax)
+        .nullable()
+        .describe(
+          "Pinned environment version label, or null when unversioned.",
+        ),
+      suite_label: zod
+        .string()
+        .min(1)
+        .max(simulateV3SharedRunRetrieveResponseVersionsSuiteLabelMax)
+        .nullable()
+        .describe(
+          "Pinned scenario suite version label, or null when unversioned.",
+        ),
+    })
+    .describe("Pinned version labels for the agent, environment, and suite."),
+  counts: zod
+    .object({
+      total: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsTotalMin)
+        .describe("Total trials allocated to this run."),
+      queued: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsQueuedMin)
+        .describe("Trials waiting to start."),
+      running: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsRunningMin)
+        .describe("Trials with an active call or conversation."),
+      grading: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsGradingMin)
+        .describe("Trials whose call ended and are currently grading."),
+      done: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsDoneMin)
+        .describe(
+          "Completed trials (always equals passed + failed + not_scored).",
+        ),
+      passed: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsPassedMin)
+        .describe("Done trials whose agent verdict is passed."),
+      failed: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsFailedMin)
+        .describe("Done trials whose agent verdict is failed."),
+      not_scored: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsNotScoredMin)
+        .describe(
+          "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
+        ),
+      interrupted: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsInterruptedMin)
+        .describe(
+          "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
+        ),
+      not_started: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCountsNotStartedMin)
+        .describe(
+          "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
+        ),
+    })
+    .describe(
+      "Live trial summary counts for this member, or null if launch failed.",
+    ),
+  critical: zod
+    .object({
+      total: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCriticalTotalMin)
+        .describe("Total critical trials in this run."),
+      passed: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCriticalPassedMin)
+        .describe("Critical trials that passed."),
+      failed: zod
+        .number()
+        .min(simulateV3SharedRunRetrieveResponseCriticalFailedMin)
+        .describe("Critical trials that failed."),
+    })
+    .describe("Final critical scenario counts."),
+  stops: zod
+    .array(
+      zod
+        .object({
+          status: zod
+            .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+            .describe(
+              "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+            ),
+          kind: zod
+            .enum(["sandbox", "provider", "endpoint"])
+            .describe(
+              "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+            ),
+          provider: zod
+            .string()
+            .min(1)
+            .describe(
+              "Provider display name when kind is provider or LiveKit; null otherwise.",
+            ),
+          requested_at: zod
+            .string()
+            .datetime({ offset: true })
+            .describe("Timestamp when the stop was requested."),
+          confirmed_at: zod
+            .string()
+            .datetime({ offset: true })
+            .describe(
+              "Timestamp when stop confirmation completed, or null while pending.",
+            ),
+          confirmed_by: zod
+            .enum([
+              "sandbox_absent",
+              "provider_call_ended",
+              "cleanup_failed",
+              "provider_call_open",
+              "provider_unchecked",
+              "unchecked_no_key",
+              "unchecked_key_rejected",
+              "unchecked_no_target",
+              "unchecked_no_calls",
+              "unchecked_too_many_calls",
+            ])
+            .describe(
+              "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+            ),
+          reason: zod
+            .enum([
+              "no_key",
+              "key_rejected",
+              "no_target",
+              "no_calls",
+              "too_many_calls",
+            ])
+            .describe(
+              "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+            ),
+          check_window_minutes: zod
+            .number()
+            .describe(
+              "How long the provider check waits for open calls to end.",
+            ),
+          cleanup_grace_minutes: zod
+            .number()
+            .describe(
+              "How long a stop stays unverified before it reads cleanup_failed.",
+            ),
+        })
+        .describe(
+          "The run's Stop and how far it got confirmed; null for a run never stopped.",
+        ),
+    )
+    .describe("Recorded stop history for this run, newest first."),
+  trials: zod
+    .array(
+      zod
+        .object({
+          call_execution_id: zod
+            .string()
+            .uuid()
+            .describe("CallExecution ID for this trial."),
+          scenario_id: zod
+            .string()
+            .uuid()
+            .nullable()
+            .describe(
+              "Source scenario registration UUID, or null when absent.",
+            ),
+          scenario_key: zod
+            .string()
+            .min(1)
+            .max(simulateV3SharedRunRetrieveResponseTrialsItemScenarioKeyMax)
+            .describe(
+              "Stable execution_key matching receipts and live events.",
+            ),
+          scenario_name: zod
+            .string()
+            .min(1)
+            .max(simulateV3SharedRunRetrieveResponseTrialsItemScenarioNameMax)
+            .describe("Human-readable scenario title."),
+          persona_label: zod
+            .string()
+            .max(simulateV3SharedRunRetrieveResponseTrialsItemPersonaLabelMax)
+            .nullable()
+            .describe("Persona label for the simulated caller, or null."),
+          trial_index: zod
+            .number()
+            .min(1)
+            .describe("One-based trial repeat index for this scenario."),
+          critical: zod
+            .boolean()
+            .describe(
+              "True when this scenario is marked critical (must-pass).",
+            ),
+          state: zod
+            .enum([
+              "queued",
+              "running",
+              "grading",
+              "done",
+              "interrupted",
+              "not_started",
+            ])
+            .describe("Execution lifecycle state apart from verdict."),
+          verdict: zod
+            .enum(["passed", "failed", "unmeasured"])
+            .nullable()
+            .describe(
+              "Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state.",
+            ),
+          ended_reason: zod.union([
+            zod
+              .object({
+                code: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateV3SharedRunRetrieveResponseTrialsItemEndedReasonOneCodeMax,
+                  )
+                  .describe("Canonical failure or stop code."),
+                domain: zod
+                  .enum([
+                    "agent",
+                    "simulator",
+                    "environment",
+                    "connectivity",
+                    "infrastructure",
+                    "grading",
+                    "platform_sync",
+                    "artifact",
+                  ])
+                  .describe(
+                    "Failure attribution domain (agent, connectivity, infrastructure, etc.).",
+                  ),
+                text: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateV3SharedRunRetrieveResponseTrialsItemEndedReasonOneTextMax,
+                  )
+                  .describe(
+                    "Plain-English explanation rendered in the scenario list.",
+                  ),
+              })
+              .describe(
+                "Mapped ended reason when interrupted, not started, or errored; null otherwise.",
+              ),
+            zod.null(),
+          ]),
+          started_at: zod
+            .string()
+            .datetime({ offset: true })
+            .nullable()
+            .describe(
+              "Timestamp when the trial started, or null while queued/not started.",
+            ),
+          ended_at: zod
+            .string()
+            .datetime({ offset: true })
+            .nullable()
+            .describe(
+              "Timestamp when the trial ended, or null while still running.",
+            ),
+          duration_ms: zod
+            .number()
+            .min(simulateV3SharedRunRetrieveResponseTrialsItemDurationMsMin)
+            .nullish()
+            .describe(
+              "Authoritative trial duration in milliseconds, or null before completion.",
+            ),
+          turn_count: zod
+            .number()
+            .min(simulateV3SharedRunRetrieveResponseTrialsItemTurnCountMin)
+            .describe("Number of turns observed for this trial so far."),
+        })
+        .describe(
+          "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
+        ),
+    )
+    .describe(
+      "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
+    ),
+  shared_at: zod
+    .string()
+    .datetime({ offset: true })
+    .describe("Timestamp when this share link was created."),
+  expires_at: zod
+    .string()
+    .datetime({ offset: true })
+    .nullable()
+    .describe("Expiration timestamp for this share link, or null."),
+});
+
 export const SimulateV3TestExecutionAnalyticsParams = zod.object({
   test_execution_id: zod.string(),
 });
@@ -108963,17 +109811,23 @@ export const simulateV3TestExecutionCallsResponseExecutionSelectedScenarioKeysDe
   [];
 export const simulateV3TestExecutionCallsResponseExecutionTrialsDefault = 1;
 
+export const simulateV3TestExecutionCallsResponseExecutionResumeFinishedMin = 0;
+
+export const simulateV3TestExecutionCallsResponseExecutionResumeUnfinishedMin = 0;
+
+export const simulateV3TestExecutionCallsResponseExecutionResumeHistoryItemCallsMin = 0;
+
 export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegradeCallCountMin = 0;
 
 export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin = 0;
 
-export const simulateV3TestExecutionCallsResponseExecutionCostOneCreditsOneMin = 0;
+export const simulateV3TestExecutionCallsResponseExecutionCostOneOneCreditsMin = 0;
 
-export const simulateV3TestExecutionCallsResponseExecutionCostOneMaxCreditsOneMax = 2147483647;
+export const simulateV3TestExecutionCallsResponseExecutionCostOneOneMaxCreditsMax = 2147483647;
 
-export const simulateV3TestExecutionCallsResponseExecutionCostOneNotStartedMin = 0;
+export const simulateV3TestExecutionCallsResponseExecutionCostOneOneNotStartedMin = 0;
 
-export const simulateV3TestExecutionCallsResponseExecutionCostOneFinalCreditsOneMin = 0;
+export const simulateV3TestExecutionCallsResponseExecutionCostOneOneFinalCreditsMin = 0;
 
 export const simulateV3TestExecutionCallsResponseSummaryScoringNotApplicableMin = 0;
 
@@ -109612,21 +110466,38 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           .describe(
             "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
           ),
-        provider: zod.string().min(1),
-        requested_at: zod.string().datetime({ offset: true }),
-        confirmed_at: zod.string().datetime({ offset: true }),
-        confirmed_by: zod.enum([
-          "sandbox_absent",
-          "provider_call_ended",
-          "cleanup_failed",
-          "provider_call_open",
-          "provider_unchecked",
-          "unchecked_no_key",
-          "unchecked_key_rejected",
-          "unchecked_no_target",
-          "unchecked_no_calls",
-          "unchecked_too_many_calls",
-        ]),
+        provider: zod
+          .string()
+          .min(1)
+          .describe(
+            "Provider display name when kind is provider or LiveKit; null otherwise.",
+          ),
+        requested_at: zod
+          .string()
+          .datetime({ offset: true })
+          .describe("Timestamp when the stop was requested."),
+        confirmed_at: zod
+          .string()
+          .datetime({ offset: true })
+          .describe(
+            "Timestamp when stop confirmation completed, or null while pending.",
+          ),
+        confirmed_by: zod
+          .enum([
+            "sandbox_absent",
+            "provider_call_ended",
+            "cleanup_failed",
+            "provider_call_open",
+            "provider_unchecked",
+            "unchecked_no_key",
+            "unchecked_key_rejected",
+            "unchecked_no_target",
+            "unchecked_no_calls",
+            "unchecked_too_many_calls",
+          ])
+          .describe(
+            "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+          ),
         reason: zod
           .enum([
             "no_key",
@@ -109668,16 +110539,49 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
     seed: zod.string().min(1).optional(),
     agent_type: zod.string().min(1),
     resume: zod.object({
-      resumable: zod.boolean(),
-      finished: zod.number(),
-      unfinished: zod.number(),
-      history: zod.array(
-        zod.object({
-          at: zod.string().datetime({ offset: true }),
-          by: zod.string().uuid(),
-          calls: zod.number(),
-        }),
-      ),
+      resumable: zod
+        .boolean()
+        .describe(
+          "True when the run ended early with at least one unbilled unfinished trial.",
+        ),
+      finished: zod
+        .number()
+        .min(simulateV3TestExecutionCallsResponseExecutionResumeFinishedMin)
+        .describe(
+          "Count of finished trials that will not be re-run or re-charged; null unless resumable.",
+        ),
+      unfinished: zod
+        .number()
+        .min(simulateV3TestExecutionCallsResponseExecutionResumeUnfinishedMin)
+        .describe(
+          "Count of unfinished trials eligible to resume; null unless resumable.",
+        ),
+      history: zod
+        .array(
+          zod
+            .object({
+              at: zod
+                .string()
+                .datetime({ offset: true })
+                .describe("Timestamp when the run was resumed."),
+              by: zod
+                .string()
+                .uuid()
+                .describe(
+                  "User ID who triggered the resume, or null when system-initiated.",
+                ),
+              calls: zod
+                .number()
+                .min(
+                  simulateV3TestExecutionCallsResponseExecutionResumeHistoryItemCallsMin,
+                )
+                .describe("Number of unfinished calls queued by this resume."),
+            })
+            .describe(
+              "Chronological history of prior resume actions on this run.",
+            ),
+        )
+        .describe("Chronological history of prior resume actions on this run."),
     }),
     summary: zod.object({
       total: zod.number(),
@@ -109770,63 +110674,49 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       ),
     cost: zod
       .union([
-        zod.object({
-          credits: zod.union([
-            zod
+        zod.union([
+          zod.object({
+            credits: zod
               .number()
               .min(
-                simulateV3TestExecutionCallsResponseExecutionCostOneCreditsOneMin,
-              ),
-            zod.null(),
-          ]),
-          basis: zod.enum(["list_rate"]),
-          state: zod.enum(["running", "provisional", "final"]),
-          max_credits: zod.union([
-            zod
+                simulateV3TestExecutionCallsResponseExecutionCostOneOneCreditsMin,
+              )
+              .nullable(),
+            basis: zod.enum(["list_rate"]),
+            state: zod.enum(["running", "provisional", "final"]),
+            max_credits: zod
               .number()
               .min(1)
               .max(
-                simulateV3TestExecutionCallsResponseExecutionCostOneMaxCreditsOneMax,
-              ),
-            zod.null(),
-          ]),
-          limit_reached_at: zod.union([
-            zod.string().datetime({ offset: true }),
-            zod.null(),
-          ]),
-          stopped_by: zod.union([
-            zod.enum(["run_limit", "org_limit"]),
-            zod.null(),
-          ]),
-          not_started: zod
-            .number()
-            .min(
-              simulateV3TestExecutionCallsResponseExecutionCostOneNotStartedMin,
-            ),
-          final_credits: zod.union([
-            zod
+                simulateV3TestExecutionCallsResponseExecutionCostOneOneMaxCreditsMax,
+              )
+              .nullable(),
+            limit_reached_at: zod
+              .string()
+              .datetime({ offset: true })
+              .nullable(),
+            stopped_by: zod.enum(["run_limit", "org_limit"]).nullable(),
+            not_started: zod
               .number()
               .min(
-                simulateV3TestExecutionCallsResponseExecutionCostOneFinalCreditsOneMin,
+                simulateV3TestExecutionCallsResponseExecutionCostOneOneNotStartedMin,
               ),
-            zod.null(),
-          ]),
-          cost_final_at: zod.union([
-            zod.string().datetime({ offset: true }),
-            zod.null(),
-          ]),
-          cost_adjusted_at: zod.union([
-            zod.string().datetime({ offset: true }),
-            zod.null(),
-          ]),
-          late_usage_credits: zod.union([zod.number(), zod.null()]),
-          reason: zod
-            .union([
-              zod.enum(["billing_off", "pricing_unavailable"]),
-              zod.null(),
-            ])
-            .optional(),
-        }),
+            final_credits: zod
+              .number()
+              .min(
+                simulateV3TestExecutionCallsResponseExecutionCostOneOneFinalCreditsMin,
+              )
+              .nullable(),
+            cost_final_at: zod.string().datetime({ offset: true }).nullable(),
+            cost_adjusted_at: zod
+              .string()
+              .datetime({ offset: true })
+              .nullable(),
+            late_usage_credits: zod.number().nullable(),
+            reason: zod.enum(["billing_off", "pricing_unavailable"]).nullish(),
+          }),
+          zod.null(),
+        ]),
         zod.null(),
       ])
       .optional(),
@@ -110232,6 +111122,163 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
   ),
 });
 
+export const SimulateV3TestExecutionCostParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionCostResponseCreditsTotalMin = 0;
+
+export const simulateV3TestExecutionCostResponseFinalReasonMax = 255;
+
+export const simulateV3TestExecutionCostResponseByActionItemActionMax = 128;
+
+export const simulateV3TestExecutionCostResponseByActionItemQuantityMin = 0;
+
+export const simulateV3TestExecutionCostResponseByActionItemUnitMax = 64;
+
+export const simulateV3TestExecutionCostResponseByActionItemRateMin = 0;
+
+export const simulateV3TestExecutionCostResponseByActionItemCreditsMin = 0;
+
+export const simulateV3TestExecutionCostResponseByActionItemShareMin = 0;
+export const simulateV3TestExecutionCostResponseByActionItemShareMax = 1;
+
+export const simulateV3TestExecutionCostResponseNotInTotalItemItemMax = 255;
+
+export const simulateV3TestExecutionCostResponseNotInTotalItemAmountMin = 0;
+
+export const simulateV3TestExecutionCostResponseNotInTotalItemCurrencyMax = 16;
+
+export const simulateV3TestExecutionCostResponseHistoryItemEventMax = 255;
+
+export const simulateV3TestExecutionCostResponseHistoryItemCreditsMin = 0;
+
+export const SimulateV3TestExecutionCostResponse = zod.object({
+  credits_total: zod
+    .number()
+    .min(simulateV3TestExecutionCostResponseCreditsTotalMin)
+    .describe("Actual Future AGI credits accrued for this run."),
+  state: zod
+    .enum(["provisional", "final"])
+    .describe(
+      "provisional until usage is sealed and provider usage settles; then final.",
+    ),
+  final_reason: zod
+    .string()
+    .min(1)
+    .max(simulateV3TestExecutionCostResponseFinalReasonMax)
+    .nullable()
+    .describe(
+      "Explanation of provisional status or finalization basis, or null.",
+    ),
+  by_action: zod
+    .array(
+      zod
+        .object({
+          action: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionCostResponseByActionItemActionMax)
+            .describe(
+              "Metered action identifier (e.g. voice_call, text_call, grading).",
+            ),
+          quantity: zod
+            .number()
+            .min(simulateV3TestExecutionCostResponseByActionItemQuantityMin)
+            .describe("Measured quantity billed for this action."),
+          unit: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionCostResponseByActionItemUnitMax)
+            .describe(
+              "Unit of measurement for quantity (e.g. minutes, tokens, trials).",
+            ),
+          rate: zod
+            .number()
+            .min(simulateV3TestExecutionCostResponseByActionItemRateMin)
+            .describe("Credits charged per unit."),
+          credits: zod
+            .number()
+            .min(simulateV3TestExecutionCostResponseByActionItemCreditsMin)
+            .describe("Total credits attributed to this action."),
+          share: zod
+            .number()
+            .min(simulateV3TestExecutionCostResponseByActionItemShareMin)
+            .max(simulateV3TestExecutionCostResponseByActionItemShareMax)
+            .describe(
+              "Fraction of credits_total represented by this action (0.0 to 1.0).",
+            ),
+        })
+        .describe(
+          "Per-action credit breakdown whose credits sum to credits_total.",
+        ),
+    )
+    .describe(
+      "Per-action credit breakdown whose credits sum to credits_total.",
+    ),
+  not_in_total: zod
+    .array(
+      zod
+        .object({
+          item: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionCostResponseNotInTotalItemItemMax)
+            .describe("Description of the external or unbilled usage item."),
+          status: zod
+            .enum([
+              "billed_by_provider",
+              "customer_hosted",
+              "pending",
+              "not_charged",
+            ])
+            .describe("Why this item is excluded from credits_total."),
+          amount: zod
+            .number()
+            .min(simulateV3TestExecutionCostResponseNotInTotalItemAmountMin)
+            .nullable()
+            .describe("Reported external amount when available, or null."),
+          currency: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionCostResponseNotInTotalItemCurrencyMax)
+            .nullable()
+            .describe(
+              "ISO currency code (e.g. USD) when amount is monetary, or null.",
+            ),
+        })
+        .describe(
+          "External provider or customer-host items excluded from credits_total.",
+        ),
+    )
+    .describe(
+      "External provider or customer-host items excluded from credits_total.",
+    ),
+  history: zod
+    .array(
+      zod
+        .object({
+          at: zod
+            .string()
+            .datetime({ offset: true })
+            .describe("Timestamp of the metering or seal event."),
+          event: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionCostResponseHistoryItemEventMax)
+            .describe("Plain-English description of the cost event."),
+          credits: zod
+            .number()
+            .min(simulateV3TestExecutionCostResponseHistoryItemCreditsMin)
+            .describe(
+              "Credits delta or cumulative total recorded at this event.",
+            ),
+        })
+        .describe("Chronological metering and seal events for this run."),
+    )
+    .describe("Chronological metering and seal events for this run."),
+});
+
 export const SimulateV3TestExecutionExportParams = zod.object({
   test_execution_id: zod.string(),
 });
@@ -110268,6 +111315,1207 @@ export const SimulateV3TestExecutionExportBody = zod.object({
       "-outcome",
     ])
     .default(simulateV3TestExecutionExportBodyOrderingDefault),
+});
+
+export const SimulateV3TestExecutionLiveParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionLiveResponseCursorMax = 128;
+
+export const simulateV3TestExecutionLiveResponseRunAgentProviderMax = 64;
+
+export const simulateV3TestExecutionLiveResponseRunVersionsAgentLabelMax = 255;
+
+export const simulateV3TestExecutionLiveResponseRunVersionsEnvironmentLabelMax = 255;
+
+export const simulateV3TestExecutionLiveResponseRunVersionsSuiteLabelMax = 255;
+
+export const simulateV3TestExecutionLiveResponseRunCountsTotalMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsQueuedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsRunningMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsGradingMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsDoneMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsPassedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsFailedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsNotScoredMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsInterruptedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCountsNotStartedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCriticalTotalMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCriticalPassedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunCriticalFailedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunPauseOneProviderMax = 64;
+
+export const simulateV3TestExecutionLiveResponseRunPauseOneRetryAfterSMin = 0;
+export const simulateV3TestExecutionLiveResponseRunPauseOneRetryAfterSMax = 3600;
+
+export const simulateV3TestExecutionLiveResponseRunResumeFinishedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunResumeUnfinishedMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunResumeHistoryItemCallsMin = 0;
+
+export const simulateV3TestExecutionLiveResponseRunEpochOneIssueIdMax = 255;
+
+export const simulateV3TestExecutionLiveResponseRunEpochOneUrlMax = 1024;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemScenarioKeyMax = 255;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemScenarioNameMax = 512;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemPersonaLabelMax = 255;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemEndedReasonOneCodeMax = 128;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemEndedReasonOneTextMax = 500;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemDurationMsMin = 0;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemTurnCountMin = 0;
+
+export const SimulateV3TestExecutionLiveResponse = zod.object({
+  cursor: zod
+    .string()
+    .max(simulateV3TestExecutionLiveResponseCursorMax)
+    .describe(
+      "Opaque cursor for subsequent /live/events/?after= catch-up (str(seq) of the highest platform-assigned live-view seq, or '' when empty).",
+    ),
+  server_now: zod
+    .string()
+    .datetime({ offset: true })
+    .describe(
+      "Authoritative server clock used to compute stalled-heartbeat elapsed time.",
+    ),
+  run: zod
+    .object({
+      test_execution_id: zod
+        .string()
+        .uuid()
+        .describe("TestExecution ID for this simulation run."),
+      run_test_id: zod.string().uuid().describe("Parent RunTest ID."),
+      environment_id: zod
+        .string()
+        .uuid()
+        .nullable()
+        .describe("Harness environment ID, or null for non-environment runs."),
+      ordinal: zod
+        .number()
+        .min(1)
+        .describe("One-based ordinal of this run within its environment."),
+      status: zod
+        .enum([
+          "queued",
+          "running",
+          "stop_requested",
+          "stopped",
+          "stop_unconfirmed",
+          "cleanup_failed",
+          "completed",
+          "failed",
+          "interrupted",
+        ])
+        .describe("Derived run lifecycle status."),
+      started_at: zod
+        .string()
+        .datetime({ offset: true })
+        .nullable()
+        .describe("Timestamp when the run started, or null while queued."),
+      ended_at: zod
+        .string()
+        .datetime({ offset: true })
+        .nullable()
+        .describe(
+          "Timestamp when the run reached a terminal status, or null while active.",
+        ),
+      last_event_at: zod
+        .string()
+        .datetime({ offset: true })
+        .nullable()
+        .describe(
+          "Timestamp of the last guest-originated event; never updated by platform polls.",
+        ),
+      agent: zod
+        .object({
+          type_stage: zod
+            .enum(["call", "chat", "tool_log"])
+            .describe("Live stage view to render: call, chat, or tool_log."),
+          connector: zod
+            .enum([
+              "livekit",
+              "vapi",
+              "retell",
+              "retell_chat",
+              "phone",
+              "auto",
+              "hosted_agent",
+              "mcp_client",
+              "remote",
+              "github",
+              "archive",
+            ])
+            .describe(
+              "Backend agent connector or source kind driving this run.",
+            ),
+          provider: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveResponseRunAgentProviderMax)
+            .nullable()
+            .describe(
+              "External voice/chat provider name (e.g. vapi, retell, livekit), or null.",
+            ),
+          multi_agent: zod
+            .boolean()
+            .describe(
+              "True when the agent declares workers and should render participant lanes.",
+            ),
+        })
+        .describe("Stage type, connector, provider, and multi-agent metadata."),
+      versions: zod
+        .object({
+          agent_label: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveResponseRunVersionsAgentLabelMax)
+            .nullable()
+            .describe("Pinned agent version label, or null when unversioned."),
+          environment_label: zod
+            .string()
+            .min(1)
+            .max(
+              simulateV3TestExecutionLiveResponseRunVersionsEnvironmentLabelMax,
+            )
+            .nullable()
+            .describe(
+              "Pinned environment version label, or null when unversioned.",
+            ),
+          suite_label: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveResponseRunVersionsSuiteLabelMax)
+            .nullable()
+            .describe(
+              "Pinned scenario suite version label, or null when unversioned.",
+            ),
+        })
+        .describe(
+          "Pinned version labels for the agent, environment, and suite.",
+        ),
+      counts: zod
+        .object({
+          total: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsTotalMin)
+            .describe("Total trials allocated to this run."),
+          queued: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsQueuedMin)
+            .describe("Trials waiting to start."),
+          running: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsRunningMin)
+            .describe("Trials with an active call or conversation."),
+          grading: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsGradingMin)
+            .describe("Trials whose call ended and are currently grading."),
+          done: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsDoneMin)
+            .describe(
+              "Completed trials (always equals passed + failed + not_scored).",
+            ),
+          passed: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsPassedMin)
+            .describe("Done trials whose agent verdict is passed."),
+          failed: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsFailedMin)
+            .describe("Done trials whose agent verdict is failed."),
+          not_scored: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsNotScoredMin)
+            .describe(
+              "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
+            ),
+          interrupted: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsInterruptedMin)
+            .describe(
+              "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
+            ),
+          not_started: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCountsNotStartedMin)
+            .describe(
+              "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
+            ),
+        })
+        .describe(
+          "Live trial summary counts for this member, or null if launch failed.",
+        ),
+      critical: zod
+        .object({
+          total: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCriticalTotalMin)
+            .describe("Total critical trials in this run."),
+          passed: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCriticalPassedMin)
+            .describe("Critical trials that passed."),
+          failed: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseRunCriticalFailedMin)
+            .describe("Critical trials that failed."),
+        })
+        .describe("Final critical scenario counts."),
+      pause: zod.union([
+        zod
+          .object({
+            provider: zod
+              .string()
+              .min(1)
+              .max(simulateV3TestExecutionLiveResponseRunPauseOneProviderMax)
+              .describe("Provider returning throttle responses."),
+            status_code: zod
+              .union([zod.literal(429), zod.literal(503)])
+              .describe("HTTP throttle status code returned by the provider."),
+            retry_after_s: zod
+              .number()
+              .min(simulateV3TestExecutionLiveResponseRunPauseOneRetryAfterSMin)
+              .max(simulateV3TestExecutionLiveResponseRunPauseOneRetryAfterSMax)
+              .describe("Seconds before calls resume."),
+            since: zod
+              .string()
+              .datetime({ offset: true })
+              .describe("Timestamp when the active pause began."),
+          })
+          .describe(
+            "Active provider rate-limit pause details, or null when not paused.",
+          ),
+        zod.null(),
+      ]),
+      stop: zod.union([
+        zod
+          .object({
+            status: zod
+              .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+              .describe(
+                "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+              ),
+            kind: zod
+              .enum(["sandbox", "provider", "endpoint"])
+              .describe(
+                "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+              ),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod
+              .string()
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod
+              .string()
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
+            reason: zod
+              .enum([
+                "no_key",
+                "key_rejected",
+                "no_target",
+                "no_calls",
+                "too_many_calls",
+              ])
+              .describe(
+                "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+              ),
+            check_window_minutes: zod
+              .number()
+              .describe(
+                "How long the provider check waits for open calls to end.",
+              ),
+            cleanup_grace_minutes: zod
+              .number()
+              .describe(
+                "How long a stop stays unverified before it reads cleanup_failed.",
+              ),
+          })
+          .describe(
+            "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        zod.null(),
+      ]),
+      stops: zod
+        .array(
+          zod
+            .object({
+              status: zod
+                .enum([
+                  "requested",
+                  "confirmed",
+                  "unconfirmed",
+                  "cleanup_failed",
+                ])
+                .describe(
+                  "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+                ),
+              kind: zod
+                .enum(["sandbox", "provider", "endpoint"])
+                .describe(
+                  "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+                ),
+              provider: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Provider display name when kind is provider or LiveKit; null otherwise.",
+                ),
+              requested_at: zod
+                .string()
+                .datetime({ offset: true })
+                .describe("Timestamp when the stop was requested."),
+              confirmed_at: zod
+                .string()
+                .datetime({ offset: true })
+                .describe(
+                  "Timestamp when stop confirmation completed, or null while pending.",
+                ),
+              confirmed_by: zod
+                .enum([
+                  "sandbox_absent",
+                  "provider_call_ended",
+                  "cleanup_failed",
+                  "provider_call_open",
+                  "provider_unchecked",
+                  "unchecked_no_key",
+                  "unchecked_key_rejected",
+                  "unchecked_no_target",
+                  "unchecked_no_calls",
+                  "unchecked_too_many_calls",
+                ])
+                .describe(
+                  "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+                ),
+              reason: zod
+                .enum([
+                  "no_key",
+                  "key_rejected",
+                  "no_target",
+                  "no_calls",
+                  "too_many_calls",
+                ])
+                .describe(
+                  "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+                ),
+              check_window_minutes: zod
+                .number()
+                .describe(
+                  "How long the provider check waits for open calls to end.",
+                ),
+              cleanup_grace_minutes: zod
+                .number()
+                .describe(
+                  "How long a stop stays unverified before it reads cleanup_failed.",
+                ),
+            })
+            .describe(
+              "The run's Stop and how far it got confirmed; null for a run never stopped.",
+            ),
+        )
+        .describe("Full stop history for this run, ordered newest first."),
+      resume: zod.object({
+        resumable: zod
+          .boolean()
+          .describe(
+            "True when the run ended early with at least one unbilled unfinished trial.",
+          ),
+        finished: zod
+          .number()
+          .min(simulateV3TestExecutionLiveResponseRunResumeFinishedMin)
+          .describe(
+            "Count of finished trials that will not be re-run or re-charged; null unless resumable.",
+          ),
+        unfinished: zod
+          .number()
+          .min(simulateV3TestExecutionLiveResponseRunResumeUnfinishedMin)
+          .describe(
+            "Count of unfinished trials eligible to resume; null unless resumable.",
+          ),
+        history: zod
+          .array(
+            zod
+              .object({
+                at: zod
+                  .string()
+                  .datetime({ offset: true })
+                  .describe("Timestamp when the run was resumed."),
+                by: zod
+                  .string()
+                  .uuid()
+                  .describe(
+                    "User ID who triggered the resume, or null when system-initiated.",
+                  ),
+                calls: zod
+                  .number()
+                  .min(
+                    simulateV3TestExecutionLiveResponseRunResumeHistoryItemCallsMin,
+                  )
+                  .describe(
+                    "Number of unfinished calls queued by this resume.",
+                  ),
+              })
+              .describe(
+                "Chronological history of prior resume actions on this run.",
+              ),
+          )
+          .describe(
+            "Chronological history of prior resume actions on this run.",
+          ),
+      }),
+      epoch: zod.union([
+        zod
+          .object({
+            fix_run_id: zod
+              .string()
+              .uuid()
+              .describe("ID of the parent AgentFixRun (Epoch)."),
+            issue_id: zod
+              .string()
+              .min(1)
+              .max(simulateV3TestExecutionLiveResponseRunEpochOneIssueIdMax)
+              .nullable()
+              .describe(
+                "Source Error Feed issue identifier, or null when not launched from an issue.",
+              ),
+            step: zod
+              .enum(["variations", "reproduce", "diagnose", "search", "verify"])
+              .describe(
+                "Epoch stage this run belongs to (e.g. reproduce, verify).",
+              ),
+            url: zod
+              .string()
+              .min(1)
+              .max(simulateV3TestExecutionLiveResponseRunEpochOneUrlMax)
+              .describe("App-relative path to the Epoch progress page."),
+          })
+          .describe(
+            "Parent Epoch context when this run is part of an improvement run, else null.",
+          ),
+        zod.null(),
+      ]),
+      group: zod.union([
+        zod
+          .object({
+            id: zod.string().uuid().describe("Run group ID."),
+            member_count: zod
+              .number()
+              .min(1)
+              .describe("Total number of environment runs in this group."),
+            position: zod
+              .number()
+              .min(1)
+              .describe("One-based position of this run inside the group."),
+          })
+          .describe(
+            "Parent run group reference when launched across multiple environments, else null.",
+          ),
+        zod.null(),
+      ]),
+      listen_live: zod
+        .object({
+          available: zod
+            .boolean()
+            .describe(
+              "True when at least one active call currently has a live listen stream.",
+            ),
+          reason: zod
+            .enum([
+              "provider_unsupported",
+              "not_supported_for_provider",
+              "not_connected",
+              "not_ready",
+              "call_ended",
+              "expired",
+              "unavailable",
+            ])
+            .nullable()
+            .describe(
+              "Why Listen live is unavailable, or null when available is true.",
+            ),
+        })
+        .describe(
+          "Whether live audio listening is currently available for this run.",
+        ),
+    })
+    .describe(
+      "Derived run-level live metadata, counts, banners, and stop/resume state.",
+    ),
+  trials: zod
+    .array(
+      zod
+        .object({
+          call_execution_id: zod
+            .string()
+            .uuid()
+            .describe("CallExecution ID for this trial."),
+          scenario_id: zod
+            .string()
+            .uuid()
+            .nullable()
+            .describe(
+              "Source scenario registration UUID, or null when absent.",
+            ),
+          scenario_key: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveResponseTrialsItemScenarioKeyMax)
+            .describe(
+              "Stable execution_key matching receipts and live events.",
+            ),
+          scenario_name: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveResponseTrialsItemScenarioNameMax)
+            .describe("Human-readable scenario title."),
+          persona_label: zod
+            .string()
+            .max(simulateV3TestExecutionLiveResponseTrialsItemPersonaLabelMax)
+            .nullable()
+            .describe("Persona label for the simulated caller, or null."),
+          trial_index: zod
+            .number()
+            .min(1)
+            .describe("One-based trial repeat index for this scenario."),
+          critical: zod
+            .boolean()
+            .describe(
+              "True when this scenario is marked critical (must-pass).",
+            ),
+          state: zod
+            .enum([
+              "queued",
+              "running",
+              "grading",
+              "done",
+              "interrupted",
+              "not_started",
+            ])
+            .describe("Execution lifecycle state apart from verdict."),
+          verdict: zod
+            .enum(["passed", "failed", "unmeasured"])
+            .nullable()
+            .describe(
+              "Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state.",
+            ),
+          ended_reason: zod.union([
+            zod
+              .object({
+                code: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateV3TestExecutionLiveResponseTrialsItemEndedReasonOneCodeMax,
+                  )
+                  .describe("Canonical failure or stop code."),
+                domain: zod
+                  .enum([
+                    "agent",
+                    "simulator",
+                    "environment",
+                    "connectivity",
+                    "infrastructure",
+                    "grading",
+                    "platform_sync",
+                    "artifact",
+                  ])
+                  .describe(
+                    "Failure attribution domain (agent, connectivity, infrastructure, etc.).",
+                  ),
+                text: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateV3TestExecutionLiveResponseTrialsItemEndedReasonOneTextMax,
+                  )
+                  .describe(
+                    "Plain-English explanation rendered in the scenario list.",
+                  ),
+              })
+              .describe(
+                "Mapped ended reason when interrupted, not started, or errored; null otherwise.",
+              ),
+            zod.null(),
+          ]),
+          started_at: zod
+            .string()
+            .datetime({ offset: true })
+            .nullable()
+            .describe(
+              "Timestamp when the trial started, or null while queued/not started.",
+            ),
+          ended_at: zod
+            .string()
+            .datetime({ offset: true })
+            .nullable()
+            .describe(
+              "Timestamp when the trial ended, or null while still running.",
+            ),
+          duration_ms: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseTrialsItemDurationMsMin)
+            .nullish()
+            .describe(
+              "Authoritative trial duration in milliseconds, or null before completion.",
+            ),
+          turn_count: zod
+            .number()
+            .min(simulateV3TestExecutionLiveResponseTrialsItemTurnCountMin)
+            .describe("Number of turns observed for this trial so far."),
+        })
+        .describe(
+          "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
+        ),
+    )
+    .describe(
+      "Per-trial live state and verdict rows in suite/trial order (bounded to at most 500 trials per run in v1).",
+    ),
+});
+
+export const SimulateV3TestExecutionLiveEventsParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionLiveEventsQueryAfterMax = 128;
+
+export const simulateV3TestExecutionLiveEventsQueryLimitDefault = 200;
+export const simulateV3TestExecutionLiveEventsQueryLimitMax = 500;
+
+export const simulateV3TestExecutionLiveEventsQueryScenarioKeyMax = 255;
+
+export const SimulateV3TestExecutionLiveEventsQueryParams = zod.object({
+  after: zod
+    .string()
+    .max(simulateV3TestExecutionLiveEventsQueryAfterMax)
+    .optional()
+    .describe(
+      "Opaque cursor from /live/ or a prior /live/events/ response (str(seq)); returns events strictly after this platform-assigned sequence number.",
+    ),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateV3TestExecutionLiveEventsQueryLimitMax)
+    .default(simulateV3TestExecutionLiveEventsQueryLimitDefault)
+    .describe("Maximum number of live events to return (1..500, default 200)."),
+  scenario_key: zod
+    .string()
+    .min(1)
+    .max(simulateV3TestExecutionLiveEventsQueryScenarioKeyMax)
+    .optional()
+    .describe(
+      "Optional execution_key filter to return events for a single trial.",
+    ),
+});
+
+export const simulateV3TestExecutionLiveEventsResponseEventsItemScenarioKeyMax = 255;
+
+export const simulateV3TestExecutionLiveEventsResponseCursorMax = 128;
+
+export const SimulateV3TestExecutionLiveEventsResponse = zod.object({
+  events: zod
+    .array(
+      zod
+        .object({
+          seq: zod
+            .number()
+            .min(1)
+            .describe(
+              "Platform-assigned 1-based per-run sequence counter, strictly contiguous across LiveViewEventType events (assigned inside the ingest transaction via select_for_update).",
+            ),
+          type: zod
+            .enum([
+              "stage_changed",
+              "parallelism_degraded",
+              "world_unhealthy",
+              "scenario_started",
+              "scenario_retried",
+              "call_connected",
+              "heartbeat",
+              "scenario_turn",
+              "scenario_grading",
+              "provider_paused",
+              "provider_resumed",
+              "call_monitor",
+              "terminal",
+            ])
+            .describe("Live-view event type; noisy log events are excluded."),
+          at: zod
+            .string()
+            .datetime({ offset: true })
+            .describe("Timestamp when the event was recorded."),
+          scenario_key: zod
+            .string()
+            .min(1)
+            .max(
+              simulateV3TestExecutionLiveEventsResponseEventsItemScenarioKeyMax,
+            )
+            .nullable()
+            .describe(
+              "Trial execution_key for per-trial events, or null for run-level events.",
+            ),
+          payload: zod
+            .record(
+              zod.string(),
+              zod.object({}).passthrough().describe("Any valid JSON value."),
+            )
+            .describe(
+              "Event-type-specific payload (redacted for call_monitor; never contains listen_url).",
+            ),
+        })
+        .describe("Live events in ascending contiguous seq order."),
+    )
+    .describe("Live events in ascending contiguous seq order."),
+  cursor: zod
+    .string()
+    .max(simulateV3TestExecutionLiveEventsResponseCursorMax)
+    .describe(
+      "Opaque cursor after the last returned event (str(seq), or '' when empty).",
+    ),
+  has_more: zod
+    .boolean()
+    .describe("True when additional events exist beyond this page."),
+});
+
+export const SimulateV3TestExecutionLiveTrialParams = zod.object({
+  test_execution_id: zod.string(),
+  call_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemScenarioKeyMax = 255;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemTurnMin = 0;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemParticipantMax = 120;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemStartMsMin = 0;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemEndMsMin = 0;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemTextMax = 4000;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemIdMax = 128;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemNameMax = 255;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemLatencyMsMin = 0;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemArgsPreviewMax = 500;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemResultPreviewMax = 500;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemHandoffOneFromMax = 120;
+
+export const simulateV3TestExecutionLiveTrialResponseTurnsItemHandoffOneToMax = 120;
+
+export const simulateV3TestExecutionLiveTrialResponseSubgoalsItemNameMax = 255;
+
+export const simulateV3TestExecutionLiveTrialResponseEvalsItemIdMax = 255;
+
+export const simulateV3TestExecutionLiveTrialResponseEvalsItemNameMax = 255;
+
+export const simulateV3TestExecutionLiveTrialResponseRecordingOneDurationMsMin = 0;
+
+export const simulateV3TestExecutionLiveTrialResponseListenUrlMax = 2048;
+
+export const simulateV3TestExecutionLiveTrialResponseListenLivekitUrlMax = 2048;
+
+export const simulateV3TestExecutionLiveTrialResponseListenLivekitTokenMax = 4096;
+
+export const SimulateV3TestExecutionLiveTrialResponse = zod.object({
+  turns: zod
+    .array(
+      zod
+        .object({
+          scenario_key: zod
+            .string()
+            .min(1)
+            .max(
+              simulateV3TestExecutionLiveTrialResponseTurnsItemScenarioKeyMax,
+            )
+            .describe(
+              "Trial execution_key matching the receipt's scenario_key.",
+            ),
+          turn: zod
+            .number()
+            .min(simulateV3TestExecutionLiveTrialResponseTurnsItemTurnMin)
+            .describe("Zero-based monotonic turn index within the trial."),
+          role: zod
+            .enum(["caller", "agent", "worker", "system"])
+            .describe(
+              "Speaker role for the turn: caller, agent, worker, or system.",
+            ),
+          participant: zod
+            .string()
+            .max(
+              simulateV3TestExecutionLiveTrialResponseTurnsItemParticipantMax,
+            )
+            .describe(
+              "Display name or participant identifier for the speaker.",
+            ),
+          start_ms: zod
+            .number()
+            .min(simulateV3TestExecutionLiveTrialResponseTurnsItemStartMsMin)
+            .describe(
+              "Monotonic offset in milliseconds from trial start when the turn began.",
+            ),
+          end_ms: zod
+            .number()
+            .min(simulateV3TestExecutionLiveTrialResponseTurnsItemEndMsMin)
+            .nullable()
+            .describe(
+              "Monotonic offset in milliseconds when the turn ended, or null if unknown.",
+            ),
+          text: zod
+            .string()
+            .max(simulateV3TestExecutionLiveTrialResponseTurnsItemTextMax)
+            .describe(
+              "Redacted utterance or chat message text, capped at 4000 characters.",
+            ),
+          truncated: zod
+            .boolean()
+            .describe(
+              "True when text or tool previews were truncated to stay within payload limits.",
+            ),
+          interrupted: zod
+            .boolean()
+            .describe(
+              "True when the utterance was interrupted by caller barge-in.",
+            ),
+          tool_calls: zod
+            .array(
+              zod
+                .object({
+                  id: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemIdMax,
+                    )
+                    .describe(
+                      "Stable identifier for this tool invocation within the trial.",
+                    ),
+                  name: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemNameMax,
+                    )
+                    .describe(
+                      "Name of the tool invoked by the agent or worker.",
+                    ),
+                  status: zod
+                    .enum(["pending", "ok", "error"])
+                    .describe(
+                      "Execution status of the tool call: pending, ok, or error.",
+                    ),
+                  latency_ms: zod
+                    .number()
+                    .min(
+                      simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemLatencyMsMin,
+                    )
+                    .nullable()
+                    .describe(
+                      "Measured tool execution latency in milliseconds, or null while pending.",
+                    ),
+                  args_preview: zod
+                    .string()
+                    .max(
+                      simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemArgsPreviewMax,
+                    )
+                    .describe(
+                      "Redacted preview of the tool call arguments, capped at 500 characters.",
+                    ),
+                  result_preview: zod
+                    .string()
+                    .max(
+                      simulateV3TestExecutionLiveTrialResponseTurnsItemToolCallsItemResultPreviewMax,
+                    )
+                    .describe(
+                      "Redacted preview of the tool call result, capped at 500 characters.",
+                    ),
+                })
+                .describe(
+                  "Inline tool calls executed during this turn (empty list when none).",
+                ),
+            )
+            .describe(
+              "Inline tool calls executed during this turn (empty list when none).",
+            ),
+          handoff: zod.union([
+            zod
+              .object({
+                from: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateV3TestExecutionLiveTrialResponseTurnsItemHandoffOneFromMax,
+                  )
+                  .describe(
+                    "Identifier or label of the participant handing off control.",
+                  ),
+                to: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateV3TestExecutionLiveTrialResponseTurnsItemHandoffOneToMax,
+                  )
+                  .describe(
+                    "Identifier or label of the participant receiving control.",
+                  ),
+              })
+              .describe(
+                "Multi-agent handoff triggered during this turn, or null.",
+              ),
+            zod.null(),
+          ]),
+        })
+        .describe(
+          "Ordered conversation turns (live events while running; receipt transcript once final).",
+        ),
+    )
+    .describe(
+      "Ordered conversation turns (live events while running; receipt transcript once final).",
+    ),
+  subgoals: zod
+    .array(
+      zod
+        .object({
+          name: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveTrialResponseSubgoalsItemNameMax)
+            .describe("Sub-goal name."),
+          passed: zod
+            .boolean()
+            .nullable()
+            .describe(
+              "True if held, false if failed, or null while pending/unmeasured.",
+            ),
+          result: zod
+            .enum([
+              "passed",
+              "failed",
+              "not_applicable",
+              "inconclusive",
+              "unmeasured",
+              "pending",
+            ])
+            .describe("Normalized sub-goal result state."),
+          reason: zod
+            .string()
+            .nullable()
+            .describe(
+              "Explanation for why the sub-goal held or failed, or null.",
+            ),
+          judged: zod
+            .boolean()
+            .describe(
+              "True when settled by an LLM judge; false for deterministic checks.",
+            ),
+        })
+        .describe("Sub-goal results for this trial (empty list until graded)."),
+    )
+    .describe("Sub-goal results for this trial (empty list until graded)."),
+  evals: zod
+    .array(
+      zod
+        .object({
+          id: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveTrialResponseEvalsItemIdMax)
+            .describe("Evaluation identifier."),
+          name: zod
+            .string()
+            .min(1)
+            .max(simulateV3TestExecutionLiveTrialResponseEvalsItemNameMax)
+            .describe("Human-readable evaluation name."),
+          kind: zod
+            .enum(["metric", "checkpoint", "evaluation"])
+            .describe("Evaluation kind: metric, checkpoint, or evaluation."),
+          score: zod
+            .number()
+            .nullable()
+            .describe("Numeric evaluation score when applicable, else null."),
+          passed: zod
+            .boolean()
+            .nullable()
+            .describe("Boolean pass verdict when applicable, else null."),
+          reason: zod
+            .string()
+            .nullable()
+            .describe("Evaluation explanation text, or null."),
+          status: zod
+            .enum(["pending", "succeeded", "failed", "timed_out", "skipped"])
+            .describe("Scoring status of this evaluation."),
+          required: zod
+            .boolean()
+            .describe("True when failing this evaluation fails the trial."),
+        })
+        .describe(
+          "Evaluation results for this trial (empty list until graded).",
+        ),
+    )
+    .describe("Evaluation results for this trial (empty list until graded)."),
+  recording: zod.union([
+    zod
+      .object({
+        combined_url: zod
+          .string()
+          .url()
+          .min(1)
+          .nullable()
+          .describe("Signed URL for the combined call recording, or null."),
+        stereo_url: zod
+          .string()
+          .url()
+          .min(1)
+          .nullable()
+          .describe(
+            "Signed URL for the stereo recording (caller left, agent right), or null.",
+          ),
+        customer_url: zod
+          .string()
+          .url()
+          .min(1)
+          .nullable()
+          .describe("Signed URL for the isolated caller audio track, or null."),
+        assistant_url: zod
+          .string()
+          .url()
+          .min(1)
+          .nullable()
+          .describe("Signed URL for the isolated agent audio track, or null."),
+        duration_ms: zod
+          .number()
+          .min(
+            simulateV3TestExecutionLiveTrialResponseRecordingOneDurationMsMin,
+          )
+          .nullable()
+          .describe("Monotonic recording duration in milliseconds, or null."),
+      })
+      .describe(
+        "Recording tracks once artifacts are sealed, or null while live.",
+      ),
+    zod.null(),
+  ]),
+  listen: zod
+    .object({
+      available: zod
+        .boolean()
+        .describe(
+          "True when an active live listen stream or room token is ready for this trial.",
+        ),
+      mode: zod
+        .enum(["vapi_ws", "livekit"])
+        .nullish()
+        .describe(
+          "Live audio transport mode (vapi_ws or livekit), or null when unavailable.",
+        ),
+      provider: zod
+        .enum(["vapi", "livekit"])
+        .nullish()
+        .describe(
+          "Monitor provider (vapi or livekit), or null when unavailable.",
+        ),
+      url: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionLiveTrialResponseListenUrlMax)
+        .nullish()
+        .describe(
+          "Ephemeral Vapi capability WebSocket URL while live; null otherwise. Never logged or shared.",
+        ),
+      livekit_url: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionLiveTrialResponseListenLivekitUrlMax)
+        .nullish()
+        .describe(
+          "LiveKit WebSocket server origin for subscribe-only live listening; null otherwise.",
+        ),
+      livekit_token: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionLiveTrialResponseListenLivekitTokenMax)
+        .nullish()
+        .describe(
+          "Short-lived subscribe-only hidden LiveKit viewer JWT; null otherwise. Never logged or shared.",
+        ),
+      expires_at: zod
+        .string()
+        .datetime({ offset: true })
+        .nullish()
+        .describe(
+          "RFC 3339 UTC timestamp when the listen URL or viewer token expires, or null.",
+        ),
+      reason: zod
+        .enum([
+          "provider_unsupported",
+          "not_supported_for_provider",
+          "not_connected",
+          "not_ready",
+          "call_ended",
+          "expired",
+          "unavailable",
+        ])
+        .nullish()
+        .describe("Why live listening is unavailable, or null when available."),
+    })
+    .describe(
+      "Live audio monitoring availability and capability URL (members only).",
+    ),
+  final: zod
+    .boolean()
+    .describe(
+      "True once the trial's receipt has landed and overrides live turn projections.",
+    ),
 });
 
 /**
@@ -110325,6 +112573,68 @@ export const SimulateV3TestExecutionReliabilityResponse = zod.object({
       call_ids: zod.array(zod.string().min(1)),
     }),
   ),
+});
+
+export const SimulateV3TestExecutionResumePlanParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionResumePlanResponseUnfinishedItemScenarioKeyMax = 255;
+
+export const simulateV3TestExecutionResumePlanResponseUnfinishedItemScenarioNameMax = 512;
+
+export const simulateV3TestExecutionResumePlanResponseFinishedCountMin = 0;
+
+export const simulateV3TestExecutionResumePlanResponseExternalActionToolsItemMax = 255;
+
+export const SimulateV3TestExecutionResumePlanResponse = zod.object({
+  unfinished: zod
+    .array(
+      zod
+        .object({
+          scenario_key: zod
+            .string()
+            .min(1)
+            .max(
+              simulateV3TestExecutionResumePlanResponseUnfinishedItemScenarioKeyMax,
+            )
+            .optional()
+            .describe("Execution scenario_key of the unfinished trial."),
+          scenario_name: zod
+            .string()
+            .min(1)
+            .max(
+              simulateV3TestExecutionResumePlanResponseUnfinishedItemScenarioNameMax,
+            )
+            .describe("Human-readable name of the scenario to restart."),
+          trial_index: zod
+            .number()
+            .min(1)
+            .describe(
+              "One-based trial repeat index that will restart from its seed.",
+            ),
+        })
+        .describe("Unfinished trials that will restart from their seed."),
+    )
+    .describe("Unfinished trials that will restart from their seed."),
+  finished_count: zod
+    .number()
+    .min(simulateV3TestExecutionResumePlanResponseFinishedCountMin)
+    .describe(
+      "Finished trials that will remain untouched and will not be charged again.",
+    ),
+  external_action_tools: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateV3TestExecutionResumePlanResponseExternalActionToolsItemMax,
+        ),
+    )
+    .describe(
+      "Tools flagged as reaching live external systems that could repeat on retry.",
+    ),
 });
 
 /**
@@ -110544,6 +112854,62 @@ export const SimulateV3TestExecutionSandboxLogsResponse = zod.object({
       ),
     }),
   ),
+});
+
+/**
+ * GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.
+ */
+export const SimulateV3TestExecutionShareRetrieveParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionShareRetrieveResponseTokenMax = 128;
+
+export const SimulateV3TestExecutionShareRetrieveResponse = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(simulateV3TestExecutionShareRetrieveResponseTokenMax)
+    .describe("Opaque share token resolving the public read-only report."),
+  url: zod.string().url().min(1).describe("Shareable read-only report URL."),
+  expires_at: zod
+    .string()
+    .datetime({ offset: true })
+    .nullable()
+    .describe(
+      "Expiration timestamp for this link, or null when it does not expire automatically.",
+    ),
+  created_at: zod
+    .string()
+    .datetime({ offset: true })
+    .describe("Timestamp when the share link was created."),
+});
+
+/**
+ * GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.
+ */
+export const SimulateV3TestExecutionShareCreateParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionShareCreateBodyExpiresInDaysMax = 365;
+
+export const SimulateV3TestExecutionShareCreateBody = zod.object({
+  expires_in_days: zod
+    .number()
+    .min(1)
+    .max(simulateV3TestExecutionShareCreateBodyExpiresInDaysMax)
+    .nullish()
+    .describe(
+      "Optional expiration window in days (1..365); null creates a non-expiring link until revoked.",
+    ),
+});
+
+/**
+ * GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.
+ */
+export const SimulateV3TestExecutionShareRevokeParams = zod.object({
+  test_execution_id: zod.string(),
 });
 
 export const SimulateV3TestExecutionTracesParams = zod.object({

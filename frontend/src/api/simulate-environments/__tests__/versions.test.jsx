@@ -595,6 +595,22 @@ describe("useRunPlan", () => {
     );
   });
 
+  it("sends trials param and keys by trials when provided", async () => {
+    axios.get.mockResolvedValue({ data: { ...PLAN, conversations: 12 } });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { trials: 3 } },
+    );
+    expect(runPlanKey("env-1", {}, null, null, null, 3)).not.toEqual(
+      runPlanKey("env-1", {}, null, null, null, 1),
+    );
+  });
+
   it("asks with no params for the defaults", async () => {
     axios.get.mockResolvedValue({ data: PLAN });
     const { result } = renderHook(() => useRunPlan("env-1", {}), { wrapper });

@@ -1,4 +1,10 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
 import {
@@ -33,7 +39,11 @@ import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
-import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
+import {
+  getRunByIdempotencyKey,
+  runHarnessEnvironment,
+} from "src/api/simulate-environments/harnessEnvironments";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import {
   refreshAfterRunStart,
   runSimulationTarget,
@@ -80,7 +90,32 @@ import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
-import { inlineRunError } from "./run/runErrors";
+import {
+  inlineRunError,
+  isRunNotCreatedError,
+  isRunSubmitUnconfirmed,
+} from "./run/runErrors";
+import {
+  LIVE_RUN_PLAN_COPY,
+  RUN_SUBMIT_OUTCOME,
+} from "./run/liveRunPlan.constants";
+import {
+  hasConnectedAgent,
+  isAgentConnectionPending,
+} from "./run/hasConnectedAgent";
+import NoAgentRunState from "./run/NoAgentRunState";
+import RunSubmitOutcomeBanner from "./run/RunSubmitOutcomeBanner";
+import {
+  captureUnconfirmedSubmissionScope,
+  clearSubmissionInFlight,
+  clearUnconfirmedSubmission,
+  isSameUnconfirmedSubmissionScope,
+  isSubmissionInFlight,
+  markSubmissionInFlight,
+  readUnconfirmedSubmission,
+  subscribeUnconfirmedSubmissionStore,
+  writeUnconfirmedSubmission,
+} from "./run/unconfirmedSubmissionStore";
 import useWorkspaceTab, {
   AGENT_VERSIONS_PARAM,
 } from "./helpers/useWorkspaceTab";
@@ -247,7 +282,54 @@ export default function EnvironmentWorkspace() {
   const queryClient = useQueryClient();
   const pendingSubmission = useRef(null);
   // { ids, trials, initialPicks, seed, request, collapsed } of the run awaiting version picks.
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const [runDialog, setRunDialog] = useState(null);
+  const submissionEnvId = env?.id || envId;
+  const currentSubmissionScope = captureUnconfirmedSubmissionScope();
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+  const currentSubmissionTargetRef = useRef({
+    envId: submissionEnvId,
+    scope: currentSubmissionScope,
+  });
+  currentSubmissionTargetRef.current = {
+    envId: submissionEnvId,
+    scope: currentSubmissionScope,
+  };
+  const isCurrentSubmissionTarget = (targetEnvId, targetScope) =>
+    isMountedRef.current &&
+    currentSubmissionTargetRef.current.envId === targetEnvId &&
+    isSameUnconfirmedSubmissionScope(
+      currentSubmissionTargetRef.current.scope,
+      targetScope,
+    );
+  const unconfirmedSubmission = useSyncExternalStore(
+    subscribeUnconfirmedSubmissionStore,
+    () => readUnconfirmedSubmission(submissionEnvId, currentSubmissionScope),
+  );
+  const submissionInFlight = useSyncExternalStore(
+    subscribeUnconfirmedSubmissionStore,
+    () => isSubmissionInFlight(submissionEnvId, currentSubmissionScope),
+  );
+  const previousSubmissionEnvRef = useRef(submissionEnvId);
+  useEffect(() => {
+    if (
+      previousSubmissionEnvRef.current &&
+      submissionEnvId &&
+      previousSubmissionEnvRef.current !== submissionEnvId
+    ) {
+      setRunDialog(null);
+    }
+    previousSubmissionEnvRef.current = submissionEnvId;
+  }, [submissionEnvId]);
+  const submitUnconfirmed = liveViewEnabled && Boolean(unconfirmedSubmission);
   const runRequests = useRef(0);
   // Where runs go through the run plan.
   const planned = source === "harness" && Boolean(env?.versioning?.enabled);
@@ -264,87 +346,229 @@ export default function EnvironmentWorkspace() {
       split,
       exclude,
       maxCredits,
+      targetEnvId,
+      targetScope,
+      unscorableKeys,
+      liveViewAtDispatch,
     }) => {
-      // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
-      // with unscorable cases names the rest instead. Run-all of a split sends no
-      // keys: the server runs the split's.
-      const leftOut = new Set(exclude || []);
-      const scenarioIds =
-        ids === undefined && !split && unscorable.size
-          ? (
-              await resolveScenarioSelection(env.id, {
-                mode: "all",
-                pick: runnableScenarioKey,
-              })
-            ).filter((key) => key && !unscorable.has(key) && !leftOut.has(key))
-          : ids;
-      const excludeIds =
-        scenarioIds === undefined && !split && leftOut.size
-          ? [...leftOut]
-          : undefined;
-      const selection = JSON.stringify([
-        env.id,
-        scenarioIds ?? null,
-        trials || 1,
-        picks?.agent ?? null,
-        picks?.environment ?? null,
-        picks?.suite ?? null,
-        seed ?? null,
-        split ?? null,
-        excludeIds ?? null,
-        maxCredits ?? null,
-      ]);
-      if (pendingSubmission.current?.selection !== selection) {
-        pendingSubmission.current = {
-          selection,
-          key: harnessIdempotencyKey(),
-        };
+      const dispatchEnvId = targetEnvId || env.id;
+      const dispatchUnscorable = unscorableKeys ?? unscorable;
+      const dispatchToken = Symbol("run-submission");
+      markSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+      try {
+        // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
+        // with unscorable cases names the rest instead. Run-all of a split sends no
+        // keys: the server runs the split's.
+        const leftOut = new Set(exclude || []);
+        const scenarioIds =
+          ids === undefined && !split && dispatchUnscorable.size
+            ? (
+                await resolveScenarioSelection(dispatchEnvId, {
+                  mode: "all",
+                  pick: runnableScenarioKey,
+                })
+              ).filter(
+                (key) => key && !dispatchUnscorable.has(key) && !leftOut.has(key),
+              )
+            : ids;
+        const excludeIds =
+          scenarioIds === undefined && !split && leftOut.size
+            ? [...leftOut]
+            : undefined;
+        const selection = JSON.stringify([
+          dispatchEnvId,
+          scenarioIds ?? null,
+          trials || 1,
+          picks?.agent ?? null,
+          picks?.environment ?? null,
+          picks?.suite ?? null,
+          seed ?? null,
+          split ?? null,
+          excludeIds ?? null,
+          maxCredits ?? null,
+        ]);
+        if (pendingSubmission.current?.selection !== selection) {
+          pendingSubmission.current = {
+            envId: dispatchEnvId,
+            selection,
+            key: harnessIdempotencyKey(),
+          };
+        }
+        const idempotencyKey = pendingSubmission.current.key;
+        const run = await runHarnessEnvironment(
+          dispatchEnvId,
+          scenarioIds,
+          trials || 1,
+          idempotencyKey,
+          picks,
+          seed,
+          split,
+          excludeIds,
+          maxCredits,
+        );
+        if (
+          (liveViewAtDispatch ?? liveViewEnabled) &&
+          isRunSubmitUnconfirmed(run)
+        ) {
+          const resolvedKey = run.idempotency_key || idempotencyKey || null;
+          const record = {
+            code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+            idempotencyKey: resolvedKey,
+          };
+          writeUnconfirmedSubmission(dispatchEnvId, record, targetScope);
+          clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+          return {
+            run,
+            idempotencyKey: resolvedKey,
+            unconfirmedRecord: record,
+          };
+        }
+        clearUnconfirmedSubmission(dispatchEnvId, targetScope, {
+          expectedKey: idempotencyKey,
+        });
+        clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+        return { run, idempotencyKey, unconfirmedRecord: null };
+      } catch (err) {
+        clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+        throw err;
       }
-      return runHarnessEnvironment(
-        env.id,
-        scenarioIds,
-        trials || 1,
-        pendingSubmission.current.key,
-        picks,
-        seed,
-        split,
-        excludeIds,
-        maxCredits,
-      );
     },
-    onSuccess: (run) => {
-      pendingSubmission.current = null;
-      setRunDialog(null);
-      refreshAfterRunStart(queryClient, env.id, run.run_test_id);
-      navigate(
-        paths.dashboard.simulate.environments.execution(
-          env.id,
-          run.run_test_id,
-          run.test_execution_id,
-        ),
-        run.job_id ? { state: { harnessJobId: run.job_id } } : undefined,
+    onSuccess: (
+      { run, idempotencyKey, unconfirmedRecord },
+      { targetEnvId, targetScope },
+    ) => {
+      const dispatchEnvId = targetEnvId || env.id;
+      const stillCurrent = isCurrentSubmissionTarget(
+        dispatchEnvId,
+        targetScope,
       );
+      if (unconfirmedRecord) {
+        if (stillCurrent) {
+          findSubmittedRunMutation.reset();
+        }
+        return;
+      }
+      if (pendingSubmission.current?.key === idempotencyKey) {
+        pendingSubmission.current = null;
+      }
+      refreshAfterRunStart(queryClient, dispatchEnvId, run.run_test_id);
+      if (stillCurrent) {
+        setRunDialog(null);
+        navigate(
+          paths.dashboard.simulate.environments.execution(
+            dispatchEnvId,
+            run.run_test_id,
+            run.test_execution_id,
+          ),
+          run.job_id ? { state: { harnessJobId: run.job_id } } : undefined,
+        );
+      }
     },
-    onError: (error, { picks }) => {
-      if (error?.statusCode >= 400 && error.statusCode < 500) {
+    onError: (
+      error,
+      { picks, targetEnvId, targetScope, liveViewAtDispatch },
+    ) => {
+      const dispatchEnvId = targetEnvId || env.id;
+      if (
+        error?.statusCode >= 400 &&
+        error.statusCode < 500 &&
+        pendingSubmission.current?.envId === dispatchEnvId
+      ) {
         pendingSubmission.current = null;
       }
       // The defaults moved since the dialog read them; show the current ones.
       if (error?.error === "idempotency_key_reused") {
         queryClient.invalidateQueries({
-          queryKey: environmentVersionsKey(env.id),
+          queryKey: environmentVersionsKey(dispatchEnvId),
         });
       }
-      // A check of the pair is running: Ready to run reads it and waits on it.
-      if (error?.error === "pair_validating") {
-        refreshReadiness(queryClient, env.id);
+      // A check of the pair just started or failed: refresh Ready to run.
+      if (
+        error?.error === "pair_validating" ||
+        error?.error === "pair_failed"
+      ) {
+        refreshReadiness(queryClient, dispatchEnvId);
       }
-      // The open run dialog explains its own refusals.
-      if (picks !== undefined && inlineRunError(error)) return;
+      if (!isCurrentSubmissionTarget(dispatchEnvId, targetScope)) {
+        return;
+      }
+      // Inline refusal in the run plan dialog — no duplicate toast.
+      if (
+        picks !== undefined &&
+        (inlineRunError(error) ||
+          ((liveViewAtDispatch ?? liveViewEnabled) &&
+            isRunNotCreatedError(error)))
+      ) {
+        return;
+      }
       handleCreditError(error);
       enqueueSnackbar(errorMessage(error), { variant: "error" });
     },
   });
+  const findSubmittedRunMutation = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async ({ idempotencyKey, targetEnvId, targetScope }) => {
+      const found = await getRunByIdempotencyKey(targetEnvId, idempotencyKey);
+      const cleared = clearUnconfirmedSubmission(targetEnvId, targetScope, {
+        expectedKey: idempotencyKey,
+      });
+      return { found, cleared };
+    },
+    onSuccess: (
+      { found, cleared },
+      { idempotencyKey, targetEnvId, targetScope },
+    ) => {
+      if (pendingSubmission.current?.key === idempotencyKey) {
+        pendingSubmission.current = null;
+      }
+      refreshAfterRunStart(queryClient, targetEnvId, found.run_test_id);
+      if (cleared && isCurrentSubmissionTarget(targetEnvId, targetScope)) {
+        setRunDialog(null);
+        navigate(
+          paths.dashboard.simulate.environments.execution(
+            targetEnvId,
+            found.run_test_id,
+            found.test_execution_id,
+          ),
+        );
+      }
+    },
+  });
+  const dispatchRun = (params) =>
+    runMutation.mutate({
+      ...params,
+      targetEnvId: env.id,
+      targetScope: captureUnconfirmedSubmissionScope(),
+      unscorableKeys: new Set(unscorable),
+      liveViewAtDispatch: liveViewEnabled,
+    });
+  const dispatchFindSubmittedRun = (idempotencyKey) =>
+    findSubmittedRunMutation.mutate({
+      idempotencyKey,
+      targetEnvId: submissionEnvId,
+      targetScope: captureUnconfirmedSubmissionScope(),
+    });
+  const runMatchesCurrent =
+    Boolean(runMutation.variables) &&
+    isCurrentSubmissionTarget(
+      runMutation.variables.targetEnvId,
+      runMutation.variables.targetScope,
+    );
+  const runPendingForCurrent =
+    (runMutation.isPending && runMatchesCurrent) ||
+    (liveViewEnabled && submissionInFlight);
+  const runErrorForCurrent = runMatchesCurrent ? runMutation.error : null;
+  const findMatchesCurrent =
+    Boolean(findSubmittedRunMutation.variables) &&
+    isCurrentSubmissionTarget(
+      findSubmittedRunMutation.variables.targetEnvId,
+      findSubmittedRunMutation.variables.targetScope,
+    );
+  const findPendingForCurrent =
+    findSubmittedRunMutation.isPending && findMatchesCurrent;
+  const findErrorForCurrent = findMatchesCurrent
+    ? findSubmittedRunMutation.error
+    : null;
   const lockedRepeats =
     env?.benchmarkRelease?.isLocked && env?.benchmarkRelease?.repeats > 0
       ? env.benchmarkRelease.repeats
@@ -359,6 +583,7 @@ export default function EnvironmentWorkspace() {
     trials = 1,
     { initialPicks, seed, exclude, maxCredits } = {},
   ) => {
+    if (submitUnconfirmed || runPendingForCurrent) return;
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
@@ -366,6 +591,7 @@ export default function EnvironmentWorkspace() {
     }
     if (env?.versioning?.enabled) {
       runMutation.reset();
+      findSubmittedRunMutation.reset();
       runRequests.current += 1;
       setRunDialog({
         ids,
@@ -378,13 +604,7 @@ export default function EnvironmentWorkspace() {
       });
       return;
     }
-    runMutation.mutate({
-      ids,
-      trials: effectiveTrials,
-      seed,
-      exclude,
-      maxCredits,
-    });
+    dispatchRun({ ids, trials: effectiveTrials, seed, exclude, maxCredits });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
   const startRunFromTab = (ids, trials, options = {}) => {
@@ -397,6 +617,7 @@ export default function EnvironmentWorkspace() {
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
+    if ((submitUnconfirmed || runPendingForCurrent) && !runDialog) return;
     if (!runDialog) {
       startRun(undefined, 1);
       return;
@@ -438,6 +659,19 @@ export default function EnvironmentWorkspace() {
   });
   const executionMatch = useMatch(EXECUTION_PATTERN);
   // Keyed by the re-run's versions and seed, which it reads only when it mounts.
+  const executionLimits = {
+    callTimeoutSeconds:
+      evalDetailQuery.data?.settings?.agent?.config
+        ?.voice_call_timeout_seconds ?? null,
+    jobMaxDurationSeconds:
+      evalDetailQuery.data?.contract?.end_conditions?.max_duration_seconds ??
+      env?.endConditions?.max_duration_seconds ??
+      null,
+    maxTurns:
+      evalDetailQuery.data?.contract?.end_conditions?.max_turns ??
+      env?.endConditions?.max_turns ??
+      null,
+  };
   const runDialogEl = runDialog && (
     <RunDialog
       key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
@@ -458,7 +692,9 @@ export default function EnvironmentWorkspace() {
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
       initialMaxCredits={runDialog.maxCredits}
-      onClose={() => setRunDialog(null)}
+      onClose={() => {
+        setRunDialog(null);
+      }}
       onOpenAgentVersions={() => {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
@@ -495,7 +731,7 @@ export default function EnvironmentWorkspace() {
         submittedTrials,
         maxCredits,
       ) =>
-        runMutation.mutate({
+        dispatchRun({
           ids,
           exclude,
           trials: lockedRepeats ?? submittedTrials ?? runDialog.trials,
@@ -506,8 +742,25 @@ export default function EnvironmentWorkspace() {
           maxCredits,
         })
       }
-      submitting={runMutation.isPending}
-      error={runMutation.error}
+      submitting={runPendingForCurrent}
+      error={runErrorForCurrent}
+      submitOutcome={unconfirmedSubmission}
+      onFindSubmittedRun={dispatchFindSubmittedRun}
+      findingSubmittedRun={findPendingForCurrent}
+      findSubmittedRunError={findErrorForCurrent}
+      onOpenRunsTab={() => {
+        setRunDialog(null);
+        if (executionMatch) {
+          navigate(
+            `${paths.dashboard.simulate.environments.detail(env.id)}?tab=runs`,
+          );
+        } else {
+          setTab("runs");
+        }
+      }}
+      canEdit={canEdit}
+      liveViewEnabled={liveViewEnabled}
+      executionLimits={executionLimits}
     />
   );
 
@@ -933,6 +1186,28 @@ export default function EnvironmentWorkspace() {
   }
 
   if (executionMatch) {
+    if (liveViewEnabled) {
+      if (
+        isAgentConnectionPending({
+          backed,
+          jobData: jobQuery.data,
+          detailLoading: evalDetailQuery.isLoading,
+        })
+      ) {
+        return <LoadingScreen />;
+      }
+      if (
+        !hasConnectedAgent({
+          env,
+          envState,
+          backed,
+          jobData: jobQuery.data,
+          detailData: evalDetailQuery.data,
+        })
+      ) {
+        return <NoAgentRunState envId={env.id} />;
+      }
+    }
     return (
       <Box
         sx={{
@@ -949,15 +1224,30 @@ export default function EnvironmentWorkspace() {
             along the same context route, so RunDetail can gate the real API
             picker on it. Its own Suspense lets the dialog close while the
             lazy run page loads. */}
+        {submitUnconfirmed && !runDialog && (
+          <Box sx={{ px: 2, pt: 1.5 }}>
+            <RunSubmitOutcomeBanner
+              unconfirmedSubmission={unconfirmedSubmission}
+              findingSubmittedRun={findPendingForCurrent}
+              findSubmittedRunError={findErrorForCurrent}
+              onFindSubmittedRun={dispatchFindSubmittedRun}
+              onOpenRunsTab={() => {
+                navigate(
+                  `${paths.dashboard.simulate.environments.detail(env.id)}?tab=runs`,
+                );
+              }}
+            />
+          </Box>
+        )}
         <Suspense fallback={<LoadingScreen />}>
           <Outlet
             context={{
               env: composition ? { ...env, composition } : env,
               envState,
               backed,
-              onStartRun: startRun,
+              onStartRun: submitUnconfirmed ? undefined : startRun,
               trialsInPlan: planned,
-              runStarting: runMutation.isPending,
+              runStarting: runPendingForCurrent || submitUnconfirmed,
               creditBanner,
             }}
           />
@@ -1149,19 +1439,22 @@ export default function EnvironmentWorkspace() {
           !building &&
           !buildFailed &&
           runnable &&
-          !runMutation.isPending &&
+          !runPendingForCurrent &&
+          !submitUnconfirmed &&
           !detailBlock
         }
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
             (building && WORKSPACE_COPY.buildingTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
+            (submitUnconfirmed &&
+              LIVE_RUN_PLAN_COPY.submitUnconfirmedBlocked) ||
             detailBlock ||
             blockedReason(
               envState,
               env,
               backed,
-              runMutation.isPending,
+              runPendingForCurrent,
               backedScenarioCount,
             ),
         )}
@@ -1186,6 +1479,19 @@ export default function EnvironmentWorkspace() {
       />
       {creditBanner}
       {refusalLine}
+      {submitUnconfirmed && !runDialog && (
+        <Box sx={{ px: 2, pt: 1.5 }}>
+          <RunSubmitOutcomeBanner
+            unconfirmedSubmission={unconfirmedSubmission}
+            findingSubmittedRun={findPendingForCurrent}
+            findSubmittedRunError={findErrorForCurrent}
+            onFindSubmittedRun={dispatchFindSubmittedRun}
+            onOpenRunsTab={() => {
+              setTab("runs");
+            }}
+          />
+        </Box>
+      )}
       {building && (
         <BuildStrip
           name={displayEnv.name}
@@ -1337,15 +1643,17 @@ export default function EnvironmentWorkspace() {
               }
               trialsInPlan={planned}
               onRunPlanKeysChange={setRunPlanKeys}
-              canRun={runnable && !runMutation.isPending}
+              canRun={runnable && !runPendingForCurrent && !submitUnconfirmed}
               runBlockedReason={runReason(
-                blockedReason(
-                  envState,
-                  env,
-                  backed,
-                  runMutation.isPending,
-                  backedScenarioCount,
-                ),
+                (submitUnconfirmed &&
+                  LIVE_RUN_PLAN_COPY.submitUnconfirmedBlocked) ||
+                  blockedReason(
+                    envState,
+                    env,
+                    backed,
+                    runMutation.isPending,
+                    backedScenarioCount,
+                  ),
               )}
             />
           )}
