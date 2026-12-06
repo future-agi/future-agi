@@ -676,7 +676,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
 		return partialSuccessResponse(prepared.routed), false, nil
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(prepared))
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, err
 	}
@@ -806,7 +806,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		writeExportResponse(w, ct, partialSuccessResponse(prepared.routed))
 		return
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(prepared))
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
 		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "convert: " + err.Error()})
@@ -1372,13 +1372,20 @@ func unconfirmedRows(confirmed []bool) int {
 	return n
 }
 
-// convertOptions is the converter's view of the trajectory configuration.
-// The gate is passed only when one is installed, so a nil gate stays a nil
-// interface (closed).
-func (s *Server) convertOptions() chexp.ConvertOptions {
+// convertOptions is the converter's view of the trajectory configuration and
+// of the request's PII redaction settings. The gate is passed only when one
+// is installed, so a nil gate stays a nil interface (closed).
+func (s *Server) convertOptions(prepared preparedExport) chexp.ConvertOptions {
 	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen}
 	if s.trajGate != nil {
 		opts.Gate = s.trajGate
+	}
+	// Always set: the nil default means no project redacts, which the server
+	// must never assume. A project not known off is converted as redacting.
+	off := prepared.piiOff
+	opts.PIIRedacting = func(projectID string) bool {
+		_, known := off[projectID]
+		return !known
 	}
 	return opts
 }

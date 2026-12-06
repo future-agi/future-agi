@@ -9,6 +9,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
 )
@@ -26,6 +27,9 @@ type preparedExport struct {
 	ingestionHold           string
 	organization, workspace string
 	projects, hidden        map[string]struct{}
+	// piiOff holds the fi.project_ids whose PII redaction is known off. The
+	// converter treats every other project of the request as redacting.
+	piiOff map[string]struct{}
 }
 
 type exportDecoder func() (ptraceotlp.ExportRequest, error)
@@ -127,8 +131,51 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 			return preparedExport{}, err
 		}
 	}
+	// Looked up after the last scope check, on the final stamped project ids.
+	// A held request is answered before any conversion, so it needs none.
+	if out.ingestionHold == "" {
+		out.piiOff = s.piiOffProjects(ctx, req.Traces())
+	}
 	out.ctx = pricing.WithProjectTypes(ctx, req.Traces())
 	return out, nil
+}
+
+// piiOffProjects returns the fi.project_ids in traces whose PII redaction is
+// known off (piiOff). A project left out redacts, so a request with no
+// authentication result, as on a collector with auth disabled, redacts every
+// project.
+//
+// A fresh reading is answered from memory. A project without one is read
+// from the primary first, bounded by the read timeout, so a project with
+// redaction off keeps its end_user_id from its first request; while the
+// primary is down that read fails and the project redacts.
+func (s *Server) piiOffProjects(ctx context.Context, traces ptrace.Traces) map[string]struct{} {
+	result := auth.FromContext(ctx)
+	if result == nil {
+		return nil
+	}
+	rss := traces.ResourceSpans()
+	ids := make([]string, 0, rss.Len())
+	for i := 0; i < rss.Len(); i++ {
+		// AsString, as the converter reads fi.project_id, so the keys match.
+		if v, ok := rss.At(i).Resource().Attributes().Get("fi.project_id"); ok {
+			ids = append(ids, v.AsString())
+		}
+	}
+	off := make(map[string]struct{}, len(ids))
+	for id, reading := range s.auth.ProjectPIIRedactions(ctx, auth.CacheKeyFromContext(ctx), result, ids) {
+		if piiOff(reading) {
+			off[id] = struct{}{}
+		}
+	}
+	return off
+}
+
+// piiOff reports whether a reading lets a project's spans be converted as not
+// redacting PII. Only a fresh reading of off does: auth.PIIReading requires
+// every other state, the zero value included, to redact.
+func piiOff(r auth.PIIReading) bool {
+	return r.State == auth.PIIFresh && !r.Enabled
 }
 
 func projectPreparationRejection(err error) *rejection {

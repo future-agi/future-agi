@@ -254,6 +254,15 @@ type ConvertOptions struct {
 	// Gate must be open for any span to be extracted. Nil is closed: rows
 	// are byte-identical to dedup off whatever Trajectory says.
 	Gate trajectory.DedupGate
+	// PIIRedacting reports, by a resource's fi.project_id, whether that
+	// project redacts PII. Its spans then get no end_user_id and no end_users
+	// row: the collector could only derive that id from the raw user id,
+	// while the Python ingest keys it on a token the collector cannot compute.
+	// Nil means no project redacts. That default serves only callers with no
+	// project settings (cmd/loadgen, internal/trajectorycontract); the server
+	// always sets it and answers true unless a fresh reading says off, so an
+	// unknown setting fails closed.
+	PIIRedacting func(projectID string) bool
 }
 
 // ConvertResult bundles the converted span rows with their curated dimension
@@ -322,6 +331,8 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		// "observe"` gate (create_otel_span.py). Empty when the producer
 		// didn't tag it (legacy SDKs) — see the gating note in spanToRow.
 		projectType := stringAttr(rs.Resource().Attributes(), resAttrProjectTy, "")
+		// Keyed on the same raw fi.project_id the server read the setting for.
+		piiRedacting := opts.PIIRedacting != nil && opts.PIIRedacting(projectID)
 		fromOpenRouter := isOpenRouterResource(rs, serviceName)
 		dedupProject := dedupOpen && cfg.EnabledForProject(projectID)
 		// Compaction exists only inside dedup: a project that is not deduped
@@ -350,7 +361,7 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 						traceSim.suppressID = true
 					}
 				}
-				row, identity, origInput, origOutput, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, compactAttrs, traceSim)
+				row, identity, origInput, origOutput, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, compactAttrs, traceSim, piiRedacting)
 				if err != nil {
 					return ConvertResult{}, fmt.Errorf("span %s: %w", span.SpanID().String(), err)
 				}
@@ -520,6 +531,7 @@ func spanToRow(
 	pricer Pricer,
 	compactAttrs bool,
 	traceSim traceSimState,
+	piiRedacting bool,
 ) (map[string]any, spanIdentity, string, string, error) {
 	// Pre-allocate destination maps. Sizing is a heuristic — typical LLM
 	// spans have 20-50 attrs, but customer-instrumented spans run smaller.
@@ -696,7 +708,7 @@ func spanToRow(
 
 	var identity spanIdentity // zero value: both id columns nil, addTo writes no identity rows
 	if !traceSim.suppressID && !resourceMarked && !spanCallMarked {
-		identity = newSpanIdentity(span.Attributes(), projectID, orgID, projectType)
+		identity = newSpanIdentity(span.Attributes(), projectID, orgID, projectType, piiRedacting)
 	}
 	endUserID := identity.endUserColumn()
 	traceSessionID := identity.sessionColumn()
@@ -803,6 +815,11 @@ type spanIdentity struct {
 //	    fallback must NOT seed an id; we check the raw projectID/orgID here).
 //	  - user.id must be present AND truthy (Python's `if attributes.get(USER_ID):`
 //	    — empty-string / numeric-zero are falsy and produce no end_user).
+//	  - the project must not redact PII (piiRedacting, from
+//	    ConvertOptions.PIIRedacting). There the Python ingest keys the id on a
+//	    keyed token of the user id that the collector cannot compute, so the
+//	    whole end_user half stays empty rather than carry a raw-derived id or
+//	    the raw user id into the curated row.
 //
 // SESSION gate (mirror of create_otel_span.py L170 / otel.py L820):
 //
@@ -819,7 +836,7 @@ type spanIdentity struct {
 // attrs_number tier). user.id.type is normalized + sentinel-mapped exactly like
 // Python — see normalizeUserIDType, the SINGLE normalization shared between the
 // id key and the curated row.
-func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) spanIdentity {
+func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string, piiRedacting bool) spanIdentity {
 	var id spanIdentity
 
 	// ── end_user half ──────────────────────────────────────────────────────
@@ -829,7 +846,7 @@ func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) sp
 	// (the gateway sets them from the PG UUID), so this is a no-op there — but
 	// it makes the key byte-match the contract even if a producer sent an
 	// uppercase / braced form, and refuses to stamp a malformed-key id.
-	if projectType == projectTypeObserve {
+	if projectType == projectTypeObserve && !piiRedacting {
 		if pid, ok := canonicalUUID(projectID); ok {
 			if oid, ok := canonicalUUID(orgID); ok {
 				if v, ok := attrs.Get(attrUserID); ok && isTruthyAttr(v) {
