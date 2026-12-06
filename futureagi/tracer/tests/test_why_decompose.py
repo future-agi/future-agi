@@ -1,0 +1,753 @@
+"""Splitting a metric change by segment: contributions that add up to the
+change after rounding, mix and behaviour, the even rule, bounded reads with a
+bound attribute key, and the API's keys, licence, project scope and read-only
+access."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from rest_framework import status
+
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.ai_model import AIModel
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.project import Project
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.v2 import query_service
+from tracer.services.clickhouse.v2.query_builders import why_decompose
+from tracer.services.why import decompose, events
+from tracer.views.why import WhyDecomposeView
+
+DECOMPOSE = "/tracer/why/decompose/"
+T0 = datetime(2026, 11, 20, tzinfo=UTC)
+BEFORE = (T0, T0 + timedelta(days=7))
+AFTER = (T0 + timedelta(days=7), T0 + timedelta(days=11))
+ERROR_RATE = {"type": "system_metric", "id": "error_rate"}
+MEAN_SCORE = {"type": "eval_metric", "id": "c1", "output": SCORE}
+PASS_RATE = {"type": "eval_metric", "id": "c1", "output": PASS_FAIL}
+
+
+def seg(value, n0, mean0, n1, mean1, sd=0.0):
+    """One read row: ``n`` units per side at a mean, spread by ``sd``. A value
+    of None is the units without the attribute."""
+    return {
+        "has_value": int(value is not None),
+        "segment": value or "",
+        "n0": n0,
+        "s0": n0 * mean0,
+        "q0": n0 * (mean0**2 + sd**2),
+        "n1": n1,
+        "s1": n1 * mean1,
+        "q1": n1 * (mean1**2 + sd**2),
+    }
+
+
+def rate(value, n0, pct0, n1, pct1):
+    """One read row of a 0/100 metric: ``n`` units per side, ``pct`` percent
+    of them at 100 and the rest at 0."""
+    return {
+        **seg(value, n0, pct0, n1, pct1),
+        "q0": 100.0 * n0 * pct0,
+        "q1": 100.0 * n1 * pct1,
+    }
+
+
+ROWS = [
+    seg("email", 100, 20, 120, 60, sd=40),
+    seg("chat", 200, 10, 150, 15, sd=30),
+    seg("phone", 50, 30, 30, 28),
+    seg("web", 0, 0, 25, 40),
+    seg("fax", 40, 50, 0, 0),
+    seg("sms", 10, 40, 10, 39),
+    seg(None, 20, 25, 15, 30),
+]
+
+
+def split(rows, metric=ERROR_RATE, top=decompose.TOP):
+    """The split of ``rows``, read for ``metric``. Error rate is a 0/100
+    metric, so its rows' ranges are Wilson ranges."""
+    project = SimpleNamespace(id="p1")
+    return decompose.build(
+        project, metric, BEFORE, AFTER, "attr:channel", top, run=lambda *_: rows
+    )
+
+
+@pytest.fixture
+def licensed(monkeypatch):
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+
+    allowed = {"insights"}
+    monkeypatch.setattr(service, "_configured", True)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(
+            allowed=feature_id in allowed, feature_id=feature_id
+        ),
+    )
+    return allowed
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """Every read the API makes, answered with ROWS."""
+    seen = []
+
+    def rows(sql, params):
+        seen.append((sql, params))
+        return ROWS
+
+    monkeypatch.setattr(events, "connected_rows", rows)
+    return seen
+
+
+def body(project, **changes):
+    return {
+        "project_id": str(project.id),
+        "metric": ERROR_RATE,
+        "before": {"start": "2026-11-20T00:00:00Z", "end": "2026-11-27T00:00:00Z"},
+        "after": {"start": "2026-11-27T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+        "segment_key": "attr:channel",
+        **changes,
+    }
+
+
+def test_contributions_add_up_to_the_change_exactly_after_rounding():
+    result = split(ROWS)
+    n0 = sum(row["n0"] for row in ROWS)
+    n1 = sum(row["n1"] for row in ROWS)
+    before = sum(row["s0"] for row in ROWS) / n0
+    after = sum(row["s1"] for row in ROWS) / n1
+    assert result["unit"] == "%"
+    assert result["before"] == pytest.approx(before)
+    assert result["delta"] == pytest.approx(after - before)
+    rows = result["segments"]
+    # The four rows carrying most of the change, then Other for the rest.
+    assert len(rows) == 5 and rows[-1]["kind"] == decompose.OTHER
+    assert rows[-1]["key"] is None
+    assert sum(r["contribution"] for r in rows) == pytest.approx(result["delta"])
+    parts = result["mix_part"] + result["behaviour_part"]
+    assert parts == pytest.approx(result["delta"])
+    assert sum(r["mix"] for r in rows) == pytest.approx(result["mix_part"])
+    assert result["folded"] is False
+    # Had the units come in the before window's proportions.
+    counterfactual = result["counterfactual_value"]
+    assert counterfactual == pytest.approx(after - result["mix_part"])
+    assert counterfactual == pytest.approx(before + result["behaviour_part"])
+    # Displayed in whole points or tenths, the rows add up to the displayed
+    # change exactly.
+    scale = 10 ** result["digits"]
+    shown = [round(r["contribution_display"] * scale) for r in rows]
+    assert sum(shown) == round(result["delta_display"] * scale)
+    assert result["delta_display"] == pytest.approx(result["delta"], abs=0.5)
+    # The change rose, so the rows carrying most of the rise come first.
+    values = [r["contribution"] for r in rows[:-1]]
+    assert values == sorted(values, reverse=True)
+
+
+def test_rounding_gives_the_missing_units_to_the_largest_remainders():
+    assert decompose.largest_remainder([1.4, 1.4, 1.4], 4.2, 0) == ([2, 1, 1], 4)
+    # Mixed signs: every part rounds to its nearest whole, and they still add up.
+    parts, total = decompose.largest_remainder([-2.6, -1.7, 0.6], -3.7, 0)
+    assert (parts, total) == ([-3, -2, 1], -4)
+    parts, total = decompose.largest_remainder([0.05, 0.05, -0.02], 0.08, 1)
+    assert (parts, total) == ([0.1, 0.0, 0.0], 0.1)
+    # An exact half rounds away from zero, either way.
+    assert decompose.largest_remainder([6.25, 6.25], 12.5, 0) == ([7, 6], 13)
+    assert decompose.largest_remainder([-6.25, -6.25], -12.5, 0) == ([-6, -7], -13)
+
+
+def test_a_split_where_every_row_moves_with_the_whole_is_even():
+    result = split([seg("plus", 100, 80, 100, 70, 20), seg("free", 100, 60, 100, 50)])
+    assert result["delta"] == pytest.approx(-10)
+    assert result["even"] is True and result["score"] == pytest.approx(0)
+    assert result["worst"] is None
+    assert not any(row["worst"] for row in result["segments"])
+
+
+def test_one_row_far_from_the_whole_change_is_uneven():
+    rows = [seg("email", 1000, 80, 1000, 50), seg("chat", 1000, 60, 1000, 58)]
+    result = split(rows)
+    assert result["even"] is False and result["worst"] == "email"
+    email = result["segments"][0]
+    assert email["key"] == "email" and email["worst"] is True
+    assert email["change"] == pytest.approx(-30)
+    assert [row["worst"] for row in result["segments"]] == [True, False]
+    # Chat sits as far from the whole change, the other way; read in either
+    # order, the row moving further with the change is the worst.
+    result = split(rows[::-1])
+    assert result["worst"] == "email"
+
+
+def test_the_worst_row_is_the_one_that_moved_furthest_the_change_s_way():
+    # A drop of 10: a fell 16 and b rose 2. b sits further from the whole
+    # change, but a moved with it.
+    result = split([seg("a", 2000, 80, 2000, 64), seg("b", 1000, 50, 1000, 52)])
+    assert result["delta"] == pytest.approx(-10)
+    assert result["even"] is False and result["worst"] == "a"
+    # a rose 10, further from the whole change than b, which fell 25.
+    result = split([seg("a", 300, 40, 300, 50), seg("b", 400, 70, 400, 45)])
+    assert result["delta"] == pytest.approx(-10)
+    assert result["worst"] == "b"
+    # Every uneven row moved against the drop, a rose 10 and c 2, so the
+    # furthest is the worst.
+    rows = [seg("a", 1000, 50, 1000, 60), seg("c", 1000, 50, 1000, 52)]
+    rows.append({**seg(None, 1000, 80, 1000, 38), "rest": 1})
+    result = split(rows)
+    assert result["delta"] == pytest.approx(-10)
+    assert result["even"] is False and result["worst"] == "a"
+    c = next(row for row in result["segments"] if row["key"] == "c")
+    assert abs(c["change"] + 10) > c["range"]
+
+
+def test_a_row_thin_before_the_change_counts_on_its_units_after_it():
+    # 20 units before and 400 after, 30 points down while the segments fell 5
+    # on the whole, and further off than its own range.
+    rows = [seg("email", 20, 80, 400, 50, 40), seg("chat", 2000, 60, 2000, 60)]
+    result = split(rows)
+    assert result["delta"] == pytest.approx(-1.865, abs=0.001)
+    assert result["even"] is False and result["worst"] == "email"
+
+
+def test_small_rows_and_rows_inside_their_own_range_keep_a_split_even():
+    small = split([seg("fax", 20, 80, 20, 50), seg("chat", 500, 60, 500, 59)])
+    assert small["even"] is True
+    # About 10 points off the whole change, but its own 95% range is wider.
+    noisy = split([seg("sms", 40, 50, 40, 38, 40), seg("chat", 500, 60, 500, 59)])
+    assert noisy["even"] is True
+    sms = next(row for row in noisy["segments"] if row["key"] == "sms")
+    # Error rate is a rate: each side reaches as far as its Wilson interval.
+    assert sms["range"] == pytest.approx(21.40, abs=0.01)
+
+
+def test_segments_on_one_side_only_are_all_mix():
+    result = split([seg("chat", 100, 80, 100, 80), seg("voice", 0, 0, 100, 40)])
+    assert result["delta"] == pytest.approx(-20)
+    assert result["mix_part"] == pytest.approx(-20)
+    assert result["behaviour_part"] == pytest.approx(0)
+    # Last week's kinds of requests were all chat, which held at 80.
+    assert result["counterfactual_value"] == pytest.approx(80)
+    voice = result["segments"][0]
+    assert voice["key"] == "voice" and voice["r0"] is None and voice["change"] is None
+    # Chat never moved, so the drop is not uneven and chat is not the worst.
+    assert result["even"] is True and result["worst"] is None
+    assert not any(row["worst"] for row in result["segments"])
+
+
+def test_a_change_that_is_all_mix_is_even():
+    # Each segment holds its mean; only their shares move, so the whole rises
+    # 20 points with no segment moving at all.
+    result = split([seg("a", 100, 50, 500, 50), seg("b", 900, 0, 500, 0)])
+    assert result["delta"] == pytest.approx(20)
+    assert result["mix_part"] == pytest.approx(20)
+    assert result["behaviour_part"] == pytest.approx(0)
+    assert result["even"] is True and result["worst"] is None
+    assert result["score"] == pytest.approx(0)
+    assert not any(row["worst"] for row in result["segments"])
+
+
+def test_mix_and_behaviour_split_rows_whose_share_and_mean_both_move():
+    # Both segments rose, a by 2 and b by 5, but the units moved to b, which
+    # sits far lower, so the whole fell 19.6.
+    result = split([seg("a", 800, 90, 200, 92), seg("b", 200, 50, 800, 55)])
+    assert result["before"] == pytest.approx(82)
+    assert result["delta"] == pytest.approx(-19.6)
+    # mix = (0.2 - 0.8) * 90 + (0.8 - 0.2) * 50; behaviour = 0.2 * 2 + 0.8 * 5.
+    assert result["mix_part"] == pytest.approx(-24)
+    assert result["behaviour_part"] == pytest.approx(4.4)
+    assert result["counterfactual_value"] == pytest.approx(86.4)
+    rows = {row["key"]: row for row in result["segments"]}
+    assert rows["a"]["mix"] == pytest.approx(-4.8)
+    assert rows["a"]["behaviour"] == pytest.approx(0.4)
+    assert rows["b"]["mix"] == pytest.approx(-19.2)
+    assert rows["b"]["behaviour"] == pytest.approx(4.0)
+    # Within segments the change is a rise of 4.4 on the whole, and both rows
+    # sit within 3 points of it, so the split is even though the whole fell.
+    assert result["even"] is True and result["worst"] is None
+    assert result["score"] == pytest.approx(0.2 * 2.4**2 + 0.8 * 0.6**2)
+
+
+def test_the_worst_row_follows_the_segments_way_when_mix_turns_the_whole():
+    # Within segments the change is a rise of 4: a rose 12, b fell 20. The new
+    # segment at 20 turns the whole into a drop of 16.4. a is the row that
+    # moved furthest the segments' way; b only sits the other side of it.
+    rows = [seg("a", 5000, 50, 3000, 62), seg("b", 5000, 50, 1000, 30)]
+    rows.append(seg("c", 0, 0, 6000, 20))
+    result = split(rows)
+    assert result["delta"] == pytest.approx(-16.4)
+    assert result["even"] is False and result["worst"] == "a"
+    assert [row["key"] for row in result["segments"] if row["worst"]] == ["a"]
+    # a rose 10 and b fell 10, so within segments nothing moved on the whole;
+    # the new segment makes the whole a drop, and b moved furthest down.
+    rows = [seg("a", 1000, 50, 1000, 60), seg("b", 1000, 50, 1000, 40)]
+    rows.append(seg("c", 0, 0, 1000, 20))
+    result = split(rows)
+    assert result["delta"] == pytest.approx(-10)
+    assert result["behaviour_part"] == pytest.approx(0)
+    assert result["even"] is False and result["worst"] == "b"
+
+
+def test_a_side_with_too_few_units_has_no_range_and_keeps_a_split_even():
+    # One span before the change, at 0, and 40 after it at 20: a single unit
+    # has no spread to measure, so the row cannot make the split uneven.
+    thin = {**seg("beta", 1, 0, 40, 20, sd=40), "q0": 0.0}
+    result = split([thin, seg("flat", 10000, 5, 10000, 5)])
+    assert result["even"] is True and result["worst"] is None
+    beta = next(row for row in result["segments"] if row["key"] == "beta")
+    assert beta["change"] == pytest.approx(20) and beta["range"] is None
+    # Two passes before and 80% of 30 after: no spread before either.
+    thin = {**seg("beta", 2, 100, 30, 80, sd=40), "q0": 2 * 100.0**2}
+    result = split([thin, seg("flat", 10000, 95, 10000, 95)])
+    assert result["even"] is True and result["worst"] is None
+
+
+@pytest.mark.parametrize("metric", [ERROR_RATE, PASS_RATE])
+@pytest.mark.parametrize("n0", [10, 15, 29])
+def test_a_rate_side_all_at_zero_still_has_a_range(n0, metric):
+    # No errors on 10 to 29 spans before the change and 5% of 400 after (or
+    # no passes and 5% passing). Every unit before is at 0, but 0 of 15 is
+    # still consistent with a rate near 20%, so the 5-point move sits inside
+    # the row's range.
+    rows = [rate("beta", n0, 0, 400, 5), rate("flat", 10000, 5, 10000, 5)]
+    result = split(rows, metric)
+    assert result["even"] is True and result["worst"] is None
+    beta = next(row for row in result["segments"] if row["key"] == "beta")
+    assert beta["range"] > beta["change"] > decompose.MIN_POINTS
+
+
+def test_a_rate_side_has_a_range_from_ten_units():
+    # No errors before the change and 60% of 400 after it. Nine units before
+    # have no range, so the row cannot make the split uneven; ten have one.
+    flat = rate("flat", 10000, 5, 10000, 5)
+    result = split([rate("beta", 9, 0, 400, 60), flat])
+    beta = next(row for row in result["segments"] if row["key"] == "beta")
+    assert beta["range"] is None
+    assert result["even"] is True and result["worst"] is None
+    result = split([rate("beta", 10, 0, 400, 60), flat])
+    beta = next(row for row in result["segments"] if row["key"] == "beta")
+    assert beta["range"] == pytest.approx(28.18, abs=0.01)
+    assert result["even"] is False and result["worst"] == "beta"
+    # Clearly uneven: no errors on 200 spans before and 20% of 400 after.
+    result = split([rate("beta", 200, 0, 400, 20), flat])
+    assert result["even"] is False and result["worst"] == "beta"
+
+
+def test_a_mean_score_keeps_the_normal_range_and_a_wilson_one_for_equal_values():
+    # A mean score is not a rate: about 10 points off the whole change, inside
+    # half the normal 95% interval of each side.
+    rows = [seg("sms", 40, 50, 40, 38, 40), seg("chat", 500, 60, 500, 59, 10)]
+    result = split(rows, MEAN_SCORE)
+    sms = next(row for row in result["segments"] if row["key"] == "sms")
+    assert sms["range"] == pytest.approx(17.53, abs=0.01)
+    assert result["even"] is True
+    # Every row scored 50 before the change: no spread is seen, so that side
+    # takes the Wilson reach at 50 on 15 units (22.58) and the row stays
+    # within it, though it fell 10.
+    thin = {**seg("beta", 15, 50, 400, 40, 20), "q0": 15 * 50.0**2}
+    result = split([thin, seg("flat", 10000, 50, 10000, 50, 10)], MEAN_SCORE)
+    beta = next(row for row in result["segments"] if row["key"] == "beta")
+    assert beta["change"] == pytest.approx(-10)
+    assert beta["range"] == pytest.approx(22.66, abs=0.01)
+    assert result["even"] is True and result["worst"] is None
+
+
+def test_a_mean_score_side_all_at_one_value_still_bounds_a_large_move():
+    # m2 scored 80 (sd 10) on 500 rows before and 0 on all 500 after. The
+    # after side has no spread, but on 500 units its Wilson reach at 0 is
+    # under a point, so a fall of 80 is far outside the row's range. The flat
+    # row is large enough to stay within 3 points of the typical change, so
+    # only m2 can make the split uneven.
+    flat = seg("flat", 100000, 50, 100000, 50, 10)
+    m2 = {**seg("m2", 500, 80, 500, 0, sd=10), "q1": 0.0}
+    result = split([m2, flat], MEAN_SCORE)
+    row = next(row for row in result["segments"] if row["key"] == "m2")
+    assert row["range"] == pytest.approx(1.16, abs=0.01)
+    assert result["even"] is False and result["worst"] == "m2"
+    # A 0/1 score at 100 points on every one of 1000 rows after behaves alike.
+    top = {**seg("m3", 500, 40, 1000, 100, sd=10), "q1": 1000 * 100.0**2}
+    result = split([top, flat], MEAN_SCORE)
+    assert result["even"] is False and result["worst"] == "m3"
+
+
+def test_rows_that_tie_resolve_the_same_whatever_the_read_order():
+    # a and b each went from no errors on 200 spans to 10% of 200: the same
+    # change, contribution and size, and both uneven.
+    rows = [rate("a", 200, 0, 200, 10), rate("b", 200, 0, 200, 10)]
+    flat = rate("flat", 10000, 5, 10000, 5)
+    for order in ([*rows, flat], [rows[1], rows[0], flat]):
+        result = split(order, top=1)
+        assert result["even"] is False and result["worst"] == "a"
+        shown = result["segments"]
+        assert [row["key"] for row in shown] == ["a", None]
+        assert shown[0]["worst"] is True and shown[1]["kind"] == decompose.OTHER
+    # c and d each went from no errors on 200 spans to 2% of 200: tied, and
+    # within 3 points of the whole, so neither is the worst. The one top place
+    # goes to c by its key, in either read order.
+    rows = [rate("c", 200, 0, 200, 2), rate("d", 200, 0, 200, 2)]
+    for order in ([*rows, flat], [rows[1], rows[0], flat]):
+        result = split(order, top=1)
+        assert result["even"] is True and result["worst"] is None
+        assert [row["key"] for row in result["segments"]] == ["c", None]
+    # The read orders rows of the same size by their segment too.
+    for sql, _ in (
+        why_decompose.span_segments_query(
+            "p1", "error_rate", BEFORE, AFTER, "attr:channel"
+        ),
+        why_decompose.eval_segments_query(
+            "p1", "c1", PASS_FAIL, BEFORE, AFTER, "attr:channel"
+        ),
+    ):
+        assert "ORDER BY n0 + n1 DESC, rest, has_value, segment" in sql
+
+
+def test_the_worst_row_is_shown_and_named_even_when_it_carries_little():
+    rows = [seg(f"v{i}", 1000, 50, 1000, 48) for i in range(4)]
+    # It fell 40 points while the rest fell 2, but it carries the least of the
+    # change.
+    rows.append(seg("rare", 30, 50, 30, 10))
+    result = split(rows)
+    assert result["even"] is False and result["worst"] == "rare"
+    shown = result["segments"]
+    # It takes the last top place, and the row it displaced goes to Other.
+    assert len(shown) == 5 and shown[-1]["kind"] == decompose.OTHER
+    assert shown[-1]["n0"] == 1000
+    assert [row["key"] for row in shown if row["worst"]] == ["rare"]
+    scale = 10 ** result["digits"]
+    total = sum(round(row["contribution_display"] * scale) for row in shown)
+    assert total == round(result["delta_display"] * scale)
+
+
+def test_segments_the_read_merged_only_ever_go_to_other():
+    rows = [seg("chat", 1000, 50, 1000, 40), seg("email", 5, 50, 5, 40)]
+    # Many small segments the read folded into one row: 50 units a side and
+    # far from the whole change, but never shown on its own or worst.
+    rows.append({**seg(None, 50, 50, 50, 10), "rest": 1})
+    result = split(rows)
+    kinds = [row["kind"] for row in result["segments"]]
+    assert kinds == [decompose.VALUE, decompose.VALUE, decompose.OTHER]
+    assert result["segments"][-1]["n1"] == 50
+    assert result["even"] is True and result["worst"] is None
+    assert result["folded"] is True
+
+
+def test_a_key_with_too_many_segments_is_refused():
+    rows = [seg(f"v{i}", 30, 50, 30, 50) for i in range(why_decompose.MAX_SEGMENTS)]
+    rows.append(seg(None, 1, 0, 1, 0))
+    with pytest.raises(decompose.TooManySegments):
+        split(rows)
+
+
+def test_a_non_finite_mean_has_no_change_to_split():
+    result = split([seg("chat", 10, float("nan"), 10, 50)])
+    assert result["delta"] is None and result["segments"] == []
+
+
+def test_a_side_without_units_has_no_change_to_split():
+    result = split([seg("chat", 10, 50, 0, 0)])
+    assert result["delta"] is None and result["segments"] == []
+
+
+@pytest.mark.parametrize("key", ["attr:channel", "service_name"])
+def test_decompose_reads_are_bounded(key):
+    span_sql, params = why_decompose.span_segments_query(
+        "p1", "error_rate", BEFORE, AFTER, key
+    )
+    for bound in (
+        "project_id = %(project_id)s",
+        "start_time < %(end)s",
+        "is_deleted = 0",
+        "max_bytes_to_read = %(read_bytes)s",
+        "max_rows_to_group_by = %(group_rows)s",
+        "max_result_bytes = %(result_bytes)s",
+        "substringUTF8(",
+    ):
+        assert bound in span_sql
+    assert params["start"] == datetime(2026, 11, 20)
+    assert params["before_end"] == params["after_start"] == datetime(2026, 11, 27)
+    if key == "service_name":
+        assert "JOIN" not in span_sql
+    else:
+        # A span without the attribute takes its trace's earliest value; the
+        # trace read is bounded the same way.
+        assert "LEFT JOIN" in span_sql and "argMin(" in span_sql
+        assert "start_time >= %(trace_start)s" in span_sql
+        assert params["trace_start"] == datetime(2026, 11, 19)
+    eval_sql, params = why_decompose.eval_segments_query(
+        "p1", "c1", PASS_FAIL, BEFORE, AFTER, key
+    )
+    assert "custom_eval_config_id = toUUID(%(config_id)s)" in eval_sql
+    assert "FINAL" not in eval_sql and "LIMIT 1 BY id" in eval_sql
+    # The trace read is narrowed to the project and those eval rows' traces
+    # before the attribute map is read.
+    assert "project_id = %(project_id)s" in eval_sql
+    assert "AND trace_id IN (SELECT trace_key" in eval_sql
+    assert params["trace_start"] == datetime(2026, 11, 19)
+    assert params["config_id"] == "c1" and params["project_id"] == "p1"
+    # However many values the key has, the rows come back folded and capped.
+    for sql in (span_sql, eval_sql):
+        assert "row_number() OVER" in sql and "LIMIT %(segment_rows)s" in sql
+        assert "c1 < %(min_units)s" in sql
+    assert params["segment_rows"] == why_decompose.MAX_SEGMENTS + 1
+    assert params["kept_segments"] == why_decompose.KEPT_SEGMENTS
+    assert params["min_units"] == decompose.MIN_UNITS
+    assert params["value_chars"] == why_decompose.MAX_VALUE_CHARS
+
+
+def test_attribute_keys_are_bound_never_written_into_the_statement():
+    key = "x'] OR 1=1) --"
+    for sql, params in (
+        why_decompose.span_segments_query(
+            "p1", "error_rate", BEFORE, AFTER, f"attr:{key}"
+        ),
+        why_decompose.eval_segments_query(
+            "p1", "c1", PASS_FAIL, BEFORE, AFTER, f"attr:{key}"
+        ),
+    ):
+        assert key not in sql and "1=1" not in sql
+        assert "attrs_string[%(attribute_key)s]" in sql
+        assert params["attribute_key"] == key
+
+
+@pytest.mark.parametrize(
+    "key", ["attr:", "attr:\ud800", "attr:" + "é" * 2100, "channel", "topic"]
+)
+def test_keys_outside_the_attribute_check_are_refused(key):
+    with pytest.raises(ValueError):
+        decompose.parse_segment_key(key)
+
+
+def test_a_cause_owns_its_lane_attributes_and_the_key_it_names():
+    keys = decompose.own_keys({"kind": "prompt", "key": "attr:plan"})
+    assert keys == {
+        "attr:gen_ai.prompt.template.name",
+        "attr:gen_ai.prompt.template.version",
+        "attr:gen_ai.prompt.template.label",
+        "attr:plan",
+    }
+    # Every alias of the model name, the OpenLLMetry one included.
+    model = decompose.own_keys({"kind": "model"})
+    assert {"attr:llm.model_name", "attr:llm.request.model"} <= model
+    assert decompose.own_keys({"kind": "traffic"}) == set()
+
+
+def test_viewers_can_call_the_read_only_post():
+    assert WhyDecomposeView.workspace_write_exempt is True
+
+
+@pytest.mark.django_db
+def test_decompose_api_splits_a_project_metric(
+    auth_client, observe_project, licensed, reads, monkeypatch
+):
+    response = auth_client.post(DECOMPOSE, body(observe_project), format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert len(result["segments"]) == 5 and result["unit"] == "%"
+    _, params = reads[0]
+    assert params["attribute_key"] == "channel"
+    assert params["start"] == datetime(2026, 11, 20)
+    assert params["after_start"] == datetime(2026, 11, 27)
+    assert params["end"] == datetime(2026, 12, 1)
+
+    for refused in (
+        {"metric": {"type": "system_metric", "id": "latency_p95"}},
+        {"after": {"start": "2026-11-26T00:00:00Z", "end": "2026-12-01T00:00:00Z"}},
+        {"before": {"start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"}},
+        {"top": 0},
+    ):
+        request = body(observe_project, **refused)
+        bad = auth_client.post(DECOMPOSE, request, format="json")
+        assert bad.status_code == status.HTTP_400_BAD_REQUEST, refused
+    assert len(reads) == 1
+
+    def too_big(*_):
+        raise ReadDeadlineExceeded("budget")
+
+    monkeypatch.setattr(events, "connected_rows", too_big)
+    busy = auth_client.post(DECOMPOSE, body(observe_project), format="json")
+    assert busy.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled, per_query", [(False, True), (True, False)])
+def test_a_split_with_no_cluster_to_read_is_not_an_empty_split(
+    auth_client, observe_project, licensed, monkeypatch, enabled, per_query
+):
+    class Service:
+        def __init__(self):
+            self.ch_client = SimpleNamespace(
+                is_enabled=enabled, is_configured=True, is_available=True
+            )
+            self.supports_per_query_read_settings = per_query
+
+        def execute_ch_query(self, *_args, **_kwargs):
+            raise AssertionError("a read without a cluster")
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    response = auth_client.post(DECOMPOSE, body(observe_project), format="json")
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert b"not_connected" in response.content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "key",
+    ["attr:", "attr:" + "é" * 2100, "channel", "attr:a" + "b" * 4100, " service_name"],
+)
+def test_decompose_api_refuses_bad_keys_before_any_read(
+    auth_client, observe_project, licensed, reads, key
+):
+    response = auth_client.post(
+        DECOMPOSE, body(observe_project, segment_key=key), format="json"
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert reads == []
+
+
+@pytest.mark.django_db
+def test_decompose_api_refuses_a_key_with_too_many_segments(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    many = [seg(f"v{i}", 30, 50, 30, 50) for i in range(why_decompose.MAX_SEGMENTS)]
+    many.append(seg(None, 1, 0, 1, 0))
+    monkeypatch.setattr(events, "connected_rows", lambda *_: many)
+    response = auth_client.post(DECOMPOSE, body(observe_project), format="json")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert b"too many values" in response.content
+
+
+@pytest.mark.django_db
+def test_topic_splits_are_refused_for_now(
+    auth_client, observe_project, licensed, reads
+):
+    response = auth_client.post(
+        DECOMPOSE, body(observe_project, segment_key="topic"), format="json"
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert b"topic" in response.content and reads == []
+
+
+@pytest.mark.django_db
+def test_the_cause_s_own_attribute_is_left_out(
+    auth_client, observe_project, licensed, reads
+):
+    prompt = {"kind": "prompt", "value": "v2.4"}
+    own = body(
+        observe_project,
+        segment_key="attr:gen_ai.prompt.template.version",
+        candidate=prompt,
+    )
+    assert auth_client.post(DECOMPOSE, own, format="json").status_code == 400
+    named = body(observe_project, candidate={"kind": "agent", "key": "attr:channel"})
+    assert auth_client.post(DECOMPOSE, named, format="json").status_code == 400
+    alias = body(
+        observe_project,
+        segment_key="attr:llm.request.model",
+        candidate={"kind": "model", "value": "gpt-x"},
+    )
+    assert auth_client.post(DECOMPOSE, alias, format="json").status_code == 400
+    assert reads == []
+    other = body(observe_project, candidate=prompt)
+    response = auth_client.post(DECOMPOSE, other, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+@pytest.mark.django_db
+def test_eval_metrics_split_by_their_own_rows(
+    auth_client, observe_project, eval_template, licensed, reads
+):
+    eval_template.config = {**eval_template.config, "output": "Pass/Fail"}
+    eval_template.save()
+    config = CustomEvalConfig.objects.create(
+        name="Judge",
+        project=observe_project,
+        eval_template=eval_template,
+        config={},
+        mapping={},
+        filters={},
+    )
+    metric = {"type": "eval_metric", "id": str(config.id)}
+    request = body(observe_project, metric=metric, segment_key="service_name")
+    response = auth_client.post(DECOMPOSE, request, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    sql, params = reads[0]
+    assert "output_bool IS NOT NULL AND row_completed" in sql
+    assert params["config_id"] == str(config.id)
+    missing = {"type": "eval_metric", "id": "00000000-0000-4000-8000-000000000001"}
+    request = body(observe_project, metric=missing)
+    assert auth_client.post(DECOMPOSE, request, format="json").status_code == 404
+
+
+def hidden_projects(organization, user):
+    """A project in another workspace of the caller's organization, and one in
+    another organization."""
+    projects = []
+    for org in (organization, Organization.objects.create(name="Elsewhere")):
+        projects.append(
+            Project.objects.create(
+                name="Elsewhere",
+                organization=org,
+                workspace=Workspace.objects.create(
+                    name="Other", organization=org, created_by=user
+                ),
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="observe",
+            )
+        )
+    return projects
+
+
+@pytest.mark.django_db
+def test_an_eval_of_another_project_or_deleted_is_not_found(
+    auth_client, observe_project, organization, user, eval_template, licensed, reads
+):
+    def judge(project, **fields):
+        return CustomEvalConfig.objects.create(
+            name="Judge",
+            project=project,
+            eval_template=eval_template,
+            config={},
+            mapping={},
+            filters={},
+            **fields,
+        )
+
+    configs = [judge(project) for project in hidden_projects(organization, user)]
+    configs.append(judge(observe_project, deleted=True))
+    for config in configs:
+        metric = {"type": "eval_metric", "id": str(config.id)}
+        request = body(observe_project, metric=metric)
+        response = auth_client.post(DECOMPOSE, request, format="json")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert reads == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("year", ["0001", "1969"])
+def test_decompose_api_refuses_windows_before_1970(
+    auth_client, observe_project, licensed, reads, year
+):
+    request = body(
+        observe_project,
+        before={"start": f"{year}-12-01T00:00:00Z", "end": f"{year}-12-02T00:00:00Z"},
+        after={"start": f"{year}-12-02T00:00:00Z", "end": f"{year}-12-03T00:00:00Z"},
+    )
+    response = auth_client.post(DECOMPOSE, request, format="json")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert b"1970" in response.content and reads == []
+
+
+@pytest.mark.django_db
+def test_decompose_api_needs_insights_and_a_project_in_scope(
+    auth_client, observe_project, organization, user, licensed, reads
+):
+    for hidden in hidden_projects(organization, user):
+        response = auth_client.post(DECOMPOSE, body(hidden), format="json")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+    licensed.clear()
+    refused = auth_client.post(DECOMPOSE, body(observe_project), format="json")
+    assert refused.status_code == status.HTTP_402_PAYMENT_REQUIRED
+    assert reads == []

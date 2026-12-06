@@ -59591,6 +59591,203 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyChangePointsRequestApiBaseline =
+  (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
+
+export const WhyChangePointsRequestApiBaseline = {
+  same_weekday_4w: "same_weekday_4w",
+} as const;
+
+export interface WhyPointApi {
+  t: string;
+  /**
+   * @minimum -1000000000000
+   * @maximum 1000000000000
+   */
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface WhyChangePointsRequestApi {
+  points: WhyPointApi[];
+  /** @minimum 0 */
+  min_effect?: number;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  max_breaks?: number;
+  baseline?: WhyChangePointsRequestApiBaseline;
+}
+
+export type WhyOnsetApiDirection =
+  (typeof WhyOnsetApiDirection)[keyof typeof WhyOnsetApiDirection];
+
+export const WhyOnsetApiDirection = {
+  up: "up",
+  down: "down",
+} as const;
+
+export interface WhyOnsetApi {
+  t: string;
+  direction: WhyOnsetApiDirection;
+  delta: number;
+  p: number;
+}
+
+export interface WhySegmentApi {
+  start: string;
+  end: string;
+  mean: number;
+  ci_lo: number;
+  ci_hi: number;
+}
+
+export type WhyBandApiMethod =
+  (typeof WhyBandApiMethod)[keyof typeof WhyBandApiMethod];
+
+export const WhyBandApiMethod = {
+  same_weekday_4w: "same_weekday_4w",
+  before_change: "before_change",
+  none: "none",
+} as const;
+
+export interface WhyBandApi {
+  lo: number;
+  hi: number;
+  method: WhyBandApiMethod;
+}
+
+export interface WhyChangePointsResultApi {
+  onset: WhyOnsetApi;
+  segments: WhySegmentApi[];
+  normal_band: WhyBandApi;
+  is_noise: boolean;
+}
+
+export interface WhyChangePointsResponseApi {
+  status?: boolean;
+  result: WhyChangePointsResultApi;
+}
+
+export type WhyMetricApiType =
+  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
+
+export const WhyMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+} as const;
+
+export interface WhyMetricApi {
+  type: WhyMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id: string;
+}
+
+export interface WhyWindowApi {
+  start: string;
+  end: string;
+}
+
+export type WhyDecomposeCandidateApiKind =
+  (typeof WhyDecomposeCandidateApiKind)[keyof typeof WhyDecomposeCandidateApiKind];
+
+export const WhyDecomposeCandidateApiKind = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export interface WhyDecomposeCandidateApi {
+  kind: WhyDecomposeCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4101
+   */
+  key?: string;
+  /** @maxLength 4096 */
+  value?: string;
+}
+
+export interface WhyDecomposeRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  before: WhyWindowApi;
+  after: WhyWindowApi;
+  /**
+   * @minLength 1
+   * @maxLength 4101
+   */
+  segment_key: string;
+  candidate?: WhyDecomposeCandidateApi;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  top?: number;
+}
+
+export type WhyDecomposeSegmentApiKind =
+  (typeof WhyDecomposeSegmentApiKind)[keyof typeof WhyDecomposeSegmentApiKind];
+
+export const WhyDecomposeSegmentApiKind = {
+  value: "value",
+  not_set: "not_set",
+  other: "other",
+} as const;
+
+export interface WhyDecomposeSegmentApi {
+  /** @maxLength 256 */
+  key: string;
+  kind: WhyDecomposeSegmentApiKind;
+  n0: number;
+  n1: number;
+  w0: number;
+  w1: number;
+  r0: number;
+  r1: number;
+  change: number;
+  range: number;
+  mix: number;
+  behaviour: number;
+  contribution: number;
+  contribution_display: number;
+  worst: boolean;
+}
+
+export interface WhyDecomposeResultApi {
+  /** @minLength 1 */
+  unit: string;
+  before: number;
+  after: number;
+  delta: number;
+  delta_display: number;
+  digits: number;
+  mix_part: number;
+  behaviour_part: number;
+  counterfactual_value: number;
+  even: boolean;
+  /** @maxLength 256 */
+  worst: string;
+  score: number;
+  folded: boolean;
+  segments: WhyDecomposeSegmentApi[];
+}
+
+export interface WhyDecomposeResponseApi {
+  status?: boolean;
+  result: WhyDecomposeResultApi;
+}
+
 export type WhySourceApiSource =
   (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
 
@@ -59663,6 +59860,33 @@ export interface WhyEventsResultApi {
 export interface WhyEventsResponseApi {
   status?: boolean;
   result: WhyEventsResultApi;
+}
+
+export type WhySeriesRequestApiBucket =
+  (typeof WhySeriesRequestApiBucket)[keyof typeof WhySeriesRequestApiBucket];
+
+export const WhySeriesRequestApiBucket = {
+  hour: "hour",
+  day: "day",
+} as const;
+
+export interface WhySeriesRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  start: string;
+  end: string;
+  bucket?: WhySeriesRequestApiBucket;
+}
+
+export interface WhySeriesResultApi {
+  points: WhyPointApi[];
+  /** @minLength 1 */
+  unit: string;
+}
+
+export interface WhySeriesResponseApi {
+  status?: boolean;
+  result: WhySeriesResultApi;
 }
 
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };

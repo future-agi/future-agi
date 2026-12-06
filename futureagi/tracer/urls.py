@@ -108,7 +108,10 @@ from tracer.views.trace_severity import (
 )
 from tracer.views.trace_skills import TraceSkillsView
 from tracer.views.why import (
+    WhyChangePointsView,
+    WhyDecomposeView,
     WhyEventsView,
+    WhySeriesView,
 )
 
 router = DefaultRouter()
@@ -508,5 +511,12 @@ urlpatterns = [
         name="dashboard-widget-duplicate",
     ),
     path("why/events/", WhyEventsView.as_view(), name="why-events"),
+    path("why/series/", WhySeriesView.as_view(), name="why-series"),
+    path(
+        "why/change-points/",
+        WhyChangePointsView.as_view(),
+        name="why-change-points",
+    ),
+    path("why/decompose/", WhyDecomposeView.as_view(), name="why-decompose"),
     *router.urls,
 ]
