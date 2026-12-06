@@ -37,6 +37,8 @@ from accounts.authentication import (
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
+    PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
 )
@@ -63,7 +65,10 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.token_service import issue_tokens
-from accounts.services.two_factor_challenge import clear_account_limits
+from accounts.services.two_factor_challenge import (
+    clear_account_limits,
+    invalidate_challenges,
+)
 from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
@@ -80,6 +85,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
+from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -337,6 +343,11 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    domain_limit = (
+        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
+        if domain in SHARED_MAIL_PROVIDER_DOMAINS
+        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
+    )
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -361,7 +372,7 @@ def _reserve_signup_slots(request, email):
         (
             "domain",
             f"signup_created_domain_{domain}",
-            getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
+            domain_limit,
             "SIGNUP_DOMAIN_RATE_LIMITED",
         ),
     )
@@ -825,9 +836,14 @@ def initiate_password_reset(request):
                     auth_type=AuthTokenType.ACCESS.value,
                     is_active=True,
                     last_used_at=timezone.now(),
+                    auth_origin=PASSWORD_RESET_ORIGIN,
                 )
                 token = generate_encrypted_message(
-                    {"user_id": str(user.id), "id": str(access_token.id)}
+                    {
+                        "user_id": str(user.id),
+                        "id": str(access_token.id),
+                        "purpose": PASSWORD_RESET_PURPOSE,
+                    }
                 )
 
                 # Generate uidb64
@@ -928,6 +944,12 @@ def reset_password_confirm(request, uidb64, token):
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
 
+        # Only a token minted for a reset link sets a password here. A sign-in
+        # access or refresh token, or a link minted before links carried a
+        # purpose, gets the same answer as a token that does not decrypt.
+        if decrypted_token_obj.get("purpose") != PASSWORD_RESET_PURPOSE:
+            return _gm.bad_request("Invalid token.")
+
         if not user_id or not token_id:
             return _gm.bad_request("Invalid token.")
 
@@ -979,6 +1001,19 @@ def reset_password_confirm(request, uidb64, token):
                     "New password cannot be the same as the old password."
                 )
 
+            # The link sets a password once. Two uses of it are ordered by the
+            # account lock above; only the first still finds its row active.
+            consumed: int = AuthToken.objects.filter(
+                id=auth_token_obj.id, is_active=True
+            ).update(is_active=False)
+            if consumed != 1:
+                return _gm.forbidden_response("Token has expired.")
+
+            # Mark open second-step challenges as ended before the password
+            # changes: if the mark cannot be written the reset is rolled back.
+            # It is written again after commit, below.
+            invalidate_challenges(user)
+
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
             user.save()
@@ -1009,6 +1044,9 @@ def reset_password_confirm(request, uidb64, token):
         # Verification attempts counted before the reset no longer count
         # against the account's second-factor limits.
         clear_account_limits(user)
+        # A sign-in that passed the old password and still waits for its
+        # second factor cannot finish now (marked again, after the commit).
+        invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
