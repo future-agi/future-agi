@@ -2112,7 +2112,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Span filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "span_list_query_unavailable",
@@ -2547,7 +2547,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Span filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
             if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(
                     "observe_span_list_query_unavailable",

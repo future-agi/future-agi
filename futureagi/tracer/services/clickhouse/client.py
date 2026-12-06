@@ -705,8 +705,6 @@ class ClickHouseClient:
                     "ClickHouse read query failed",
                     error=str(e),
                     query=query[:200],
-                    exc_class=type(e).__name__,
-                    ch_code=e.code if type(getattr(e, "code", None)) is int else None,
                     query_time_ms=round(query_time_ms, 2),
                     backend="clickhouse",
                 )
