@@ -1237,6 +1237,7 @@ class TestWarnings:
                 "runnable",
                 "blocked_code",
                 "held_back",
+                "cost",
             )
         } == {
             "versions": {
@@ -1296,6 +1297,7 @@ class TestRunPlan:
                 "runnable",
                 "blocked_code",
                 "held_back",
+                "cost",
             )
         } == {
             "versions": {
@@ -1398,6 +1400,7 @@ class TestRunPlan:
                 "runnable",
                 "blocked_code",
                 "held_back",
+                "cost",
             )
         } == {
             "versions": {

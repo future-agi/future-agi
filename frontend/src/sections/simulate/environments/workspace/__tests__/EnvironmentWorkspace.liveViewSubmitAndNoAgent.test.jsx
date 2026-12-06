@@ -35,11 +35,15 @@ import {
 let keySeq = 0;
 let liveViewAllowed = true;
 
-vi.mock("src/generated/api-contracts/api.zod", () => ({
+vi.mock("src/generated/api-contracts/api.zod", async (importOriginal) => ({
+  ...(await importOriginal()),
   simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax: 50,
   simulateApiHarnessEnvironmentsVersionsCreateAgentVersionBodyPromptMax: 10000,
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/api/harness/harness", async (orig) => ({
   ...(await orig()),
   getHarnessJob: vi.fn(),

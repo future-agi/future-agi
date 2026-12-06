@@ -174,7 +174,7 @@ test(
         const textActionBefore = costBefore.by_action.find((row) => row.action === 'text_call');
         expect(textActionBefore, 'Expected metered text_call action before retry').toBeDefined();
         expect(textActionBefore!.quantity).toBe(1000);
-        const meteredHistoryBefore = costBefore.history.filter((entry) => entry.credits > 0);
+        const meteredHistoryBefore = costBefore.history.filter((entry) => entry.credits > 0 && /\bmetered\b/i.test(entry.event));
         expect(meteredHistoryBefore).toHaveLength(1);
         const attemptOneHistoryEntry = meteredHistoryBefore[0];
         expect(attemptOneHistoryEntry.credits).toBeCloseTo(costBefore.credits_total, 4);
@@ -302,7 +302,7 @@ test(
         const textActionAfter = costAfter.by_action.find((row) => row.action === 'text_call');
         expect(textActionAfter, 'Expected metered text_call action after retry').toBeDefined();
         expect(textActionAfter!.quantity).toBe(1000 * totalTrialCount);
-        const meteredHistoryAfter = costAfter.history.filter((entry) => entry.credits > 0);
+        const meteredHistoryAfter = costAfter.history.filter((entry) => entry.credits > 0 && /\bmetered\b/i.test(entry.event));
         expect(meteredHistoryAfter).toHaveLength(2);
         const preservedHistoryEntry = meteredHistoryAfter.find(
           (entry) =>

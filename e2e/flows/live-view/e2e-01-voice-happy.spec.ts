@@ -137,6 +137,8 @@ test(
       await captureUiReviewScreenshot(page, testInfo, 'voice-run-plan');
 
       let wsFramesReceived = 0;
+      let wsBlockInstalled = false;
+      let wsFramesAfterBlock = 0;
       const openLiveSockets = new Set<{ isClosed: () => boolean }>();
       let wsConnected = false;
       const syncWsConnected = () => {
@@ -164,6 +166,7 @@ test(
       });
       page.on('websocket', (websocket) => {
         if (websocket.url().includes('/ws/simulate/runs/')) {
+          const openedAfterBlock = wsBlockInstalled;
           const markClosed = () => {
             openLiveSockets.delete(websocket);
             syncWsConnected();
@@ -174,6 +177,9 @@ test(
             if (!websocket.isClosed()) {
               openLiveSockets.add(websocket);
               syncWsConnected();
+            }
+            if (openedAfterBlock) {
+              wsFramesAfterBlock += 1;
             }
             wsFramesReceived += 1;
             if (typeof frame.payload === 'string') {
@@ -404,6 +410,11 @@ test(
             trial.state === LiveTrialState.GRADING,
         );
         expect(gradingTrial, 'Expected backend snapshot trial in grading state').toBeDefined();
+        const midRunCostPayload = await actor.api.get<RunCostResponse>(
+          LIVE_VIEW_PATHS.cost(testExecutionId),
+        );
+        assertCostSumsToTotal(midRunCostPayload);
+        expect(midRunCostPayload.state).toBe(RunCostState.PROVISIONAL);
         await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
 
         // T8 reload while Trial 1 is still held in grading so browser GET /live/ directly records grading + Running stays active.
@@ -478,9 +489,10 @@ test(
 
         // T7: block WebSocket BEFORE reload, confirm zero new WS frames, and require >= 2 advancing periodic browser /live/ polls + advancing UI header counts.
         const wsBlock = await blockLiveViewWebSocket(page, testExecutionId);
-        const wsFramesBeforeBlock = wsFramesReceived;
+        wsBlockInstalled = true;
         const samplesBeforeWsBlock = monitor.samples.length;
         await page.reload({ waitUntil: 'domcontentloaded' });
+        const wsFramesAfterReloadCommit = wsFramesReceived;
         await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
@@ -533,7 +545,8 @@ test(
           )
           .toBe(true);
         expect(wsConnected).toBe(false);
-        expect(wsFramesReceived).toBe(wsFramesBeforeBlock);
+        expect(wsFramesAfterBlock).toBe(0);
+        expect(wsFramesReceived).toBe(wsFramesAfterReloadCommit);
         expect(verifiedSecondHeader!.done).toBeGreaterThan(baselineRenderedDone);
 
         const evaluatedSummary = page.getByTestId('run-results-evaluated-requested');
@@ -593,11 +606,12 @@ test(
 
         const costPayload = await actor.api.get<RunCostResponse>(LIVE_VIEW_PATHS.cost(testExecutionId));
         assertCostSumsToTotal(costPayload);
-        expect(costPayload.state).toBe(RunCostState.PROVISIONAL);
+        expect([RunCostState.PROVISIONAL, RunCostState.FINAL]).toContain(costPayload.state);
 
         const costButton = page.getByTestId('run-results-cost-button');
         await expect(costButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(costButton).toContainText(new RegExp(LIVE_VIEW_COPY.creditsProvisional, 'i'));
+        await expect(costButton).toContainText(LIVE_VIEW_COPY.creditsAnyState);
+        const buttonIsFinal = /final/i.test((await costButton.textContent()) ?? '');
         await waitForTerminalResultsLoaded(page, { expandAll: false });
         await captureUiReviewScreenshot(page, testInfo, 'voice-results-handoff');
 
@@ -605,7 +619,10 @@ test(
         await expect(page.getByTestId('run-cost-drawer')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await expect(page.getByTestId('run-cost-drawer-summary')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await expect(page.getByTestId('run-cost-drawer-total')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(page.getByTestId('run-cost-state-badge')).toContainText(/provisional/i);
+        await expect(page.getByTestId('run-cost-state-badge')).toContainText(
+          buttonIsFinal ? /final/i : /provisional|final/i,
+          { timeout: UI_READY_TIMEOUT_MS },
+        );
         await expect(page.getByTestId('run-cost-final-reason')).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });

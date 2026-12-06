@@ -2745,6 +2745,9 @@ def resume_run(
         }
         next_metadata.pop("usage_limit", None)
         payload["metadata"] = next_metadata
+        from simulate.services.harness_cancel import ensure_active_stop_record
+
+        ensure_active_stop_record(job)
         job.payload = payload
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
@@ -2800,6 +2803,9 @@ def resume_run(
             ]
         )
         update_execution_counts(job)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(job.test_execution_id)
 
     _launch_hosted_rerun_workflow(job, base_url)
     logger.info("hosted_run_resumed", job=str(job.id), calls=len(call_ids))
