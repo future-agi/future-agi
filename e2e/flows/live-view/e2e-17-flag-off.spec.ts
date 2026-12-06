@@ -193,7 +193,7 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     await configureLiveViewViewport(page);
 
     const pageErrors: Error[] = [];
@@ -217,7 +217,7 @@ test(
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
         speed: 0.25,
-        preTerminalDelaySeconds: 45,
+        preTerminalDelaySeconds: 180,
         name: 'Flag-Off Running Env',
       });
       const faultSeeded = seedLiveViewEnvironment({
@@ -234,7 +234,7 @@ test(
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
         speed: 0.25,
-        preTerminalDelaySeconds: 45,
+        preTerminalDelaySeconds: 180,
         name: 'Flag-Off Rollback Env',
       });
       const completedEnvId = completedSeeded.environmentId;

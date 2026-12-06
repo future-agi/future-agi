@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
@@ -35,6 +36,36 @@ import {
   makeTrial,
 } from './fixtures';
 import { exactPath } from '../../lib/url';
+
+async function pinLoadedScenarioForScreenshot(page: Page): Promise<void> {
+  const firstScenarioRow = page.locator('[data-testid^="live-scenario-row-"]').first();
+  await expect(firstScenarioRow).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+  await firstScenarioRow.click({ timeout: UI_READY_TIMEOUT_MS });
+  await expect(page).toHaveURL(/[?&]trial=/, { timeout: UI_READY_TIMEOUT_MS });
+  await waitForLiveRightPaneLoaded(page);
+  await expect(page.getByTestId('thread-loading')).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect(page.getByTestId('live-run-view').locator('.MuiSkeleton-root')).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  await expect
+    .poll(
+      async () => {
+        const transcriptText =
+          (await page.getByTestId('thread-scroll-container').textContent()) ?? '';
+        const trimmed = transcriptText.trim();
+        return (
+          trimmed.length > 0 &&
+          !trimmed.includes('Loading conversation') &&
+          !trimmed.includes('Waiting for the first message')
+        );
+      },
+      { timeout: UI_READY_TIMEOUT_MS },
+    )
+    .toBe(true);
+  await waitForLiveRightPaneLoaded(page);
+}
 
 test(
   'LV-E2E-014: Run in more environments creates a Run Group, shows group bar on both live pages, and surfaces partial failure (T19)',
@@ -190,7 +221,7 @@ test(
         await expect(groupBar1).toContainText(secondEnv.environmentName);
         await expect(groupBar1).toContainText(blockedEnv.environmentName);
         await expect(groupBar1.getByRole('alert')).toContainText(blockedEnv.environmentName);
-        await waitForLiveRightPaneLoaded(page);
+        await pinLoadedScenarioForScreenshot(page);
         await captureUiReviewScreenshot(page, testInfo, 'run-group-member-1');
 
         // Switch to healthy member 2 directly through the group bar link and verify group bar on member 2.
@@ -209,7 +240,7 @@ test(
         await expect(groupBar2).toContainText(firstEnv.environmentName);
         await expect(groupBar2).toContainText(secondEnv.environmentName);
         await expect(groupBar2).toContainText(/Failed to start/i);
-        await waitForLiveRightPaneLoaded(page);
+        await pinLoadedScenarioForScreenshot(page);
         await captureUiReviewScreenshot(page, testInfo, 'run-group-member-2');
         await monitorFirst.assertClean({ minSamples: 1 });
         await monitorSecond.assertClean({ minSamples: 1 });
