@@ -375,12 +375,12 @@ def get_scan_issue_for_read(
 def _project_eval_rows_q(project_id: str, target_fk: str, target_model) -> Q:
     """Eval rows of ``project_id`` on a target (trace or session) id.
 
-      - the eval's config belongs to ``project_id`` (an eval runs its own
-        project's config over that project's data), and the PG target row for
-        the id, when one exists, is ``project_id``'s. Collector traces and
-        sessions have no PG row, so its absence does not exclude the eval;
-      - an eval with no config is kept only when the PG target row exists and
-        is ``project_id``'s.
+    - the eval's config belongs to ``project_id`` (an eval runs its own
+      project's config over that project's data), and the PG target row for
+      the id, when one exists, is ``project_id``'s. Collector traces and
+      sessions have no PG row, so its absence does not exclude the eval;
+    - an eval with no config is kept only when the PG target row exists and
+      is ``project_id``'s.
     """
     pg_row = target_model._base_manager.filter(pk=OuterRef(target_fk))
     owns_pg_row = Q(Exists(pg_row.filter(project_id=project_id)))
