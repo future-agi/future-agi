@@ -4,8 +4,9 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, section
+from ai_tools.formatting import format_role, key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._workspace_lookup import find_workspace
 
 
 class UpdateUserRoleInput(PydanticBaseModel):
@@ -21,7 +22,18 @@ class UpdateUserRoleInput(PydanticBaseModel):
     )
     workspace_id: UUID | None = Field(
         default=None,
-        description="Workspace UUID (required when level='workspace')",
+        description=(
+            "Workspace UUID, for level='workspace'. Give this or workspace_name; "
+            "with neither, the current workspace is used."
+        ),
+    )
+    workspace_name: str | None = Field(
+        default=None,
+        description=(
+            "Name of the workspace in this organization, as the person typed it "
+            "(case is ignored), for level='workspace'. Used instead of "
+            "workspace_id."
+        ),
     )
 
 
@@ -54,14 +66,21 @@ class UpdateUserRoleTool(BaseTool):
     name = "update_user_role"
     description = (
         "Changes a user's role at the organization or workspace level. "
-        "Requires admin permissions. For workspace-level changes, a workspace_id must be provided."
+        "Requires admin permissions. For a workspace-level change, name the "
+        "workspace by workspace_id or workspace_name; with neither, the current "
+        "workspace is used."
     )
     category = "users"
     input_model = UpdateUserRoleInput
+    grants_access = True
+    # The content names the user by email (display names are written by
+    # members) and the workspace by id, never by name. The previous role is
+    # shown only if it is a known role value.
+    first_party_output = True
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
         from accounts.models.user import User
-        from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
@@ -116,9 +135,9 @@ class UpdateUserRoleTool(BaseTool):
 
             info = key_value_block(
                 [
-                    ("User", f"{target_user.name} ({target_user.email})"),
+                    ("User", f"{target_user.email} (`{target_user.id}`)"),
                     ("Level", "Organization"),
-                    ("Previous Role", old_role or "—"),
+                    ("Previous Role", format_role(old_role)),
                     ("New Role", params.new_role),
                 ]
             )
@@ -135,18 +154,13 @@ class UpdateUserRoleTool(BaseTool):
             )
 
         elif params.level == "workspace":
-            if not params.workspace_id:
-                return ToolResult.error(
-                    "workspace_id is required when level='workspace'",
-                    error_code="VALIDATION_ERROR",
-                )
-
-            try:
-                workspace = Workspace.objects.get(
-                    id=params.workspace_id, organization=org, is_active=True
-                )
-            except Workspace.DoesNotExist:
-                return ToolResult.not_found("Workspace", str(params.workspace_id))
+            # By id, by name, or the current workspace; always one of this
+            # organization's active workspaces.
+            workspace = find_workspace(
+                context, params.workspace_id, params.workspace_name
+            )
+            if isinstance(workspace, ToolResult):
+                return workspace
 
             ws_role = Level.normalize_ws_role(params.new_role)
             if ws_role not in _WORKSPACE_ROLES:
@@ -160,7 +174,8 @@ class UpdateUserRoleTool(BaseTool):
             ).first()
             if membership is None:
                 return ToolResult.error(
-                    f"User {target_user.email} is not a member of workspace '{workspace.name}'.",
+                    f"User {target_user.email} is not a member of workspace "
+                    f"`{workspace.id}`.",
                     error_code="NOT_FOUND",
                 )
             old_role = membership.role
@@ -176,10 +191,10 @@ class UpdateUserRoleTool(BaseTool):
 
             info = key_value_block(
                 [
-                    ("User", f"{target_user.name} ({target_user.email})"),
+                    ("User", f"{target_user.email} (`{target_user.id}`)"),
                     ("Level", "Workspace"),
-                    ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
-                    ("Previous Role", old_role or "—"),
+                    ("Workspace", f"`{workspace.id}`"),
+                    ("Previous Role", format_role(old_role)),
                     ("New Role", params.new_role),
                 ]
             )

@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
 
 from ai_tools import error_codes
 from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
+from ai_tools.formatting import format_role
 from ai_tools.registry import registry as tool_registry
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -48,6 +51,116 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
+def _known_role(role: Any) -> Any:
+    """A role as whoami's content shows it: a known role value or ``custom``."""
+    return None if role is None else format_role(role)
+
+
+# The account lookups Falcon treats as account reads (see
+# ``BaseTool.first_party_output``), and the only fields of their API results
+# that reach the model: ids, emails, roles, levels, statuses, timestamps,
+# booleans and counts, the organization's names and the workspace's ``name``
+# (only organization admins set these; Falcon's own tools that write a
+# workspace name, create_workspace and update_workspace, are withheld once a
+# turn carries outside content: ``BaseTool.replays_into_assistant``), and in
+# whoami the person's own name. A role is shown only if it is a known role
+# value, as anywhere in a member tool's content (``format_role``). Text other
+# members write is left out: the workspace's display name and description (a
+# workspace admin can change them), its creator's display name, and the
+# person's own free-text job role and goals. A field added to these APIs
+# later, such as admins' display names, is left out until it is listed here.
+# ``True`` keeps a plain value (text, number, boolean, null, id or timestamp);
+# a function keeps what it returns for the value; a nested dict keeps those
+# fields of an object, or of each object in a list. ToolResult.data keeps the
+# whole result.
+_WHOAMI_FIELDS: dict[str, Any] = {
+    "id": True,
+    "email": True,
+    "name": True,
+    "organization_role": _known_role,
+    "status": True,
+    "created_at": True,
+    "organization": {
+        "id": True,
+        "name": True,
+        "display_name": True,
+        "ws_enabled": True,
+    },
+    "ws_enabled": True,
+    "requires_org_setup": True,
+    "restrict_simulate_to_environments": True,
+    "default_workspace_id": True,
+    "default_workspace_name": True,
+    "org_level": True,
+    "ws_level": True,
+    "effective_level": True,
+    "has_2fa_enabled": True,
+    "two_factor_methods": {"totp": True, "passkey": True},
+    "org_2fa_required": True,
+    "org_2fa_grace_ends_at": True,
+    "get_started_completed": True,
+    "onboarding_completed": True,
+}
+# list_workspaces and get_workspace share one view (accounts/views/workspace.py),
+# where ``organization`` is the organization's name.
+_WORKSPACES_FIELDS: dict[str, Any] = {
+    "organization": True,
+    "total": True,
+    "workspaces": {
+        "id": True,
+        "name": True,
+        "is_default": True,
+        "member_count": True,
+        "created_at": True,
+    },
+}
+FIRST_PARTY_CONTENT_FIELDS: dict[str, dict[str, Any]] = {
+    "whoami": _WHOAMI_FIELDS,
+    "list_workspaces": _WORKSPACES_FIELDS,
+    "get_workspace": _WORKSPACES_FIELDS,
+}
+# Every other catalog tool's result counts as outside content in Falcon.
+FIRST_PARTY_OUTPUT_TOOLS = frozenset(FIRST_PARTY_CONTENT_FIELDS)
+# Catalog tools that store text a model reads again later
+# (see ``BaseTool.persists_text``).
+PERSISTS_TEXT_TOOLS = frozenset(
+    {
+        "create_prompt_template",
+        "update_prompt_template",
+        # Saves a replaced prompt_config into the version it runs.
+        "run_prompt",
+        "create_eval_template",
+        "update_eval_template",
+        "add_dataset_prompt",
+        "update_dataset_prompt",
+        # Saves the prompt messages an experiment runs.
+        "create_experiment",
+        "create_agent",
+        "update_agent",
+        "change_agent_version",
+        "create_environment_build",
+        "create_environment_actor",
+        "update_environment_actor",
+        "amend_environment_scenarios",
+        "create_environment_agent_version",
+        # Save an agent's code and settings, a coding agent's changed files
+        # (a candidate version that can be shipped), and imported transcripts
+        # with the scenarios drafted from them.
+        "connect_agent",
+        "submit_epoch_attempt",
+        "create_evidence_import",
+        "add_evidence_import_cases",
+        "update_skill_tags",
+        "publish_skill",
+        "set_skill_label",
+    }
+)
+# Those of them whose saved text Falcon puts back into its own prompts
+# (see ``BaseTool.replays_into_assistant``): a skill, and the label that picks
+# which version of a skill is loaded.
+REPLAYS_INTO_ASSISTANT_TOOLS = frozenset({"publish_skill", "set_skill_label"})
+
+
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
 
@@ -63,6 +176,9 @@ class GeneratedAPITool(BaseTool):
         self.name = generated.name
         self.description = generated.description
         self.category = category_for_group(generated.group)
+        self.first_party_output = generated.name in FIRST_PARTY_OUTPUT_TOOLS
+        self.persists_text = generated.name in PERSISTS_TEXT_TOOLS
+        self.replays_into_assistant = generated.name in REPLAYS_INTO_ASSISTANT_TOOLS
 
     @property
     def input_schema(self) -> dict:
@@ -117,8 +233,10 @@ class GeneratedAPITool(BaseTool):
                 f"Tool execution failed: {exc}",
                 error_code=code_from_exception(exc),
             )
+        fields = FIRST_PARTY_CONTENT_FIELDS.get(self.name)
+        shown = result if fields is None else keep_fields(result, fields)
         return ToolResult(
-            content=render_result(result),
+            content=render_result(shown),
             data=result if isinstance(result, dict) else {"result": result},
         )
 
@@ -163,6 +281,39 @@ def _ensure_urlconf_loaded_once() -> None:
         return
     load_urlconf_outside_workspace()
     _urlconf_loaded = True
+
+
+# The values ``keep_fields`` keeps for a field listed as ``True``. Which text
+# reaches the model is decided by the field lists above, not by these types.
+_PLAIN_VALUES = (str, int, float, bool, type(None), UUID, date)
+
+
+def keep_fields(value: Any, fields: dict[str, Any]) -> Any:
+    """``value`` with only ``fields`` kept, in each object of a list too.
+
+    Anything else is left out: keys not listed, an object or list where a
+    plain value is listed, and a plain value where an object is listed. A
+    field listed with a function keeps what the function returns for it.
+    """
+    if isinstance(value, list):
+        return [keep_fields(item, fields) for item in value]
+    if not isinstance(value, dict):
+        return {}
+    kept: dict[str, Any] = {}
+    for key, rule in fields.items():
+        if key not in value:
+            continue
+        item = value[key]
+        if callable(rule):
+            kept[key] = rule(item)
+        elif isinstance(rule, dict):
+            if isinstance(item, dict | list):
+                kept[key] = keep_fields(item, rule)
+            elif item is None:
+                kept[key] = None
+        elif isinstance(item, _PLAIN_VALUES):
+            kept[key] = item
+    return kept
 
 
 def _expects_structure(schema: dict | None) -> bool:

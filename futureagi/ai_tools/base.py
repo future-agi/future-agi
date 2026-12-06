@@ -186,6 +186,50 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+    # True for tools that change who has access to the organization: inviting,
+    # adding, removing or deactivating members, changing roles or levels,
+    # creating, enabling or revoking keys or tokens, connecting integrations.
+    # Falcon neither offers nor runs them in a turn that carries outside content
+    # (ee/falcon_ai/outside_content.py).
+    grants_access: ClassVar[bool] = False
+    # True only when the text this tool sends to the model (ToolResult.content,
+    # error messages included; Falcon does not send ToolResult.data) holds no
+    # free text that anyone other than the person in the chat can write. Ids,
+    # emails, roles, levels, statuses, timestamps and key prefixes are fine,
+    # and so are the call's own arguments echoed back. Display names, API key
+    # names, descriptions and invite messages are not: other members write
+    # them. A tool that shows them leaves this False, or keeps them out of its
+    # content. The account lookups whoami, list_workspaces and get_workspace
+    # are treated as account reads: their content keeps only listed fields,
+    # with the workspace and organization names that only organization admins
+    # set (ai_tools/generated.py, FIRST_PARTY_CONTENT_FIELDS). A tool that
+    # writes one of those fields is ``replays_into_assistant``, unless it
+    # already ``grants_access``. Roles are shown only as known role values
+    # (ai_tools.formatting.format_role). Every other tool's result counts as
+    # outside content: once one has returned, Falcon withholds the
+    # access-granting tools for the rest of the turn. Keep this list short;
+    # a plain bool so catalog tools can set it per instance.
+    first_party_output: bool = False
+    # True for tools that store text a model reads again later (memories,
+    # skills, workspace names, prompt and eval templates, dataset prompts,
+    # agent code and settings, imported transcripts, alert rules). Falcon
+    # withholds them for the rest of a turn once it carries outside content
+    # from beyond the workspace: an attached file, a fetched page, connector
+    # tools on offer or called by name, or a result from a tool with
+    # ``external_output``.
+    persists_text: bool = False
+    # True for the text-saving tools whose saved text Falcon puts back into
+    # its own prompts (memories, skills and the label that picks a skill's
+    # version) or shows the model as account data (workspace names, which
+    # create_workspace and update_workspace write). Set together with
+    # ``persists_text``. Falcon also withholds them once any tool result that
+    # is not ``first_party_output`` has returned, including reads of the
+    # workspace's own traces and datasets.
+    replays_into_assistant: bool = False
+    # True for tools whose result comes from outside the workspace: connector
+    # (MCP) tools and web search or page fetches. After such a result Falcon
+    # withholds every ``persists_text`` tool for the rest of the turn.
+    external_output: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

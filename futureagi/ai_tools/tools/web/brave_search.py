@@ -177,6 +177,9 @@ class BraveSearchTool(BaseTool):
     )
     category = "web"
     input_model = BraveSearchInput
+    # Search results are text from public web pages (see
+    # BaseTool.external_output).
+    external_output = True
 
     def execute(self, params: BraveSearchInput, context: ToolContext) -> ToolResult:
         api_key = os.getenv("BRAVE_SEARCH_API_KEY")
