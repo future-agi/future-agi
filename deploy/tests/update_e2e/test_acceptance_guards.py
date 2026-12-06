@@ -1615,7 +1615,8 @@ class NativeBoundaryTests(unittest.TestCase):
         # term. Asserted as that property so moved constants keep it valid.
         with tempfile.TemporaryDirectory() as temp:
             *_,proof=fixture(Path(temp)/'measurements')
-            policy=real.acceptance_policy(proof['predecessors'],source_boot_seconds=real.MEASURED_FIRST_BOOT_SECONDS)
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',
+                                          source_boot_seconds=real.MEASURED_FIRST_BOOT_SECONDS)
         setup=real.setup_timeout_seconds(policy)
         now=1
         reserve=real.acceptance_reserve_seconds('upgrade',['restore'])
