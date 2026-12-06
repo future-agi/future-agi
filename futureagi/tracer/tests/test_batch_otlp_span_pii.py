@@ -33,6 +33,8 @@ EMAIL_2 = "john.roe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
 # The key behind the keyed id tokens is derived with this purpose and the project.
 ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
+# As Presidio reads an email, a local part can hold letters and "-", so an id
+# such as "span-<email>" is one email whole. Ids here put ":" before an email.
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -269,13 +271,13 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     store, whose id is derived from the stored user id."""
     project = _project(organization, workspace, redaction=redaction)
     span = _batch_span(project)
-    span["attributes"]["user.id"] = f"user-{EMAIL}"
+    span["attributes"]["user.id"] = f"user:{EMAIL}"
     span["attributes"]["user.metadata"] = json.dumps({"contact": EMAIL})
 
     parsed = _converted([span], organization, workspace)
     ids, rows = trace_ingestion._resolve_end_user_ids(parsed, str(organization.id))
 
-    user_id = f"user-{_id_token(project, EMAIL)}" if redaction else f"user-{EMAIL}"
+    user_id = f"user:{_id_token(project, EMAIL)}" if redaction else f"user:{EMAIL}"
     metadata = {"contact": TOKEN if redaction else EMAIL}
     attributes = parsed[0]["observation_span"]["span_attributes"]
     assert attributes["user.id"] == user_id
@@ -468,7 +470,7 @@ def _find_card_too(*, text, **_kwargs):
         (f"{CARD_DIGITS}00f067aa0ba902b7", "00f067aa0ba902b7", True),
         (CARD_DIGITS, "00f067aa0ba902b7", False),
         (CARD_DIGITS * 2, "00f067aa0ba902b7", False),
-        (f"span-{EMAIL}", f"parent-{EMAIL}", False),
+        (f"span:{EMAIL}", f"parent:{EMAIL}", False),
     ],
     ids=[
         "16-hex-digits",
@@ -507,8 +509,8 @@ def test_the_single_span_and_batch_paths_store_the_same_ids(
         assert re.fullmatch(r"(<CREDIT_CARD:[0-9a-f]{12}>)+", batch["id"])
         assert batch["parent_span_id"] == parent_id
     else:
-        assert batch["id"] == f"span-{_id_token(project, EMAIL)}"
-        assert batch["parent_span_id"] == f"parent-{_id_token(project, EMAIL)}"
+        assert batch["id"] == f"span:{_id_token(project, EMAIL)}"
+        assert batch["parent_span_id"] == f"parent:{_id_token(project, EMAIL)}"
     assert batch["trace_id"] == span["trace_id"]
     assert stored.trace_id == uuid.UUID(span["trace_id"])
 

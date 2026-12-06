@@ -49,6 +49,8 @@ TOKEN_COUNT_KEYS = [
     ("llm.token_count.completion", "completion_tokens"),
     ("llm.token_count.total", "total_tokens"),
 ]
+# As Presidio reads an email, a local part can hold letters and "-", so an id
+# such as "span-<email>" is one email whole. Ids here put ":" before an email.
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -941,8 +943,8 @@ def _args(organization, user, workspace):
 # keys and attributes that carry a value for it, and that value as bulk create
 # receives it in the field.
 CONVERTED_FIELDS = [
-    ("id", {"span_id": f"span-{EMAIL}"}, {}, f"span-{EMAIL}"),
-    ("parent_span_id", {"parent_id": f"parent-{EMAIL}"}, {}, f"parent-{EMAIL}"),
+    ("id", {"span_id": f"span:{EMAIL}"}, {}, f"span:{EMAIL}"),
+    ("parent_span_id", {"parent_id": f"parent:{EMAIL}"}, {}, f"parent:{EMAIL}"),
     ("name", {"name": f"call for {EMAIL}"}, {}, f"call for {EMAIL}"),
     (
         "status_message",
@@ -1050,7 +1052,7 @@ def test_a_child_sent_as_a_single_span_names_a_parent_stored_by_bulk_create(
     """Both paths give an id the same keyed token, so the link holds across them."""
     project = _project(organization, workspace, redaction=True)
     trace = Trace.objects.create(project=project)
-    parent_id = f"span-{EMAIL}"
+    parent_id = f"span:{EMAIL}"
     parent = {
         "id": parent_id,
         "project": str(project.id),
@@ -1069,7 +1071,7 @@ def test_a_child_sent_as_a_single_span_names_a_parent_stored_by_bulk_create(
     span = create_single_otel_span(child, *_args(organization, user, workspace))
     span.refresh_from_db()
 
-    stored_parent_id = f"span-{_id_token(project, EMAIL)}"
+    stored_parent_id = f"span:{_id_token(project, EMAIL)}"
     assert ObservationSpan.objects.filter(id=stored_parent_id, trace=trace).exists()
     assert span.parent_span_id == stored_parent_id
     assert span.trace_id == trace.id
@@ -1081,7 +1083,7 @@ def test_a_parent_and_its_child_sent_as_single_spans_stay_linked(
 ):
     project = _project(organization, workspace, redaction=True)
     parent = _span(project)
-    parent["span_id"] = f"span-{EMAIL}"
+    parent["span_id"] = f"span:{EMAIL}"
     child = _span(project)
     child["trace_id"] = parent["trace_id"]
     child["parent_id"] = parent["span_id"]
@@ -1090,7 +1092,7 @@ def test_a_parent_and_its_child_sent_as_single_spans_stay_linked(
     stored_parent = create_single_otel_span(parent, *args)
     stored_child = create_single_otel_span(child, *args)
 
-    stored_parent_id = f"span-{_id_token(project, EMAIL)}"
+    stored_parent_id = f"span:{_id_token(project, EMAIL)}"
     assert stored_parent.id == stored_parent_id
     assert stored_parent.parent_span_id is None
     assert stored_child.parent_span_id == stored_parent_id
@@ -1301,7 +1303,7 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     to the analytics store, whose id is derived from the stored user id. The id
     gets a keyed token, so one end user keeps one id."""
     project = _project(organization, workspace, redaction=redaction)
-    data = _with_end_user(project, f"user-{EMAIL}", {"contact": EMAIL})
+    data = _with_end_user(project, f"user:{EMAIL}", {"contact": EMAIL})
 
     with mock.patch.object(
         otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
@@ -1309,7 +1311,7 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
         span = create_single_otel_span(data, *_args(organization, user, workspace))
     span.refresh_from_db()
 
-    user_id = f"user-{_id_token(project, EMAIL)}" if redaction else f"user-{EMAIL}"
+    user_id = f"user:{_id_token(project, EMAIL)}" if redaction else f"user:{EMAIL}"
     metadata = {"contact": TOKEN if redaction else EMAIL}
     assert span.span_attributes["user.id"] == user_id
     assert span.span_attributes["user.metadata"] == metadata
@@ -1355,7 +1357,7 @@ def test_the_user_id_hash_gets_a_keyed_token_the_same_across_spans(
     the stored user id, after the scrub."""
     project = _project(organization, workspace, redaction=True)
     args = _args(organization, user, workspace)
-    sent = [(EMAIL, f"hash-{EMAIL}"), (EMAIL, f"hash-{EMAIL}"), (EMAIL, EMAIL_2)]
+    sent = [(EMAIL, f"hash:{EMAIL}"), (EMAIL, f"hash:{EMAIL}"), (EMAIL, EMAIL_2)]
 
     stored = []
     with mock.patch.object(
@@ -1368,7 +1370,7 @@ def test_the_user_id_hash_gets_a_keyed_token_the_same_across_spans(
     rows = [call.kwargs for call in curated.call_args_list]
 
     token = _id_token(project, EMAIL)
-    hashes = [f"hash-{token}", f"hash-{token}", _id_token(project, EMAIL_2)]
+    hashes = [f"hash:{token}", f"hash:{token}", _id_token(project, EMAIL_2)]
     for span, row, expected in zip(stored, rows, hashes, strict=True):
         span.refresh_from_db()
         assert span.span_attributes["user.id.hash"] == expected

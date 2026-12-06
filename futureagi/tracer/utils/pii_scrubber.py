@@ -796,7 +796,9 @@ def _scrub_nested_text(
     kept. Text whose walk changed nothing, and that repeats no key, is returned
     as it came. JSON the parser refuses (an integer past the digit limit,
     nesting past the recursion limit) cannot be walked, so a strict scrub keeps
-    none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``)."""
+    none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``). The same holds for
+    JSON the parser reads but that is nested too deep to walk, compare or write
+    back."""
     if not text.lstrip().startswith(("{", "[")):
         return text
     try:
@@ -807,10 +809,13 @@ def _scrub_nested_text(
         return UNSCANNABLE_VALUE if strict else text
     if not isinstance(parsed, dict | list):
         return text
-    scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
-    if scrubbed == parsed and not repeated_keys:
-        return text
-    return _dumps_json(scrubbed)
+    try:
+        scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
+        if scrubbed == parsed and not repeated_keys:
+            return text
+        return _dumps_json(scrubbed)
+    except RecursionError:
+        return UNSCANNABLE_VALUE if strict else text
 
 
 def _scrub_nested(
