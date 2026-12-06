@@ -421,7 +421,11 @@ case "$SERVICE_TYPE" in
         # On TERM Granian finishes in-flight requests but closes idle
         # keep-alive connections and leaves new ones unanswered, so the pod
         # needs a preStop delay to leave the load balancer first. The gRPC
-        # server has no TERM handler and exits at once.
+        # server has no TERM handler and exits at once. An HTTP server still
+        # draining BACKEND_DRAIN_TIMEOUT_SECONDS (default 40) after TERM, for
+        # example a long WebSocket or stream, is stopped with KILL, so the
+        # drain ends before the pod's grace period and its SIGKILL. The bound
+        # is one deadline for the whole server, whatever the worker count.
         cleanup() {
             echo "Shutting down services..."
             if [ ! -z "$HTTP_PID" ]; then
@@ -431,6 +435,17 @@ case "$SERVICE_TYPE" in
             if [ ! -z "$GRPC_PID" ]; then
                 echo "Stopping gRPC server (PID: $GRPC_PID)..."
                 kill -TERM $GRPC_PID 2>/dev/null || true
+            fi
+            if [ ! -z "$HTTP_PID" ]; then
+                drain_deadline=$((SECONDS + ${BACKEND_DRAIN_TIMEOUT_SECONDS:-40}))
+                while kill -0 $HTTP_PID 2>/dev/null \
+                    && [ "$SECONDS" -lt "$drain_deadline" ]; do
+                    sleep 0.2
+                done
+                if kill -0 $HTTP_PID 2>/dev/null; then
+                    echo "HTTP server still draining at the deadline, stopping it"
+                    kill -KILL $HTTP_PID 2>/dev/null || true
+                fi
             fi
             wait $HTTP_PID $GRPC_PID 2>/dev/null || true
             exit 0

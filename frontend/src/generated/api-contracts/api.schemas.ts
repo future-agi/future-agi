@@ -298,6 +298,122 @@ export interface AWSMarketplaceSignupResponseApi {
   result: AWSMarketplaceSignupResultApi;
 }
 
+export type ClientLibraryItemApiStatus =
+  (typeof ClientLibraryItemApiStatus)[keyof typeof ClientLibraryItemApiStatus];
+
+export const ClientLibraryItemApiStatus = {
+  current: "current",
+  maintained: "maintained",
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+  unidentified: "unidentified",
+} as const;
+
+export interface ClientReplacementApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  package: string;
+}
+
+export interface ClientLibraryItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  package: string;
+  language: "python" | "typescript" | "go" | null;
+  version: string;
+  status: ClientLibraryItemApiStatus;
+  unsupported_from: string | null;
+  removed_in: string | null;
+  replacement: ClientReplacementApi | null;
+  guide_url: string | null;
+  last_seen_at: string;
+}
+
+export type ClientNoticeApiStatus =
+  (typeof ClientNoticeApiStatus)[keyof typeof ClientNoticeApiStatus];
+
+export const ClientNoticeApiStatus = {
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+} as const;
+
+export interface ClientMigrationRowApi {
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  old: string;
+  /** @minLength 1 */
+  new: string;
+}
+
+export interface ClientNoticeApi {
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  client_name: string;
+  /** @minLength 1 */
+  package: string;
+  replacement: ClientReplacementApi | null;
+  status: ClientNoticeApiStatus;
+  unsupported_from: string | null;
+  removed_in: string | null;
+  guide_url: string | null;
+  /** @minLength 1 */
+  import_notice: string;
+  migration: ClientMigrationRowApi[];
+  rollback_pin: string | null;
+}
+
+export type ClientRegistryEntryApiLanguage =
+  (typeof ClientRegistryEntryApiLanguage)[keyof typeof ClientRegistryEntryApiLanguage];
+
+export const ClientRegistryEntryApiLanguage = {
+  python: "python",
+  typescript: "typescript",
+  go: "go",
+} as const;
+
+export type ClientRegistryEntryApiStatus =
+  (typeof ClientRegistryEntryApiStatus)[keyof typeof ClientRegistryEntryApiStatus];
+
+export const ClientRegistryEntryApiStatus = {
+  current: "current",
+  maintained: "maintained",
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+} as const;
+
+export interface ClientRegistryEntryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  package: string;
+  language: ClientRegistryEntryApiLanguage;
+  status: ClientRegistryEntryApiStatus;
+  import_patterns: string[];
+  unsupported_from: string | null;
+  removed_in: string | null;
+  guide_url: string | null;
+  replacement_id: string | null;
+}
+
+export interface ClientLibrariesResponseApi {
+  window_days: number;
+  clients: ClientLibraryItemApi[];
+  notice: ClientNoticeApi | null;
+  registry: ClientRegistryEntryApi[];
+}
+
 export interface PublicRegionConfigApi {
   /** @minLength 1 */
   code: string;
@@ -25114,6 +25230,9 @@ export interface AgentBuildPreflightResponseApi {
   /** @minLength 1 */
   readonly version_id?: string;
   readonly checks?: readonly AgentBuildPreflightCheckApi[];
+  readonly invalid?: readonly string[];
+  readonly missing?: readonly string[];
+  readonly credential_files?: readonly string[];
 }
 
 export interface AgentDefinitionDeleteResponseApi {
@@ -25399,6 +25518,8 @@ export type AgentVersionCheckFailureApi = {
   message: string;
   retryable: boolean;
   missing?: string[];
+  invalid?: string[];
+  files?: string[];
 } | null;
 
 export type AgentVersionSourceApi = {
@@ -25489,6 +25610,38 @@ export interface HarnessAgentConfigChangeApi {
   target_speaks_first?: boolean;
 }
 
+export type SecretReferenceApiManager =
+  (typeof SecretReferenceApiManager)[keyof typeof SecretReferenceApiManager];
+
+export const SecretReferenceApiManager = {
+  "platform-vault": "platform-vault",
+  "platform-config": "platform-config",
+} as const;
+
+export type SecretReferenceApiPurpose =
+  (typeof SecretReferenceApiPurpose)[keyof typeof SecretReferenceApiPurpose];
+
+export const SecretReferenceApiPurpose = {
+  target_provider: "target_provider",
+  simulator_provider: "simulator_provider",
+  source_checkout: "source_checkout",
+} as const;
+
+export interface SecretReferenceApi {
+  manager: SecretReferenceApiManager;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  version?: string;
+  purpose: SecretReferenceApiPurpose;
+}
+
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
   archive_artifact_id?: string;
@@ -25507,6 +25660,11 @@ export interface AgentVersionChangeRequestApi {
   secret_values?: AgentVersionChangeRequestApiSecretValues;
   /** @maxItems 200 */
   remove_names?: string[];
+  /**
+   * Credential files staged through secret-files/, by their refs.
+   * @maxItems 10
+   */
+  files?: SecretReferenceApi[];
 }
 
 /**
@@ -29464,38 +29622,6 @@ export const HarnessAgentApiCallDirection = {
   inbound: "inbound",
   outbound: "outbound",
 } as const;
-
-export type SecretReferenceApiManager =
-  (typeof SecretReferenceApiManager)[keyof typeof SecretReferenceApiManager];
-
-export const SecretReferenceApiManager = {
-  "platform-vault": "platform-vault",
-  "platform-config": "platform-config",
-} as const;
-
-export type SecretReferenceApiPurpose =
-  (typeof SecretReferenceApiPurpose)[keyof typeof SecretReferenceApiPurpose];
-
-export const SecretReferenceApiPurpose = {
-  target_provider: "target_provider",
-  simulator_provider: "simulator_provider",
-  source_checkout: "source_checkout",
-} as const;
-
-export interface SecretReferenceApi {
-  manager: SecretReferenceApiManager;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  key: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  version?: string;
-  purpose: SecretReferenceApiPurpose;
-}
 
 export type HarnessAgentApiConfig = { [key: string]: unknown };
 
@@ -38879,6 +39005,10 @@ export interface HarnessPreflightResponseApi {
   effective_parallelism: number;
   resource_profile: HarnessPreflightResponseApiResourceProfile;
   snapshot: HarnessPreflightResponseApiSnapshot;
+  rejected: string[];
+  credential_files: string[];
+  /** @minLength 1 */
+  agent_definition_id?: string;
 }
 
 export interface HarnessSecretFileUploadResponseApi {

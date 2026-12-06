@@ -256,7 +256,15 @@ export default function EnvironmentWorkspace() {
   const changesReviewOpen = searchParams.has("reviewChanges");
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async ({ ids, trials, picks, seed, split, exclude }) => {
+    mutationFn: async ({
+      ids,
+      trials,
+      picks,
+      seed,
+      split,
+      exclude,
+      maxCredits,
+    }) => {
       // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
@@ -284,6 +292,7 @@ export default function EnvironmentWorkspace() {
         seed ?? null,
         split ?? null,
         excludeIds ?? null,
+        maxCredits ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -300,6 +309,7 @@ export default function EnvironmentWorkspace() {
         seed,
         split,
         excludeIds,
+        maxCredits,
       );
     },
     onSuccess: (run) => {
@@ -312,6 +322,7 @@ export default function EnvironmentWorkspace() {
           run.run_test_id,
           run.test_execution_id,
         ),
+        run.job_id ? { state: { harnessJobId: run.job_id } } : undefined,
       );
     },
     onError: (error, { picks }) => {
@@ -343,7 +354,11 @@ export default function EnvironmentWorkspace() {
   // The open plan's scenarios, as ticked in its list or in the scenarios table; both read them from here.
   const setRunPlanKeys = (ids, exclude) =>
     setRunDialog((open) => open && { ...open, ids, exclude });
-  const startRun = (ids, trials = 1, { initialPicks, seed, exclude } = {}) => {
+  const startRun = (
+    ids,
+    trials = 1,
+    { initialPicks, seed, exclude, maxCredits } = {},
+  ) => {
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
@@ -358,11 +373,18 @@ export default function EnvironmentWorkspace() {
         trials: effectiveTrials,
         initialPicks,
         seed,
+        maxCredits,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials: effectiveTrials, seed, exclude });
+    runMutation.mutate({
+      ids,
+      trials: effectiveTrials,
+      seed,
+      exclude,
+      maxCredits,
+    });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
   const startRunFromTab = (ids, trials, options = {}) => {
@@ -435,6 +457,7 @@ export default function EnvironmentWorkspace() {
       }
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
+      initialMaxCredits={runDialog.maxCredits}
       onClose={() => setRunDialog(null)}
       onOpenAgentVersions={() => {
         setRunDialog(null);
@@ -470,6 +493,7 @@ export default function EnvironmentWorkspace() {
         split,
         exclude,
         submittedTrials,
+        maxCredits,
       ) =>
         runMutation.mutate({
           ids,
@@ -479,6 +503,7 @@ export default function EnvironmentWorkspace() {
           picks: resolved,
           seed,
           split,
+          maxCredits,
         })
       }
       submitting={runMutation.isPending}
