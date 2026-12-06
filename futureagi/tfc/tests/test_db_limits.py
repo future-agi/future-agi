@@ -4,7 +4,7 @@ import pytest
 from django.db import OperationalError, connection, transaction
 from django.db.transaction import TransactionManagementError
 
-from tfc.utils.db_limits import local_limits
+from tfc.temporal.common.db_limits import local_limits
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db(transaction=True)]
 

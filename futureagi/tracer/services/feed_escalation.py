@@ -16,8 +16,8 @@ from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 from temporalio import activity
 
+from tfc.temporal.common.db_limits import local_limits
 from tfc.temporal.drop_in import temporal_activity
-from tfc.utils.db_limits import local_limits
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
 from tracer.services.feed_escalation_inputs import (
