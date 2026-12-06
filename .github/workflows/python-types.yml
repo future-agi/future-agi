@@ -51,8 +51,54 @@ env:
   MYPY_VERSION: "1.19.1"
 
 jobs:
-  changes:
+  queue-pool:
+    # Paid queue runners only for a candidate whose every pull request comes
+    # from this repository. Skipped unless a merge group here opted in with
+    # BACKEND_QUEUE_RUNNER=blacksmith; then no output, so every runs-on that
+    # reads it keeps its hosted label. Dependent jobs use !cancelled(), so a
+    # skipped or failed pool job never skips them. The check runs from the
+    # landed target branch (base_sha can be an unlanded entry ahead), not from
+    # the candidate, and any error answers hosted. A failed or timed-out step
+    # also answers hosted without failing this job (continue-on-error); only a
+    # lost runner or the job timeout can still fail it.
+    name: Queue runner pool
+    if: github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # each queued pull request's head repository
+    outputs:
+      pool: ${{ steps.pool.outputs.pool }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # A failed checkout leaves no script, and the next step answers hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Paid pool only when no queued pull request comes from a fork
+        id: pool
+        # The script stops itself after 90 s. Killed or failed, it writes no
+        # output, which every consumer reads as hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .github/scripts/merge_group_forks.py ]]; then
+            python3 -I .github/scripts/merge_group_forks.py
+          else
+            echo "::notice title=Queue runner pool::hosted: the target branch has no fork check yet"
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+          fi
+
+  changes:
+    needs: queue-pool
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -79,9 +125,9 @@ jobs:
 
   mypy-baseline:
     name: Mypy (baseline)
-    needs: changes
-    if: needs.changes.outputs.python == 'true'
-    runs-on: ubuntu-latest
+    needs: [changes, queue-pool]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.python == 'true' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # On a PR, the merge commit (the default): the code and the baseline as
@@ -96,7 +142,7 @@ jobs:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@v5
         with:
-          enable-cache: true
+          enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           cache-dependency-glob: futureagi/uv.lock
       - name: Install backend and typing dependencies
         working-directory: futureagi
@@ -145,9 +191,9 @@ jobs:
 
   python-types-pass:
     name: Python Types Pass
-    needs: [changes, mypy-baseline]
+    needs: [changes, mypy-baseline, queue-pool]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Fail closed unless the change check ran and mypy passed or was not needed

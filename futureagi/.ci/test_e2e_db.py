@@ -728,7 +728,12 @@ class PinPlaceTest(unittest.TestCase):
         self.assertNotIn("paths", pr)
         jobs = text.split("\njobs:\n", 1)[1]
         plan = jobs[jobs.index("\n  plan:\n") : jobs.index("\n  test:\n")]
-        self.assertIn("    if: needs.changes.outputs.backend == 'true'\n", plan)
+        # !cancelled(): queue-pool (runner choice only) is usually skipped.
+        self.assertIn(
+            "    if: ${{ !cancelled() && needs.changes.result == 'success'"
+            " && needs.changes.outputs.backend == 'true' }}\n",
+            plan,
+        )
         step = plan.split(
             "      - name: Test CI asset verification and failure paths\n", 1
         )[1].split("\n      - ", 1)[0]
@@ -2236,7 +2241,8 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_job_nothing_waits_for_counts_each_restoring_runs_legs(self):
         job = self.job("db-reuse")
-        self.assertIn("    needs: [changes, e2e]\n", job)
+        # queue-pool only picks the runner pool (hosted unless opted in).
+        self.assertIn("    needs: [changes, e2e, queue-pool]\n", job)
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.outputs.any == 'true'"
             " && contains(needs.changes.outputs.db || '',"

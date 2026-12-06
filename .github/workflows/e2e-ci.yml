@@ -71,8 +71,54 @@ env:
   BUILD_CACHE: ghcr.io/future-agi/future-agi/build-cache
 
 jobs:
-  changes:
+  queue-pool:
+    # Paid queue runners only for a candidate whose every pull request comes
+    # from this repository. Skipped unless a merge group here opted in with
+    # BACKEND_QUEUE_RUNNER=blacksmith; then no output, so every runs-on that
+    # reads it keeps its hosted label. Dependent jobs use !cancelled(), so a
+    # skipped or failed pool job never skips them. The check runs from the
+    # landed target branch (base_sha can be an unlanded entry ahead), not from
+    # the candidate, and any error answers hosted. A failed or timed-out step
+    # also answers hosted without failing this job (continue-on-error); only a
+    # lost runner or the job timeout can still fail it.
+    name: Queue runner pool
+    if: github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # each queued pull request's head repository
+    outputs:
+      pool: ${{ steps.pool.outputs.pool }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # A failed checkout leaves no script, and the next step answers hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Paid pool only when no queued pull request comes from a fork
+        id: pool
+        # The script stops itself after 90 s. Killed or failed, it writes no
+        # output, which every consumer reads as hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .github/scripts/merge_group_forks.py ]]; then
+            python3 -I .github/scripts/merge_group_forks.py
+          else
+            echo "::notice title=Queue runner pool::hosted: the target branch has no fork check yet"
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+          fi
+
+  changes:
+    needs: queue-pool
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The shards step retries its one GitHub API read for up to 300 s plus a
     # last 60 s try (360 s); the db step stops at 2 minutes; checkout, the
     # migration check and planning take about 2: about 10 minutes, 5 short.
@@ -517,9 +563,9 @@ jobs:
           echo "Registered Skills journeys for this run: $journeys"
 
   skill-packages:
-    needs: changes
-    if: needs.changes.outputs.any == 'true'
-    runs-on: ubuntu-latest
+    needs: [changes, queue-pool]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.any == 'true' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 45
     outputs:
       sdk: ${{ fromJSON(steps.refs.outputs.sources).sdk.commit }}
@@ -592,8 +638,9 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   application-wheels:
-    needs: skill-packages
-    runs-on: ubuntu-latest
+    needs: [skill-packages, queue-pool]
+    if: ${{ !cancelled() && needs.skill-packages.result == 'success' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       sha256: ${{ steps.application.outputs.sha256 }}
@@ -647,7 +694,9 @@ jobs:
     # installs it with --require-hashes against the same uv.lock sha256. It
     # runs beside the changes job, so it adds nothing to the critical path.
     name: Fetch and verify lock wheels
-    runs-on: ubuntu-latest
+    needs: queue-pool
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The script stops retrying after 180 s; the step below caps a stalled
     # transfer at 4 minutes.
     timeout-minutes: 6
@@ -1776,7 +1825,7 @@ jobs:
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.any == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.any == 'true' }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -2069,9 +2118,12 @@ jobs:
 
   skills-journeys:
     needs: [changes, skill-packages, application-wheels]
+    # Its needs read queue-pool, which is usually skipped: name their results.
     if: >-
-      needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
+      && needs.application-wheels.result == 'success'
+      && needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
     uses: ./.github/workflows/skills-e2e-journeys.yml
@@ -2087,9 +2139,9 @@ jobs:
   # run on this commit, with the package pair this run built.
   skills-receipts:
     name: Skills E2E receipts
-    needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys]
+    needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys, queue-pool]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Every Skills job finished as this run requires
@@ -2135,7 +2187,7 @@ jobs:
   error-feed:
     name: Error Feed E2E
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.error_feed_needed == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' }}
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
     # 170 for the suite and 20 for receipts and teardown.
@@ -2300,13 +2352,13 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, e2e]
+    needs: [changes, e2e, queue-pool]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
     strategy:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The receipts step retries GitHub API reads (shard-report.mjs: up to
     # 300 s a read, no retry pause later than 540 s after it starts), so it
     # has its own 13-minute limit: 540 s + one 60 s try in flight + about 90 s
@@ -2331,7 +2383,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-          cache: yarn
+          cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' && 'yarn' || '' }}
           cache-dependency-path: e2e/yarn.lock
 
       - name: Install harness
@@ -2405,7 +2457,7 @@ jobs:
     # did with it (restored, fell back and why, missed, booted from zero),
     # in the run's summary. Nothing waits for this job.
     name: e2e saved database (${{ matrix.stack }})
-    needs: [changes, e2e]
+    needs: [changes, e2e, queue-pool]
     # A job's condition cannot read its matrix: any stack restoring starts
     # the job, and each stack's steps check their own. Not when the change
     # needs no E2E: no leg ran.
@@ -2414,7 +2466,7 @@ jobs:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # The workflow's own permissions (contents: read): nothing more.
     steps:
@@ -2437,9 +2489,9 @@ jobs:
 
   e2e-tests:
     name: E2E Tests Pass
-    needs: [changes, e2e, report, skills-receipts, error-feed]
+    needs: [changes, e2e, report, skills-receipts, error-feed, queue-pool]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Fail closed unless the suite and its report passed, or nothing needed to run
@@ -2498,7 +2550,7 @@ jobs:
     # failure never changes the required verdict. Default permissions (read).
     name: Record the tested merge candidate
     needs: [changes, e2e-tests]
-    if: ${{ github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -499,8 +499,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(concurrency, r"(?m)^  cancel-in-progress: true\s*$")
 
     def test_every_run_reaches_the_changes_job(self):
-        # No edited events start a run, so no job needs an edit guard.
-        self.assertNotRegex(job_block(self.text, "changes"), r"(?m)^    if:")
+        # No edited events start a run, so no job needs an edit guard. The one
+        # condition keeps a skipped queue-pool (runner choice only) from
+        # skipping it.
+        changes = job_block(self.text, "changes")
+        self.assertEqual(
+            re.findall(r"(?m)^    if:.*$", changes), ["    if: ${{ !cancelled() }}"]
+        )
+        self.assertRegex(changes, r"(?m)^    needs: queue-pool\s*$")
 
     def test_the_header_names_the_workflow_and_the_summary(self):
         header = self.text.split("\non:", 1)[0]
@@ -531,9 +537,12 @@ class WorkflowTests(unittest.TestCase):
     def test_mypy_runs_only_when_changes_says_so(self):
         job = job_block(self.text, "mypy-baseline")
         self.assertRegex(job, r"(?m)^    name: Mypy \(baseline\)\s*$")
-        self.assertRegex(job, r"(?m)^    needs: changes\s*$")
+        self.assertRegex(job, r"(?m)^    needs: \[changes, queue-pool\]\s*$")
+        # !cancelled(): queue-pool (runner choice only) is usually skipped.
         self.assertRegex(
-            job, r"(?m)^    if: needs\.changes\.outputs\.python == 'true'\s*$"
+            job,
+            r"(?m)^    if: \$\{\{ !cancelled\(\) && needs\.changes\.result == 'success' "
+            r"&& needs\.changes\.outputs\.python == 'true' \}\}\s*$",
         )
 
     def test_mypy_runs_on_the_whole_repo_and_its_status_reaches_the_filter(self):
@@ -611,7 +620,9 @@ class WorkflowTests(unittest.TestCase):
         )
         summary = job_block(self.text, "python-types-pass")
         self.assertRegex(summary, r"(?m)^    name: Python Types Pass\s*$")
-        self.assertRegex(summary, r"(?m)^    needs: \[changes, mypy-baseline\]\s*$")
+        self.assertRegex(
+            summary, r"(?m)^    needs: \[changes, mypy-baseline, queue-pool\]\s*$"
+        )
         # always(), not !cancelled(): a cancelled run must fail the check, not skip it.
         self.assertRegex(summary, r"(?m)^    if: always\(\)\s*$")
         self.assertRegex(
@@ -627,7 +638,12 @@ class WorkflowTests(unittest.TestCase):
         )
 
     def test_nothing_turns_a_failure_into_a_pass(self):
-        self.assertNotIn("continue-on-error", self.text)
+        # Only the runner-choice job continues on error (a failed step answers
+        # hosted): it picks a label, never a verdict, and nothing reads its result.
+        pool = job_block(self.text, "queue-pool")
+        self.assertEqual(pool.count("continue-on-error: true"), 2)
+        self.assertNotIn("continue-on-error", self.text.replace(pool, ""))
+        self.assertNotIn("needs.queue-pool.result", self.text)
         self.assertNotRegex(self.text, r"\|\|\s*(true\b|:(?=\s|$))")
         self.assertNotRegex(self.text, r"(?m)^\s*set \+e\b")
 
