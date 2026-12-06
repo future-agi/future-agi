@@ -4216,7 +4216,7 @@ class TestPendingInviteRaiseFromInviteRoute:
     @pytest.mark.parametrize(
         "route", ["members_role", "workspace_members", "workspace_create"]
     )
-    def test_raise_resets_links_of_an_invitee_first_invited_elsewhere(
+    def test_raise_leaves_links_of_an_invitee_first_invited_elsewhere(
         self,
         auth_client,
         organization,
@@ -4268,24 +4268,23 @@ class TestPendingInviteRaiseFromInviteRoute:
 
         assert response.status_code == expected, response.json()
         after = User.objects.get(pk=invitee.pk)
-        # The link sent before the raise no longer works ...
-        assert not default_token_generator.check_token(after, old_token)
-        # ... the account is not moved, signed in or turned on ...
+        # Known limit: accept links are account-wide and the accept view takes
+        # up the invite of the account's own organization, so a raise here
+        # leaves the links of an invitee first invited elsewhere untouched
+        # rather than killing the other organization's link. The earlier link
+        # still works, the account is not moved or turned on, and no email is
+        # sent for this organization until links are scoped to one invite.
+        assert default_token_generator.check_token(after, old_token)
+        assert after.password == before.password
         assert after.organization_id == other_org.pk
         assert after.last_login is None
         assert not after.is_active
         assert not after.is_deactivated
-        # ... both invites are still pending, and the new link it was sent
-        # works.
         invite.refresh_from_db()
         other_invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert other_invite.status == InviteStatus.PENDING
-        assert [recipients for recipients, _ in sent] == [[after.email]]
-        new_link = sent[0][1]
-        assert new_link
-        new_token = new_link.rstrip("/").rsplit("/", 1)[-1]
-        assert default_token_generator.check_token(after, new_token)
+        assert sent == []
 
     def test_reset_of_a_self_signup_leaves_it_without_an_organization(
         self, user, organization, monkeypatch
