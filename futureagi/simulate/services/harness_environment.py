@@ -309,7 +309,9 @@ def filter_for_list(
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
-        queryset = _with_agent_type(queryset).filter(list_agent_type=agent_type)
+        # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
+        # ``list_name`` above, since its declared return type does not carry it.
+        queryset = _with_agent_type(queryset).filter(Q(list_agent_type=agent_type))
     return queryset
 
 
@@ -914,16 +916,16 @@ def _environment_name(
     job_id: Any, renamed: Any, agent_name: Any, name: Any, repository: Any
 ) -> str:
     """``environment_name`` from the values it reads."""
-    renamed = str(renamed or "").strip()
-    if renamed:
-        return renamed[:255]
+    shown = str(renamed or "").strip()
+    if shown:
+        return shown[:255]
     for value in (agent_name, name):
         value = str(value or "").strip()
         if value:
             return value[:255]
-    repository = str(repository or "").strip()
-    if repository:
-        return repository.rsplit("/", 1)[-1] or repository
+    repo = str(repository or "").strip()
+    if repo:
+        return repo.rsplit("/", 1)[-1] or repo
     return f"simulation-{str(job_id)[:8]}"
 
 

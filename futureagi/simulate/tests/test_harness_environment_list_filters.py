@@ -17,6 +17,7 @@ from simulate.services.harness_environment import (
     annotate_for_list,
     environment_row,
     environment_run_counts,
+    filter_for_list,
 )
 from simulate.services.hosted_harness_conversation import conversation_runs
 from simulate.tests.test_agent_overview_api import (
@@ -304,6 +305,28 @@ def test_a_design_is_filtered_by_its_recorded_type(
     assert _ids(_get(auth_client, workspace, agent_type="chat")) == {str(chat.id)}
     rows = _get(auth_client, workspace)["results"]
     assert {row["id"]: row["agent_type"] for row in rows}[str(undecided.id)] is None
+
+
+@pytest.mark.django_db
+def test_filter_for_list_filters_on_the_projected_agent_type(organization, workspace):
+    agent = _agent(organization, workspace, "Northwind")
+    voice = _payload(_environment(agent, 1), agent={"connector": "vapi"})
+    chat = _payload(_environment(agent, 2), agent={"connector": "http"})
+    undecided = _payload(
+        _environment(agent, 3), metadata={"design": {"modality": None}}
+    )
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[voice.id, chat.id, undecided.id]
+    )
+
+    def filtered(agent_type):
+        # Evaluated, so a lookup the ORM cannot resolve fails here.
+        return set(
+            filter_for_list(jobs, agent_type=agent_type).values_list("id", flat=True)
+        )
+
+    assert filtered("voice") == {voice.id}
+    assert filtered("chat") == {chat.id}
 
 
 @pytest.mark.django_db
