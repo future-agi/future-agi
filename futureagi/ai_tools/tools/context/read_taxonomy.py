@@ -49,10 +49,16 @@ class ReadTaxonomyTool(BaseTool):
         try:
             from model_hub.models.evals_metric import EvalTemplate
 
+            from django.db.models import Q
+
             templates = (
-                EvalTemplate.objects.filter(
-                    organization=context.organization,
-                    workspace=context.workspace,
+                EvalTemplate.no_workspace_objects.filter(deleted=False)
+                .filter(
+                    Q(owner="system")
+                    | Q(
+                        organization=context.organization,
+                        workspace=context.workspace,
+                    )
                 )
                 .values_list("name", "description", "owner", "eval_tags")
                 .order_by("name")[:50]
