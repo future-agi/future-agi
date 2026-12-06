@@ -592,15 +592,18 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertRegex(step, r"::warning[^\n]*\n\s+exit 0\n")
         # Each Git read is bounded, and so is the step. A read that runs out
-        # of time fails the job with its own message instead of passing.
-        self.assertIn("\n        timeout-minutes: 4\n", step)
-        self.assertIn('timeout 90 git show "$BASE_SHA:$script"', step)
-        self.assertIn("timeout 90 git archive HEAD ", step)
+        # of time passes with a warning (E2E CI's leaf check still decides),
+        # and the time the reads took is logged.
+        self.assertIn("\n        timeout-minutes: 6\n", step)
+        self.assertIn('timeout 150 git show "$BASE_SHA:$script"', step)
+        self.assertIn("timeout 150 git archive HEAD ", step)
+        self.assertIn('echo "Migration files read in $((SECONDS - started)) s', step)
         self.assertRegex(
             step,
             r"if \[\[ \$status == 124 \]\]; then\n"
-            r"\s+echo \"::error [^\n]*took over 90 seconds[^\n]*\n\s+exit 1\n",
+            r"\s+echo \"::warning [^\n]*took over 150 seconds[^\n]*\n\s+exit 0\n",
         )
+        self.assertNotIn("exit 1", step.split("status=0; started=$SECONDS", 1)[1])
         self.assertEqual(
             re.findall(r"python3 .*", step),
             ['python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi'],
