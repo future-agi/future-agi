@@ -1,5 +1,6 @@
 import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
+import { setApiErrorPageRoutes } from "src/utils/apiErrorEvent";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useRoutes } from "react-router-dom";
@@ -113,6 +114,12 @@ export default function Router() {
   // Abandoned renders and the provisional deployment-mode tree never start GA.
   useLayoutEffect(() => {
     if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
+
+  // API error events name the page by the committed tree's route templates.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return setApiErrorPageRoutes(routes);
     return undefined;
   }, [isDeploymentModeLoading, routes]);
 

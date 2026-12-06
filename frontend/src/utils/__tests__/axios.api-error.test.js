@@ -1,0 +1,699 @@
+import { AxiosHeaders } from "axios";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  capture: vi.fn(),
+  collector: { host: "https://collector.example.test" },
+  auth: { refreshing: false, rememberMe: true, refreshToken: "synthetic-refresh" },
+  queue: [],
+  refreshTokenRequest: vi.fn(),
+}));
+
+vi.mock("src/config-global", () => ({
+  HOST_API: "https://api.example.test/service",
+  get POSTHOG_HOST() {
+    return mocks.collector.host;
+  },
+  POSTHOG_KEY: "phc_test",
+  CURRENT_ENVIRONMENT: "test",
+}));
+// The event goes through the real trackEvent allowlist; only the SDK call is
+// replaced.
+vi.mock("src/utils/PostHog/posthog", () => ({
+  trackPostHogEvent: mocks.capture,
+  resetPostHogUser: vi.fn(),
+}));
+vi.mock("src/utils/logger", () => ({
+  default: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+vi.mock("src/api/contracts/openapi-contract-lazy", () => ({
+  checkRequestContract: (config) => config,
+  checkResponseContract: (response) => response,
+}));
+vi.mock("src/auth/context/jwt/utils", () => ({
+  addToQueue: (entry) => mocks.queue.push(entry),
+  clearTokens: vi.fn(),
+  getIsRefreshing: () => mocks.auth.refreshing,
+  getRefreshToken: () => mocks.auth.refreshToken,
+  getRememberMe: () => mocks.auth.rememberMe,
+  processQueue: (error, token) =>
+    mocks.queue
+      .splice(0)
+      .forEach((entry) => (error ? entry.reject(error) : entry.resolve(token))),
+  refreshTokenRequest: mocks.refreshTokenRequest,
+  setIsRefreshing: vi.fn(),
+  setSession: vi.fn(),
+}));
+
+import client from "../axios";
+import { setApiErrorPageRoutes, trackApiError } from "../apiErrorEvent";
+
+const API = "https://api.example.test/service";
+const UUID = "7b0d3c2e-5f1a-4c8e-9d2b-3a4f5e6d7c8b";
+const HEX = "a3f9c27e41b08d5f6e2a9c4b7d1e0f38";
+const KEYS = [
+  "duration_ms",
+  "error_code",
+  "method",
+  "page",
+  "route",
+  "sample_rate",
+  "status_code",
+  "transport_code",
+];
+
+// A small router supplied by the test, shaped like the app's declarations:
+// users/:userId beside a static users page, settings words, skills with
+// static siblings of :skillId, and Observe tabs under a project.
+const ROUTES = [
+  { path: "/", element: null },
+  { path: "/shared/:token" },
+  {
+    path: "dashboard",
+    children: [
+      { path: "users" },
+      { path: "users/:userId" },
+      { path: "settings", children: [{ path: "developer" }, { path: "admin" }] },
+      {
+        path: "skills",
+        children: [
+          { index: true },
+          { path: "reviews" },
+          { path: ":skillId" },
+          { path: ":skillId/edit" },
+        ],
+      },
+      {
+        path: "observe/:observeId",
+        children: [{ path: "llm-tracing" }, { path: "sessions" }],
+      },
+    ],
+  },
+  { path: "*" },
+];
+
+const onRequest = (config) =>
+  client.interceptors.request.handlers.find((handler) => handler?.fulfilled)
+    .fulfilled(config);
+const onError = (error) =>
+  client.interceptors.response.handlers.find((handler) => handler?.rejected)
+    .rejected(error);
+
+const request = (url, extra = {}) => ({
+  url,
+  method: "get",
+  baseURL: API,
+  headers: {},
+  ...extra,
+});
+const httpError = (config, status, data = {}, extra = {}) => ({
+  config,
+  code: status >= 500 ? "ERR_BAD_RESPONSE" : "ERR_BAD_REQUEST",
+  request: {},
+  response: { status, data, config, headers: {} },
+  ...extra,
+});
+const succeed = vi.fn(async (config) => ({
+  status: 200,
+  statusText: "OK",
+  data: {},
+  headers: {},
+  config,
+}));
+const events = () =>
+  mocks.capture.mock.calls
+    .filter(([name]) => name === "api_error")
+    .map(([, properties]) => properties);
+const setPage = (address) => window.history.replaceState({}, "", address);
+const settle = (promise) => promise.then(
+  () => undefined,
+  () => undefined,
+);
+
+let withdrawRoutes;
+beforeEach(() => {
+  mocks.capture.mockReset();
+  mocks.refreshTokenRequest.mockReset();
+  succeed.mockClear();
+  mocks.queue.length = 0;
+  Object.assign(mocks.auth, {
+    refreshing: false,
+    rememberMe: true,
+    refreshToken: "synthetic-refresh",
+  });
+  mocks.collector.host = "https://collector.example.test";
+  vi.spyOn(Math, "random").mockReturnValue(0.99);
+  withdrawRoutes = setApiErrorPageRoutes(ROUTES);
+});
+
+afterEach(() => {
+  withdrawRoutes();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  setPage("/");
+});
+
+describe("api_error properties", () => {
+  it("sends exactly the eight properties, with templates and elapsed time", async () => {
+    setPage(`/dashboard/observe/${UUID}/sessions?filter=private#row-${HEX}`);
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const config = await onRequest(
+      request(`/tracer/project/${UUID}/`, { method: "PATCH" }),
+    );
+    now.mockReturnValue(1250.6);
+
+    await expect(
+      onError(
+        httpError(config, 503, {
+          error_code: "SERVICE_UNAVAILABLE",
+          message: `private detail ${HEX}`,
+        }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 503 });
+
+    expect(events()).toStrictEqual([
+      {
+        route: "/tracer/project/{id}/",
+        method: "patch",
+        status_code: 503,
+        transport_code: "none",
+        error_code: "SERVICE_UNAVAILABLE",
+        duration_ms: 251,
+        page: "/dashboard/observe/{id}/sessions",
+        sample_rate: 1,
+      },
+    ]);
+    expect(Object.keys(events()[0]).sort()).toEqual(KEYS);
+    expect(JSON.stringify(mocks.capture.mock.calls)).not.toMatch(
+      new RegExp(`${UUID}|${HEX}|private`),
+    );
+  });
+
+  it("keeps the first attempt's start when a request is retried", async () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(10);
+    const first = await onRequest(request("/tracer/project/42/"));
+    now.mockReturnValue(500);
+    const retried = await onRequest({ ...first });
+    now.mockReturnValue(900);
+    await settle(onError(httpError(retried, 500)));
+    expect(events()).toEqual([expect.objectContaining({ duration_ms: 890 })]);
+  });
+
+  it.each([
+    ["OPTIONS", "other"],
+    [undefined, "other"],
+    ["DELETE", "delete"],
+  ])("reports method %s as %s", async (method, expected) => {
+    await settle(onError(httpError(request("/tracer/project/42/", { method }), 500)));
+    expect(events()).toEqual([expect.objectContaining({ method: expected })]);
+  });
+});
+
+describe("api_error emission and sampling", () => {
+  it.each([500, 502, 503, 504])("always sends a final %i", async (status) => {
+    await settle(onError(httpError(request("/tracer/project/42/"), status)));
+    expect(events()).toEqual([
+      expect.objectContaining({ status_code: status, sample_rate: 1 }),
+    ]);
+    expect(Math.random).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ code: "ERR_NETWORK", request: {} }, "ERR_NETWORK"],
+    [{ request: {} }, "ERR_NETWORK"],
+    [{ code: "ECONNABORTED", request: {} }, "ECONNABORTED"],
+    [{ code: "ETIMEDOUT", request: {} }, "ETIMEDOUT"],
+  ])("always sends a transport failure (%o)", async (failure, transport) => {
+    await expect(
+      onError({ config: request("/tracer/project/42/"), ...failure }),
+    ).rejects.toMatchObject({ transportCode: transport });
+    expect(events()).toStrictEqual([
+      {
+        route: "/tracer/project/{id}/",
+        method: "get",
+        status_code: 0,
+        transport_code: transport,
+        error_code: "none",
+        duration_ms: 0,
+        page: "/",
+        sample_rate: 1,
+      },
+    ]);
+  });
+
+  it.each([403, 404, 400, 422])("samples a final %i at 25 percent", async (status) => {
+    Math.random.mockReturnValue(0.25);
+    await settle(onError(httpError(request("/tracer/project/42/"), status)));
+    expect(events()).toEqual([]);
+
+    Math.random.mockReturnValue(0.2499);
+    await settle(onError(httpError(request("/tracer/project/42/"), status)));
+    expect(events()).toEqual([
+      expect.objectContaining({ status_code: status, sample_rate: 0.25 }),
+    ]);
+  });
+
+  it("sends nothing for a cancelled request", async () => {
+    Math.random.mockReturnValue(0);
+    await expect(
+      onError({
+        config: request("/tracer/project/42/"),
+        code: "ERR_CANCELED",
+        message: "canceled",
+      }),
+    ).rejects.toMatchObject({ transportCode: "ERR_CANCELED" });
+    expect(events()).toEqual([]);
+  });
+
+  it("sends nothing for a failure without a status or transport code", async () => {
+    await expect(
+      onError(new Error("Context credentials cannot be combined")),
+    ).rejects.toMatchObject({ message: "Context credentials cannot be combined" });
+    expect(events()).toEqual([]);
+  });
+
+  it("keeps the caller's error when sending fails", async () => {
+    mocks.capture.mockImplementation(() => {
+      throw new Error("synthetic transport failure");
+    });
+    await expect(
+      onError(httpError(request("/tracer/project/42/"), 503, { detail: "x" })),
+    ).rejects.toMatchObject({ statusCode: 503, detail: "x" });
+  });
+});
+
+describe("api_error and 401 handling", () => {
+  const url = "/accounts/user-info/";
+
+  it("sends nothing for a 401 that a token refresh recovers", async () => {
+    Math.random.mockReturnValue(0);
+    mocks.refreshTokenRequest.mockResolvedValueOnce({
+      data: { access: "synthetic-access" },
+    });
+    await expect(
+      onError(httpError(request(url, { adapter: succeed }), 401)),
+    ).resolves.toMatchObject({ status: 200 });
+    expect(succeed).toHaveBeenCalledTimes(1);
+    expect(events()).toEqual([]);
+  });
+
+  it("sends nothing for a queued 401 retried after another request's refresh", async () => {
+    Math.random.mockReturnValue(0);
+    mocks.auth.refreshing = true;
+    const pending = onError(httpError(request(url, { adapter: succeed }), 401));
+    await vi.waitFor(() => expect(mocks.queue).toHaveLength(1));
+    mocks.queue.shift().resolve("synthetic-access");
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(events()).toEqual([]);
+  });
+
+  it("sends nothing for a shared-link request retried without the stale session", async () => {
+    Math.random.mockReturnValue(0);
+    setPage("/shared/synthetic-share-token");
+    Object.assign(mocks.auth, { rememberMe: false, refreshToken: null });
+    const config = request("/tracer/shared/synthetic-share-token/", {
+      adapter: succeed,
+      headers: { Authorization: "Bearer stale" },
+    });
+    await expect(onError(httpError(config, 401))).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(events()).toEqual([]);
+  });
+
+  const final401 = {
+    "without a refresh token": () => {
+      Object.assign(mocks.auth, { rememberMe: false, refreshToken: null });
+      mocks.refreshTokenRequest.mockRejectedValue(new Error("No refresh token"));
+      return onError(httpError(request(url), 401));
+    },
+    "when the refresh is refused": () => {
+      mocks.refreshTokenRequest.mockRejectedValue({ statusCode: 401 });
+      return onError(httpError(request(url), 401));
+    },
+    "when the refresh cannot complete": () => {
+      mocks.refreshTokenRequest.mockRejectedValue({ statusCode: 503 });
+      return onError(httpError(request(url), 401));
+    },
+    "after the retried request fails again": () =>
+      onError(httpError(request(url, { _retry: true }), 401)),
+    "when the refresh it waited for fails": async () => {
+      mocks.auth.refreshing = true;
+      const pending = onError(httpError(request(url), 401));
+      await vi.waitFor(() => expect(mocks.queue).toHaveLength(1));
+      mocks.queue.shift().reject({ statusCode: 401 });
+      return pending;
+    },
+  };
+
+  it.each(Object.entries(final401))(
+    "samples a final 401 %s at 25 percent",
+    async (_label, run) => {
+      Math.random.mockReturnValue(0.25);
+      await settle(run());
+      expect(events()).toEqual([]);
+
+      Math.random.mockReturnValue(0.2499);
+      await settle(run());
+      expect(events()).toStrictEqual([
+        {
+          route: "/accounts/user-info/",
+          method: "get",
+          status_code: 401,
+          transport_code: "none",
+          error_code: "none",
+          duration_ms: 0,
+          page: "/",
+          sample_rate: 0.25,
+        },
+      ]);
+    },
+  );
+});
+
+describe("api_error route and page templates", () => {
+  it.each([
+    [`/tracer/project/${UUID}/`, "/tracer/project/{id}/"],
+    ["/tracer/project/12345/tags/", "/tracer/project/{id}/tags/"],
+    [`/tracer/project/${HEX}/`, "/tracer/project/{id}/"],
+    // Words that are literals elsewhere in the catalogue ("admin" under
+    // /usage/, "analytics" under /agentcc/) are IDs at a parameter position.
+    ["/tracer/project/admin/", "/tracer/project/{id}/"],
+    ["/tracer/project/developer/tags/", "/tracer/project/{id}/tags/"],
+    ["/model-hub/custom-models/analytics/", "/model-hub/custom-models/{id}/"],
+    [
+      `/tracer/shared/${HEX}/traces/${UUID}/`,
+      "/tracer/shared/{id}/traces/{id}/",
+    ],
+    // Literals declared at that position stay.
+    ["/tracer/project/list_projects/", "/tracer/project/list_projects/"],
+    ["/usage/admin/pricing/", "/usage/admin/pricing/"],
+    ["/api/public/ingestion?batch=1", "/api/public/ingestion"],
+    // An encoded "/" stays inside its segment.
+    [
+      `/agentcc/request-logs/sessions/${encodeURIComponent(`admin/${UUID}`)}/`,
+      "/agentcc/request-logs/sessions/{id}/",
+    ],
+    // Not declared, or declared only as part of a segment ("login{format}").
+    ["/not-a-route/42/", "unmatched"],
+    ["/saml2_auth/not-an-endpoint", "unmatched"],
+    ["/tracer/project/42/unknown/", "unmatched"],
+    ["/tracer//project/", "unmatched"],
+    // Off the API origin or outside its mount.
+    ["https://external.example.test/service/tracer/project/42/", "unmatched"],
+    ["https://api.example.test/outside/tracer/project/42/", "unmatched"],
+  ])("reports %s as %s", async (path, route) => {
+    await settle(onError(httpError(request(path), 503)));
+    expect(events()).toEqual([expect.objectContaining({ route })]);
+    expect(JSON.stringify(events())).not.toMatch(
+      new RegExp(`${UUID}|${HEX}|12345|42`),
+    );
+  });
+
+  it("reports the remainder of a relayed path as one parameter", async () => {
+    await settle(
+      onError(
+        httpError(
+          request(`/simulate/api/harness/ingress/${HEX}/v1/chat/completions`),
+          502,
+          { error_code: "UPSTREAM_CODE" },
+        ),
+      ),
+    );
+    expect(events()).toEqual([
+      expect.objectContaining({
+        route: "/simulate/api/harness/ingress/{id}/{id}",
+        // The relayed body is another service's.
+        error_code: "none",
+      }),
+    ]);
+  });
+
+  it("never reads a code from a relayed response, even on an unmatched path", async () => {
+    await settle(
+      onError(
+        httpError(
+          request(`/simulate/api/harness/ingress/${HEX}/v1//chat`),
+          502,
+          { error_code: "UPSTREAM_CODE" },
+        ),
+      ),
+    );
+    expect(events()).toEqual([
+      expect.objectContaining({ route: "unmatched", error_code: "none" }),
+    ]);
+  });
+
+  it.each([
+    ["/dashboard/users/admin", "/dashboard/users/{id}"],
+    ["/dashboard/users/developer", "/dashboard/users/{id}"],
+    [`/dashboard/users/${UUID}`, "/dashboard/users/{id}"],
+    ["/dashboard/users/12345", "/dashboard/users/{id}"],
+    ["/dashboard/settings/developer", "/dashboard/settings/developer"],
+    ["/dashboard/skills/reviews", "/dashboard/skills/reviews"],
+    ["/dashboard/skills/reviews/edit", "/dashboard/skills/{id}/edit"],
+    [`/dashboard/observe/${HEX}/llm-tracing`, "/dashboard/observe/{id}/llm-tracing"],
+    [`/shared/${HEX}?next=/x#y`, "/shared/{id}"],
+    [`/unknown/${UUID}`, "/{id}"],
+  ])("reports page %s as %s", async (address, page) => {
+    setPage(address);
+    await settle(onError(httpError(request("/tracer/project/42/"), 503)));
+    expect(events()).toEqual([expect.objectContaining({ page })]);
+    expect(JSON.stringify(events())).not.toMatch(
+      new RegExp(`${UUID}|${HEX}|12345|admin|/x`),
+    );
+  });
+
+  it("reports the page as unmatched before the router has published its routes", async () => {
+    withdrawRoutes();
+    setPage(`/dashboard/users/${UUID}`);
+    await settle(onError(httpError(request("/tracer/project/42/"), 503)));
+    expect(events()).toEqual([expect.objectContaining({ page: "unmatched" })]);
+  });
+});
+
+describe("api_error error_code", () => {
+  it.each([
+    [{ error_code: "SERVICE_UNAVAILABLE" }, "SERVICE_UNAVAILABLE"],
+    // The backend envelope for errors raised with an explicit code.
+    [{ status: false, result: { error_code: "LOGIN_UNAVAILABLE" } }, "LOGIN_UNAVAILABLE"],
+    [{ code: "NOT_THE_ERROR_CODE", detail: "x" }, "none"],
+    [{ error_code: null }, "none"],
+    [{ error_code: "lowercase" }, "other"],
+    [{ error_code: "A".repeat(65) }, "other"],
+    [{ error_code: 503 }, "other"],
+    [{ error_code: "WITH SPACE" }, "other"],
+    ["<html>Bad gateway</html>", "none"],
+  ])("reports %o as %s", async (data, errorCode) => {
+    await settle(onError(httpError(request("/tracer/project/42/"), 503, data)));
+    expect(events()).toEqual([expect.objectContaining({ error_code: errorCode })]);
+  });
+
+  it("reads the code from an API response even when the route is not in the catalogue", async () => {
+    await settle(
+      onError(
+        httpError(request("/data-connector/connection/42/"), 503, {
+          error_code: "CONNECTOR_UNAVAILABLE",
+        }),
+      ),
+    );
+    expect(events()).toEqual([
+      expect.objectContaining({
+        route: "unmatched",
+        error_code: "CONNECTOR_UNAVAILABLE",
+      }),
+    ]);
+  });
+
+  it.each([
+    ["https://external.example.test/service/tracer/project/42/"],
+    ["https://api.example.test/outside/tracer/project/42/"],
+    ["/tracer/project/42/", { baseURL: "https://external.example.test/service" }],
+  ])("ignores a code from a response off the API (%s)", async (url, extra) => {
+    await settle(
+      onError(httpError(request(url, extra), 503, { error_code: "EXTERNAL_CODE" })),
+    );
+    expect(events()).toEqual([
+      expect.objectContaining({ route: "unmatched", error_code: "none" }),
+    ]);
+  });
+
+  it("ignores a code from a response redirected off the API", async () => {
+    await settle(
+      onError(
+        httpError(
+          request("/tracer/project/42/"),
+          503,
+          { error_code: "EXTERNAL_CODE" },
+          { request: { responseURL: "https://external.example.test/elsewhere" } },
+        ),
+      ),
+    );
+    expect(events()).toEqual([
+      expect.objectContaining({
+        route: "/tracer/project/{id}/",
+        error_code: "none",
+      }),
+    ]);
+  });
+});
+
+describe("api_error and the analytics collector", () => {
+  it("excludes the collector by origin and path, without decoding", async () => {
+    mocks.collector.host = `${API}/ingest`;
+    await settle(onError(httpError(request("/ingest/batch/"), 503)));
+    await settle(onError(httpError(request(`${API}/ingest/e/?ip=1`), 503)));
+    expect(events()).toEqual([]);
+
+    // An ordinary endpoint whose encoded segment decodes to the collector's
+    // address, a product ingestion endpoint and a look-alike path are sent.
+    const encoded = encodeURIComponent("../../../ingest/batch");
+    await settle(
+      onError(httpError(request(`/agentcc/request-logs/sessions/${encoded}/`), 503)),
+    );
+    await settle(onError(httpError(request("/api/public/ingestion"), 503)));
+    await settle(onError(httpError(request("/ingestion/batch/"), 503)));
+    expect(events().map(({ route }) => route)).toEqual([
+      "/agentcc/request-logs/sessions/{id}/",
+      "/api/public/ingestion",
+      "unmatched",
+    ]);
+  });
+
+  it("excludes the default collector when none is configured", async () => {
+    mocks.collector.host = undefined;
+    await settle(onError(httpError(request("https://us.i.posthog.com/e/"), 503)));
+    expect(events()).toEqual([]);
+    await settle(
+      onError(httpError(request("https://us.i.posthog.com.example.test/e/"), 503)),
+    );
+    expect(events()).toEqual([expect.objectContaining({ route: "unmatched" })]);
+  });
+
+  it("excludes a collector on another origin without excluding the API", async () => {
+    await settle(
+      onError(httpError(request("https://collector.example.test/batch/"), 503)),
+    );
+    expect(events()).toEqual([]);
+    await settle(onError(httpError(request("/tracer/project/42/"), 503)));
+    expect(events()).toEqual([
+      expect.objectContaining({ route: "/tracer/project/{id}/" }),
+    ]);
+  });
+});
+
+describe("api_error reads", () => {
+  // Records the string keys read from `target`.
+  const recorded = (target, reads) =>
+    new Proxy(target, {
+      get(object, key, receiver) {
+        if (typeof key === "string") reads.push(key);
+        return Reflect.get(object, key, receiver);
+      },
+    });
+
+  const sensitiveConfig = () => ({
+    url: "/tracer/project/42/",
+    method: "post",
+    baseURL: API,
+    data: { prompt: "synthetic body" },
+    params: { q: "synthetic parameter" },
+    headers: new AxiosHeaders({ "X-Custom": "synthetic header" }),
+    transformRequest: [],
+  });
+
+  it("never reads the request body, parameters or headers in either interceptor", async () => {
+    const reads = [];
+    // Not awaited: awaiting the proxy would itself read "then". The contract
+    // check is mocked to return the config synchronously.
+    const config = onRequest(recorded(sensitiveConfig(), reads));
+    // The existing context-credential check reads the headers.
+    expect(new Set(reads)).toEqual(new Set(["_apiErrorStartedAt", "headers"]));
+
+    reads.length = 0;
+    await settle(onError(httpError(config, 503, { error_code: "SERVICE_DOWN" })));
+    expect(events()).toHaveLength(1);
+    expect(reads).not.toContain("data");
+    expect(reads).not.toContain("params");
+    expect(reads).not.toContain("transformRequest");
+    for (const key of reads) {
+      expect([
+        "headers",
+        "url",
+        "baseURL",
+        "allowAbsoluteUrls",
+        "method",
+        "_apiErrorStartedAt",
+      ]).toContain(key);
+    }
+  });
+
+  it("reads only URL fields from the request and error_code from the response", () => {
+    const configReads = [];
+    const errorReads = [];
+    const responseReads = [];
+    const bodyReads = [];
+    const requestReads = [];
+    trackApiError(
+      recorded(
+        {
+          code: "ERR_BAD_RESPONSE",
+          config: recorded(sensitiveConfig(), configReads),
+          request: recorded({ responseURL: `${API}/tracer/project/42/` }, requestReads),
+          response: recorded(
+            {
+              status: 503,
+              headers: { "x-private": "synthetic" },
+              data: recorded(
+                { error_code: "SERVICE_DOWN", detail: "synthetic detail" },
+                bodyReads,
+              ),
+            },
+            responseReads,
+          ),
+        },
+        errorReads,
+      ),
+    );
+
+    expect(events()).toEqual([
+      expect.objectContaining({ error_code: "SERVICE_DOWN", route: "/tracer/project/{id}/" }),
+    ]);
+    expect(new Set(configReads)).toEqual(
+      new Set(["url", "baseURL", "method", "_apiErrorStartedAt"]),
+    );
+    expect(new Set(errorReads)).toEqual(
+      new Set(["code", "response", "config", "request"]),
+    );
+    expect(new Set(responseReads)).toEqual(new Set(["status", "data"]));
+    expect(new Set(bodyReads)).toEqual(new Set(["error_code"]));
+    expect(new Set(requestReads)).toEqual(new Set(["responseURL"]));
+  });
+
+  it("validates the values again in the trackEvent allowlist", async () => {
+    const { trackEvent } = await import("../Mixpanel/mixpanel");
+    trackEvent("api_error", {
+      route: "https://example.test/tracer/project/42/?email=a@b.test",
+      method: "TRACE",
+      status_code: "503",
+      transport_code: "ERR_BAD_RESPONSE",
+      error_code: "free text",
+      duration_ms: -5,
+      page: "/dashboard/users/someone@example.test",
+      sample_rate: 0.5,
+      extra_field: "must not pass",
+    });
+    expect(events()).toStrictEqual([
+      {
+        route: "unmatched",
+        method: "other",
+        status_code: 0,
+        transport_code: "none",
+        error_code: "other",
+        duration_ms: 0,
+        page: "unmatched",
+        sample_rate: 1,
+      },
+    ]);
+  });
+});

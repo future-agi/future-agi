@@ -20,6 +20,7 @@ import {
 } from "src/api/contracts/openapi-contract-lazy";
 import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
 import { resetPostHogUser } from "./PostHog/posthog";
+import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
@@ -104,7 +105,23 @@ const usesContextCredential = (config) =>
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
   );
 
+// Reports a request's final failure to analytics (src/utils/apiErrorEvent.js).
+// Called once per request, where the interceptor gives up on it; a retry
+// reports its own outcome. Analytics never replaces the caller's error.
+const reportApiError = (error) => {
+  try {
+    trackApiError(error);
+  } catch {
+    // Ignored: the request's own error is what the caller receives.
+  }
+};
+
 axiosInstance.interceptors.request.use((config) => {
+  // Start time for the error event's duration. A retried request keeps the
+  // first attempt's start, so the duration includes a token refresh.
+  if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
+    config[API_ERROR_STARTED_AT] = performance.now();
+  }
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
@@ -219,10 +236,17 @@ axiosInstance.interceptors.response.use(
       if (getIsRefreshing()) {
         return new Promise((resolve, reject) => {
           addToQueue({ resolve, reject });
-        }).then((token) => {
-          originalRequest.headers.Authorization = `Bearer ${token}`;
-          return axiosInstance(originalRequest);
-        });
+        }).then(
+          (token) => {
+            originalRequest.headers.Authorization = `Bearer ${token}`;
+            return axiosInstance(originalRequest);
+          },
+          (refreshError) => {
+            // The refresh this request waited for failed: its 401 is final.
+            reportApiError(error);
+            return Promise.reject(refreshError);
+          },
+        );
       }
 
       // ✅ Set refreshing flag immediately to block duplicates
@@ -266,6 +290,8 @@ axiosInstance.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return axiosInstance(originalRequest);
       } catch (err) {
+        // No retry follows: the original 401 is this request's final error.
+        reportApiError(error);
         if (err?.message === "session replaced") {
           return Promise.reject(err);
         }
@@ -350,6 +376,7 @@ axiosInstance.interceptors.response.use(
       }),
     };
 
+    reportApiError(error);
     return Promise.reject(customError);
   },
 );

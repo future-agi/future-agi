@@ -6,6 +6,7 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import { Events } from "src/utils/Mixpanel/EventNames";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -13,6 +14,38 @@ import {
 } from "./organizationFlags";
 
 let initialized = false;
+
+// API error events describe the failed request and the page by templates
+// only. For that event alone, remove what the SDK adds about the browser
+// address before sending: the current URL, host and path, the referrer and
+// referring domain, the session's entry page, the first-visit ($initial_*)
+// address and any other SDK property whose value is a URL or a path. The
+// same fields are removed from the event's $set and $set_once. Every other
+// event is returned unchanged.
+const SDK_ADDRESS_KEY = /url|href|host|path|referr|domain/i;
+const SDK_ADDRESS_VALUE = /^(?:[a-z][a-z\d+.-]*:\/\/|\/)/i;
+
+const isSdkAddressProperty = (key, value) =>
+  key.startsWith("$") &&
+  (SDK_ADDRESS_KEY.test(key) ||
+    (typeof value === "string" && SDK_ADDRESS_VALUE.test(value)));
+
+const withoutSdkAddress = (properties) => {
+  if (!properties || typeof properties !== "object") return properties;
+  return Object.fromEntries(
+    Object.entries(properties).filter(
+      ([key, value]) => !isSdkAddressProperty(key, value),
+    ),
+  );
+};
+
+export const withoutApiErrorAddress = (event) => {
+  if (event?.event !== Events.apiError) return event;
+  const result = { ...event, properties: withoutSdkAddress(event.properties) };
+  if (event.$set) result.$set = withoutSdkAddress(event.$set);
+  if (event.$set_once) result.$set_once = withoutSdkAddress(event.$set_once);
+  return result;
+};
 
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
@@ -62,6 +95,8 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
+      // Changes API error events only; see withoutApiErrorAddress.
+      before_send: withoutApiErrorAddress,
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");
