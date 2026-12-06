@@ -31,6 +31,36 @@ const UNMATCHED = "unmatched";
 const DEFAULT_COLLECTOR = "https://us.i.posthog.com";
 const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
 const TRANSPORT_CODES = new Set(["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"]);
+// api_error uses a persistent analytics ID. Do not link pre-authentication
+// attempts to a later session; match exact templates so refresh stays in scope.
+const PRE_AUTH_ROUTES = new Set([
+  "/accounts/token/",
+  "/accounts/signup/",
+  "/accounts/aws-marketplace/signup/",
+  "/accounts/gcp-marketplace/signup/",
+  "/accounts/password-reset-initiate/",
+  "/accounts/password-reset-confirm/{id}/{id}/",
+  "/accounts/activate/{id}/{id}/",
+  "/accounts/accept-invitation/{id}/{id}/",
+  "/saml2_auth/login/",
+  "/saml2_auth/idp-login/",
+  "/accounts/2fa/verify/totp/",
+  "/accounts/2fa/verify/recovery/",
+  "/accounts/2fa/verify/passkey/options/",
+  "/accounts/2fa/verify/passkey/",
+  "/accounts/passkey/authenticate/options/",
+  "/accounts/passkey/authenticate/verify/",
+  // Region config loads on the sign-in and sign-up pages before credentials.
+  "/accounts/config/",
+  "/accounts/aws-marketplace/verify-token/",
+  "/accounts/gcp-marketplace/verify-token/",
+  "/accounts/aws-marketplace/launch-software/",
+  "/saml2_auth/acs/",
+  "/saml2_auth/auth/callback/",
+  "/saml2_auth/complete/",
+  "/saml2_auth/github/callback/",
+  "/saml2_auth/microsoft/callback/",
+]);
 const CLIENT_ERROR_SAMPLE_RATE = 0.25;
 const WINDOW_MS = 60_000;
 const PER_KEY_LIMIT = 5;
@@ -191,6 +221,7 @@ export function trackApiError(error) {
 
   const apiPath = url ? pathBelow(url, api) : null;
   const route = apiPath === null ? UNMATCHED : apiRouteTemplate(apiPath);
+  if (PRE_AUTH_ROUTES.has(route)) return;
   const requestMethod =
     typeof config?.method === "string" ? config.method.toLowerCase() : "";
   const method = METHODS.has(requestMethod) ? requestMethod : "other";

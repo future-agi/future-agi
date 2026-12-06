@@ -367,7 +367,70 @@ describe("api_error emission and sampling", () => {
   });
 });
 
+describe("api_error and pre-authentication requests", () => {
+  it.each([
+    ["post", "/accounts/token/", "LOGIN_INVALID_CREDENTIALS"],
+    ["post", "/accounts/signup/", "SIGNUP_VALIDATION_FAILED"],
+    ["post", "/accounts/aws-marketplace/signup/"],
+    ["post", "/accounts/gcp-marketplace/signup/"],
+    ["post", "/accounts/password-reset-initiate/"],
+    ["post", `/accounts/password-reset-confirm/${UUID}/${HEX}/`],
+    ["get", `/accounts/activate/${UUID}/${HEX}/`],
+    ["get", `/accounts/accept-invitation/${UUID}/${HEX}/`],
+    ["post", `/accounts/accept-invitation/${UUID}/${HEX}/`],
+    ["get", "/saml2_auth/login/?provider=example"],
+    ["get", "/saml2_auth/idp-login/"],
+    ["post", "/accounts/2fa/verify/totp/"],
+    ["post", "/accounts/2fa/verify/recovery/"],
+    ["post", "/accounts/2fa/verify/passkey/options/"],
+    ["post", "/accounts/2fa/verify/passkey/"],
+    ["post", "/accounts/passkey/authenticate/options/"],
+    ["post", "/accounts/passkey/authenticate/verify/"],
+    ["get", "/accounts/config/"],
+    ["post", "/accounts/aws-marketplace/verify-token/"],
+    ["post", "/accounts/gcp-marketplace/verify-token/"],
+    ["post", "/accounts/aws-marketplace/launch-software/"],
+    ["post", "/saml2_auth/acs/"],
+    ["get", "/saml2_auth/auth/callback/"],
+    ["get", "/saml2_auth/complete/"],
+    ["get", "/saml2_auth/github/callback/"],
+    ["get", "/saml2_auth/microsoft/callback/"],
+  ])("does not report a failed %s %s", async (method, url, errorCode = "INVALID_REQUEST") => {
+    Math.random.mockReturnValue(0); // An eligible 400 would be sampled in.
+    const error = httpError(request(url, { method }), 400, { error_code: errorCode });
+    await expect(onError(error)).rejects.toMatchObject({ statusCode: 400 });
+    expect(events()).toEqual([]);
+  });
+
+  it.each([
+    ["post", "/accounts/token/refresh/", 401],
+    ["get", "/accounts/user-info/", 500],
+    ["post", "/accounts/2fa/totp/confirm/", 400],
+  ])("still reports a failed %s %s", async (method, url, status) => {
+    Math.random.mockReturnValue(0);
+    await settle(onError(httpError(request(url, { method }), status)));
+    expect(events()).toEqual([expect.objectContaining({ route: url, status_code: status })]);
+  });
+});
+
 describe("api_error rate limits", () => {
+  it("leaves all five remaining slots and counts no drops for pre-auth failures", () => {
+    const config = request("/tracer/project/42/");
+    for (let status = 510; status < 535; status += 1) {
+      trackApiError(httpError(config, status));
+    }
+    expect(events()).toHaveLength(25);
+    mocks.capture.mockClear();
+
+    const login = httpError(request("/accounts/token/", { method: "post" }), 503);
+    for (let i = 0; i < 6; i += 1) trackApiError(login);
+    expect(events()).toEqual([]);
+
+    const failure = httpError(config, 503);
+    for (let i = 0; i < 5; i += 1) trackApiError(failure);
+    expect(events().map(({ dropped_count }) => dropped_count)).toEqual([0, 0, 0, 0, 0]);
+  });
+
   it("sends five of 1000 identical 503s and reports the 995 drops once", () => {
     const failure = httpError(request("/tracer/project/42/"), 503);
     for (let i = 0; i < 5; i += 1) trackApiError(failure);
