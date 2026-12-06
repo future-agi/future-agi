@@ -1357,6 +1357,43 @@ class CandidateScope(unittest.TestCase):
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
 
+    def test_pr_workflows_cancel_superseded_runs_and_cap_fanout(self):
+        workflows = SCRIPTS.parent / "workflows"
+        for name in (
+            "ci-scope-pilot.yml",
+            "devflow-approval-selftest.yml",
+            "reviewer-assigner-selftest.yml",
+            "worker-release-checks.yml",
+        ):
+            text = (workflows / name).read_text(encoding="utf-8")
+            self.assertIn("\nconcurrency:\n", text, name)
+            self.assertIn("cancel-in-progress: true", text, name)
+            self.assertIn("${{ github.ref }}", text, name)
+
+        base_digest = (workflows / "base-digest-check.yml").read_text(encoding="utf-8")
+        self.assertIn("\nconcurrency:\n", base_digest)
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            base_digest,
+        )
+        self.assertIn("github.run_id", base_digest)
+
+        expected_cap = (
+            "max-parallel: ${{ fromJSON(github.event_name == 'pull_request' "
+            "&& github.base_ref != 'main' "
+            "&& !startsWith(github.head_ref, 'release-please--') "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '0' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL || '256') }}"
+        )
+        for workflow_name, job_name in (("backend-ci.yml", "test"), ("e2e-ci.yml", "e2e")):
+            job_block = workflow_job(
+                (workflows / workflow_name).read_text(encoding="utf-8"), job_name
+            )
+            self.assertIn(expected_cap, job_block, f"{workflow_name}:{job_name}")
+            self.assertIn("github.base_ref != 'main'", job_block, f"{workflow_name}:{job_name}")
+            self.assertIn("fail-fast: false", job_block, f"{workflow_name}:{job_name}")
+
 
 if __name__ == "__main__":
     unittest.main()
