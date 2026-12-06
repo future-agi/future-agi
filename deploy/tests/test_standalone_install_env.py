@@ -189,6 +189,27 @@ class InstallEnvWriterTests(unittest.TestCase):
         self.assertEqual(self.env_file.read_text(), "TOKEN=fake-value\n")
         self.assert_private_and_clean()
 
+    def test_a_world_readable_env_file_ends_private(self):
+        # Starts from 0644, so the check fails unless set_env_var itself makes the file private.
+        self.write_env("A=1\nTOKEN=CHANGEME-one\n", mode=0o644)
+        result = self.set_env_var("TOKEN", "fake-value")
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(self.env_file.read_text(), "A=1\nTOKEN=fake-value\n")
+        self.assert_private_and_clean()
+
+    def test_an_interrupted_write_leaves_no_temporary_file(self):
+        # SIGTERM the helper while it writes; the trap must remove the temporary file.
+        self.write_env("A=1\n")
+        result = self.run_bash(
+            'set -uo pipefail\ncd "$1"\nsource "$2/bin/lib/env.sh"\n'
+            'printf() { if [[ "${1-}" == "%s" ]]; then kill -TERM "$BASHPID"; fi; builtin printf "$@"; }\n'
+            'set_env_var TOKEN "$ENV_TEST_VALUE"; echo "rc=$?"\n',
+            value="fake-value",
+        )
+        self.assertIn(b"rc=", result.stdout + result.stderr)
+        self.assertEqual(self.env_file.read_text(), "A=1\n")
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), [".env"])
+
     def test_multiline_values_and_bad_names_are_refused_without_changes(self):
         before = "A=1\nTOKEN=kept\n"
         cases = (("TOKEN", "fake-first\nfake-second"), ("TOKEN", "fake-value\n"),

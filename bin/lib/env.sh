@@ -30,7 +30,7 @@ compose_project_name() {
 # temporary file and moved over .env in one step. VALUE is written as is and
 # must be a single line.
 set_env_var() { # VAR VALUE
-  local var="$1" val="$2" line="" out="" found=0 tmp
+  local var="$1" val="$2" line="" out="" found=0
   if [[ ! "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
     printf 'set_env_var: invalid variable name: %s\n' "$var" >&2
     return 1
@@ -54,13 +54,20 @@ set_env_var() { # VAR VALUE
   if (( found == 0 )); then
     out+="$var=$val"$'\n'
   fi
-  tmp=$(mktemp .env.tmp.XXXXXX) || return 1
-  if ! printf '%s' "$out" > "$tmp"; then
-    rm -f -- "$tmp"
-    return 1
-  fi
-  if ! mv -- "$tmp" .env; then
-    rm -f -- "$tmp"
-    return 1
-  fi
+  # Write and rename in a subshell with its own trap, so an interrupt between
+  # mktemp and mv removes the temporary file (it holds every value) without
+  # replacing the caller's traps.
+  (
+    tmp=""
+    trap '[ -n "$tmp" ] && rm -f -- "$tmp"; exit 130' INT TERM HUP
+    tmp=$(mktemp .env.tmp.XXXXXX) || exit 1
+    if ! printf '%s' "$out" > "$tmp"; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
+    if ! mv -- "$tmp" .env; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
+  ) || return 1
 }
