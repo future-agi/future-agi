@@ -495,3 +495,95 @@ func TestRequestToCanonical_InvalidJSON(t *testing.T) {
 		t.Error("expected error for invalid JSON")
 	}
 }
+
+// ─── Inline document blocks (issue #2888, narrowed to inline files) ──────────
+
+func TestRequestToCanonical_DocumentBase64(t *testing.T) {
+	body := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [
+				{"type": "text", "text": "Analyze this:"},
+				{"type": "document", "source": {
+					"type": "base64",
+					"media_type": "application/pdf",
+					"data": "JVBERi0xLjQK"
+				}}
+			]
+		}]
+	}`)
+
+	req, _, err := tr.RequestToCanonical(body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(req.Messages) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(req.Messages))
+	}
+
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+		File *struct {
+			FileID   string `json:"file_id"`
+			FileData string `json:"file_data"`
+			Format   string `json:"format"`
+		} `json:"file"`
+	}
+	if err := json.Unmarshal(req.Messages[0].Content, &parts); err != nil {
+		t.Fatalf("failed to unmarshal content parts: %v", err)
+	}
+	if len(parts) != 2 {
+		t.Fatalf("expected 2 parts, got %d", len(parts))
+	}
+	if parts[0].Text != "Analyze this:" {
+		t.Errorf("text part lost: %+v", parts[0])
+	}
+	if parts[1].Type != "file" || parts[1].File == nil {
+		t.Fatalf("expected file part, got %+v", parts[1])
+	}
+	if parts[1].File.FileData != "data:application/pdf;base64,JVBERi0xLjQK" {
+		t.Errorf("FileData = %q, want the data URI", parts[1].File.FileData)
+	}
+	if parts[1].File.Format != "application/pdf" {
+		t.Errorf("Format = %q, want application/pdf", parts[1].File.Format)
+	}
+	if parts[1].File.FileID != "" {
+		t.Errorf("FileID = %q, want empty for a base64-source document", parts[1].File.FileID)
+	}
+}
+
+func TestRequestToCanonical_DocumentOnlyTurnIsNotEmpty(t *testing.T) {
+	// A document-only user turn used to become the empty string, so the model
+	// answered as if nothing was attached.
+	body := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [{"type": "document", "source": {
+				"type": "base64",
+				"media_type": "application/pdf",
+				"data": "JVBERi0xLjQK"
+			}}]
+		}]
+	}`)
+
+	req, _, err := tr.RequestToCanonical(body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var s string
+	if err := json.Unmarshal(req.Messages[0].Content, &s); err == nil {
+		t.Fatalf("document-only turn collapsed to the string %q", s)
+	}
+	var parts []map[string]any
+	if err := json.Unmarshal(req.Messages[0].Content, &parts); err != nil {
+		t.Fatalf("content is neither a string nor a parts array: %v", err)
+	}
+	if len(parts) != 1 || parts[0]["type"] != "file" {
+		t.Fatalf("expected the file part to survive, got %+v", parts)
+	}
+}

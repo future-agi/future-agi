@@ -2056,3 +2056,60 @@ func TestStreamParse_ServerToolUseDoesNotCorruptAnInFlightToolCall(t *testing.T)
 			chunk.Choices[0].Delta.ToolCalls)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Inline file_data parts (issue #2888, narrowed to inline files)
+// ---------------------------------------------------------------------------
+
+func TestTranslateVisionContent_FileDataPDF(t *testing.T) {
+	content := json.RawMessage(`[
+		{"type":"text","text":"Summarize this PDF"},
+		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x","filename":"sample.pdf"}}
+	]`)
+
+	blocks := translateVisionContent(content)
+	if len(blocks) != 2 {
+		t.Fatalf("blocks length = %d, want 2", len(blocks))
+	}
+	if blocks[0].Type != "text" || blocks[0].Text != "Summarize this PDF" {
+		t.Errorf("blocks[0] = %+v, want preserved text block", blocks[0])
+	}
+	if blocks[1].Type != "document" {
+		t.Errorf("blocks[1].Type = %q, want document", blocks[1].Type)
+	}
+	if blocks[1].Source == nil || blocks[1].Source.Type != "base64" ||
+		blocks[1].Source.MediaType != "application/pdf" || blocks[1].Source.Data != "JVBERi0x" {
+		t.Fatalf("unexpected source: %+v", blocks[1].Source)
+	}
+}
+
+func TestTranslateVisionContent_FileDataImageMime(t *testing.T) {
+	// An image/* file_data maps onto an image block, not a document block.
+	content := json.RawMessage(`[
+		{"type":"file","file":{"file_data":"data:image/png;base64,iVBORw0KGgo="}}
+	]`)
+
+	blocks := translateVisionContent(content)
+	if len(blocks) != 1 || blocks[0].Type != "image" {
+		t.Fatalf("blocks = %+v, want a single image block", blocks)
+	}
+	if blocks[0].Source == nil || blocks[0].Source.MediaType != "image/png" {
+		t.Fatalf("unexpected source: %+v", blocks[0].Source)
+	}
+}
+
+func TestTranslateVisionContent_MixedTextImageFilePreserved(t *testing.T) {
+	content := json.RawMessage(`[
+		{"type":"text","text":"Compare"},
+		{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}},
+		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x"}}
+	]`)
+
+	blocks := translateVisionContent(content)
+	if len(blocks) != 3 {
+		t.Fatalf("blocks length = %d, want 3", len(blocks))
+	}
+	if blocks[0].Type != "text" || blocks[1].Type != "image" || blocks[2].Type != "document" {
+		t.Fatalf("block types = %q,%q,%q, want text,image,document", blocks[0].Type, blocks[1].Type, blocks[2].Type)
+	}
+}

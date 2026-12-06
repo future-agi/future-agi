@@ -336,7 +336,15 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
+// OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
 // Anthropic: [{"type":"text","text":"..."}, {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}]
+//
+//	[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"..."}}]
+//
+// Inline file_data parts map onto the Anthropic document/image base64 source
+// blocks (issue #2888, narrowed per review to inline files). file_id handling
+// and refusal behavior for parts Anthropic cannot carry stay unchanged here —
+// they belong to the wider attachment follow-up.
 func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 	if len(content) == 0 {
 		return nil
@@ -354,8 +362,9 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			Format string `json:"format"`
 		} `json:"input_audio"`
 		File *struct {
-			FileID string `json:"file_id"`
-			Format string `json:"format"`
+			FileID   string `json:"file_id"`
+			FileData string `json:"file_data"`
+			Format   string `json:"format"`
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
@@ -398,6 +407,38 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			}
 			continue
 		case "file":
+			// file_data carries a data: URI with inline bytes, which maps onto
+			// the Anthropic document/image base64 source block. The media type
+			// resolution order is the data-URI prefix, then the part's format,
+			// then application/pdf (the OpenAI file part's common case).
+			if p.File != nil && p.File.FileData != "" {
+				mediaType, data := parseDataURI(p.File.FileData)
+				if data == "" {
+					// Not a parsable data URI — keep the pre-existing drop
+					// behavior; refusing unparsable file_data is part of the
+					// wider attachment follow-up.
+					continue
+				}
+				if mediaType == "" {
+					mediaType = p.File.Format
+				}
+				if mediaType == "" {
+					mediaType = "application/pdf"
+				}
+				blockType := "document"
+				if strings.HasPrefix(mediaType, "image/") {
+					blockType = "image"
+				}
+				blocks = append(blocks, anthropicContentBlock{
+					Type: blockType,
+					Source: &imageSource{
+						Type:      "base64",
+						MediaType: mediaType,
+						Data:      data,
+					},
+				})
+				continue
+			}
 			if p.File == nil || p.File.FileID == "" {
 				continue
 			}

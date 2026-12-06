@@ -239,7 +239,7 @@ func convertMessage(am AnthropicMsg, _ map[string]string) ([]models.Message, err
 
 // convertUserMessage handles role:"user" turns. It:
 //   - emits role:"tool" messages (one per unique tool_use_id) for tool_result blocks
-//   - collects remaining blocks (text/image) into the user message content parts
+//   - collects remaining blocks (text/image/inline documents) into the user message content parts
 //
 // Role:"tool" messages are emitted BEFORE the user message to satisfy OpenAI's
 // expectation that tool results appear immediately after the assistant turn that
@@ -425,21 +425,38 @@ type oaiTextPart struct {
 	Text string `json:"text"`
 }
 
+// oaiFileObj is the file sub-object of an OpenAI file content part. FileData
+// carries a data: URI with inline base64 bytes, Format the media type.
+type oaiFileObj struct {
+	FileData string `json:"file_data,omitempty"`
+	Format   string `json:"format,omitempty"`
+}
+
+// oaiFilePart is a file content part for OpenAI.
+type oaiFilePart struct {
+	Type string     `json:"type"`
+	File oaiFileObj `json:"file"`
+}
+
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
-// returns a JSON array of content parts when images are present.
+// returns a JSON array of content parts when any multimodal part is present.
+// Inline base64 document blocks map onto OpenAI file parts (issue #2888,
+// narrowed per review to inline files); URL-sourced documents and other
+// unconvertible blocks keep the pre-existing drop behavior until the wider
+// attachment-handling change lands.
 func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 
-	// Check if we have any image blocks.
-	hasImage := false
+	// Check if we have any multimodal blocks that this translator converts.
+	hasMultimodal := false
 	for _, b := range blocks {
-		if b.Type == "image" {
-			hasImage = true
+		if b.Type == "image" || (b.Type == "document" && b.Source != nil && b.Source.Type == "base64") {
+			hasMultimodal = true
 			break
 		}
 	}
 
-	if !hasImage {
+	if !hasMultimodal {
 		// Plain text only — return a bare string.
 		var sb strings.Builder
 		for _, b := range blocks {
@@ -470,9 +487,47 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 				Type:     "image_url",
 				ImageURL: oaiImageURL{URL: url},
 			})
+		case "document":
+			// Inline base64 documents become OpenAI file parts; the bytes
+			// ride in file_data as a data: URI (issue #2888). URL-sourced
+			// documents are dropped for now like the other unconvertible
+			// block types — the URL-handling follow-up covers them.
+			if b.Source == nil || b.Source.Type != "base64" {
+				continue
+			}
+			filePart, err := documentSourceToFilePart(b.Source)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, filePart)
 		}
 	}
 	return json.Marshal(parts)
+}
+
+// documentSourceToFilePart converts an inline base64 Anthropic document source
+// into an OpenAI file content part: the bytes ride in file_data as a data: URI,
+// and format carries the media type (defaulting to application/pdf, the
+// Anthropic document block's common case).
+func documentSourceToFilePart(src *ImageSource) (oaiFilePart, error) {
+	mediaType := src.MediaType
+	if mediaType == "" {
+		mediaType = "application/pdf"
+	}
+	// Validate that the data field is valid base64, mirroring the image path.
+	if _, err := base64.StdEncoding.DecodeString(src.Data); err != nil {
+		// Try URL-safe base64 before giving up.
+		if _, err2 := base64.URLEncoding.DecodeString(src.Data); err2 != nil {
+			return oaiFilePart{}, fmt.Errorf("document source data is not valid base64: %w", err)
+		}
+	}
+	return oaiFilePart{
+		Type: "file",
+		File: oaiFileObj{
+			FileData: fmt.Sprintf("data:%s;base64,%s", mediaType, src.Data),
+			Format:   mediaType,
+		},
+	}, nil
 }
 
 // imageSourceToURL converts an Anthropic ImageSource to an OpenAI image_url string.
