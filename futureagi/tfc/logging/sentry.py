@@ -831,7 +831,14 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
-_STRUCTURED_EVENTS = ("vapi_api_error", "insight_stage_failed", "model_check_failed")
+_STRUCTURED_EVENTS = (
+    "vapi_api_error",
+    "insight_stage_failed",
+    "model_check_failed",
+    "retell_poll_backoff",
+    "retell_store_incomplete",
+    "retell_watermark_stale",
+)
 _WORKER_LOG_FIELDS = "_tfc_sentry_log_fields"
 
 

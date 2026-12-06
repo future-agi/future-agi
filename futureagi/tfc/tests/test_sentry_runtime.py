@@ -27,6 +27,7 @@ BACKEND = CASES.parents[2]
         pytest.param("embedding_rejection[django]", id="embedding_rejection"),
         pytest.param("embedding_rejection[local]", id="worker_embedding_console"),
         pytest.param("embedding_rejection[production]", id="worker_embedding_json"),
+        "retell_poll_alerts",
         "activity_scope_tags",
         "missing_stage_retryable",
         "worker_local_error",
