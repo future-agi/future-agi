@@ -455,8 +455,9 @@ def test_inputs_holding_no_recording_of_the_call_are_allowed(
 class _Reader:
     """Stands in for the trace store's reader."""
 
-    def __init__(self, span=None):
+    def __init__(self, span=None, trace_spans=None):
         self.span = span
+        self.trace_spans = trace_spans
 
     def __enter__(self):
         return self
@@ -466,6 +467,33 @@ class _Reader:
 
     def get(self, span_id, project_ids=None):
         return self.span
+
+    def list_by_trace(self, trace_id, *, include_heavy=True, project_id=None):
+        # The spans of the span's trace: the span alone unless given.
+        if self.trace_spans is not None:
+            return list(self.trace_spans)
+        return [self.span] if self.span is not None else []
+
+    def list_by_trace_ids(
+        self, trace_ids, *, project_id=None, include_heavy=True, limit=None
+    ):
+        return self.list_by_trace(trace_ids[0], project_id=project_id)[:limit]
+
+    def trace_spans(self, trace_ids, *, project_id=None, columns, per_trace_limit):
+        # The span context's bounded read of the span's trace, its link-bearing
+        # columns only.
+        spans = self.list_by_trace(trace_ids[0], project_id=project_id)
+        return [
+            {
+                "trace_id": trace_ids[0],
+                "attrs_string": span.span_attributes,
+                "attrs_number": {},
+                "attrs_bool": {},
+                "attributes_extra": "{}",
+                "metadata": span.metadata,
+            }
+            for span in spans
+        ][:per_trace_limit]
 
     def _resolve_session_ids_to_canonical(self, session_ids):
         return {session_id: session_id for session_id in session_ids}
@@ -952,3 +980,491 @@ def test_payload_holds_any_finds_a_signed_recording_without_its_query():
 )
 def test_payload_holds_any_ignores_other_urls_and_a_bare_host(text):
     assert not playground.payload_holds_any({"audio": text}, {RECORDING_URL})
+
+
+# --- The call a run was checked against, for its log ---------------------------
+
+
+@pytest.mark.parametrize("level", [None, *RECORDING_LEVELS, *NO_RECORDING_LEVELS])
+def test_a_run_on_a_call_hands_the_call_id_on_for_its_log(
+    preview, call_execution, artifact_level, level
+):
+    if level is not None:
+        artifact_level(level)
+
+    call_args, _ = preview(call_execution)
+
+    assert call_args.kwargs["playground_call_id"] == str(call_execution.id)
+
+
+def test_a_run_on_no_call_hands_no_call_id_on(preview, call_execution):
+    call_args, _ = preview(call_execution, **NO_CALL_ID)
+
+    assert call_args.kwargs["playground_call_id"] is None
+
+
+# --- A span linked to a simulation call ----------------------------------------
+
+
+def _linked_span(project, call_execution_id):
+    """A voice span pulled from a provider, linked to a simulation call."""
+    from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
+
+    combined, mono = PROVIDER_RECORDING_URLS
+    raw_log = (
+        '{"recordingUrl": "%s", "stereoRecordingUrl": "%s",'
+        ' "artifact": {"recording": {"mono": {"combinedUrl": "%s"}}},'
+        ' "endedReason": "customer-ended-call"}' % (combined, STEREO_URL, mono)
+    )
+    return SimpleNamespace(
+        id=str(uuid.uuid4()),
+        project_id=str(project.id),
+        trace_id=str(uuid.uuid4()),
+        name="conversation",
+        observation_type="conversation",
+        input=None,
+        output=None,
+        span_attributes={
+            SIMULATION_MARK_KEY: str(call_execution_id),
+            "recording_url": RECORDING_URL,
+            "conversation.recording.stereo": STEREO_URL,
+            "raw_log": raw_log,
+            "provider_transcript": [{"role": "user", "content": "Hi"}],
+        },
+        resource_attributes={},
+        status="OK",
+        status_message=None,
+        model=None,
+        provider="vapi",
+        start_time=None,
+        end_time=None,
+        latency_ms=None,
+        cost=None,
+        prompt_tokens=None,
+        completion_tokens=None,
+        total_tokens=None,
+        metadata={},
+        tags=[],
+    )
+
+
+@pytest.fixture
+def linked_span(monkeypatch, organization, workspace):
+    """Stand in for the trace store with a span linked to the given call id;
+    returns the request fields that name the span."""
+    project = Project.objects.create(
+        name=f"playground-linked-{uuid.uuid4()}",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+
+    def seed(call_execution_id):
+        span = _linked_span(project, call_execution_id)
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.get_reader", lambda: _Reader(span)
+        )
+        monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
+        return {"span_id": span.id}
+
+    return seed
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_span_linked_to_the_call_is_handed_over_without_its_recordings(
+    preview, call_execution, artifact_level, linked_span, level
+):
+    artifact_level(level)
+
+    call_args, _ = preview(call_execution, **linked_span(call_execution.id))
+
+    span_context = call_args.kwargs["span_context"]
+    assert "recording_url" not in span_context
+    assert "stereo_recording_url" not in span_context
+    assert "customer-ended-call" in span_context["span_attributes"]["raw_log"]
+    _assert_nothing_held_back_is_sent(str(span_context))
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_span_linked_to_another_call_of_a_no_recording_run_loses_its_recordings(
+    preview, call_execution, organization, workspace, artifact_level, linked_span, level
+):
+    # The span's own call is the one asked about, not the call the run names.
+    artifact_level(level)
+    other = _create_call(organization, workspace)
+
+    call_args, _ = preview(call_execution, **NO_CALL_ID, **linked_span(other.id))
+
+    span_context = call_args.kwargs["span_context"]
+    assert "recording_url" not in span_context
+    _assert_nothing_held_back_is_sent(str(span_context))
+
+
+@pytest.mark.parametrize("level", [None, *RECORDING_LEVELS])
+def test_a_span_linked_to_a_call_keeps_its_recordings_where_kept(
+    preview, call_execution, artifact_level, linked_span, level
+):
+    if level is not None:
+        artifact_level(level)
+
+    call_args, _ = preview(call_execution, **linked_span(call_execution.id))
+
+    assert call_args.kwargs["span_context"]["recording_url"] == RECORDING_URL
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+@pytest.mark.parametrize("link", ["random", "not-a-call-id", "other-org"])
+def test_a_span_whose_link_names_no_call_of_the_organization_is_left_as_it_is(
+    preview, call_execution, other_org_call, artifact_level, linked_span, level, link
+):
+    artifact_level(level)
+    linked = {
+        "random": str(uuid.uuid4()),
+        "not-a-call-id": "not-a-call-id",
+        "other-org": str(other_org_call.id),
+    }[link]
+
+    call_args, _ = preview(call_execution, **NO_CALL_ID, **linked_span(linked))
+
+    assert call_args.kwargs["span_context"]["recording_url"] == RECORDING_URL
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_an_unlinked_span_holding_the_named_calls_recording_is_still_refused(
+    playground_post, call_execution, artifact_level, linked_span, level
+):
+    # The link names no call, so the span is not changed; the check on the
+    # final inputs still refuses the run.
+    artifact_level(level)
+
+    response, run_eval = playground_post(
+        call_execution, **linked_span(str(uuid.uuid4()))
+    )
+
+    _assert_refused(response, run_eval, level)
+
+
+@pytest.fixture
+def child_span(monkeypatch, organization, workspace):
+    """Stand in for the trace store with a trace whose root span is linked to
+    the given call id, and a child span of it that links no call itself and
+    holds a copy of the root's recording, as a TTS span does; returns the
+    request fields that name the child span."""
+    project = Project.objects.create(
+        name=f"playground-child-{uuid.uuid4()}",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+
+    def seed(call_execution_id):
+        root = _linked_span(project, call_execution_id)
+        child = SimpleNamespace(
+            **{
+                **vars(root),
+                "id": str(uuid.uuid4()),
+                "name": "tts",
+                "observation_type": "tts",
+                "provider": None,
+                "span_attributes": {"tts.audio": RECORDING_URL, "tts.voice": "alloy"},
+            }
+        )
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.get_reader",
+            lambda: _Reader(child, [root, child]),
+        )
+        monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
+        return {"span_id": child.id}
+
+    return seed
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_child_span_of_a_trace_linked_to_the_call_is_handed_over_without_recordings(
+    preview, call_execution, artifact_level, child_span, level
+):
+    # The child links no call itself; its trace's root does. The run names no
+    # call, so the span context alone keeps the recording out.
+    artifact_level(level)
+
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **child_span(call_execution.id)
+    )
+
+    span_context = call_args.kwargs["span_context"]
+    assert span_context["span_attributes"] == {"tts.voice": "alloy"}
+    _assert_nothing_held_back_is_sent(str(span_context))
+
+
+@pytest.mark.parametrize("level", [None, *RECORDING_LEVELS])
+def test_a_child_span_of_a_trace_whose_call_keeps_recordings_is_unchanged(
+    preview, call_execution, artifact_level, child_span, level
+):
+    if level is not None:
+        artifact_level(level)
+
+    call_args, _ = preview(call_execution, **child_span(call_execution.id))
+
+    assert call_args.kwargs["span_context"]["span_attributes"] == {
+        "tts.audio": RECORDING_URL,
+        "tts.voice": "alloy",
+    }
+
+
+def test_a_span_of_a_trace_over_the_bound_is_not_handed_over(
+    preview, call_execution, child_span, monkeypatch
+):
+    # The trace detail's bound, read when the span's trace is read: the
+    # child's trace holds two spans, one more than the bound.
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+
+    monkeypatch.setattr(trace_detail_reads, "_MAX_PHYSICAL_SPANS", 1)
+
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **child_span(call_execution.id)
+    )
+
+    assert call_args.kwargs["span_context"] is None
+
+
+@pytest.fixture
+def linked_trace(monkeypatch, organization, workspace):
+    """Stand in for the trace store with a trace whose one span is linked to
+    the given call id, and whose own metadata and output hold ``url``;
+    returns the request fields that name the trace."""
+    project = Project.objects.create(
+        name=f"playground-trace-{uuid.uuid4()}",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+
+    def seed(call_execution_id, url):
+        span = _linked_span(project, call_execution_id)
+        span.parent_span_id = None
+        trace = SimpleNamespace(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="Voice trace",
+            session_id=None,
+            metadata={"audio": url, "note": "kept"},
+            tags=[],
+            input=None,
+            output=url,
+            error=None,
+            created_at=None,
+        )
+        monkeypatch.setattr(
+            playground, "_playground_trace_and_spans", lambda *_: (trace, [span])
+        )
+        monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
+        return {"trace_id": str(trace.id)}
+
+    return seed
+
+
+# The trace holds a recording only the linked call itself names (its
+# metadata), and one its span names.
+TRACE_URLS = (METADATA_RECORDING_URLS[0], STEREO_URL)
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+@pytest.mark.parametrize("url", TRACE_URLS, ids=["call-own", "span"])
+def test_a_trace_whose_span_links_the_call_is_handed_over_without_its_recordings(
+    preview, call_execution, artifact_level, linked_trace, level, url
+):
+    artifact_level(level)
+
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **linked_trace(call_execution.id, url)
+    )
+
+    trace_context = call_args.kwargs["trace_context"]
+    assert url not in str(trace_context)
+    assert trace_context["metadata"]["note"] == "kept"
+    assert trace_context["name"] == "Voice trace"
+    assert trace_context["span_count"] == 1
+
+
+@pytest.mark.parametrize("level", [None, *RECORDING_LEVELS])
+def test_a_trace_whose_span_links_the_call_keeps_its_recordings_where_kept(
+    preview, call_execution, artifact_level, linked_trace, level
+):
+    if level is not None:
+        artifact_level(level)
+    url = METADATA_RECORDING_URLS[0]
+
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **linked_trace(call_execution.id, url)
+    )
+
+    assert call_args.kwargs["trace_context"]["output"] == url
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_trace_whose_span_links_no_call_of_the_organization_is_left_as_it_is(
+    preview, call_execution, artifact_level, linked_trace, level
+):
+    artifact_level(level)
+
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **linked_trace(uuid.uuid4(), STEREO_URL)
+    )
+
+    assert call_args.kwargs["trace_context"]["output"] == STEREO_URL
+
+
+def test_span_for_run_leaves_flags_and_other_fields_in_place(
+    call_execution, monkeypatch
+):
+    from model_hub.utils.eval_playground_span_context import (
+        build_span_context,
+        span_for_run,
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.harness_evals.harness_artifact_level",
+        lambda run_test_id: "traces",
+    )
+    span = build_span_context(_linked_span(SimpleNamespace(id="p"), call_execution.id))
+    span["span_attributes"]["recording_enabled"] = True
+    organization = call_execution.test_execution.run_test.organization
+
+    served = span_for_run(span, organization)
+
+    assert "recording_url" not in served
+    assert served["span_attributes"]["recording_enabled"] is True
+    assert served["transcript"] == span["transcript"]
+    assert served["ended_reason"] == span["ended_reason"]
+    _assert_nothing_held_back_is_sent(str(served))
+    # The span it was handed is left as it is.
+    assert span["recording_url"] == RECORDING_URL
+
+
+def test_span_for_run_drops_the_same_recording_under_any_key(
+    call_execution, monkeypatch
+):
+    from model_hub.utils.eval_playground_span_context import span_for_run
+
+    monkeypatch.setattr(
+        "simulate.services.harness_evals.harness_artifact_level",
+        lambda run_test_id: "traces",
+    )
+    span = {
+        "id": "span",
+        "span_attributes": {
+            "fi.simulator.call_execution_id": str(call_execution.id),
+            "recording_url": RECORDING_URL,
+            # The same recording under keys that name no recording.
+            "gen_ai.audio.url": RECORDING_URL,
+            "audio": {"files": [RECORDING_URL_VARIANTS["upper-cased"], "keep-me"]},
+        },
+    }
+
+    served = span_for_run(span, call_execution.test_execution.run_test.organization)
+
+    assert "gen_ai.audio.url" not in served["span_attributes"]
+    assert served["span_attributes"]["audio"] == {"files": ["keep-me"]}
+    assert RECORDING_URL.lower() not in str(served).lower()
+
+
+# --- Session mapping paths -----------------------------------------------------
+
+
+def _session_mapping_through_a_linked_span(monkeypatch, call_id):
+    """Resolve every session mapping path to the attributes of one voice span
+    linked to ``call_id``, through the real span path walker."""
+    from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
+    from tracer.utils import eval as eval_utils
+
+    attributes = {
+        SIMULATION_MARK_KEY: str(call_id),
+        "conversation.recording.stereo": STEREO_URL,
+        # The same recording under a key that names none.
+        "gen_ai.audio.url": STEREO_URL,
+        "call.status": "ended",
+    }
+    monkeypatch.setattr(
+        "tracer.utils.attribute_accessor.get_span_attributes",
+        lambda span: attributes,
+    )
+
+    def resolve(mapping, session, template_id):
+        resolved = {}
+        for key, path in mapping.items():
+            value = eval_utils._resolve_span_path(object(), path)
+            resolved[key] = (
+                "" if value is eval_utils._MISSING else eval_utils._mapped_json(value)
+            )
+        return resolved
+
+    monkeypatch.setattr(eval_utils, "_process_session_mapping", resolve)
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_session_mapping_reads_a_linked_span_without_its_recordings(
+    preview, call_execution, artifact_level, server_context, monkeypatch, level
+):
+    artifact_level(level)
+    _session_mapping_through_a_linked_span(monkeypatch, call_execution.id)
+
+    call_args, _ = preview(
+        call_execution,
+        **NO_CALL_ID,
+        **server_context("session", "no recording here"),
+        mapping_paths={
+            "attributes": "span_attributes",
+            "stereo": "span_attributes.conversation.recording.stereo",
+        },
+    )
+
+    mapping = call_args.args[1]
+    assert "call.status" in mapping["attributes"]
+    assert mapping["stereo"] == ""
+    _assert_nothing_held_back_is_sent(str(mapping))
+
+
+@pytest.mark.parametrize("level", [None, *RECORDING_LEVELS])
+def test_a_session_mapping_keeps_a_linked_spans_recordings_where_kept(
+    preview, call_execution, artifact_level, server_context, monkeypatch, level
+):
+    if level is not None:
+        artifact_level(level)
+    _session_mapping_through_a_linked_span(monkeypatch, call_execution.id)
+
+    call_args, _ = preview(
+        call_execution,
+        **NO_CALL_ID,
+        **server_context("session", "no recording here"),
+        mapping_paths={"stereo": "span_attributes.conversation.recording.stereo"},
+    )
+
+    assert call_args.args[1]["stereo"] == STEREO_URL
+
+
+def test_the_session_mapping_gate_is_reset_after_the_request(
+    preview, call_execution, artifact_level, server_context, monkeypatch
+):
+    from tracer.utils import eval as eval_utils
+
+    artifact_level("traces")
+    _session_mapping_through_a_linked_span(monkeypatch, call_execution.id)
+
+    preview(
+        call_execution,
+        **NO_CALL_ID,
+        **server_context("session", "no recording here"),
+        mapping_paths={"stereo": "span_attributes.conversation.recording.stereo"},
+    )
+
+    # Eval tasks read spans as stored.
+    assert eval_utils._span_attributes_gate.get() is None
+    assert (
+        eval_utils._resolve_span_path(
+            object(), "span_attributes.conversation.recording.stereo"
+        )
+        == STEREO_URL
+    )

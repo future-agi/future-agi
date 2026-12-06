@@ -254,6 +254,9 @@ def public_get(monkeypatch, query, reader, *, allowed=True):
     monkeypatch.setattr(views.Project, "no_workspace_objects", manager)
     service = MagicMock(return_value=reader)
     monkeypatch.setattr(views, "V2AnalyticsQueryService", service)
+    # The other spans of the span's trace, read for their simulation call
+    # links: none here.
+    monkeypatch.setattr(views, "trace_spans_for_run", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(
         views.CustomEvalConfig.no_workspace_objects,
         "filter",

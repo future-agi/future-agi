@@ -46,6 +46,7 @@ from simulate.utils.eval_summary import (
     _get_completed_call_executions_for_agent_version,
     _get_eval_config_for_agent_version,
 )
+from simulate.utils.recording_visibility import recordings_kept_context
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -542,7 +543,11 @@ class AgentVersionCallExecutionView(APIView):
             if "page_size" in request.query_params:
                 paginator.page_size_query_param = "page_size"
             result_page = paginator.paginate_queryset(call_executions, request)
-            serializer = CallExecutionSerializer(result_page, many=True)
+            # Whether each row's run keeps recordings, asked for the page at
+            # once rather than once per row.
+            serializer = CallExecutionSerializer(
+                result_page, many=True, context=recordings_kept_context(result_page)
+            )
 
             return paginator.get_paginated_response(serializer.data)
 

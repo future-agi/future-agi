@@ -3206,6 +3206,35 @@ _task_filter_witnesses: ContextVar[tuple[dict, ...]] = ContextVar(
 _trace_span_memo: ContextVar[dict[str, list] | None] = ContextVar(
     "eval_trace_span_memo", default=None
 )
+# Set only by a read path that hands resolved values over (the eval
+# playground's session mapping, through
+# ``model_hub.utils.eval_playground_span_context.span_recordings_withheld``): a
+# callable returning a span's attributes as that path may serve them. Default
+# None = attributes are read as stored, as eval tasks always read them.
+_span_attributes_gate: ContextVar = ContextVar(
+    "eval_span_attributes_gate", default=None
+)
+
+
+def _gated_span_attributes(span) -> dict:
+    """A span's attributes as the read path's gate serves them.
+
+    The gate is handed the span's metadata column too, so a span linked to
+    its call in the metadata only is gated as the span list and detail gate
+    it, and its trace id, so a span of a trace another span of which links
+    the call is gated as the trace detail gates it.
+    """
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    span_attrs = get_span_attributes(span)
+    gate = _span_attributes_gate.get()
+    if gate is None:
+        return span_attrs
+    return gate(
+        span_attrs,
+        getattr(span, "metadata", None),
+        trace_id=getattr(span, "trace_id", None),
+    )
 
 
 def _resolve_span_path(span: ObservationSpan, path: str):
@@ -3223,9 +3252,10 @@ def _resolve_span_path(span: ObservationSpan, path: str):
     whole bag (``spans.0.span_attributes``) or walk into a nested key
     (``spans.0.span_attributes.foo.bar``) without going through the
     aliasing fallback in ``_resolve_attr``.
-    """
-    from tracer.utils.attribute_accessor import get_span_attributes
 
+    Where a read path set ``_span_attributes_gate``, the attributes are read
+    as it serves them.
+    """
     if not path:
         return span
 
@@ -3234,12 +3264,12 @@ def _resolve_span_path(span: ObservationSpan, path: str):
     rest = parts[1] if len(parts) > 1 else ""
 
     if head == "span_attributes":
-        span_attrs = get_span_attributes(span)
+        span_attrs = _gated_span_attributes(span)
         if not rest:
             return span_attrs
         return _resolve_attr(span_attrs, rest)
 
-    span_attrs = get_span_attributes(span)
+    span_attrs = _gated_span_attributes(span)
     result = _resolve_attr(span_attrs, path)
     if result is not _MISSING:
         return result
@@ -3266,11 +3296,19 @@ def _ordered_trace_spans(trace: Trace) -> list:
     )
 
     if _read_source() == "clickhouse":
+        # A read path that gates the attributes it serves reads every span
+        # with its attributes_extra, so the gate reads every link a span holds
+        # there (its eval attributes, a raw provider log held as an object)
+        # before any of its attributes is served. Otherwise spans stay lean
+        # but for the heavy ids a lean-first wrapper set.
+        load_options: dict = (
+            {"include_heavy": True}
+            if _span_attributes_gate.get() is not None
+            else {"heavy_span_ids": _heavy_span_ids.get()}
+        )
         spans = sorted(
             filter_observation_spans_by_trace(
-                str(trace.id),
-                project_id=trace.project_id,
-                heavy_span_ids=_heavy_span_ids.get(),
+                str(trace.id), project_id=trace.project_id, **load_options
             ),
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
@@ -3282,9 +3320,32 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
+    _prime_span_attributes_gate(spans)
     if memo is not None:
         memo[memo_key] = spans
     return spans
+
+
+def _prime_span_attributes_gate(spans) -> None:
+    """Hand a trace's spans to the read path's gate before any is read.
+
+    Only where a read path set ``_span_attributes_gate`` with a ``prime``
+    hook (``span_recordings_withheld``), so it asks once for the trace's
+    spans rather than once per span, their metadata columns and trace ids
+    included. Eval tasks set no gate and read nothing more here.
+    """
+    gate = _span_attributes_gate.get()
+    prime = getattr(gate, "prime", None)
+    if prime is None:
+        return
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    spans = list(spans)
+    prime(
+        [get_span_attributes(span) for span in spans],
+        [getattr(span, "metadata", None) for span in spans],
+        [getattr(span, "trace_id", None) for span in spans],
+    )
 
 
 def _utc_datetime(value) -> datetime | None:

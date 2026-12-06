@@ -572,6 +572,54 @@ def retrieve_trace_detail_ch(
         logger.exception("Failed to fetch trace annotations")
         raise
 
+    # ----- Recordings of a simulation call -----
+    # Ingestion marks only the span of the pulled call, so where any span of
+    # the trace is linked to a simulation call whose run keeps no recordings,
+    # every span of the trace is served without them. A run or call the
+    # request names (``test_execution_id`` / ``call_execution_id``) is asked
+    # too, in the caller's organization: it can only withhold more, never
+    # serve a trace another link withholds.
+    from simulate.utils.recording_visibility import (
+        execution_recordings_kept,
+        recording_urls_in,
+        withhold_every_url,
+        withhold_span_payload,
+    )
+    from tracer.services.simulation_recordings import (
+        PageRecordingGate,
+        request_organization,
+        withhold_trace_spans,
+    )
+
+    organization = request_organization(request)
+    trace_spans = [entry["observation_span"] for entry in span_map.values()]
+    recording_gate = PageRecordingGate(
+        organization,
+        [span.get("span_attributes") for span in trace_spans],
+        extra_call_ids=(call_execution_id,),
+        span_metadata=[span.get("metadata") for span in trace_spans],
+    )
+    named_run_withheld = not execution_recordings_kept(test_execution_id, organization)
+    if recording_gate.withholds_any or named_run_withheld:
+        # The recording URLs of every span of the trace are read once, with
+        # those the linked calls hold themselves, so the same URL held by
+        # another span under any key is left out too. Where the organization
+        # is unknown the calls cannot be read, so every URL is left out.
+        every_url = organization is None
+        trace_urls = withhold_trace_spans(
+            trace_spans, recording_gate.call_urls(), every_url=every_url
+        )
+        if trace_data is not None:
+            # The Postgres trace row's metadata, input and output too, as the
+            # shared trace link serves its header. A trace built from the
+            # root span below reads the span already withheld.
+            trace_data = dict(trace_data)
+            withhold_span_payload(
+                trace_data, urls=trace_urls | recording_urls_in(trace_data)
+            )
+            if every_url:
+                withhold_every_url(trace_data)
+
     # ----- Attach evals + annotations to each span -----
     for sid, entry in span_map.items():
         entry["eval_scores"] = eval_map.get(sid, [])

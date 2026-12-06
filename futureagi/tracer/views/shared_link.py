@@ -489,6 +489,10 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            # Before the header reads the root span: as the trace detail does.
+            recording_urls = _withhold_shared_trace_recordings(
+                link.organization, spans_data
+            )
 
             # Build tree structure (parent→children)
             span_map = {}
@@ -505,8 +509,20 @@ def _resolve_resource(link):
                 else:
                     roots.append(entry)
 
+            header = _shared_trace_header(trace_id, project_id, roots)
+            if recording_urls is not None:
+                from simulate.utils.recording_visibility import (
+                    recording_urls_in,
+                    withhold_span_payload,
+                )
+
+                # A Postgres trace row's input, output and metadata too.
+                withhold_span_payload(
+                    header, urls=recording_urls | recording_urls_in(header)
+                )
+
             return {
-                "trace": _shared_trace_header(trace_id, project_id, roots),
+                "trace": header,
                 "observation_spans": roots,
                 "summary": {
                     "total_spans": len(spans_data),
@@ -752,6 +768,34 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
         str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
     }
     return live_projects.pop() if len(live_projects) == 1 else None
+
+
+def _withhold_shared_trace_recordings(organization, spans_data):
+    """Serve a shared trace's spans without recordings where its run keeps none.
+
+    As the trace detail serves them: where any span is linked to a simulation
+    call of the link's organization whose run keeps no recordings, every span
+    of the trace is served without them (``withhold_trace_spans``), whoever
+    opens the link, the linked calls' own recording URLs included. A span's
+    link is read by the resolver every surface shares, its metadata
+    included. Changes the spans in place. Returns the recording URLs left
+    out, or ``None`` when nothing is withheld.
+    """
+    from tracer.services.simulation_recordings import (
+        PageRecordingGate,
+        withhold_trace_spans,
+    )
+
+    gate = PageRecordingGate(
+        organization,
+        [span.get("span_attributes") for span in spans_data],
+        span_metadata=[span.get("metadata") for span in spans_data],
+    )
+    if not gate.withholds_any:
+        return None
+    return withhold_trace_spans(
+        spans_data, gate.call_urls(), every_url=gate.withholds_every_url
+    )
 
 
 def _shared_trace_header(trace_id, project_id, roots):

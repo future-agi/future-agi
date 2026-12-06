@@ -281,10 +281,56 @@ def harness_artifact_level(run_test_id) -> str | None:
         .values_list("artifact_level", flat=True)
         .distinct()
     )
+    return _strictest_level(levels)
+
+
+def _strictest_level(levels) -> str | None:
+    """The level ``harness_artifact_level`` answers from a run test's job levels.
+
+    ``levels`` are sorted. The first that keeps no recordings wins, else the
+    first; ``None`` when there are none.
+    """
     for level in levels:
         if not recordings_kept(level):
             return level
     return levels[0] if levels else None
+
+
+def harness_artifact_levels(run_test_ids) -> dict:
+    """``harness_artifact_level`` for each of ``run_test_ids``, in one query.
+
+    For a list page whose rows belong to several run tests. Every id asked
+    for is in the result; one no harness job owns maps to ``None``, as
+    ``harness_artifact_level`` answers it. A missing id is left out.
+    """
+    ids = {run_test_id for run_test_id in run_test_ids if run_test_id}
+    if not ids:
+        return {}
+    by_run_test: dict = {}
+    for run_test_id, level in (
+        _run_test_owners()
+        .filter(run_test_id__in=ids)
+        .order_by("run_test_id", "artifact_level")
+        .values_list("run_test_id", "artifact_level")
+        .distinct()
+    ):
+        by_run_test.setdefault(run_test_id, []).append(level)
+    # Keys as asked for, so a string id and a UUID id both find their level.
+    return {
+        run_test_id: _strictest_level(
+            by_run_test.get(run_test_id)
+            or by_run_test.get(_as_uuid(run_test_id))
+            or []
+        )
+        for run_test_id in ids
+    }
+
+
+def _as_uuid(value):
+    try:
+        return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def harness_run_test_ids(run_test_ids) -> set:

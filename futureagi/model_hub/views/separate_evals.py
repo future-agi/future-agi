@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
-from urllib.parse import unquote, urlsplit
 
 import structlog
 from django.conf import settings
@@ -149,14 +148,25 @@ from model_hub.utils.eval_playground_call_context import (
 from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
+from model_hub.utils.eval_playground_span_context import (
+    read_trace_spans,
+    span_for_run,
+    span_recordings_withheld,
+    trace_context_for_run,
+)
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
-from model_hub.views.utils.evals import run_eval_func, run_eval_func_task
+from model_hub.views.utils.evals import (
+    PLAYGROUND_CALL_ID_LOG_KEY,
+    run_eval_func,
+    run_eval_func_task,
+)
 from sdk.serializers.contracts import SDKEvaluationDenialResponseSerializer
+from simulate.utils.recording_visibility import normalised_text, recording_url_key
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.settings.settings import BASE_URL
@@ -265,48 +275,11 @@ def _strings_in(value: Any):
             stack.extend(item)
 
 
-# Escaped slashes a JSON encoder may write into a URL.
-_ESCAPED_SLASHES = ("\\/", "\\u002f", "\\u002F")
-
-
-def _normalised_text(text: str) -> str:
-    """``text`` as recording URLs are matched in it.
-
-    Escaped slashes (``\\/``, ``\\u002f``) and percent-encoding are undone,
-    a few rounds until the text stops changing so a doubly encoded URL reads
-    as a plain one, and the whole text is casefolded. Casefolding all of it,
-    not only the scheme and host, is the stricter choice: a path that differs
-    only in case is taken for the same recording.
-    """
-    for _ in range(4):
-        decoded = text
-        for escaped in _ESCAPED_SLASHES:
-            decoded = decoded.replace(escaped, "/")
-        decoded = unquote(decoded)
-        if decoded == text:
-            break
-        text = decoded
-    return text.casefold()
-
-
-def _recording_url_key(url: str) -> str:
-    """What a recording URL is recognised by: its normalised host and path.
-
-    The scheme, user info, query string and fragment are left out, so an
-    ``http`` spelling or a re-signed query of the same recording still
-    matches. A URL with no host or no path is matched whole, so a bare
-    mention of a recording host is not taken for a recording.
-    """
-    text = _normalised_text(url.strip())
-    try:
-        parts = urlsplit(text)
-        host = parts.hostname or ""
-        port = parts.port
-    except ValueError:
-        return text
-    if not host or not parts.path.strip("/"):
-        return text
-    return f"{host}:{port}{parts.path}" if port else f"{host}{parts.path}"
+# How recording URLs are normalised and recognised is shared with the read
+# paths that withhold them (``simulate.utils.recording_visibility``), so a
+# URL the playground refuses is the same URL a read path leaves out.
+_normalised_text = normalised_text
+_recording_url_key = recording_url_key
 
 
 def payload_holds_any(payload: Any, urls: set[str]) -> bool:
@@ -467,6 +440,71 @@ def playground_recording_refusal(call, judge_inputs: Any) -> str | None:
         "This evaluation's inputs include the call recording, which this "
         f"environment's artifact level ({call.artifact_level}) does not keep."
     )
+
+
+def logged_run_recording_refusal(
+    request, org, log_config: Any, feedback: Any = None
+) -> str | None:
+    """Why a logged eval playground run may not be used again, or ``None``.
+
+    A run on a simulation call logs the call's id
+    (``PLAYGROUND_CALL_ID_LOG_KEY``). Its logged config, the inputs a
+    recalculate runs again and the feedback example is built from included,
+    and the ``feedback`` sent with it are checked against that call as a new
+    playground run is (``playground_recording_refusal``): refused only where
+    they hold one of the call's recordings and its run keeps none.
+
+    A call the caller can no longer open as a playground call (deleted since,
+    or in another workspace of the organization) is checked the same way
+    through ``_out_of_scope_call_refusal``: refused as unavailable only on a
+    match at a level that keeps no recordings, otherwise allowed. A log that
+    names no call, or a call that is not in the organization at all, is not
+    checked: nothing ties it to a recording.
+    """
+    if not isinstance(log_config, dict):
+        return None
+    call_id = log_config.get(PLAYGROUND_CALL_ID_LOG_KEY)
+    if not call_id:
+        return None
+    inputs = {"log": log_config, "feedback": feedback}
+    call = load_playground_call(request, org, str(call_id))
+    if call is None:
+        return _out_of_scope_call_refusal(org, str(call_id), inputs)
+    return playground_recording_refusal(call, inputs)
+
+
+def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
+    """``logged_run_recording_refusal`` for a call outside the caller's scope.
+
+    The call is looked up in ``org`` only, through the plain manager, so a
+    deleted call or one in another workspace is found. Where its run keeps
+    no recordings and ``inputs`` hold one of the call's recordings, the run
+    is refused as unavailable; any other case, a call not found included,
+    is allowed.
+    """
+    from simulate.models.test_execution import CallExecution
+    from simulate.services.harness_evals import harness_artifact_level, recordings_kept
+
+    try:
+        call_uuid = uuid.UUID(str(call_id))
+    except (TypeError, ValueError, AttributeError):
+        # An id that is not a call id names no call. Any other failure below
+        # reaches the view's handler rather than letting the run through.
+        return None
+    call = (
+        CallExecution._base_manager.filter(
+            id=call_uuid, test_execution__run_test__organization=org
+        )
+        .select_related("test_execution")
+        .first()
+    )
+    if call is None:
+        return None
+    if recordings_kept(harness_artifact_level(call.test_execution.run_test_id)):
+        return None
+    if not payload_holds_any(inputs, call_recording_urls(call)):
+        return None
+    return CALL_UNAVAILABLE_MESSAGE
 
 
 def composite_call_context(request, org, req, child_links) -> tuple[Any, str | None]:
@@ -7501,8 +7539,30 @@ class EvalPlayGroundAPIView(APIView):
                             id=_s.project_id, organization=org
                         ).exists()
                     ):
-                        span_context = _build_span_context(
+                        # A span is handed over without recordings where it,
+                        # or any other span of its trace, is linked to a
+                        # simulation call of this organization whose run
+                        # keeps no recordings, as the trace context is. A
+                        # trace over the trace detail's bound raises where
+                        # the span or a span read names a call or a
+                        # simulation mark, or the organization has any
+                        # simulation call, and no span context is handed
+                        # over.
+                        _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
+                        )
+                        _memo: dict = {}
+                        with get_reader() as reader:
+                            _trace_spans = read_trace_spans(
+                                reader,
+                                _s.trace_id,
+                                _s.project_id,
+                                org,
+                                span=_span_context,
+                                memo=_memo,
+                            )
+                        span_context = span_for_run(
+                            _span_context, org, _memo, trace_spans=_trace_spans
                         )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
@@ -7541,7 +7601,7 @@ class EvalPlayGroundAPIView(APIView):
                             for s in _ch_spans[:200]
                         ]
 
-                        trace_context = {
+                        _built_trace_context = {
                             "id": str(_t.id),
                             "project_id": (
                                 str(_t.project_id) if _t.project_id else None
@@ -7569,6 +7629,16 @@ class EvalPlayGroundAPIView(APIView):
                             "end_time": (str(_agg_end) if _agg_end else None),
                             "spans": _span_summaries,
                         }
+                        # A trace whose spans link a simulation call of this
+                        # organization whose run keeps no recordings is
+                        # handed over without them, as its spans are. Set
+                        # only once checked, so a failed check hands over no
+                        # trace context at all.
+                        trace_context = trace_context_for_run(
+                            _built_trace_context,
+                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            org,
+                        )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
             if session_context is None and _session_id:
@@ -7714,11 +7784,16 @@ class EvalPlayGroundAPIView(APIView):
                     project_id=_map_project_id,
                 )
                 try:
-                    resolved_session_mapping = _process_session_mapping(
-                        dict(mapping_paths),
-                        _ss_for_mapping,
-                        template_id,
-                    )
+                    # Spans linked to a simulation call of this organization
+                    # whose run keeps no recordings are read without them, as
+                    # the span id path above hands them over (``span_for_run``):
+                    # a path to one of their recordings reads as not found.
+                    with span_recordings_withheld(org):
+                        resolved_session_mapping = _process_session_mapping(
+                            dict(mapping_paths),
+                            _ss_for_mapping,
+                            template_id,
+                        )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
                 logger.info(
@@ -7830,6 +7905,11 @@ class EvalPlayGroundAPIView(APIView):
                     trace_context=trace_context,
                     session_context=session_context,
                     call_context=call_context,
+                    # The call found above, by the id it was found by, so a
+                    # recalculate from this run's log is checked against it.
+                    playground_call_id=(
+                        _playground_call.context["id"] if _playground_call else None
+                    ),
                 )
 
                 return self._gm.success_response(
@@ -8016,6 +8096,18 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             except APICallLog.DoesNotExist:
                 return self._gm.bad_request("Invalid Evaluation Id provided")
 
+            # The logged inputs become an example for later runs below, and a
+            # recalculate runs them again: both are checked first against the
+            # simulation call the run was checked against, as a new run is.
+            _refusal = logged_run_recording_refusal(
+                request,
+                getattr(request, "organization", None) or request.user.organization,
+                config,
+                {"value": value, "explanation": explanation},
+            )
+            if _refusal:
+                return self._gm.bad_request(_refusal)
+
             try:
                 feedback = Feedback.objects.get(
                     source_id=log_id,
@@ -8099,6 +8191,10 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 safe_input_data_types = json.loads(
                     json.dumps(input_data_types, default=str)
                 )
+                # A run checked against a call (``logged_run_recording_refusal``
+                # above) names it in the new log as well: the task reads it
+                # from the log named by ``log_id``, so no argument is added
+                # that a worker on another release would not accept.
                 run_eval_func_task.delay(
                     safe_values,
                     str(log.source_id),

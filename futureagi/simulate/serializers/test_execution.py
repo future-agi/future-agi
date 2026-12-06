@@ -19,6 +19,11 @@ from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
 from simulate.services.call_provider import call_agent_provider
 from simulate.utils.eval_summary import iter_live_eval_outputs
+from simulate.utils.recording_visibility import (
+    RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recordings_kept,
+    withhold_call_recordings,
+)
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
 from tracer.serializers.filters import (
@@ -27,6 +32,25 @@ from tracer.serializers.filters import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Serializer context key a call's serializer hands its snapshots: whether the
+# call's run keeps recordings, so a snapshot need not look it up again.
+CALL_RECORDINGS_KEPT_CONTEXT_KEY = "_call_recordings_kept"
+
+
+def _recordings_kept_in_context(serializer, call) -> bool:
+    """``call_recordings_kept`` through the memo in the serializer's context.
+
+    A list serializer's children share their root's context, so a page asks
+    once per run test however many rows it has.
+    """
+    context = serializer.context
+    memo = (
+        context.setdefault(RECORDINGS_KEPT_CONTEXT_KEY, {})
+        if isinstance(context, dict)
+        else {}
+    )
+    return call_recordings_kept(call, memo)
 
 
 class JsonArrayQueryParamField(serializers.CharField):
@@ -214,6 +238,20 @@ class CallExecutionSnapshotSerializer(serializers.ModelSerializer):
             "conversation_metrics_data",
         ]
         read_only_fields = ["id", "snapshot_timestamp"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # A snapshot is a copy of its call: where the call's run keeps no
+        # recordings, it serves none either. The call's serializer passes its
+        # own answer; on its own, the snapshot's call is asked.
+        kept = self.context.get(CALL_RECORDINGS_KEPT_CONTEXT_KEY)
+        if kept is None:
+            kept = _recordings_kept_in_context(
+                self, getattr(instance, "call_execution", None)
+            )
+        if not kept:
+            withhold_call_recordings(data)
+        return data
 
 
 class CallExecutionEvalMetricSerializer(serializers.Serializer):
@@ -472,6 +510,18 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "timestamp"]
 
+    def _recordings_kept(self, obj) -> bool:
+        return _recordings_kept_in_context(self, obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Where the call's run keeps no recordings, ``audio_url`` and
+        # ``recordings`` read empty and no recording URL is served in any
+        # other field of the call, its rerun snapshots included.
+        if not self._recordings_kept(instance):
+            withhold_call_recordings(data)
+        return data
+
     def get_source_scenario_key(self, obj):
         return (obj.call_metadata or {}).get("harness_scenario_key")
 
@@ -511,6 +561,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         With a stereo URL, ``stereo_channels`` names the role on each channel.
         """
         if not self.context.get("detail_mode", True):
+            return {}
+
+        # Asked before any track is read, so the provider fallback below
+        # never fetches one for a run that keeps no recordings.
+        if not self._recordings_kept(obj):
             return {}
 
         simulation_call_type = getattr(obj, "simulation_call_type", None)
@@ -1195,8 +1250,13 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                     rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
                 ).order_by("-snapshot_timestamp")
 
-            # Serialize the snapshots
-            snapshot_serializer = CallExecutionSnapshotSerializer(snapshots, many=True)
+            # Serialize the snapshots, with this call's answer on recordings,
+            # so no snapshot looks it up again.
+            snapshot_serializer = CallExecutionSnapshotSerializer(
+                snapshots,
+                many=True,
+                context={CALL_RECORDINGS_KEPT_CONTEXT_KEY: self._recordings_kept(obj)},
+            )
             return snapshot_serializer.data
 
         except Exception as e:
@@ -1593,6 +1653,15 @@ class CallExecutionSerializer(serializers.ModelSerializer):
             "processing_skip_reason",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Where the call's run keeps no recordings, its recording fields read
+        # empty and its provider data and metadata hold no recording URL.
+        # Only the response is changed; the call itself is left as it is.
+        if not _recordings_kept_in_context(self, instance):
+            withhold_call_recordings(data)
+        return data
 
     def get_transcripts(self, obj):
         """Get transcripts excluding those with 'unknown' role"""

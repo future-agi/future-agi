@@ -227,6 +227,18 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
     iter_live_eval_outputs,
 )
+from simulate.utils.recording_visibility import (
+    RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recording_source,
+    call_recordings_kept,
+    prime_recordings_kept,
+    recording_urls_in,
+    recordings_kept_context,
+    recordings_kept_context_for_test_executions,
+    run_test_recordings_kept,
+    text_without_recordings,
+    withhold_call_recordings,
+)
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.sql_query import (
     get_combined_call_executions_and_snapshots_count_query,
@@ -1917,8 +1929,13 @@ class TestExecutionAPIView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(test_executions, request)
 
-            # Serialize the data
-            serializer = TestExecutionSerializer(result_page, many=True)
+            # Serialize the data. Whether each run keeps recordings is asked
+            # for the page at once; the nested calls read the shared answer.
+            serializer = TestExecutionSerializer(
+                result_page,
+                many=True,
+                context=recordings_kept_context_for_test_executions(result_page),
+            )
 
             # Return paginated response
             return paginator.get_paginated_response(serializer.data)
@@ -2008,8 +2025,13 @@ class CallExecutionAPIView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(call_executions, request)
 
-            # Serialize the data
-            serializer = CallExecutionSerializer(result_page, many=True)
+            # Serialize the data. The page's rows can belong to several run
+            # tests: whether each keeps recordings is asked for all at once.
+            serializer = CallExecutionSerializer(
+                result_page,
+                many=True,
+                context=recordings_kept_context(result_page),
+            )
 
             # Return paginated response
             return paginator.get_paginated_response(serializer.data)
@@ -2578,6 +2600,14 @@ class RunTestCallExecutionsView(APIView):
             page_eval_configs_map = build_eval_configs_map(
                 SimpleNamespace(eval_outputs=merged_eval_outputs)
             )
+            # Whether each row's run keeps recordings, asked for the whole
+            # page at once and shared by every serializer below.
+            recordings_memo = prime_recordings_kept(
+                [
+                    *call_executions_dict.values(),
+                    *(snapshot.call_execution for snapshot in snapshots_dict.values()),
+                ]
+            )
 
             # Process items in original order
             for item in paginated_items:
@@ -2603,6 +2633,7 @@ class RunTestCallExecutionsView(APIView):
                             context={
                                 "eval_configs": page_eval_configs_map,
                                 "mark_removed_only": True,
+                                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                             },
                         )
                         call_data = serializer.data
@@ -2623,12 +2654,18 @@ class RunTestCallExecutionsView(APIView):
                         # the snapshot's own eval_outputs is marked
                         # separately, from the page-level map above.
                         original_call_exec = snapshot.call_execution
-                        serializer = CallExecutionDetailSerializer(original_call_exec)
+                        serializer = CallExecutionDetailSerializer(
+                            original_call_exec,
+                            context={RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo},
+                        )
                         original_data = serializer.data
 
                         # Convert snapshot to call execution format
                         snapshot_data = self._convert_snapshot_to_call_execution(
-                            CallExecutionSnapshotSerializer(snapshot).data,
+                            CallExecutionSnapshotSerializer(
+                                snapshot,
+                                context={RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo},
+                            ).data,
                             original_data,
                             page_eval_configs_map,
                         )
@@ -3327,6 +3364,8 @@ class TestExecutionDetailView(APIView):
                     "cells_by_row": cells_by_row,
                     "snapshots_by_call": snapshots_by_call,
                     "detail_mode": False,
+                    # Asked once for the page, not once per row.
+                    RECORDINGS_KEPT_CONTEXT_KEY: prime_recordings_kept(paginated_calls),
                 },
             )
 
@@ -4070,6 +4109,7 @@ class CallExecutionDetailView(APIView):
                     row_session_id_map[str(row_id)] = baseline_id
 
             # Serialize with the same serializer as the list view, but with full detail
+            recordings_memo: dict = {}
             serializer = CallExecutionDetailSerializer(
                 call_execution,
                 context={
@@ -4082,6 +4122,7 @@ class CallExecutionDetailView(APIView):
                     "cells_by_row": {},
                     "snapshots_by_call": {},
                     "detail_mode": True,
+                    RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                 },
             )
 
@@ -4156,6 +4197,15 @@ class CallExecutionDetailView(APIView):
                         provider_key, provider_data
                     )
                     response_data["attributes"] = attrs or {"raw_log": provider_data}
+
+            # The serializer already withheld the call's own recordings; the
+            # provider attributes and spans added above are held to the same
+            # rule where the run keeps no recordings, the call's own recording
+            # URLs under any other key included.
+            if not call_recordings_kept(call_execution, recordings_memo):
+                withhold_call_recordings(
+                    response_data, call_recording_source(call_execution)
+                )
 
             return Response(response_data, status=status.HTTP_200_OK)
 
@@ -6404,6 +6454,8 @@ class CSVExportView(APIView):
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
             )
+            # Every exported call belongs to this run test: asked once.
+            export_keeps_recordings = run_test_recordings_kept(run_test_for_evals.id)
             live_eval_config_ids = {
                 str(eid)
                 for eid in SimulateEvalConfig.objects.filter(
@@ -6500,7 +6552,11 @@ class CSVExportView(APIView):
                     "Scenario": call_execution.scenario.name,
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
-                    "Audio URL": call_execution.recording_url or "",
+                    "Audio URL": (
+                        (call_execution.recording_url or "")
+                        if export_keeps_recordings
+                        else ""
+                    ),
                     "Provider call ID": call_execution.customer_call_id or "",
                     # 'Customer Name': call_execution.customer_number or ''
                 }
@@ -6536,6 +6592,16 @@ class CSVExportView(APIView):
                         tool_reason = tool_data.get("reason", "")
                         row_data[tool_name] = str(tool_value)
                         row_data[f"{tool_name}_reason"] = str(tool_reason)
+
+                if not export_keeps_recordings:
+                    # Every column, not only the audio URL: an eval or tool
+                    # output or reason may quote one of the call's own
+                    # recordings, and is served without it.
+                    call_urls = recording_urls_in(call_recording_source(call_execution))
+                    row_data = {
+                        column: text_without_recordings(value, call_urls)
+                        for column, value in row_data.items()
+                    }
 
                 writer.writerow(row_data)
 

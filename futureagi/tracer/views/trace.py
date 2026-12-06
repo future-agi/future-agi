@@ -161,6 +161,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     bound_observe_list_value,
     flatten_span_attributes_into_entry,
     merge_content_rows,
+    merged_row_span_attributes,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailNotFound,
@@ -183,6 +184,11 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.simulation_recordings import (
+    span_call_links,
+    span_metadata_object,
+    voice_call_links,
+)
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
     SIMULATION_FILTER_INCLUDE,
@@ -590,33 +596,12 @@ def _decode_projected_trace_attribute_value(raw_value: Any) -> Any:
         raise ValueError("invalid projected trace attribute JSON") from exc
 
 
-_SIMULATOR_CALL_EXECUTION_KEYS = (
-    "fi.simulator.call_execution_id",
-    "fi.simulator.callExecutionId",
-    "call_execution_id",
-    "callExecutionId",
-)
-
-
-def _first_string_value(*sources, keys):
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        for key in keys:
-            value = source.get(key)
-            if value not in (None, ""):
-                return str(value)
-
-        fi = source.get("fi")
-        if isinstance(fi, dict):
-            simulator = fi.get("simulator")
-            if isinstance(simulator, dict):
-                value = simulator.get("call_execution_id") or simulator.get(
-                    "callExecutionId"
-                )
-                if value not in (None, ""):
-                    return str(value)
-    return None
+# The simulation call a voice call names, read by the one link resolver every
+# tracer read path shares (``tracer.services.simulation_recordings``): the
+# voice-call detail, its list and the list's CSV export read the link here,
+# and the recording gate of every surface reads the same sources and
+# spellings (``span_call_links``), so they cannot drift apart.
+_voice_call_links = voice_call_links
 
 
 def _is_uuid(value):
@@ -647,6 +632,11 @@ def _safe_parse_metadata(raw):
         return json.loads(raw)
     except (json.JSONDecodeError, TypeError):
         return {}
+
+
+# The span metadata as a dict, for the simulation call link it may hold, as
+# the shared link resolver reads it.
+_span_metadata_object = span_metadata_object
 
 
 def _pivot_voice_detail_eval_rows(
@@ -1237,13 +1227,12 @@ def _simulation_context_for_voice_call(
 ):
     """Return canonical simulator context for a voice trace, if one exists."""
 
-    call_execution_id = _first_string_value(
-        span_attributes,
-        eval_attributes,
-        raw_log,
-        metadata,
-        processed_log,
-        keys=_SIMULATOR_CALL_EXECUTION_KEYS,
+    call_execution_id, provider_call_id = _voice_call_links(
+        span_attributes=span_attributes,
+        eval_attributes=eval_attributes,
+        raw_log=raw_log,
+        metadata=metadata,
+        processed_log=processed_log,
     )
 
     call = None
@@ -1272,12 +1261,6 @@ def _simulation_context_for_voice_call(
                 )
 
     if call is None:
-        provider_call_id = None
-        if isinstance(processed_log, dict):
-            provider_call_id = processed_log.get("call_id")
-        if provider_call_id is None and isinstance(raw_log, dict):
-            provider_call_id = raw_log.get("id") or raw_log.get("call_id")
-
         if provider_call_id:
             try:
                 from simulate.models.test_execution import CallExecution
@@ -4537,6 +4520,46 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         }
         if stored_duration is not None:
             result["duration_seconds"] = int(stored_duration)
+
+        # A call linked to a simulation call whose run keeps no recordings is
+        # served without them: ``recording`` keeps its shape with no URL, and
+        # neither the provider fields nor any span of the call carry one. The
+        # link is the call's own link or provider call id, a span attribute
+        # of any of its spans, or the call found for the context above; every
+        # one of them belongs to this one call.
+        from tracer.services.simulation_recordings import (
+            PageRecordingGate,
+            request_organization,
+            span_call_links,
+        )
+
+        # Every link and the provider call id are read by the resolver every
+        # surface shares (``span_call_links``) and matched as the lists match
+        # them: any call of the organization they name, deleted ones
+        # included, so a link the context lookup above did not find is still
+        # gated, and the linked calls' own recording URLs are left out too.
+        own_call_ids, provider_call_id = span_call_links(
+            span_attrs,
+            metadata=metadata,
+            eval_attributes=eval_attrs,
+            raw_log=raw_log,
+            processed_log=processed_log,
+        )
+        recording_gate = PageRecordingGate(
+            request_organization(request),
+            [span_attrs, *(span.get("span_attributes") for span in observation_span)],
+            extra_call_ids=(
+                *own_call_ids,
+                simulation_context.get("call_execution_id"),
+            ),
+            provider_call_ids=(provider_call_id,),
+            span_metadata=[
+                metadata,
+                *(span.get("metadata") for span in observation_span),
+            ],
+        )
+        if recording_gate.withholds_any:
+            recording_gate.withhold_all(result, span_attrs)
         return self._gm.success_response(result)
 
     def _get_trace_id_by_index_observe_clickhouse(
@@ -5934,11 +5957,27 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             column_config, annotation_labels
         )
 
+        # Traces whose root span is linked to a simulation call whose run keeps
+        # no recordings are served without them; asked once for the page.
+        from tracer.services.simulation_recordings import (
+            PageRecordingGate,
+            request_organization,
+        )
+
+        # Each row's link is read by the resolver every surface shares, its
+        # metadata included where the row carries it.
+        page_attributes = [merged_row_span_attributes(row) for row in result.data]
+        recording_gate = PageRecordingGate(
+            request_organization(request),
+            page_attributes,
+            span_metadata=[row.get("metadata") for row in result.data],
+        )
+
         # Format response matching PG format. Keep the typed sidecar separate
         # from arbitrary attributes/eval columns, which may use the same names.
         trace_capture_coverage = {}
         table_data = []
-        for row in result.data:
+        for row, span_attributes in zip(result.data, page_attributes, strict=True):
             trace_id = str(row.get("trace_id", ""))
             raw_cost = row.get("cost", 0)
             entry = {
@@ -6004,7 +6043,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     entry[label_id] = trace_annotations[label_id]
 
             # Root-span attributes for custom columns (typed maps + attributes_extra)
-            flatten_span_attributes_into_entry(entry, row)
+            flatten_span_attributes_into_entry(
+                entry, row, recording_gate.attributes(span_attributes)
+            )
 
             # Include metadata for custom columns
             metadata = row.get("metadata") or {}
@@ -6026,6 +6067,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 vals = sorted(values, key=_trace_attribute_value_token)
                 entry[key] = vals[0] if len(vals) == 1 else vals
 
+            # After every addition: metadata and the requested columns of the
+            # trace's other spans are served without the recordings too.
+            recording_gate.payload(entry, span_attributes)
             table_data.append(entry)
 
         try:
@@ -6696,6 +6740,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 attrs_map[attr_identity] = {
                     "span_attributes": parsed,
                     "provider": arow.get("provider"),
+                    # Read only for the row's simulation call link, as the
+                    # voice-call detail reads the span metadata for it
+                    # (``span_call_links`` decodes it the same way).
+                    "metadata": _span_metadata_object(arow.get("metadata")),
                 }
 
         cursor_seen_before = cursor_state.seen_rows if cursor_state is not None else 0
@@ -6812,6 +6860,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         # Assemble results
         results = []
+        # (entry, span attributes, own call link, provider call id) of each
+        # row, for the recording gate asked once for the page below.
+        gated_rows = []
         for row in page_rows:
             trace_id = str(row.get("trace_id", ""))
             span_id = str(row.get("root_span_id") or row.get("span_id") or "")
@@ -6857,6 +6908,18 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 # The list's date column binds created_at.
                 if not processed_log.get("created_at"):
                     processed_log["created_at"] = processed_log.get("started_at")
+
+            # The simulation calls the row is linked to, read by the resolver
+            # every surface shares (``span_call_links``): every link under any
+            # spelling, the span metadata included, and the provider's call id.
+            row_metadata = attr_row.get("metadata")
+            own_call_ids, provider_call_id = span_call_links(
+                span_attrs,
+                eval_attributes=span_attrs.get("eval_attributes"),
+                raw_log=raw_log,
+                metadata=row_metadata,
+                processed_log=processed_log,
+            )
 
             entry = {
                 **processed_log,
@@ -7015,7 +7078,34 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 if annotation_outputs:
                     entry["annotation_outputs"] = annotation_outputs
 
+            gated_rows.append(
+                (entry, span_attrs, own_call_ids, provider_call_id, row_metadata)
+            )
             results.append(entry)
+
+        # Calls linked to a simulation call whose run keeps no recordings are
+        # served without them, the CSV export included. Asked once for the
+        # page, by each row's links and by its provider call id, as the
+        # voice-call detail resolves the call; a row that any of them names
+        # is withheld.
+        from tracer.services.simulation_recordings import (
+            PageRecordingGate,
+            request_organization,
+        )
+
+        recording_gate = PageRecordingGate(
+            request_organization(request),
+            [span_attributes for _, span_attributes, *_ in gated_rows],
+            extra_call_ids=[
+                call_id for _, _, call_ids, _, _ in gated_rows for call_id in call_ids
+            ],
+            provider_call_ids=[provider_id for *_, provider_id, _ in gated_rows],
+            span_metadata=[row_metadata for *_, row_metadata in gated_rows],
+        )
+        for entry, span_attributes, call_ids, provider_id, metadata in gated_rows:
+            recording_gate.payload(
+                entry, span_attributes, call_ids, provider_id, metadata=metadata
+            )
 
         # Return DRF-style paginated response
         import math
@@ -7488,6 +7578,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "attrs_number",
                 "attrs_bool",
                 "attributes_extra",
+                # Read only for the simulation call link the recording gate
+                # below reads; not served.
+                "metadata",
             ),
         )
 
@@ -7544,9 +7637,25 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             column_config, annotation_labels
         )
 
+        # Traces whose root span is linked to a simulation call whose run keeps
+        # no recordings are served without them; asked once for the page.
+        from tracer.services.simulation_recordings import (
+            PageRecordingGate,
+            request_organization,
+        )
+
+        # Each row's link is read by the resolver every surface shares, its
+        # metadata included where the row carries it.
+        page_attributes = [merged_row_span_attributes(row) for row in result.data]
+        recording_gate = PageRecordingGate(
+            request_organization(request),
+            page_attributes,
+            span_metadata=[row.get("metadata") for row in result.data],
+        )
+
         # Format response to match existing PG format
         table_data = []
-        for row in result.data:
+        for row, span_attributes in zip(result.data, page_attributes, strict=True):
             trace_id = str(row.get("trace_id", ""))
             entry = {
                 "node_type": row.get("observation_type", ""),
@@ -7595,7 +7704,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     entry[label_id] = trace_annotations[label_id]
 
             # Root-span attributes for custom columns (typed maps + attributes_extra)
-            flatten_span_attributes_into_entry(entry, row)
+            flatten_span_attributes_into_entry(
+                entry, row, recording_gate.attributes(span_attributes)
+            )
+            recording_gate.payload(entry, span_attributes)
 
             table_data.append(entry)
 
