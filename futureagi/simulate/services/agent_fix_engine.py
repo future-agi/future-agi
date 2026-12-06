@@ -30,7 +30,6 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
@@ -58,10 +57,11 @@ from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_selected_harness_run,
-    fail_unscheduled,
+    fail_unscheduled_run,
     run_idempotency_key,
 )
 from simulate.services.hosted_harness_gateway import load_source_archive
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -672,26 +672,16 @@ def dispatch_run(run: HostedHarnessJob) -> None:
     try:
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_check_run_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the check run could not be scheduled"
-    with transaction.atomic():
-        now = fail_unscheduled(run, message)
-        if now is not None:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the check run could not be scheduled")
 
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:

@@ -25,7 +25,6 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     OUTSIDE_ATTEMPTS_MAX,
@@ -78,8 +77,10 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    fail_unscheduled_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
     start_hosted_harness_gateway_workflow,
@@ -1423,36 +1424,13 @@ def _dispatch_check_run(run: HostedHarnessJob) -> None:
     try:
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_verify_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the verification check run could not be scheduled"
-    now = timezone.now()
-    with transaction.atomic():
-        marked = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id, state=HostedHarnessJob.State.QUEUED
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=now,
-            failure={
-                "domain": "infrastructure",
-                "stage": "queued",
-                "code": "scheduler_unavailable",
-                "message": message,
-            },
-        )
-        if marked and run.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the verification check run could not be scheduled")

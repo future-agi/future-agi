@@ -3590,23 +3590,10 @@ class HostedHarnessProvider:
             create_selected_harness_run,
             requested_scenario_keys,
         )
+        from simulate.services.hosted_harness_ingress import public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-        base_url = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip(
-            "/"
-        )
-        if not base_url:
-            raise HostedHarnessError(
-                "public_base_url_missing",
-                "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
-                status_code=503,
-            )
-        if not base_url.startswith("https://"):
-            raise HostedHarnessError(
-                "public_base_url_invalid",
-                "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-                status_code=503,
-            )
+        base_url = public_base_url(error_status=503)
         job = (
             HostedHarnessJob.no_workspace_objects.filter(
                 id=job_id, organization=organization, workspace=workspace

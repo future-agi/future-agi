@@ -627,6 +627,22 @@ class TestVerify:
 
         assert _verify(environment, candidate, trials=5).id == first.id
 
+    def test_missing_callback_url_fails_the_verify_job_and_execution(
+        self, environment, temporal, settings, django_capture_on_commit_callbacks
+    ):
+        candidate = _second_agent(environment)
+        settings.HARNESS_PUBLIC_BASE_URL = ""
+        with django_capture_on_commit_callbacks(execute=True):
+            run = _verify(environment, candidate)
+
+        temporal.start.assert_not_called()
+        run.refresh_from_db()
+        assert run.state == HostedHarnessJob.State.FAILED
+        assert run.failure["code"] == "public_base_url_missing"
+        execution = run.test_execution
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == run.failure["message"]
+
     def test_a_verify_that_could_not_be_scheduled_runs_again(
         self, environment, temporal, django_capture_on_commit_callbacks
     ):

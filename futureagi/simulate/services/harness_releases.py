@@ -2430,14 +2430,13 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
     """Start the run an adaptation was asked to make: the composition's measurable cases, once.
     The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
     `adaptation_result.run_failure`, which leaves the composition Ready to run by hand."""
-    from django.conf import settings
-
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.hosted_harness import (
         create_selected_harness_run,
         fail_unscheduled_run,
         run_idempotency_key,
     )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
@@ -2486,7 +2485,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             retry = run.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+                public_base_url(),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],
@@ -2498,6 +2497,9 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         }
     except HostedHarnessError as exc:
         outcome["run_failure"] = {"code": exc.code, "message": exc.message}
+        if run is not None:
+            # The run records why it never started, as the adaptation does.
+            fail_unscheduled_run(run, exc.message, code=exc.code)
     except EvaluationDenied as exc:
         outcome["run_failure"] = {"code": exc.code, "message": str(exc)}
     except Exception:

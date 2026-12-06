@@ -2470,7 +2470,11 @@ def start_conversation_run(
     from simulate.services.evidence_drafts import refuse_run
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
-    from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness import (
+        create_selected_harness_run,
+        fail_unscheduled_run,
+    )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2503,10 +2507,15 @@ def start_conversation_run(
     # The workflow id is the run's, so a retry after a lost response or a failed dispatch
     # reaches the same workflow rather than starting a second one.
     if created or child.state == HostedHarnessJob.State.QUEUED:
+        try:
+            base_url = public_base_url()
+        except HostedHarnessError as exc:
+            fail_unscheduled_run(child, exc.message, code=exc.code)
+            raise
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

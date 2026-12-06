@@ -2307,23 +2307,6 @@ PLATFORM_FAILURE_DOMAINS = frozenset(
 )
 
 
-def _require_public_base_url() -> str:
-    base_url = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/")
-    if not base_url:
-        raise HostedHarnessError(
-            "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
-            status_code=503,
-        )
-    if not base_url.startswith("https://"):
-        raise HostedHarnessError(
-            "public_base_url_invalid",
-            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-            status_code=503,
-        )
-    return base_url
-
-
 def _refuse_if_saved_telephony_paused(saved_payload: dict[str, Any]) -> None:
     """Refuse a saved-run rerun or resume while platform telephony is paused."""
     from simulate.services.hosted_harness_gateway import _effective_connector
@@ -2352,9 +2335,10 @@ def rerun_calls_in_run(
     from simulate.services.call_rerun import clear_call_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_versioning.backfill import effective_runtime
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
-    base_url = _require_public_base_url()
+    base_url = public_base_url(error_status=503)
     if not call_execution_ids:
         raise HostedHarnessError(
             "call_selection_empty", "select at least one call", status_code=400
@@ -2611,6 +2595,7 @@ def resume_run(
         resolve_run_limit,
     )
     from simulate.services.harness_versioning.backfill import effective_runtime
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
     # Fast-fail before checking the scheduler if no resumable job exists.
@@ -2624,7 +2609,7 @@ def resume_run(
         )
 
     _refuse_if_saved_telephony_paused(initial_job.payload or {})
-    base_url = _require_public_base_url()
+    base_url = public_base_url(error_status=503)
     try:
         workflow_running = hosted_harness_gateway_workflow_running(str(initial_job.id))
     except Exception as exc:
@@ -2887,31 +2872,23 @@ def keep_delivered_attempt(attempt: HostedHarnessAttempt) -> bool:
     return True
 
 
-def fail_unscheduled_run(run: HostedHarnessJob) -> bool:
-    """Fail a Run whose workflow could not be started, and say whether it was still queued."""
-    failure = {
-        "domain": "infrastructure",
-        "stage": "queued",
-        "code": "scheduler_unavailable",
-        "message": "Selected harness Run could not be scheduled",
-    }
+def fail_unscheduled_run(
+    run: HostedHarnessJob,
+    message: str = "Selected harness Run could not be scheduled",
+    *,
+    code: str = "scheduler_unavailable",
+) -> bool:
+    """Fail a Run whose workflow could not be started, and say whether it was still queued;
+    its execution records the same reason."""
     with transaction.atomic():
-        failed = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id,
-            state=HostedHarnessJob.State.QUEUED,
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=timezone.now(),
-            failure=failure,
-        )
-        if failed and run.test_execution_id:
+        now = fail_unscheduled(run, message, code=code)
+        if now is not None and run.test_execution_id:
             TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
                 status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=timezone.now(),
-                error_reason=failure["message"],
+                completed_at=now,
+                error_reason=message,
             )
-    return bool(failed)
+    return now is not None
 
 
 def requeue_unscheduled_run(
@@ -4950,7 +4927,9 @@ def _ask_builder_to_check(job_id: str, attempt_id: str) -> None:
         logger.exception("builder_check_request_failed", job_id=job_id)
 
 
-def fail_unscheduled(job: HostedHarnessJob, message: str) -> datetime | None:
+def fail_unscheduled(
+    job: HostedHarnessJob, message: str, *, code: str = "scheduler_unavailable"
+) -> datetime | None:
     """Fail a queued job whose workflow could not be started; returns when, or ``None``
     once the job had moved on."""
     now = timezone.now()
@@ -4963,7 +4942,7 @@ def fail_unscheduled(job: HostedHarnessJob, message: str) -> datetime | None:
         failure={
             "domain": "infrastructure",
             "stage": "queued",
-            "code": "scheduler_unavailable",
+            "code": code,
             "message": message,
         },
     )
