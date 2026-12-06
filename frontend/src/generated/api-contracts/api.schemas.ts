@@ -3543,6 +3543,8 @@ export interface AgentccProviderCredentialApi {
 }
 
 export interface AgentccRequestLogMetadataValuesApi {
+  provider: string[];
+  model: string[];
   application: string[];
   service: string[];
   /** key:value pairs, for keys declared as custom properties. */

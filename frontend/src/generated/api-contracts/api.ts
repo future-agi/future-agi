@@ -16973,7 +16973,7 @@ export const getAgentccRequestLogsMetadataValuesUrl = () => {
 };
 
 /**
- * Application, service and custom tag values seen in recent requests.
+ * Provider, model, application, service and custom tags seen in recent requests.
  */
 export const agentccRequestLogsMetadataValues = async (
   options?: RequestInit,
