@@ -135,8 +135,46 @@ func (r *Router) SelectExactModelExcluding(model string, exclude map[string]bool
 // an independent credential. Evaluate that predicate outside the router lock:
 // resolving an org adapter can involve validating an endpoint.
 func (r *Router) SelectForScope(model string, exclude map[string]bool, requireExactModel bool, independent func(string) bool) (*RoutingResult, error) {
+	return r.SelectFromSnapshot(r.Snapshot(model), exclude, requireExactModel, independent)
+}
+
+// TargetSnapshot is one read of a model's routing targets, each with its
+// health as it was at that read. A selection and a pickability check made
+// from the same snapshot agree on which targets were healthy, whatever
+// changes in the router in between.
+type TargetSnapshot struct {
+	model   string
+	targets []RoutingTarget
+}
+
+// Snapshot copies model's routing targets, health included, under the router
+// lock. Later health changes do not reach the copy.
+func (r *Router) Snapshot(model string) TargetSnapshot {
 	r.mu.RLock()
-	targets := r.modelTargets[model]
+	defer r.mu.RUnlock()
+	return TargetSnapshot{model: model, targets: append([]RoutingTarget(nil), r.modelTargets[model]...)}
+}
+
+// Len is the number of routing targets in s.
+func (s TargetSnapshot) Len() int { return len(s.targets) }
+
+// Pickable is PickableTargets judged from s instead of a fresh read.
+func (s TargetSnapshot) Pickable(requireExactModel bool, independent func(string) bool) []string {
+	exact := exactModelRequired(s.targets, s.model, requireExactModel)
+	var ids []string
+	for _, t := range s.targets {
+		if pickable(t, s.model, exact, independent) {
+			ids = append(ids, t.ProviderID)
+		}
+	}
+	return ids
+}
+
+// SelectFromSnapshot is SelectForScope judged from s instead of a fresh read
+// of the targets and their health. The strategy's own state (a round-robin
+// counter, a weighted draw) is used and advanced as in SelectForScope.
+func (r *Router) SelectFromSnapshot(s TargetSnapshot, exclude map[string]bool, requireExactModel bool, independent func(string) bool) (*RoutingResult, error) {
+	model, targets := s.model, s.targets
 	requireExactModel = exactModelRequired(targets, model, requireExactModel)
 	healthy := make([]RoutingTarget, 0, len(targets))
 	for _, t := range targets {
@@ -151,7 +189,6 @@ func (r *Router) SelectForScope(model string, exclude map[string]bool, requireEx
 		}
 		healthy = append(healthy, t)
 	}
-	r.mu.RUnlock()
 
 	if independent != nil {
 		eligible := healthy[:0]
@@ -301,17 +338,7 @@ func (r *Router) ExcludeTargets(model string, admit func(string) error) (map[str
 // none. It changes no strategy state (no round-robin counter or weighted draw
 // is taken), and independent is called without the router lock held.
 func (r *Router) PickableTargets(model string, requireExactModel bool, independent func(string) bool) []string {
-	r.mu.RLock()
-	targets := append([]RoutingTarget(nil), r.modelTargets[model]...)
-	r.mu.RUnlock()
-	exact := exactModelRequired(targets, model, requireExactModel)
-	var ids []string
-	for _, t := range targets {
-		if pickable(t, model, exact, independent) {
-			ids = append(ids, t.ProviderID)
-		}
-	}
-	return ids
+	return r.Snapshot(model).Pickable(requireExactModel, independent)
 }
 
 // pickable reports whether SelectForScope, with nothing excluded, may pick t

@@ -967,6 +967,10 @@ func TestScheduledInternalKeyWithNoPickableTargetAndNoLookupTriesModelFallbacks(
 			if err == nil || errors.Is(err, scheduled.ErrNotAuthorized) || errors.Is(err, scheduled.ErrRefusedByPolicy) || errors.Is(err, scheduled.ErrOutcomeUnknown) {
 				t.Fatalf("%v, want the primary's retryable error", err)
 			}
+			// The primary's unavailability is a 503, which the scheduler retries.
+			if want := "scheduled completion failed with status 503"; err.Error() != want {
+				t.Fatalf("%v, want %q", err, want)
+			}
 			if n := g.calls.Load(); n != 0 {
 				t.Fatalf("the ungranted fallback provider was called %d times", n)
 			}
@@ -1373,7 +1377,8 @@ func TestScheduledUnmappedModelRouteWithItsOnlyTargetUngrantedIsTerminal(t *test
 // only when mapped names one. While some target is pickable the picks alone
 // decide, whatever the lookup; once both targets are unhealthy there are no
 // picks and the model map's provider decides; with no entry either, nothing is
-// refused. An empty or missing excluded set, or no registry, refuses nothing.
+// refused. An empty or missing excluded set, or an empty unrestricted
+// resolution, refuses nothing.
 func TestScheduledResolutionRefusedOnlyWhereTheUnrestrictedResolutionIsExcluded(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -1418,12 +1423,93 @@ func TestScheduledResolutionRefusedOnlyWhereTheUnrestrictedResolutionIsExcluded(
 			if !slices.Equal(picks, tc.wantPicks) || lookup != tc.wantLookup {
 				t.Fatalf("unrestricted resolution: picks %v, lookup %q; want %v, %q, or the test would prove nothing", picks, lookup, tc.wantPicks, tc.wantLookup)
 			}
-			if got := scheduledResolutionRefused(r, "model", tc.excluded, nil); got != tc.want {
+			if got := scheduledResolutionRefused(providers.Unrestricted{Picks: picks, Lookup: lookup}, tc.excluded); got != tc.want {
 				t.Fatalf("refused = %t, want %t", got, tc.want)
+			}
+			// The combined read reports the same unrestricted resolution
+			// whenever something is excluded.
+			if len(tc.excluded) > 0 {
+				_, u, _ := r.ResolveForScopeWithUnrestricted("model", tc.excluded, nil)
+				if !slices.Equal(u.Picks, tc.wantPicks) || u.Lookup != tc.wantLookup {
+					t.Fatalf("combined read: picks %v, lookup %q; want %v, %q", u.Picks, u.Lookup, tc.wantPicks, tc.wantLookup)
+				}
 			}
 		})
 	}
-	if scheduledResolutionRefused(nil, "model", map[string]bool{"u": true}, nil) {
-		t.Fatal("refused with no registry")
+	if scheduledResolutionRefused(providers.Unrestricted{}, map[string]bool{"u": true}) {
+		t.Fatal("refused with no unrestricted resolution")
+	}
+}
+
+// The restricted resolution and the unrestricted one it is compared with are
+// judged from one read of the targets and their health. "model" routes to u
+// and g, both sending it under its own name, and has no model-map entry; the
+// key's exclusions leave out u. A target's health is flipped in the router
+// while the resolution runs, from the independent-credential check, which is
+// asked about an unhealthy target after the targets were read (it answers
+// that no target is independently served). In both directions the verdict is
+// the one the targets had when they were read, and a fresh read afterwards
+// would have given the other verdict, so the flip did land in between.
+//
+//   - u healthy, g unhealthy, g readmitted during the resolution: the
+//     restricted pick finds no target, and the unrestricted pick could land
+//     only on the excluded u, so the job is refused. Reading health again
+//     would have seen g pickable and let the job go on as unavailable.
+//   - u and g unhealthy, u readmitted during the resolution: neither
+//     resolution finds a target and there is no model-map provider, so the
+//     job is not refused and goes on as unavailable. Reading health again
+//     would have seen only the excluded u pickable and refused it.
+func TestScheduledResolutionVerdictUsesOneReadOfTargetHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		uHealthy bool
+		readmit  string
+		want     bool
+	}{
+		{name: "granted target readmitted in between", uHealthy: true, readmit: "g", want: true},
+		{name: "excluded target readmitted in between", readmit: "u"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				Providers: map[string]config.ProviderConfig{
+					"u": {APIFormat: "openai", BaseURL: "https://u.example", Models: []string{"u-only"}},
+					"g": {APIFormat: "openai", BaseURL: "https://g.example", Models: []string{"g-only"}},
+				},
+				Routing: config.RoutingConfig{
+					DefaultStrategy: "round-robin",
+					Targets:         map[string][]config.RoutingTargetConfig{"model": {{Provider: "u"}, {Provider: "g"}}},
+				},
+			}
+			r, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { r.Close() })
+			r.Router().SetHealthy("u", tc.uHealthy)
+			r.Router().SetHealthy("g", false)
+			excluded := map[string]bool{"u": true}
+			flipped := false
+			independent := func(string) bool {
+				if !flipped {
+					flipped = true
+					r.Router().SetHealthy(tc.readmit, true)
+				}
+				return false
+			}
+			result, u, err := r.ResolveForScopeWithUnrestricted("model", excluded, independent)
+			if !flipped {
+				t.Fatal("the health flip never ran during the resolution; the test would prove nothing")
+			}
+			if err == nil {
+				t.Fatalf("restricted resolution served %q; want no target found", result.Provider.ID())
+			}
+			if got := scheduledResolutionRefused(u, excluded); got != tc.want {
+				t.Fatalf("refused = %t (picks %v, lookup %q), want %t", got, u.Picks, u.Lookup, tc.want)
+			}
+			picks, lookup := r.UnrestrictedResolution("model", nil)
+			if scheduledResolutionRefused(providers.Unrestricted{Picks: picks, Lookup: lookup}, excluded) == tc.want {
+				t.Fatalf("a fresh read gives the same verdict (picks %v); the flip did not change it and the test would prove nothing", picks)
+			}
+		})
 	}
 }

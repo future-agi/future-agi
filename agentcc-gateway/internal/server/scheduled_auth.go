@@ -156,29 +156,51 @@ func scheduledExcludedTargets(ctx context.Context, registry *providers.Registry,
 
 // scheduledResolutionRefused reports whether a scheduled replay whose routing
 // excluded the targets in excluded must be refused as not authorized because
-// the resolution of model with nothing excluded (what an unrestricted request
-// gets) would have gone to an excluded provider: its routing pick could land
-// only on excluded targets, or it could land on none and the model map's
-// provider for model is excluded. It is then refused exactly where an
-// unrestricted resolution would have picked a provider the key does not grant,
-// which the handler's own provider check refuses. Otherwise (nothing excluded, a granted
-// target that could be picked, or no target to pick and no excluded model-map
-// provider) it is false, and resolution, model fallbacks and errors go on as
-// they would without the exclusions. It changes no routing state.
-func scheduledResolutionRefused(registry *providers.Registry, model string, excluded map[string]bool, independent func(string) bool) bool {
-	if registry == nil || len(excluded) == 0 {
+// the resolution of its model with nothing excluded (what an unrestricted
+// request gets), described by u, would have gone to an excluded provider: its
+// routing pick could land only on excluded targets, or it could land on none
+// and the model map's provider for the model is excluded. It is then refused
+// exactly where an unrestricted resolution would have picked a provider the
+// key does not grant, which the handler's own provider check refuses.
+// Otherwise (nothing excluded, a granted target that could be picked, or no
+// target to pick and no excluded model-map provider) it is false, and
+// resolution, model fallbacks and errors go on as they would without the
+// exclusions. The caller takes u from the same read of the targets and their
+// health as the restricted resolution (Registry.ResolveForScopeWithUnrestricted),
+// so a health change in between cannot make the two disagree.
+func scheduledResolutionRefused(u providers.Unrestricted, excluded map[string]bool) bool {
+	if len(excluded) == 0 {
 		return false
 	}
-	picks, lookup := registry.UnrestrictedResolution(model, independent)
-	if len(picks) > 0 {
-		for _, id := range picks {
+	if len(u.Picks) > 0 {
+		for _, id := range u.Picks {
 			if !excluded[id] {
 				return false
 			}
 		}
 		return true
 	}
-	return lookup != "" && excluded[lookup]
+	return u.Lookup != "" && excluded[u.Lookup]
+}
+
+// isScheduledReplay reports whether ctx is a scheduled job's in-process
+// replay, with a bound key or (in a deployment without key authentication)
+// without one. Nothing a caller sends can set it.
+func isScheduledReplay(ctx context.Context) bool {
+	_, replay := ctx.Value(scheduledDispatchKey{}).(*atomic.Bool)
+	return replay || auth.ScheduledKey(ctx) != nil
+}
+
+// keepsModelMapProvider reports whether provider failover must leave rc's
+// resolved provider in place and dispatch to it directly: a scheduled replay
+// whose model has routing targets but was resolved to the model map's
+// provider because no target could be picked (the key's exclusions aside).
+// A failover traversal would re-pick only among those targets, where
+// resolution found none, and fail as unavailable without ever trying the
+// provider the job was accepted for. Dispatch still checks that provider
+// against the key as it is then. Live requests are unchanged.
+func keepsModelMapProvider(ctx context.Context, rc *models.RequestContext) bool {
+	return rc.Flags.ModelMapLookup && isScheduledReplay(ctx)
 }
 
 // scheduledDispatchKey holds, for one replay, whether a provider call started.

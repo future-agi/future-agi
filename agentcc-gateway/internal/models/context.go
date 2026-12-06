@@ -202,6 +202,12 @@ type RequestFlags struct {
 	// rewritten name only while it is still the one sent, and only for the
 	// key's grant of the logical model it serves.
 	UpstreamOverride UpstreamOverride
+
+	// ModelMapLookup is set by the handler's own resolution when the model
+	// has routing targets but none could be picked, and the request was
+	// resolved to the model map's provider for it instead. Callers cannot
+	// set it.
+	ModelMapLookup bool
 }
 
 // UpstreamOverride pairs the upstream model name sent with the logical model

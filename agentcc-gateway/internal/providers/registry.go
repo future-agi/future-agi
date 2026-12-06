@@ -232,6 +232,11 @@ type ResolveResult struct {
 	Provider      Provider
 	StrategyName  string // Non-empty if routing was used
 	ModelOverride string // Non-empty if model should be overridden for this provider
+
+	// ModelMapAfterRouting is true when the model has routing targets, none
+	// of them could be picked, and the model map's provider for the model was
+	// resolved instead.
+	ModelMapAfterRouting bool
 }
 
 // Resolve finds the provider for a given model name.
@@ -285,10 +290,67 @@ func (r *Registry) UnrestrictedResolution(model string, independent func(string)
 	if router == nil {
 		return nil, ""
 	}
+	u := r.unrestrictedFrom(router.Snapshot(model), explicitModelRequested, model, independent)
+	return u.Picks, u.Lookup
+}
+
+// Unrestricted is where a resolution of a model with nothing excluded would
+// go when the model has routing targets: Picks are the providers of the
+// targets its routing pick could land on, and Lookup is the provider of the
+// model-map entry for the model, where it goes when Picks is empty. Lookup is
+// "" when the model map names no registered provider for the model.
+type Unrestricted struct {
+	Picks  []string
+	Lookup string
+}
+
+// ResolveForScopeWithUnrestricted is ResolveForScope together with, when
+// excluded is not empty, where the resolution of model with nothing excluded
+// would go (as UnrestrictedResolution reports it). Both are judged from one
+// read of model's routing targets and their health, and independent is asked
+// at most once per provider, so a target readmitted or put in cooldown while
+// it runs cannot make the two disagree about that target. With excluded empty
+// the Unrestricted half is zero and is not computed.
+func (r *Registry) ResolveForScopeWithUnrestricted(model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, Unrestricted, error) {
+	router, explicitModelRequested := r.routerFor(model)
+	var snap routing.TargetSnapshot
+	if router != nil {
+		snap = router.Snapshot(model)
+	}
+	independent = askOnceEach(independent)
+	result, err := r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent)
+	var u Unrestricted
+	if router != nil && len(excluded) > 0 {
+		u = r.unrestrictedFrom(snap, explicitModelRequested, model, independent)
+	}
+	return result, u, err
+}
+
+// unrestrictedFrom is UnrestrictedResolution judged from snap. independent is
+// called without the registry lock held.
+func (r *Registry) unrestrictedFrom(snap routing.TargetSnapshot, explicitModelRequested bool, model string, independent func(string) bool) Unrestricted {
 	r.mu.RLock()
-	lookup, _, _ = r.mappedProvider(model)
+	lookup, _, _ := r.mappedProvider(model)
 	r.mu.RUnlock()
-	return router.PickableTargets(model, explicitModelRequested, independent), lookup
+	return Unrestricted{Picks: snap.Pickable(explicitModelRequested, independent), Lookup: lookup}
+}
+
+// askOnceEach returns independent answering at most once per provider, the
+// first answer being kept, or nil when independent is nil (nil means no
+// target is independently served, which a non-nil predicate does not).
+func askOnceEach(independent func(string) bool) func(string) bool {
+	if independent == nil {
+		return nil
+	}
+	answers := make(map[string]bool)
+	return func(id string) bool {
+		v, ok := answers[id]
+		if !ok {
+			v = independent(id)
+			answers[id] = v
+		}
+		return v
+	}
 }
 
 // mappedProvider is the direct model-map lookup for model: the registered
@@ -311,11 +373,20 @@ func (r *Registry) mappedProvider(model string) (id string, p Provider, mapped b
 // adapter can serve a routing target whose operator instance is unhealthy.
 func (r *Registry) ResolveForScope(model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, error) {
 	router, explicitModelRequested := r.routerFor(model)
+	var snap routing.TargetSnapshot
+	if router != nil {
+		snap = router.Snapshot(model)
+	}
+	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent)
+}
 
+// resolveFrom is ResolveForScope with model's routing targets and their
+// health read once, in snap.
+func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bool, snap routing.TargetSnapshot, model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, error) {
 	// Try routing first if the model has routing targets. A single target
 	// routes too: it can name the provider and the model_override to send.
-	if router != nil && router.TargetCount(model) > 0 {
-		routingResult, err := router.SelectForScope(model, excluded, explicitModelRequested, independent)
+	if router != nil && snap.Len() > 0 {
+		routingResult, err := router.SelectFromSnapshot(snap, excluded, explicitModelRequested, independent)
 		if err == nil {
 			if p, ok := r.GetProvider(routingResult.Target.ProviderID); ok {
 				return &ResolveResult{
@@ -337,7 +408,8 @@ func (r *Registry) ResolveForScope(model string, excluded map[string]bool, indep
 	// Direct lookup.
 	if providerID, p, ok := r.mappedProvider(model); ok {
 		if p != nil && !excluded[providerID] {
-			return &ResolveResult{Provider: p}, nil
+			routed := router != nil && snap.Len() > 0
+			return &ResolveResult{Provider: p, ModelMapAfterRouting: routed}, nil
 		}
 		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", r.modelMap[model], model))
 	}

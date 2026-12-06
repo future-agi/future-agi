@@ -1385,8 +1385,10 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// Copy request fields before rc is released to the pool. Mirror targets are
 	// configured providers, called outside the pipeline, so a key limited to
 	// its org's providers is never mirrored: a managed key's mirrored request
-	// would not pass through the credits plugin.
-	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) {
+	// would not pass through the credits plugin. A scheduled replay is never
+	// mirrored either, whether served by a provider or from the cache: the
+	// mirror's provider is not checked against the submitting key's grants.
+	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) && !isScheduledReplay(ctx) {
 		reqCopy := *rc.Request
 
 		// Build production info for shadow result capture.
@@ -1576,14 +1578,17 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 	// as not authorized exactly where resolution with nothing excluded would
 	// have gone to a provider the key does not grant; otherwise the success is
 	// served, or the failure goes on to model fallbacks, as without the
-	// exclusions. The check is not made after a routed pick, so a health
-	// change in between cannot refuse a job already routed to a granted target.
+	// exclusions. The restricted resolution and the comparison are judged
+	// from one read of the targets and their health, so a target readmitted
+	// or put in cooldown in between cannot turn a refusal into a retryable
+	// error or a fallback, or the reverse. The check is not made after a
+	// routed pick.
 	excluded, err := scheduledExcludedTargets(ctx, h.registry, model)
 	if err != nil {
 		return nil, "", err
 	}
-	result, err := h.registry.ResolveForScope(model, excluded, overrides.healthException())
-	if (err != nil || result.StrategyName == "") && scheduledResolutionRefused(h.registry, model, excluded, overrides.healthException()) {
+	result, unrestricted, err := h.registry.ResolveForScopeWithUnrestricted(model, excluded, overrides.healthException())
+	if (err != nil || result.StrategyName == "") && scheduledResolutionRefused(unrestricted, excluded) {
 		return nil, "", models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
 	}
 	if err == nil {
@@ -1594,6 +1599,9 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		}
 		if result.StrategyName != "" {
 			rc.Metadata["routing_strategy"] = result.StrategyName
+		} else if result.ModelMapAfterRouting {
+			// No target could be picked; the model map's provider serves.
+			rc.Flags.ModelMapLookup = true
 		}
 		if result.ModelOverride != "" {
 			rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: result.ModelOverride}
@@ -1672,7 +1680,10 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)
 
-	if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
+	// A scheduled replay resolved to the model map's provider is dispatched
+	// to it directly: failover would re-pick only among the routing targets,
+	// none of which could be picked.
+	if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) && !keepsModelMapProvider(ctx, rc) {
 		h.handleNonStreamWithFailover(ctx, w, rc, effectiveFailover, orgCfg)
 		return
 	}
