@@ -120,8 +120,18 @@ func TestScanTextRequestCacheLimits(t *testing.T) {
 				if got, err := c.ScanText(strings.Repeat("::,", 10_001), false); err != nil || got != UnscannableValue || c.MaskedByCap() != 1 {
 					t.Fatal("per-value refusal did not mask the whole leaf after the cache filled")
 				}
-				if len(c.results) != tc.n/2 || len(c.capped) != 0 {
+				if len(c.results) != tc.n/2 {
 					t.Fatal("a project cache grew past the request limit")
+				}
+				// A value refused by the per-value limit is recorded even when
+				// the cache is full, so a repeat is masked without another
+				// charge. Reaching that limit costs its candidates, so an
+				// attempt can record only a few such values.
+				if len(c.capped) != 1 {
+					t.Fatal("the refused value was not recorded once")
+				}
+				if got, err := c.ScanText(strings.Repeat("::,", 10_001), false); err != nil || got != UnscannableValue || c.MaskedByCap() != 2 {
+					t.Fatal("a repeat of the refused value was not masked from the record")
 				}
 			}
 			if b.cacheEntries != tc.n || b.cacheKeyBytes != tc.n*tc.keyBytes {
