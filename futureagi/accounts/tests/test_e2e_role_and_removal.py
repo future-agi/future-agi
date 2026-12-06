@@ -4885,6 +4885,29 @@ def _committed_before_the_seat_lock(rows, fields, threads):
     )
 
 
+def _written_before_the_actor_reread(write, threads):
+    """As ``_committed_before_the_actor_reread``, with ``write``, a callable
+    run on another connection, in place of one update: just before the read
+    ``update_member_role`` makes of the actor's workspace rows after its row
+    locks, ``write`` runs there and commits. If it waits on a lock the update
+    holds, the patch fails. Its thread is appended to ``threads`` for the
+    caller to join once the update is over."""
+    real = member_role_service._reread_actor_scope
+
+    def _reread(*args, **kwargs):
+        writing, outcome = _run_in_thread(write)
+        threads.append(writing)
+        writing.join(THREAD_TIMEOUT_S)
+        assert not writing.is_alive(), "the change waited on a lock the update holds"
+        assert "error" not in outcome, outcome.get("error")
+        return real(*args, **kwargs)
+
+    return patch(
+        "accounts.services.member_role_service._reread_actor_scope",
+        side_effect=_reread,
+    )
+
+
 def _org_rows(account, organization):
     return OrganizationMembership._base_manager.filter(
         user=account, organization=organization
@@ -5702,7 +5725,7 @@ class TestMemberRoleRankUnderLocks:
         assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_MEMBER
 
     @pytest.mark.django_db(transaction=True)
-    def test_seat_turned_on_after_the_seat_read_is_not_counted_as_kept(
+    def test_seat_turned_on_between_the_seat_reads_is_a_retryable_409(
         self, user, organization, workspace, second_workspace, sub_admin, viewer
     ):
         # The actor administers ``workspace``, ``second_workspace`` and
@@ -5712,11 +5735,11 @@ class TestMemberRoleRankUnderLocks:
         # both active rows to revoke. After the seat read that follows the
         # lock, and just before the actor's rows are read again, the row in
         # ``third`` is turned back on on another connection, which commits.
-        # The last-workspace check counts as kept only rows in the seat read,
-        # so the row in ``third`` is not kept and the revoke of every row it
-        # read is refused, as it would be had the update run first. At the
-        # previous commit a later plain read counted that row as kept and the
-        # revoke went through.
+        # The seat read made after the scope read then differs from the first
+        # one, so the update answers with the retryable conflict before any
+        # write instead of deciding from two reads of different moments. At
+        # an earlier commit a later plain read counted that row as kept and
+        # the revoke went through.
         third = _another_workspace(organization, user, "WS Rank Kept Snapshot")
         for ws in (second_workspace, third):
             _add_ws_membership(sub_admin, ws, organization, Level.WORKSPACE_ADMIN)
@@ -5758,9 +5781,10 @@ class TestMemberRoleRankUnderLocks:
 
         assert not any(writer.is_alive() for writer in writers)
         assert patched.called
-        assert refused.value.code == "CANNOT_REMOVE_LAST_WS"
-        assert refused.value.status_code == status.HTTP_400_BAD_REQUEST
-        assert refused.value.retryable is False
+        assert refused.value.code == member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+        assert refused.value.status_code == status.HTTP_409_CONFLICT
+        assert refused.value.retryable is True
+        _assert_no_write_after_the_account_lock(queries)
         # Both active rows were picked and locked by pk; the row in ``third``,
         # removed at the pick, was not.
         sql = [query["sql"] for query in queries.captured_queries]
@@ -5769,9 +5793,8 @@ class TestMemberRoleRankUnderLocks:
         for seat in seats:
             assert str(seat.pk) in sql[ws_locks[0]], sql[ws_locks[0]]
         assert str(turned_on.pk) not in sql[ws_locks[0]], sql[ws_locks[0]]
-        # The refusal comes after the writes made before the revoke, which
-        # roll back with the transaction: nothing the update wrote is kept,
-        # and the turn-on made on the other connection is.
+        # Nothing the update wrote is kept, and the turn-on made on the other
+        # connection is.
         for seat in seats:
             seat.refresh_from_db()
             assert (seat.is_active, seat.deleted) == (True, False)
@@ -5780,6 +5803,206 @@ class TestMemberRoleRankUnderLocks:
         assert (turned_on.is_active, turned_on.deleted) == (True, False)
         org_row = _org_rows(viewer, organization).get()
         assert (org_row.level, org_row.is_active) == (Level.VIEWER, True)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_seat_and_scope_granted_between_the_seat_reads_is_a_retryable_409(
+        self, user, organization, workspace, second_workspace, sub_admin, viewer
+    ):
+        # The actor administers ``workspace`` only and has a removed
+        # Workspace Admin row in ``second_workspace``, where the target has a
+        # removed Workspace Admin row too; the target's pending invite lists
+        # both workspaces. The edit names ``workspace``, so the first pick
+        # finds nothing to revoke and the seat read after the lock finds no
+        # row outside ``workspace``. Between that seat read and the actor's
+        # scope read, both rows in ``second_workspace`` are restored on
+        # another connection, which commits. The scope read sees the actor's
+        # restored row, so ``second_workspace`` (which the invite lists) is
+        # in scope, while the seat read has no target row there: the two
+        # reads do not describe one moment. The seat read made again after
+        # the scope read finds the target's row, and the update is refused
+        # with the retryable 409 before any write; the invite still lists
+        # ``second_workspace``. Sent again, the same request picks and locks
+        # the target's row there, now a peer Workspace Admin, and the peer
+        # check refuses it before any write.
+        _add_ws_membership(
+            sub_admin, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        peer_seat = _add_ws_membership(
+            viewer, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+        both_rows = WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user__in=[sub_admin, viewer]
+        )
+        both_rows.update(is_active=False, deleted=True, deleted_at=timezone.now())
+        listed = [
+            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_VIEWER}
+            for ws in (workspace, second_workspace)
+        ]
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=viewer.email,
+            level=Level.VIEWER,
+            workspace_access=listed,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        writers = []
+        restoring = _committed_before_the_actor_reread(
+            both_rows,
+            {
+                "level": Level.WORKSPACE_ADMIN,
+                "role": Level.to_ws_string(Level.WORKSPACE_ADMIN),
+                "is_active": True,
+                "deleted": False,
+                "deleted_at": None,
+            },
+            writers,
+        )
+
+        def assert_nothing_changed():
+            # Nothing the update would write is written; the restore made on
+            # the other connection is kept.
+            peer_seat.refresh_from_db()
+            assert (peer_seat.is_active, peer_seat.deleted) == (True, False)
+            assert peer_seat.level == Level.WORKSPACE_ADMIN
+            assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
+            assert _org_rows(viewer, organization).get().level == Level.VIEWER
+            invite.refresh_from_db()
+            assert invite.level == Level.VIEWER
+            assert invite.workspace_access == listed
+
+        try:
+            with restoring as patched, CaptureQueriesContext(connection) as queries:
+                with pytest.raises(
+                    member_role_service.MemberRoleUpdateError
+                ) as refused:
+                    self._update(
+                        organization, sub_admin, viewer, "workspace_access", workspace
+                    )
+        finally:
+            for writer in writers:
+                writer.join(THREAD_TIMEOUT_S)
+
+        assert not any(writer.is_alive() for writer in writers)
+        assert patched.called
+        assert refused.value.code == member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+        assert refused.value.status_code == status.HTTP_409_CONFLICT
+        assert refused.value.retryable is True
+        _assert_no_write_after_the_account_lock(queries)
+        # The target's row in ``second_workspace`` was removed at the pick,
+        # so the seat lock left it out.
+        sql = [query["sql"] for query in queries.captured_queries]
+        ws_locks = _own_row_locks(queries, WorkspaceMembership, "FOR UPDATE")
+        assert ws_locks, sql
+        assert str(peer_seat.pk) not in sql[ws_locks[0]], sql[ws_locks[0]]
+        assert_nothing_changed()
+
+        # The same request, sent again, picks and locks the target's row in
+        # ``second_workspace``, and the peer check on the rows the revoke
+        # takes refuses it before any write.
+        with CaptureQueriesContext(connection) as queries:
+            with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+                self._update(
+                    organization, sub_admin, viewer, "workspace_access", workspace
+                )
+
+        assert refused.value.code == "WS_ROLE_MODIFY_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        assert refused.value.retryable is False
+        _assert_no_write_after_the_account_lock(queries)
+        sql = [query["sql"] for query in queries.captured_queries]
+        ws_locks = _own_row_locks(queries, WorkspaceMembership, "FOR UPDATE")
+        assert ws_locks, sql
+        assert str(peer_seat.pk) in sql[ws_locks[0]], sql[ws_locks[0]]
+        assert_nothing_changed()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_seat_restored_and_seat_added_between_the_seat_reads_is_a_retryable_409(
+        self, user, organization, workspace, second_workspace, sub_admin, viewer
+    ):
+        # The actor administers ``workspace``, ``second_workspace`` and
+        # ``third``. The target has a row in ``workspace`` (the one the edit
+        # names), a removed row in ``second_workspace`` and none in
+        # ``third``, so the first pick finds nothing to revoke and the seat
+        # read after the lock finds no row outside ``workspace``. Between
+        # that seat read and the actor's scope read, another connection
+        # restores the target's row in ``second_workspace`` and adds one in
+        # ``third``, in one transaction, which commits. The seat read made
+        # again after the scope read finds both rows, which the update did
+        # not lock, and the update is refused with the retryable 409 before
+        # any write. Sent again, the same request picks, locks and revokes
+        # both rows; the named workspace is set, so it is kept.
+        third = _another_workspace(organization, user, "WS Rank Restored Added")
+        for ws in (second_workspace, third):
+            _add_ws_membership(sub_admin, ws, organization, Level.WORKSPACE_ADMIN)
+        restored = _add_ws_membership(
+            viewer, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
+        _ws_rows(viewer, second_workspace).update(
+            is_active=False, deleted=True, deleted_at=timezone.now()
+        )
+        target_org_row = _org_rows(viewer, organization).get()
+
+        def restore_and_add():
+            with transaction.atomic():
+                _ws_rows(viewer, second_workspace).update(
+                    is_active=True, deleted=False, deleted_at=None
+                )
+                WorkspaceMembership._base_manager.create(
+                    workspace_id=third.id,
+                    user_id=viewer.pk,
+                    organization_membership_id=target_org_row.pk,
+                    role=Level.to_ws_string(Level.WORKSPACE_VIEWER),
+                    level=Level.WORKSPACE_VIEWER,
+                    is_active=True,
+                )
+
+        writers = []
+        writing = _written_before_the_actor_reread(restore_and_add, writers)
+
+        try:
+            with writing as patched, CaptureQueriesContext(connection) as queries:
+                with pytest.raises(
+                    member_role_service.MemberRoleUpdateError
+                ) as refused:
+                    self._update(
+                        organization, sub_admin, viewer, "workspace_access", workspace
+                    )
+        finally:
+            for writer in writers:
+                writer.join(THREAD_TIMEOUT_S)
+
+        assert not any(writer.is_alive() for writer in writers)
+        assert patched.called
+        assert refused.value.code == member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+        assert refused.value.status_code == status.HTTP_409_CONFLICT
+        assert refused.value.retryable is True
+        _assert_no_write_after_the_account_lock(queries)
+        # The row in ``second_workspace`` was removed at the pick, so the
+        # seat lock left it out.
+        sql = [query["sql"] for query in queries.captured_queries]
+        ws_locks = _own_row_locks(queries, WorkspaceMembership, "FOR UPDATE")
+        assert ws_locks, sql
+        assert str(restored.pk) not in sql[ws_locks[0]], sql[ws_locks[0]]
+        # Nothing the update would write is written; the restore and the
+        # insert made on the other connection are kept.
+        added = _ws_rows(viewer, third).get()
+        for seat in (restored, added):
+            seat.refresh_from_db()
+            assert (seat.is_active, seat.deleted) == (True, False)
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_VIEWER
+        assert _org_rows(viewer, organization).get().level == Level.VIEWER
+
+        # The same request, sent again, picks, locks and revokes both rows.
+        # The named workspace is set, so it is kept.
+        changes = self._update(
+            organization, sub_admin, viewer, "workspace_access", workspace
+        )
+        assert changes["revoked_workspaces"] == 2
+        for seat in (restored, added):
+            seat.refresh_from_db()
+            assert (seat.is_active, seat.deleted) == (False, True)
+        assert _ws_rows(viewer, workspace).get().level == Level.WORKSPACE_MEMBER
 
     @pytest.mark.django_db
     def test_removed_row_outside_the_scope_is_not_counted_as_kept(
