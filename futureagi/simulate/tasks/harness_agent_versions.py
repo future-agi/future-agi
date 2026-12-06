@@ -112,6 +112,7 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
         ReadOutcome,
         read_version_contract,
     )
+    from simulate.services.hosted_harness import HostedHarnessError
     from tfc.logging.temporal.context import try_activity_info
 
     info = try_activity_info()
@@ -125,6 +126,14 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
         retryable = bool(getattr(exc, "retryable", True))
         if retryable and _retries_left(info):
             raise
+        if (
+            context.get("environment_id")
+            and isinstance(exc, HostedHarnessError)
+            and exc.code == "source_archive_too_large"
+            and (exc.details or {}).get("source_ref_kind") == "branch"
+        ):
+            # Finish this reading now, but let the user read the branch after a push.
+            retryable = True
         logger.warning(
             "design_reading_crashed",
             agent_version_id=version_id,
