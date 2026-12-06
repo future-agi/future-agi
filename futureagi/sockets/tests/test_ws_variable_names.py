@@ -6,15 +6,117 @@ from the content and persist them to the execution before calling
 run_template_async — mirroring the REST path behaviour.
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
+import asyncio
+import uuid
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 
 
 @pytest.mark.django_db(transaction=True)
 class TestWSVariableNamesPersistence:
     """Tests that variable_names sent over WS are persisted to execution."""
+
+    async def test_busy_version_refused_before_ack_or_input_save(self, monkeypatch):
+        from model_hub.utils.prompt_run_lease import prompt_run_lease
+        from sockets.prompt_stream_consumer import PromptStreamConsumer
+
+        org, template, execution = await self._create_minimal_data()
+        consumer = PromptStreamConsumer()
+        consumer.session_uuid = "session"
+        consumer.send_json = AsyncMock()
+        consumer._resolve_workspace_and_org = AsyncMock(
+            return_value=(MagicMock(), org.id)
+        )
+        consumer._fetch_template_for_run = AsyncMock(return_value=template)
+        consumer._make_ws_manager = MagicMock()
+        runner = AsyncMock()
+        monkeypatch.setattr("sockets.prompt_stream_consumer.run_template_async", runner)
+        frame = {
+            "template_id": str(template.id).upper(),
+            "version": execution.template_version,
+            "is_run": "prompt",
+            "variable_names": {"name": ["new"]},
+        }
+        lease = prompt_run_lease(template.id, frame["version"])
+        busy = await sync_to_async(lease.acquire)()
+        assert busy is not None
+        try:
+            await consumer.handle_run_template(frame)
+            await asyncio.gather(*consumer._tasks)
+            consumer.send_json.assert_awaited_once()
+            refusal = consumer.send_json.await_args.args[0]
+            assert refusal["type"] == "error"
+            assert refusal["code"] == "PROMPT_RUN_IN_PROGRESS"
+            await database_sync_to_async(execution.refresh_from_db)()
+            assert execution.variable_names == {}
+            runner.assert_not_awaited()
+        finally:
+            await sync_to_async(busy.release)()
+
+    async def test_socket_heartbeat_keeps_client_handoff_busy(
+        self, monkeypatch, settings
+    ):
+        from django.core.cache.backends import base, locmem
+
+        from model_hub.utils import prompt_run_lease as leases
+        from sockets.prompt_stream_consumer import PromptStreamConsumer
+
+        org, template, execution = await self._create_minimal_data()
+        consumer = PromptStreamConsumer()
+        consumer.user = MagicMock(id=123)
+        consumer.send_json = AsyncMock()
+        consumer._resolve_workspace_and_org = AsyncMock(
+            return_value=(MagicMock(), org.id)
+        )
+        consumer._fetch_template_for_run = AsyncMock(return_value=template)
+        consumer._make_ws_manager = MagicMock()
+        run_id = uuid.uuid4()
+        version = execution.template_version
+        candidate = leases.prompt_run_lease(
+            template.id, version, client_run_id=run_id, user_id=consumer.user.id
+        )
+        # Only move cache time. asyncio deadlines and database time stay real.
+        settings.CACHES = {
+            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+        }
+        clock = MagicMock()
+        clock.time.return_value = 0
+        monkeypatch.setattr(base, "time", clock)
+        monkeypatch.setattr(locmem, "time", clock)
+        tick = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        original_tick = leases.PromptRunLease.heartbeat_tick
+
+        def observed_tick(lease):
+            near_expiry = clock.time.return_value == leases.LEASE_SECONDS - 1
+            original_tick(lease)
+            if near_expiry:
+                loop.call_soon_threadsafe(tick.set)
+
+        async def provider(**kwargs):
+            clock.time.return_value = leases.LEASE_SECONDS - 1
+            await asyncio.wait_for(tick.wait(), timeout=5)
+            clock.time.return_value = leases.LEASE_SECONDS + 1
+            assert await sync_to_async(candidate.acquire)() is None
+
+        monkeypatch.setattr(leases, "HEARTBEAT_SECONDS", 0.01)
+        monkeypatch.setattr(leases.PromptRunLease, "heartbeat_tick", observed_tick)
+        monkeypatch.setattr(
+            "sockets.prompt_stream_consumer.run_template_async", provider
+        )
+        await consumer.execute_template_async(
+            {"version": version, "client_run_id": str(run_id)}, str(template.id)
+        )
+        consumer.send_json.assert_awaited_once()
+        acknowledgement = consumer.send_json.await_args.args[0]
+        assert acknowledgement["type"] == "execution_started"
+        assert candidate.handoff_id == acknowledgement["attempt_id"]
+        successor = await sync_to_async(candidate.acquire)()
+        assert successor is candidate
+        await sync_to_async(successor.release)()
 
     async def _create_minimal_data(self):
         """Create minimal test data without requiring user auth setup."""
@@ -67,7 +169,7 @@ class TestWSVariableNamesPersistence:
         consumer.session_uuid = "test-session-uuid"
         consumer.channel_name = "test-channel"
         consumer.channel_layer = None
-        consumer.send_json = MagicMock()
+        consumer.send_json = AsyncMock()
 
         ws_variable_names = {
             "name": ["Alice", "Bob"],
@@ -127,7 +229,7 @@ class TestWSVariableNamesPersistence:
         consumer.session_uuid = "test-session-uuid"
         consumer.channel_name = "test-channel"
         consumer.channel_layer = None
-        consumer.send_json = MagicMock()
+        consumer.send_json = AsyncMock()
 
         content = {
             "template_id": str(template.id),
@@ -177,7 +279,7 @@ class TestWSVariableNamesPersistence:
         consumer.session_uuid = "test-session-uuid"
         consumer.channel_name = "test-channel"
         consumer.channel_layer = None
-        consumer.send_json = MagicMock()
+        consumer.send_json = AsyncMock()
 
         content = {
             "template_id": str(template.id),

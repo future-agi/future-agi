@@ -168,6 +168,7 @@ const PromptSection = ({
     setVariableDrawerOpen,
     variableData,
     loadingPrompt,
+    admissionPending,
     openSelectModel,
     setOpenSelectModel,
     templateFormat,
@@ -257,6 +258,9 @@ const PromptSection = ({
 
   if (loadingPrompt) {
     return <LoadingPromptSection />;
+  }
+  if (admissionPending?.[index]) {
+    return <Box role="status">Waiting for the prompt run to start…</Box>;
   }
 
   const validVariables =
