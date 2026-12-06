@@ -155,7 +155,7 @@ def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -
 
 
 def _check_workspace_access_in_actor_scope(
-    workspace_access: Optional[list[dict]],
+    workspace_access: list[dict] | None,
     organization: Organization,
     actor: User,
     target_user_id: UUID,
@@ -202,9 +202,9 @@ def _check_sub_admin_level_change(
     actor: User,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
-    org_level: Optional[int],
-    ws_level: Optional[int],
-    workspace_id: Optional[UUID],
+    org_level: int | None,
+    ws_level: int | None,
+    workspace_id: UUID | None,
 ) -> None:
     """Below org Admin, nobody's organization level changes: ``org_level`` may
     only repeat the target's current level, and that of any invite pending for
