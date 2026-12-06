@@ -281,6 +281,7 @@ from model_hub.utils.api_column_request import (
     send_api_request,
     vector_db_config_error,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
@@ -10156,6 +10157,7 @@ class ExtractJsonColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def extract_json_async(column_id, json_key, concurrency, dataset_id, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -10349,6 +10351,7 @@ class ClassifyColumnView(APIView):
 def classify_column_async(
     column_id, labels, model, concurrency, dataset_id, new_column_id
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently
     source_cells = Cell.objects.filter(column_id=column_id, deleted=False)
@@ -10568,6 +10571,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
 def extract_async(
     source_column_id, instruction, model, concurrency, dataset_id, new_column_id
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently
     source_cells = Cell.objects.filter(column_id=source_column_id, deleted=False)
     new_cells = []
@@ -10828,6 +10832,7 @@ class AddApiColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def add_api_column_async(config, dataset_id, concurrency, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = AddApiColumnView()
     # Loaded once so secrets are not looked up through each cell's dataset.
     datasets = Dataset.no_workspace_objects.select_related("workspace")
@@ -11026,6 +11031,7 @@ class ExecutePythonCodeView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def execute_python_code_async(code, dataset_id, concurrency, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -11408,6 +11414,7 @@ class ConditionalColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def conditional_column_async(config, dataset_id, concurrency, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -11962,6 +11969,7 @@ def add_vector_db_column_async(
     new_column_id,
     workspace_id=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Ensure config is properly deserialized if needed
     if isinstance(config, str):
         config = json.loads(config)
