@@ -1488,8 +1488,9 @@ def update_user(request):
         update_fields.append("organization_role")
 
     with transaction.atomic():
-        # Prevent demoting the last owner, counted from the membership rows
-        # before anything is written.
+        # Prevent demoting the last owner, read from the database under the
+        # locks before anything is written (the role set on ``user`` above is
+        # not saved yet and is not what the check reads).
         if (
             "organization_role" in data
             and data["organization_role"] != OrganizationRoles.OWNER

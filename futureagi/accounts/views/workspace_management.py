@@ -68,9 +68,9 @@ from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
     _has_pending_invite,
-    lock_owner_accounts,
     _invite_workspace_access,
     _merge_invite_workspace_access,
+    lock_owner_accounts,
 )
 from accounts.services.workspace_membership import (
     create_workspace_membership,
@@ -170,13 +170,17 @@ def clear_user_redis_cache(user_id):
         return False
 
 
-def _is_active_org_owner(user, organization) -> bool:
-    """Whether ``user`` is an active Owner of ``organization``: through an
-    active membership row, or, for an account with no row here whose own
-    organization this is, through its legacy role. These are the accounts
-    ``_enforce_not_last_owner`` counts."""
-    level = user.get_membership_level(organization)
-    return level is not None and level >= Level.OWNER
+def _is_active_org_owner(user, organization, legacy_owner_ids) -> bool:
+    """Whether ``user`` is an active Owner of ``organization``, read from the
+    database under the locks, the way ``_enforce_not_last_owner`` counts:
+    one of ``legacy_owner_ids`` (``lock_owner_accounts``), or an active
+    membership row at Owner. The instance's unsaved fields are not read."""
+    if str(user.pk) in {str(owner_id) for owner_id in legacy_owner_ids}:
+        return True
+    membership = OrganizationMembership.objects.filter(
+        user_id=user.pk, organization=organization, is_active=True
+    ).first()
+    return membership is not None and membership.level_or_legacy >= Level.OWNER
 
 
 def is_last_active_owner(target_user, organization) -> bool:
@@ -190,8 +194,8 @@ def is_last_active_owner(target_user, organization) -> bool:
     """
     # The target's account with the legacy Owner accounts, in one statement
     # in id order, before any membership row.
-    lock_owner_accounts(organization, target_user.pk)
-    if not _is_active_org_owner(target_user, organization):
+    legacy_owner_ids = lock_owner_accounts(organization, target_user.pk)
+    if not _is_active_org_owner(target_user, organization, legacy_owner_ids):
         return False
     try:
         _enforce_not_last_owner(organization)

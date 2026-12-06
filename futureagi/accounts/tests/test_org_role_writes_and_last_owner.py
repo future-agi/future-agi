@@ -375,3 +375,56 @@ class TestOwnerWithNoMembershipRow:
         assert response.status_code == status.HTTP_200_OK, response.content
         owner.refresh_from_db()
         assert owner.is_active is False
+
+    def test_a_deactivated_owner_with_no_row_is_not_counted(self, org):
+        from django.db import transaction
+
+        from accounts.services.member_role_service import lock_owner_accounts
+
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        owner.is_active = False
+        owner.save(update_fields=["is_active"])
+        with transaction.atomic():
+            assert lock_owner_accounts(org) == []
+
+    def test_an_account_with_a_soft_deleted_row_is_not_a_legacy_owner(self, org):
+        from django.db import transaction
+
+        from accounts.services.member_role_service import lock_owner_accounts
+
+        account = _legacy_owner(org, "removed@futureagi.com")
+        OrganizationMembership.no_workspace_objects.create(
+            user=account,
+            organization=org,
+            role="Owner",
+            level=Level.OWNER,
+            is_active=False,
+            deleted=True,
+        )
+        with transaction.atomic():
+            assert lock_owner_accounts(org) == []
+
+    def test_deleting_a_deactivated_owner_with_no_row_is_not_refused_as_last(
+        self, api_client, org
+    ):
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        owner.is_active = False
+        owner.save(update_fields=["is_active"])
+        other = _account(org, "row-owner@futureagi.com", "Owner", Level.OWNER)
+        api_client.force_authenticate(user=other)
+
+        response = api_client.post(
+            DELETE_USER_URL, {"user_id": str(owner.id)}, format="json"
+        )
+
+        assert response.json().get("message") != "Cannot delete the last owner"
+
+    def test_the_check_reads_the_saved_role_not_the_unsaved_one(self, org):
+        from django.db import transaction
+
+        from accounts.views.workspace_management import is_last_active_owner
+
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        owner.organization_role = "Member"  # set on the instance, not saved
+        with transaction.atomic():
+            assert is_last_active_owner(owner, org) is True
