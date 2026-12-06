@@ -14,14 +14,12 @@ def invalidate_pending_invite_links(user, organization) -> bool:
 
     Only an invitee still waiting on the accept is changed: inactive, never
     signed in, never active, with a pending invite in ``organization``. An
-    account that has signed in keeps its password. An account whose own
-    organization is another one only ever accepts the invite there, so a
-    change in ``organization`` leaves it alone. An account with no
-    organization of its own (an invitee created from an address alone, or a
-    signup awaiting its activation) is reset only for a pending invite in
-    ``organization``; its organization is left as it is, so it is never taken
-    for a turned-off account. The row is read again under a lock, so a
-    concurrent accept is seen.
+    account that has signed in keeps its password. The account's own
+    organization does not matter: an invitee first invited elsewhere, or
+    with no organization of its own, can still take up a pending invite here
+    once signed in, so a raise here resets its links too. Its organization
+    is left as it is, so it is never taken for a turned-off account. The row
+    is read again under a lock, so a concurrent accept is seen.
     Returns whether the links were reset.
     """
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -38,7 +36,6 @@ def invalidate_pending_invite_links(user, organization) -> bool:
         if (
             current.is_active
             or current.last_login is not None
-            or current.organization_id not in (None, organization.id)
             or current.ever_activated
         ):
             return False

@@ -4213,6 +4213,80 @@ class TestPendingInviteRaiseFromInviteRoute:
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
 
+    @pytest.mark.parametrize(
+        "route", ["members_role", "workspace_members", "workspace_create"]
+    )
+    def test_raise_resets_links_of_an_invitee_first_invited_elsewhere(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        route,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, "first-invited-elsewhere@example.com"
+        )
+        # The account's own organization is another one, which also has a
+        # pending invite out to it.
+        other_org = Organization.objects.create(name="First Invite Org")
+        other_invite = OrganizationInvite.objects.create(
+            organization=other_org,
+            target_email=invitee.email,
+            level=Level.VIEWER,
+            status=InviteStatus.PENDING,
+        )
+        User.objects.filter(pk=invitee.pk).update(organization=other_org)
+        before = User.objects.get(pk=invitee.pk)
+        _, old_token = _accept_link_parts(before)
+        assert default_token_generator.check_token(before, old_token)
+        sent = _capture_invite_emails(monkeypatch)
+        client = _client_for(second_owner, workspace)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            if route == "workspace_create":
+                response = client.post(
+                    "/accounts/workspaces/",
+                    {
+                        "name": "First Invited Elsewhere",
+                        "emails": [before.email],
+                        "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    },
+                    format="json",
+                )
+                expected = status.HTTP_201_CREATED
+            else:
+                response = _raise_through_route(
+                    route, client, before, workspace, second_workspace
+                )
+                expected = _raise_status(route)
+
+        assert response.status_code == expected, response.json()
+        after = User.objects.get(pk=invitee.pk)
+        # The link sent before the raise no longer works ...
+        assert not default_token_generator.check_token(after, old_token)
+        # ... the account is not moved, signed in or turned on ...
+        assert after.organization_id == other_org.pk
+        assert after.last_login is None
+        assert not after.is_active
+        assert not after.is_deactivated
+        # ... both invites are still pending, and the new link it was sent
+        # works.
+        invite.refresh_from_db()
+        other_invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert other_invite.status == InviteStatus.PENDING
+        assert [recipients for recipients, _ in sent] == [[after.email]]
+        new_link = sent[0][1]
+        assert new_link
+        new_token = new_link.rstrip("/").rsplit("/", 1)[-1]
+        assert default_token_generator.check_token(after, new_token)
+
     def test_reset_of_a_self_signup_leaves_it_without_an_organization(
         self, user, organization, monkeypatch
     ):
