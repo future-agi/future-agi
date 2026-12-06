@@ -366,6 +366,29 @@ class TestWorkspaceCreateAPI:
             assert seats.filter(user=named).exists()
             assert not seats.filter(user=other).exists()
 
+        # An address that is neither twin's exactly is refused, and no account
+        # is made for it.
+        response = auth_client.post(
+            "/accounts/workspaces/",
+            {
+                "name": "Case Twins Neither",
+                "emails": ["TWIN@futureagi.com"],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.json()["result"]
+        assert result["added_users"] == []
+        assert result["created_users"] == []
+        assert [entry["email"] for entry in result["failed_users"]] == [
+            "TWIN@futureagi.com"
+        ]
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=result["workspace"]["id"], user__in=twins
+        ).exists()
+        assert User.objects.filter(email__iexact="twin@futureagi.com").count() == 2
+
     def test_create_workspace_invalid_emails_format(self, auth_client):
         """Emails must be a list."""
         response = auth_client.post(

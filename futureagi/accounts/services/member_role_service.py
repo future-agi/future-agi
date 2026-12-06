@@ -897,8 +897,20 @@ def _lower_workspace_access(
 
 
 def pending_workspace_invitees(organization, emails, user_ids=None):
+    """The rows of :func:`pending_workspace_invitee_rows`, keyed by
+    normalized address."""
+    return {
+        membership.email_lower: membership
+        for membership in pending_workspace_invitee_rows(
+            organization, emails, user_ids=user_ids
+        )
+    }
+
+
+def pending_workspace_invitee_rows(organization, emails, user_ids=None):
     """Lock the org memberships of the pending invitees in a batch of
-    normalized addresses.
+    normalized addresses, one row per account: accounts whose addresses
+    differ only in case each keep their own row.
 
     A pending invitee has a pending invite in ``organization`` and has not
     accepted it: their org row is inactive, or their account is inactive and
@@ -929,7 +941,7 @@ def pending_workspace_invitees(organization, emails, user_ids=None):
     )
     if user_ids is not None:
         memberships = memberships.filter(user_id__in=user_ids)
-    return {membership.email_lower: membership for membership in memberships}
+    return list(memberships)
 
 
 def assign_pending_workspace_seat(*, org_membership, workspace, seat, level, actor):

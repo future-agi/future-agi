@@ -35,6 +35,7 @@ from accounts.services.member_role_service import (
     assign_pending_workspace_seat,
     invalidate_invite_links_after_raise,
     pending_invite_grants,
+    pending_workspace_invitee_rows,
     pending_workspace_invitees,
     record_invite_editor,
     set_member_workspace_role,
@@ -277,12 +278,13 @@ class WorkspaceManagementView(APIView):
         # Pending invitees are decided from their invites, not from the org
         # row: a re-sent invite can leave a waiting invitee's org row active,
         # and a seat in the new workspace is a raise of that invite. A
-        # deactivated account is left to the paths below, as before.
+        # deactivated account is left to the paths below, as before. Keyed by
+        # account, so each address is first matched to its account below.
         pending = {
-            email: row
-            for email, row in pending_workspace_invitees(
+            row.user_id: row
+            for row in pending_workspace_invitee_rows(
                 organization, lowered, user_ids=locked_ids
-            ).items()
+            )
             if row.user_id != user.pk and not row.user.is_deactivated
         }
         # A pending invite is extended only by an actor who could change it on
@@ -290,8 +292,8 @@ class WorkspaceManagementView(APIView):
         # as it is and its address reported back; the workspace and the other
         # seats are still made.
         out_of_rank = {
-            email
-            for email, row in pending.items()
+            user_id
+            for user_id, row in pending.items()
             if not actor_outranks_pending_invites(
                 organization=organization,
                 actor_level=Level.from_string(str(org_role)),
@@ -339,9 +341,25 @@ class WorkspaceManagementView(APIView):
                 if email_key in unlocked:
                     failed_users.append({"email": email, "error": changed_error})
                     continue
-                waiting_membership = pending.get(email_key)
+                # The locked account with exactly this address, else the only
+                # one with it in another case.
+                member = locked_by_exact_email.get(email)
+                if member is None:
+                    folded = locked_by_folded_email.get(email_key, [])
+                    if len(folded) > 1:
+                        failed_users.append(
+                            {
+                                "email": email,
+                                "error": "Address matches more than one account.",
+                            }
+                        )
+                        continue
+                    member = folded[0] if folded else None
+                waiting_membership = (
+                    pending.get(member.pk) if member is not None else None
+                )
                 if waiting_membership is not None:
-                    if email_key in out_of_rank:
+                    if waiting_membership.user_id in out_of_rank:
                         failed_users.append(
                             {
                                 "email": email,
@@ -383,20 +401,6 @@ class WorkspaceManagementView(APIView):
                         )
                     added_users.append(email)
                     continue
-                # The locked account with exactly this address, else the only
-                # one with it in another case.
-                member = locked_by_exact_email.get(email)
-                if member is None:
-                    folded = locked_by_folded_email.get(email_key, [])
-                    if len(folded) > 1:
-                        failed_users.append(
-                            {
-                                "email": email,
-                                "error": "Address matches more than one account.",
-                            }
-                        )
-                        continue
-                    member = folded[0] if folded else None
                 try:
                     if member is None:
                         raise User.DoesNotExist
