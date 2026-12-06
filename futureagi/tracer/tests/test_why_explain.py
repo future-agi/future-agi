@@ -1,0 +1,1079 @@
+"""Deciding the cause and confidence of a metric change: one cause, a cause
+next to a part cause, two changes landed together, normal ups and downs, the
+Likely cap, changes that came after the onset, open leads, the waterfall, each
+part's share of the metric and the chance of noise. Pure logic, no database."""
+
+import math
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tracer.services.why import change_points, explain, lanes
+
+ONSET = datetime(2026, 11, 25, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+MINUTE = timedelta(minutes=1)
+NO_BAND = {"lo": None, "hi": None, "method": "none"}
+
+
+def change(delta=-30.0, before=92.0, band=None):
+    return {
+        "onset": {
+            "t": ONSET,
+            "direction": "down" if delta < 0 else "up",
+            "delta": delta,
+            "p": 1e-6,
+        },
+        "segments": [
+            {"start": ONSET - 72 * HOUR, "end": ONSET - HOUR, "mean": before},
+            {"start": ONSET, "end": ONSET + 47 * HOUR, "mean": before + delta},
+        ],
+        "normal_band": band or NO_BAND,
+        "is_noise": False,
+    }
+
+
+NOISE = {
+    "onset": None,
+    "segments": [{"start": ONSET - 72 * HOUR, "end": ONSET, "mean": 1200.0}],
+    "normal_band": {"lo": 1100.0, "hi": 1300.0, "method": "same_weekday_4w"},
+    "is_noise": True,
+}
+
+
+def sources(*missing, unavailable=()):
+    """Every lane connected except ``missing`` and ``unavailable``."""
+    skip = {*missing, *unavailable}
+    claimed = {lane: "from fixtures" for lane in lanes.LANES if lane not in skip}
+    return lanes.source_states(claimed, unavailable=unavailable)
+
+
+def event(kind, at, label):
+    return lanes.event(kind, label, at, label, "from fixtures")
+
+
+def compared(effect, p=1e-6, balanced=True, n_with=840, n_without=160, **share):
+    """A same-days comparison; with no ``share`` given it has none, and its
+    part falls back to the with group's share of both groups' sessions."""
+    return {
+        "with": {"value": 91.0 + effect, "n": n_with},
+        "without": {"value": 91.0, "n": n_without},
+        "effect": effect,
+        "p": p,
+        "balance": {"balanced": balanced},
+        **share,
+    }
+
+
+def states(result):
+    return {row["source"]: row["state"] for row in result["sources"]}
+
+
+def strip(**found):
+    """The 8-lane strip: the given states, every other lane no change."""
+    return {lane: found.get(lane, explain.NO_CHANGE) for lane in lanes.LANES}
+
+
+def causes(result):
+    return [row["state"] for row in result["sources"]].count(explain.CAUSE)
+
+
+def check(result, check_id):
+    return next(item for item in result["checks"] if item["id"] == check_id)
+
+
+def one_in(result):
+    """N of a "1 in N" chance of noise."""
+    bucket = result["odds"]["bucket"]
+    assert bucket.startswith("1 in ")
+    return int(bucket.removeprefix("1 in ").replace(",", ""))
+
+
+def adds_up(result):
+    """Before plus every step and the rest lands on After."""
+    steps = result["waterfall"]
+    total = steps[0]["value"] + sum(step["d"] for step in steps[1:-1])
+    return total == pytest.approx(steps[-1]["value"])
+
+
+PROMPT = event("prompt", ONSET - 2 * HOUR + timedelta(minutes=10), "Prompt v2.4")
+MODEL = event("model", ONSET - 3 * HOUR, "openai/gpt-5.1-mini")
+EVAL = event("eval", ONSET + 48 * HOUR, "Tone v4")
+RELEASE = event("agent", ONSET - 4 * HOUR, "Agent 1.9")
+SEARCH = event("tool", ONSET - 5 * HOUR, "Search v2")
+
+
+def one_cause(source_rows=None, prompt=None):
+    comparisons = {
+        PROMPT["id"]: prompt or compared(-35.0),
+        MODEL["id"]: compared(-1.0, p=0.6),
+    }
+    return explain.explain(
+        change(),
+        sources() if source_rows is None else source_rows,
+        [MODEL, PROMPT, EVAL],
+        comparisons,
+        metric="resolution",
+    )
+
+
+def overlap():
+    """Two changes minutes apart that every run had, next to a release and a
+    traffic change that fit only by timing, and a tool change after."""
+    prompt = event("prompt", ONSET, "coder-v16")
+    gateway = event("gateway", ONSET + 5 * MINUTE, "Long runs")
+    events = [
+        event("agent", ONSET - 48 * HOUR, "Agent 1.9"),
+        event("traffic", ONSET - 38 * HOUR, "Fix CI"),
+        prompt,
+        gateway,
+        event("tool", ONSET + 5 * HOUR, "GitHub limits"),
+    ]
+    # Every run had the new prompt, so there is nothing to compare against.
+    everyone = {
+        "with": {"value": 0.61, "n": 900},
+        "without": {"value": None, "n": 0},
+        "p": None,
+    }
+    result = explain.explain(
+        change(delta=0.11, before=0.5), sources(), events, {prompt["id"]: everyone}
+    )
+    return prompt, gateway, result
+
+
+def three_parts():
+    """Three part causes whose gaps add up to more than the change."""
+    each = compared(-24.0, n_with=500, n_without=500)
+    comparisons = {SEARCH["id"]: each, RELEASE["id"]: each, PROMPT["id"]: each}
+    events = [SEARCH, RELEASE, PROMPT]
+    return explain.explain(change(), sources(), events, comparisons)
+
+
+def labelled(*pairs):
+    """A drop of 30 explained by changes with the given lanes and labels: one
+    cause of 29.4 points, two parts of 10 and 8, or three equal parts held to
+    10 each. With three, the first lands earliest."""
+    times, gaps = {
+        1: ((PROMPT,), (-35.0,)),
+        2: ((PROMPT, MODEL), (-20.0, -16.0)),
+        3: ((SEARCH, RELEASE, PROMPT), (-24.0, -24.0, -24.0)),
+    }[len(pairs)]
+    events = [
+        event(kind, at["at"], label)
+        for (kind, label), at in zip(pairs, times, strict=True)
+    ]
+    sizes = {"n_with": 500, "n_without": 500} if len(pairs) > 1 else {}
+    comparisons = {
+        e["id"]: compared(gap, **sizes) for e, gap in zip(events, gaps, strict=True)
+    }
+    return explain.explain(change(), sources(), events, comparisons)
+
+
+def speech_and_traffic():
+    """A traffic cause, a speech model part cause, and two changes after."""
+    mix = event("traffic", ONSET - HOUR, "Spanish calls")
+    speech = event("model", ONSET - 3 * HOUR, "nova-3-medical")
+    events = [
+        speech,
+        mix,
+        event("tool", ONSET + DAY, "SMS provider"),
+        event("gateway", ONSET + 2 * DAY, "Cache rule"),
+    ]
+    comparisons = {
+        mix["id"]: compared(-30.0, n_with=500, n_without=500),
+        speech["id"]: compared(-6.0, n_with=500, n_without=500),
+    }
+    return explain.explain(change(), sources(), events, comparisons)
+
+
+def test_one_change_that_separates_the_groups_is_the_one_cause():
+    result = one_cause()
+    assert states(result) == strip(
+        prompt=explain.CAUSE, model=explain.NOT_IT, eval=explain.AFTER
+    )
+    assert causes(result) == 1
+    assert result["cause_event_id"] == PROMPT["id"]
+    assert result["family"] == explain.AGENT
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.CAUSE
+    assert verdict["headline"] == "Prompt v2.4 · 29.4 of 30 points"
+    assert verdict["sentence"].startswith(
+        "Prompt v2.4 caused almost all of the drop: it landed Nov 24, 22:10 UTC, "
+        "just before resolution started to drop"
+    )
+    assert result["replay_confirmed"] is False
+    checks = {item["id"]: item["state"] for item in result["checks"]}
+    assert checks == {
+        "timing": explain.PASS,
+        "same_days": explain.PASS,
+        "replay": explain.NOT_AVAILABLE,
+    }
+    assert check(result, "same_days")["text"] == (
+        "With it 56 vs without 91, same days, 840 vs 160 sessions."
+    )
+
+
+def test_a_cause_next_to_a_part_cause_names_only_the_cause():
+    comparisons = {
+        PROMPT["id"]: compared(-40.0, n_with=500, n_without=500),
+        MODEL["id"]: compared(-10.0, n_with=500, n_without=500),
+    }
+    result = explain.explain(change(), sources(), [MODEL, PROMPT], comparisons)
+    assert states(result) == strip(prompt=explain.CAUSE, model=explain.PARTLY)
+    assert result["verdict"]["headline"] == "Prompt v2.4 · 20 of 30 points"
+    assert "gpt" not in result["verdict"]["sentence"]
+    assert [step["d"] for step in result["waterfall"][1:3]] == [-20.0, -5.0]
+
+
+def test_the_waterfall_adds_up_from_before_to_after():
+    result = one_cause()
+    steps = result["waterfall"]
+    assert steps[0] == {"kind": "anchor", "label": "Before", "value": 92.0}
+    assert steps[1]["event_id"] == PROMPT["id"]
+    assert steps[1]["d"] == pytest.approx(-35.0 * 0.84)
+    assert steps[2]["kind"] == "rest" and steps[2]["leads"] is None
+    assert steps[-1]["value"] == pytest.approx(62.0)
+    assert adds_up(result)
+
+
+def test_a_part_is_the_gap_times_the_share_of_the_whole_metric():
+    # 840 vs 160 sessions reads as 84%, but the without group holds only the
+    # template's other versions: the version had half of all the metric's
+    # items on those days, so it explains 17.5 of the 30 points, not 29.4.
+    result = one_cause(prompt=compared(-35.0, share=0.5))
+    assert states(result)["prompt"] == explain.CAUSE
+    assert result["verdict"]["headline"] == "Prompt v2.4 · 17.5 of 30 points"
+    assert result["verdict"]["sentence"].startswith(
+        "Prompt v2.4 caused about half of the drop"
+    )
+    steps = result["waterfall"]
+    assert steps[1]["d"] == pytest.approx(-17.5)
+    assert steps[2]["kind"] == "rest" and steps[2]["d"] == pytest.approx(-12.5)
+    assert adds_up(result)
+    # A share of the whole metric is used as it is.
+    result = one_cause(prompt=compared(-35.0, share=1.0))
+    assert result["waterfall"][1]["d"] == pytest.approx(-30.0)
+
+
+def test_a_change_that_holds_none_of_the_metric_is_not_it():
+    # Its groups differ the way the metric moved, but a share of 0 makes a
+    # part of 0 points: it explains none of the drop, so it is no lead.
+    result = one_cause(prompt=compared(-35.0, share=0.0))
+    assert states(result) == strip(
+        prompt=explain.NOT_IT, model=explain.NOT_IT, eval=explain.AFTER
+    )
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.UNKNOWN
+    assert verdict["headline"] == "Not sure yet"
+    assert verdict["sentence"] == (
+        "openai/gpt-5.1-mini and Prompt v2.4 landed just before it moved, but on "
+        "the same days sessions that had them do not explain the drop."
+    )
+    assert result["confidence"] is None
+    assert result["cause_event_id"] is None
+    assert result["family"] is None
+    assert result["odds"] is None
+    assert [step for step in result["waterfall"] if step["kind"] == "step"] == []
+    assert check(result, "same_days")["text"] == (
+        "On the same days, sessions that had openai/gpt-5.1-mini and Prompt v2.4 "
+        "do not explain the drop."
+    )
+    assert adds_up(result)
+    # Next to a cause it is not a part cause either.
+    comparisons = {
+        MODEL["id"]: compared(-35.0),
+        PROMPT["id"]: compared(-20.0, share=0.0),
+    }
+    result = explain.explain(change(), sources(), [MODEL, PROMPT], comparisons)
+    assert states(result) == strip(model=explain.CAUSE, prompt=explain.NOT_IT)
+    assert result["verdict"]["headline"] == "openai/gpt-5.1-mini · 29.4 of 30 points"
+    steps = [step for step in result["waterfall"] if step["kind"] == "step"]
+    assert [step["event_id"] for step in steps] == [MODEL["id"]]
+    # Nor does it hide a change on another lane that was not compared.
+    idle = {PROMPT["id"]: comparisons[PROMPT["id"]]}
+    result = explain.explain(change(), sources(), [RELEASE, PROMPT], idle)
+    assert states(result) == strip(prompt=explain.NOT_IT, agent=explain.NOT_TESTED)
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["confidence"] == explain.TIMING_ONLY
+
+
+def test_without_a_share_the_part_falls_back_to_the_sessions_that_had_it():
+    absent = compared(-35.0)
+    assert "share" not in absent
+    for cmp in (absent, compared(-35.0, share=None)):
+        result = one_cause(prompt=cmp)
+        assert states(result)["prompt"] == explain.CAUSE
+        assert result["waterfall"][1]["d"] == pytest.approx(-35.0 * 0.84)
+        assert result["verdict"]["headline"] == "Prompt v2.4 · 29.4 of 30 points"
+
+
+def test_a_share_out_of_range_or_not_a_number_reads_as_missing():
+    for share in (1.5, -0.1, math.nan, math.inf, True, "0.5"):
+        result = one_cause(prompt=compared(-35.0, share=share))
+        assert states(result)["prompt"] == explain.CAUSE
+        assert result["waterfall"][1]["d"] == pytest.approx(-35.0 * 0.84)
+
+
+def test_parts_that_add_up_to_more_than_the_change_are_scaled_to_it():
+    result = three_parts()
+    assert states(result) == strip(
+        prompt=explain.PARTLY, agent=explain.PARTLY, tool=explain.PARTLY
+    )
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.PARTIAL
+    assert verdict["headline"] == "Search v2 and 2 more · 30 of 30 points"
+    assert "only part" not in verdict["sentence"]
+    assert verdict["sentence"].endswith(
+        "together they explain the drop, but none explains half of it."
+    )
+    steps = result["waterfall"][1:4]
+    assert [step["d"] for step in steps] == [pytest.approx(-10.0)] * 3
+    rest = result["waterfall"][-2]
+    assert rest["d"] == 0.0 and rest["leads"] is None
+    assert adds_up(result)
+    # One gap a little over the change is held to it too.
+    inside = event("prompt", ONSET + timedelta(minutes=30), "Prompt v2.5")
+    comparisons = {inside["id"]: compared(-36.0)}
+    result = explain.explain(change(), sources(), [inside], comparisons)
+    assert result["verdict"]["headline"] == "Prompt v2.5 · 30 of 30 points"
+    assert result["waterfall"][1]["d"] == pytest.approx(-30.0)
+    assert result["waterfall"][-2]["d"] == 0.0
+
+
+def test_every_headline_is_ten_words_or_fewer():
+    halves = {
+        PROMPT["id"]: compared(-20.0, n_with=500, n_without=500),
+        RELEASE["id"]: compared(-16.0, n_with=500, n_without=500),
+    }
+    one = {PROMPT["id"]: halves[PROMPT["id"]]}
+    a_cause = one_cause()
+    about_half = speech_and_traffic()
+    results = [
+        a_cause,
+        about_half,
+        explain.explain(change(), sources(), [PROMPT], one),
+        explain.explain(change(), sources(), [RELEASE, PROMPT], halves),
+        three_parts(),
+        overlap()[2],
+        explain.explain(change(), sources(), [PROMPT, RELEASE]),
+        explain.explain(change(), sources(), [PROMPT], {PROMPT["id"]: compared(9.0)}),
+        explain.explain(NOISE, sources(), [], latest=1260.0),
+        explain.explain(NOISE, sources(), [], latest=1400.0),
+    ]
+    for result in results:
+        assert len(result["verdict"]["headline"].split()) <= 10, result["verdict"]
+    # The share word reads in the sentence, never in the headline.
+    assert "almost all of" in a_cause["verdict"]["sentence"]
+    assert "about half of" in about_half["verdict"]["sentence"]
+    for result in (a_cause, about_half):
+        assert " of the " not in result["verdict"]["headline"]
+
+
+def test_long_labels_are_cut_so_the_headline_stays_at_ten_words():
+    # Labels shaped like the collectors' output: "{template name} {version}",
+    # "{label} → {version}", "{label} removed from {version}", provider/model.
+    template, six = "Support agent v2", "Customer refund triage agent prompt v7"
+    moved, removed = "production → v3", "production removed from v3"
+    model = "openai/gpt-5.1-mini"
+    others = [("agent", "Agent 1.9"), ("model", model)]
+    cases = [
+        ([("prompt", template)], "Support agent v2 · 29.4 of 30 points"),
+        ([("prompt", removed)], "production removed from v3 · 29.4 of 30 points"),
+        ([("prompt", six)], "Customer refund triage agent prompt · 29.4 of 30 points"),
+        (
+            [("prompt", template), ("prompt", moved)],
+            "Support agent + production · 18 of 30 points",
+        ),
+        (
+            [("prompt", removed), ("model", model)],
+            "production removed + openai/gpt-5.1-mini · 18 of 30 points",
+        ),
+        (
+            [("prompt", six), ("model", model)],
+            "Customer refund triage + openai/gpt-5.1-mini · 18 of 30 points",
+        ),
+        (
+            [("prompt", template), *others],
+            "Support agent and 2 more · 30 of 30 points",
+        ),
+        (
+            [("prompt", removed), *others],
+            "production removed and 2 more · 30 of 30 points",
+        ),
+        ([("prompt", six), *others], "Customer refund and 2 more · 30 of 30 points"),
+    ]
+    for pairs, headline in cases:
+        result = labelled(*pairs)
+        assert result["verdict"]["headline"] == headline
+        assert len(headline.split()) <= 10
+        # The full labels stay in the sentence and on the waterfall.
+        assert pairs[0][1] in result["verdict"]["sentence"]
+        steps = [step for step in result["waterfall"] if step["kind"] == "step"]
+        assert [step["label"] for step in steps] == [label for _, label in pairs]
+
+
+def test_the_chance_of_noise_reads_as_a_bucket():
+    assert one_cause()["odds"] == {"p": 1e-6, "bucket": "< 1 in 10,000"}
+    assert explain.odds(0.0005) == "1 in 1,000"
+    assert explain.odds(0.005) == "1 in 100"
+    assert explain.odds(0.03) == "1 in 20"
+    # Above 0.05 it is "1 in N", with N from 2 to 20.
+    assert explain.odds(0.051) == "1 in 20"
+    assert explain.odds(0.3) == "1 in 3"
+    assert explain.odds(0.9) == "1 in 2"
+
+
+def test_the_likely_range_comes_from_both_groups_half_widths():
+    cmp = compared(-35.0)
+    cmp["with"]["ci"], cmp["without"]["ci"] = 1.5, 2.0
+    result = one_cause(prompt=cmp)
+    assert result["odds"]["bucket"] == "< 1 in 10,000"
+    assert result["odds"]["range"] == pytest.approx(2.5)
+    assert result["odds"]["half_widths"] == {"with": 1.5, "without": 2.0}
+
+
+def test_very_likely_is_off_by_default():
+    assert explain.VERY_LIKELY_ENABLED is False
+    assert one_cause()["confidence"] == explain.LIKELY
+    assert one_cause()["confidence_capped_by"] == []
+
+
+def test_very_likely_needs_the_setting_and_every_lane_connected(monkeypatch):
+    monkeypatch.setattr(explain, "VERY_LIKELY_ENABLED", True)
+    assert one_cause()["confidence"] == explain.VERY_LIKELY
+
+
+def test_a_cause_under_sixty_percent_stays_at_likely(monkeypatch):
+    monkeypatch.setattr(explain, "VERY_LIKELY_ENABLED", True)
+    most = {PROMPT["id"]: compared(-33.0, n_with=500, n_without=500)}
+    result = explain.explain(change(), sources(), [PROMPT], most)
+    assert result["cause_event_id"] == PROMPT["id"]
+    assert result["confidence"] == explain.LIKELY
+
+
+def test_a_lane_not_checked_caps_the_verdict_at_likely(monkeypatch):
+    monkeypatch.setattr(explain, "VERY_LIKELY_ENABLED", True)
+    not_connected = one_cause(sources("kb"))
+    assert states(not_connected)["kb"] == explain.NOT_CONNECTED
+    assert not_connected["confidence"] == explain.LIKELY
+    # The verdict says why it is capped.
+    assert not_connected["confidence_capped_by"] == ["kb"]
+    # A lane whose read ran out of budget was not checked either.
+    unread = one_cause(sources(unavailable=("tool",)))
+    assert states(unread)["tool"] == explain.NOT_TESTED
+    assert unread["confidence"] == explain.LIKELY
+    assert unread["confidence_capped_by"] == ["tool"]
+
+
+def test_groups_that_are_not_alike_stay_at_likely(monkeypatch):
+    monkeypatch.setattr(explain, "VERY_LIKELY_ENABLED", True)
+    unlike = compared(-35.0, balanced=False)
+    unlike["reweighted_effect"] = -25.0
+    result = one_cause(prompt=unlike)
+    assert result["cause_event_id"] == PROMPT["id"]
+    assert result["confidence"] == explain.LIKELY
+    # The part uses the gap after reweighting the groups to look alike.
+    assert result["waterfall"][1]["d"] == pytest.approx(-25.0 * 0.84)
+    assert check(result, "same_days")["text"].endswith(
+        "The two groups are not alike, so this stays at Likely."
+    )
+    # Groups not checked for balance stay at Likely too.
+    unknown = compared(-35.0)
+    del unknown["balance"]
+    for cmp in (unknown, compared(-35.0, balanced=None)):
+        result = one_cause(prompt=cmp)
+        assert result["cause_event_id"] == PROMPT["id"]
+        assert result["confidence"] == explain.LIKELY
+        assert check(result, "same_days")["text"].endswith(
+            "The two groups were not checked for balance yet."
+        )
+
+
+def test_two_changes_in_the_same_hour_cannot_be_separated():
+    prompt, gateway, result = overlap()
+    assert states(result) == strip(
+        prompt=explain.PARTLY,
+        gateway=explain.PARTLY,
+        agent=explain.NOT_TESTED,
+        traffic=explain.NOT_TESTED,
+        tool=explain.AFTER,
+    )
+    assert causes(result) == 0
+    assert result["cause_event_id"] is None
+    assert result["confidence"] == explain.CANT_SEPARATE
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.OVERLAP
+    assert verdict["headline"] == "Can't separate yet: 2 changes landed together"
+    assert verdict["sentence"] == (
+        "coder-v16 and Long runs landed within an hour of each other, so no "
+        "sessions ran with one and not the other."
+    )
+    assert result["family"] == explain.AGENT
+    assert check(result, "same_days")["state"] == explain.FAIL
+    # The step from the onset is large against the daily wobble.
+    assert result["odds"] == {"p": 1e-6, "bucket": "< 1 in 10,000"}
+    # Both changes share one step; nothing is left to an unrelated lane.
+    joint = result["waterfall"][1]
+    assert joint["kind"] == "joint"
+    assert joint["label"] == "coder-v16 + Long runs"
+    assert joint["event_ids"] == [prompt["id"], gateway["id"]]
+    assert joint["sources"] == ["prompt", "gateway"]
+    assert joint["d"] == pytest.approx(0.11)
+    rest = result["waterfall"][-2]
+    assert rest["d"] == 0.0 and rest["leads"] is None
+    assert adds_up(result)
+
+
+def test_changes_minutes_apart_across_an_hour_boundary_landed_together():
+    prompt = event("prompt", ONSET - 10 * HOUR - 2 * MINUTE, "coder-v16")
+    gateway = event("gateway", ONSET - 10 * HOUR + 3 * MINUTE, "Long runs")
+    result = explain.explain(change(), sources(), [prompt, gateway])
+    assert result["confidence"] == explain.CANT_SEPARATE
+    # Each session ran one prompt version, so two prompts can still be split.
+    other = event("prompt", ONSET - 10 * HOUR + 3 * MINUTE, "coder-v17")
+    result = explain.explain(change(), sources(), [prompt, other])
+    assert result["confidence"] == explain.TIMING_ONLY
+    # A change that was compared, even with no settled answer, did not land
+    # together with an uncompared change minutes later.
+    checked = event("prompt", ONSET - 10 * HOUR, "coder-v18")
+    later = event("gateway", ONSET - 10 * HOUR + 5 * MINUTE, "Long runs v2")
+    unsettled = {checked["id"]: compared(-35.0, p=0.03)}
+    result = explain.explain(change(), sources(), [checked, later], unsettled)
+    assert result["confidence"] == explain.TIMING_ONLY
+    found = states(result)
+    assert found["prompt"] == found["gateway"] == explain.NOT_TESTED
+
+
+def test_every_run_of_changes_that_landed_together_is_marked():
+    model = event("model", ONSET - 50 * HOUR, "openai/gpt-5.1-mini")
+    tool = event("tool", ONSET - 50 * HOUR + 20 * MINUTE, "Search v2")
+    prompt = event("prompt", ONSET + 10 * MINUTE, "coder-v16")
+    gateway = event("gateway", ONSET + 15 * MINUTE, "Long runs")
+    result = explain.explain(change(), sources(), [prompt, gateway, model, tool])
+    assert states(result) == strip(
+        model=explain.PARTLY,
+        tool=explain.PARTLY,
+        prompt=explain.PARTLY,
+        gateway=explain.PARTLY,
+    )
+    assert result["confidence"] == explain.CANT_SEPARATE
+    verdict = result["verdict"]
+    assert verdict["headline"] == "Can't separate yet: 4 changes landed together"
+    assert verdict["sentence"] == (
+        "openai/gpt-5.1-mini and Search v2 landed within an hour of each other, "
+        "as did coder-v16 and Long runs, so no sessions ran with one and not the "
+        "other."
+    )
+    # Both runs share the one step, in time order; nothing is left over.
+    joint = result["waterfall"][1]
+    assert joint["kind"] == "joint"
+    assert joint["event_ids"] == [e["id"] for e in (model, tool, prompt, gateway)]
+    assert joint["d"] == pytest.approx(-30.0)
+    rest = result["waterfall"][-2]
+    assert rest["d"] == 0.0 and rest["leads"] is None
+    assert adds_up(result)
+
+
+def test_changes_that_landed_together_take_the_family_of_the_first():
+    prompt = event("prompt", ONSET - 10 * HOUR + 5 * MINUTE, "coder-v16")
+    tone = event("eval", ONSET - 10 * HOUR, "Tone v4")
+    # At the same minute, the lane's place in the strip breaks the tie.
+    mix = event("traffic", ONSET - 10 * HOUR + 5 * MINUTE, "Spanish calls")
+    for ordered, family in (
+        ([tone, prompt], explain.MEASUREMENT),
+        ([prompt, mix], explain.AGENT),
+    ):
+        for events in (ordered, ordered[::-1]):
+            result = explain.explain(change(), sources(), events)
+            assert result["confidence"] == explain.CANT_SEPARATE
+            assert result["family"] == family
+            joint = result["waterfall"][1]
+            assert joint["event_ids"] == [e["id"] for e in ordered]
+
+
+def test_changes_an_hour_apart_fit_only_by_timing():
+    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
+    gateway = event("gateway", ONSET - 9 * HOUR, "Long runs")
+    result = explain.explain(change(), sources(), [prompt, gateway])
+    found = states(result)
+    assert found["prompt"] == found["gateway"] == explain.NOT_TESTED
+    assert result["confidence"] == explain.TIMING_ONLY
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["cause_event_id"] is None
+    assert result["family"] is None
+    assert result["odds"] is None
+    assert result["waterfall"][-2]["leads"] == {
+        "state": explain.NOT_TESTED,
+        "sources": ["prompt", "gateway"],
+    }
+
+
+def test_an_unchecked_change_is_not_hidden_behind_a_ruled_out_one():
+    ruled_out = event("model", ONSET - 3 * HOUR, "openai/gpt-5.1")
+    unchecked = event("model", ONSET - 2 * HOUR, "anthropic/claude-haiku-5-5")
+    result = explain.explain(
+        change(),
+        sources(),
+        [ruled_out, unchecked],
+        {ruled_out["id"]: compared(-1.0, p=0.6)},
+    )
+    row = next(row for row in result["sources"] if row["source"] == "model")
+    assert row["state"] == explain.NOT_TESTED
+    assert row["event_id"] == unchecked["id"]
+    # Only the change not compared yet is named as not compared.
+    assert result["verdict"]["sentence"] == (
+        "anthropic/claude-haiku-5-5 landed just before the number started to "
+        "drop; we have no clear same-days comparison for it yet."
+    )
+    same_days = check(result, "same_days")
+    assert same_days["state"] == explain.NOT_APPLICABLE
+    assert same_days["text"] == (
+        "No clear comparison yet for anthropic/claude-haiku-5-5. On the same "
+        "days, sessions that had openai/gpt-5.1 do not show the drop."
+    )
+
+
+def test_a_gap_that_is_not_settled_keeps_the_change_open():
+    unsettled = {PROMPT["id"]: compared(-35.0, p=explain.SAME_DAYS_ALPHA)}
+    result = explain.explain(change(), sources(), [PROMPT], unsettled)
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["cause_event_id"] is None
+    assert result["confidence"] == explain.TIMING_ONLY
+    assert result["family"] is None
+    ruled_out = {PROMPT["id"]: compared(-35.0, p=explain.RULE_OUT_ALPHA)}
+    result = explain.explain(change(), sources(), [PROMPT], ruled_out)
+    assert states(result)["prompt"] == explain.NOT_IT
+    assert result["confidence"] is None
+    assert result["family"] is None
+
+
+def test_a_comparison_with_a_non_finite_p_or_gap_is_not_checked():
+    # Nor is one with no sessions on a side.
+    empty_sides = (
+        compared(-35.0, n_without=0),
+        compared(-35.0, n_with=0),
+        compared(-35.0, n_with=0, n_without=0),
+    )
+    for cmp in (compared(-35.0, p=math.nan), compared(math.inf), *empty_sides):
+        result = explain.explain(change(), sources(), [PROMPT], {PROMPT["id"]: cmp})
+        assert states(result)["prompt"] == explain.NOT_TESTED
+        assert result["confidence"] == explain.TIMING_ONLY
+
+
+def test_without_an_effect_the_gap_is_with_minus_without():
+    # With 56 and without 91 on a drop: the gap points the way it moved.
+    no_effect = compared(-35.0)
+    del no_effect["effect"]
+    result = one_cause(prompt=no_effect)
+    assert states(result)["prompt"] == explain.CAUSE
+    assert result["waterfall"][1]["d"] == pytest.approx(-35.0 * 0.84)
+
+
+def test_a_gap_the_other_way_rules_the_change_out():
+    other_way = {PROMPT["id"]: compared(10.0)}
+    result = explain.explain(change(), sources(), [PROMPT], other_way)
+    assert states(result)["prompt"] == explain.NOT_IT
+    assert result["family"] is None
+    assert result["verdict"]["sentence"] == (
+        "Prompt v2.4 landed just before it moved, but on the same days sessions "
+        "that had it do not show the drop."
+    )
+    same_days = check(result, "same_days")
+    assert same_days["state"] == explain.FAIL
+    assert "with and without" not in same_days["text"]
+
+
+def test_normal_ups_and_downs_name_no_cause():
+    model = event("model", ONSET - 5 * HOUR, "openai/gpt-5.1")
+    old = event("tool", ONSET - 5 * DAY, "Search v2")
+    later = event("kb", ONSET + 2 * HOUR, "Docs index")
+    events = [old, model, PROMPT, later]
+    comparisons = {PROMPT["id"]: compared(-35.0)}
+    result = explain.explain(NOISE, sources(), events, comparisons, latest=1260.0)
+    found = states(result)
+    assert explain.CAUSE not in found.values()
+    assert explain.PARTLY not in found.values()
+    # A change near the last point fits only by timing unless it was compared;
+    # an old one does not fit, and nothing came after a change that never
+    # started.
+    assert found == strip(model=explain.NOT_TESTED, prompt=explain.NOT_IT)
+    tool = next(row for row in result["sources"] if row["source"] == "tool")
+    assert tool["word"] == "Nothing near Nov 25 · last change Nov 20"
+    assert result["family"] == explain.NOISE
+    assert result["confidence"] is None
+    assert result["cause_event_id"] is None
+    assert result["verdict"]["headline"] == "Not a real change"
+    assert result["verdict"]["sentence"] == (
+        "The number stays within its normal ups and downs."
+    )
+    assert result["waterfall"] == []
+    # 1260 sits 1.2 sd above the middle of 1100 to 1300.
+    assert 2 <= one_in(result) <= 20
+    assert result["odds"]["bucket"] == "1 in 4"
+    assert (result["odds"]["lo"], result["odds"]["hi"]) == (1100.0, 1300.0)
+    assert check(result, "timing")["text"] == (
+        "It stays within its normal range, 1100 to 1300."
+    )
+    # Without a band there is no chance of noise to show.
+    bandless = explain.explain({**NOISE, "normal_band": NO_BAND}, sources(), [])
+    assert bandless["odds"] is None
+    assert check(bandless, "timing")["text"] == (
+        "It stays within its normal ups and downs."
+    )
+
+
+def test_a_lane_with_events_and_no_points_reads_its_last_change():
+    empty = change_points.detect([])
+    result = explain.explain(empty, sources(), [PROMPT])
+    words = {row["source"]: row["word"] for row in result["sources"]}
+    assert words["prompt"] == "Last change Nov 24"
+    assert words["model"] == "No change"
+    assert states(result) == strip()
+    assert result["verdict"]["kind"] == explain.NOISE
+    assert result["waterfall"] == []
+
+
+def test_a_spike_outside_the_band_with_no_break_is_not_a_lasting_change():
+    spike = explain.explain(NOISE, sources(), [], latest=1400.0)
+    assert spike["verdict"]["kind"] == explain.NOISE
+    assert spike["verdict"]["headline"] == "Not a lasting change"
+    assert spike["verdict"]["sentence"] == (
+        "The last point is outside its normal range, but no lasting change stands out."
+    )
+    # No chance of noise that would argue with the headline.
+    assert spike["odds"] is None
+    assert check(spike, "timing")["state"] == explain.PASS
+    assert check(spike, "timing")["text"].startswith(
+        "The last point is outside its normal range, 1100 to 1300"
+    )
+
+
+def test_a_flat_band_reads_any_other_value_as_not_noise():
+    flat = {"lo": 100.0, "hi": 100.0, "method": "same_weekday_4w"}
+    off = explain._band_odds(flat, 140.0)
+    assert (off["p"], off["bucket"], off["inside"]) == (0.0, "< 1 in 10,000", False)
+    on = explain._band_odds(flat, 100.0)
+    assert (on["p"], on["bucket"], on["inside"]) == (1.0, "1 in 2", True)
+    spike = explain.explain({**NOISE, "normal_band": flat}, sources(), [], latest=140.0)
+    assert spike["verdict"]["headline"] == "Not a lasting change"
+    assert spike["odds"] is None
+
+
+def test_a_break_inside_the_normal_band_is_still_a_change():
+    band = {"lo": 80.0, "hi": 100.0, "method": "same_weekday_4w"}
+    small = change(delta=-5.0, band=band)
+    # Two days before the onset still fits: the window is anchored on it.
+    model = event("model", ONSET - 2 * DAY, "openai/gpt-5.1")
+    comparisons = {PROMPT["id"]: compared(-35.0)}
+    events = [model, PROMPT]
+    # The change-point test found a break, so the band does not overrule it.
+    result = explain.explain(small, sources(), events, comparisons, latest=90.0)
+    assert result["verdict"]["kind"] == explain.CAUSE
+    assert result["cause_event_id"] == PROMPT["id"]
+    assert states(result) == strip(prompt=explain.CAUSE, model=explain.NOT_TESTED)
+    assert result["odds"]["bucket"] == "< 1 in 10,000"
+    # The part is held to the size of the change.
+    assert result["verdict"]["headline"] == "Prompt v2.4 · 5 of 5 points"
+    assert adds_up(result)
+
+
+def test_a_change_after_the_onset_is_never_the_cause():
+    late = event("prompt", ONSET + 2 * HOUR, "Prompt v2.5")
+    comparisons = {late["id"]: compared(-36.0)}
+    result = explain.explain(change(), sources(), [late], comparisons)
+    assert states(result)["prompt"] == explain.AFTER
+    assert result["cause_event_id"] is None
+    assert result["confidence"] is None
+    assert result["checks"][0]["state"] == explain.FAIL
+    # The sentence names the change after, never "nothing changed".
+    assert result["verdict"]["headline"] == "Not sure yet"
+    assert result["verdict"]["sentence"] == (
+        "No change we track landed in the 3 days before the drop, but Prompt v2.5 "
+        "landed after it started."
+    )
+    # On a daily series the same change lands inside the onset's bucket.
+    daily = explain.explain(change(), sources(), [late], comparisons, bucket="day")
+    assert daily["cause_event_id"] == late["id"]
+
+
+def test_with_no_change_in_time_the_sentence_says_what_was_not_seen():
+    # "Nothing we track changed" only when every lane was read and quiet.
+    quiet = explain.explain(change(), sources(), [])
+    assert quiet["verdict"]["headline"] == "Not sure yet"
+    assert quiet["verdict"]["sentence"] == "Nothing we track changed around Nov 25."
+    head = "No change we could see landed in the 3 days before the drop, but "
+    unread = explain.explain(change(), sources(unavailable=("prompt",)), [])
+    assert states(unread)["prompt"] == explain.NOT_TESTED
+    assert unread["verdict"]["headline"] == "Not sure yet"
+    assert unread["verdict"]["sentence"] == f"{head}1 source could not be read."
+    missing = explain.explain(change(), sources("kb"), [])
+    assert states(missing)["kb"] == explain.NOT_CONNECTED
+    assert missing["verdict"]["sentence"] == f"{head}1 source is not connected."
+    # A change after the onset counts even when its comparison rules it out,
+    # and many changes and lanes read as the first and counts.
+    ruled_out = event("model", ONSET + DAY, "Model A/B")
+    late = [
+        event("gateway", ONSET + 2 * DAY, "Cache rule"),
+        ruled_out,
+        event("prompt", ONSET + 2 * HOUR, "Prompt v2.5"),
+    ]
+    blind = sources("kb", "eval", "traffic", unavailable=("tool",))
+    worst = explain.explain(
+        change(), blind, late, {ruled_out["id"]: compared(-0.5, p=0.7)}
+    )
+    assert states(worst)["model"] == explain.NOT_IT
+    assert worst["verdict"]["headline"] == "Not sure yet"
+    assert worst["verdict"]["sentence"] == (
+        f"{head}Prompt v2.5 and 2 more landed after it started, 1 source could "
+        "not be read and 3 sources are not connected."
+    )
+    only_ruled_out = explain.explain(
+        change(), sources(), [ruled_out], {ruled_out["id"]: compared(-0.5, p=0.7)}
+    )
+    assert only_ruled_out["verdict"]["sentence"] == (
+        "No change we track landed in the 3 days before the drop, but Model A/B "
+        "landed after it started."
+    )
+
+
+def test_a_change_after_the_onset_with_no_effect_is_not_it():
+    ab = event("model", ONSET + DAY, "Model A/B")
+    route = event("gateway", ONSET + 2 * HOUR, "Long-run route")
+    sandbox = event("tool", ONSET - 5 * DAY, "Go sandbox")
+    comparisons = {
+        PROMPT["id"]: compared(-35.0),
+        ab["id"]: compared(-0.5, p=0.7),
+        route["id"]: compared(-6.0, p=0.03),
+        sandbox["id"]: compared(0.2, p=0.8),
+    }
+    events = [sandbox, PROMPT, route, ab]
+    result = explain.explain(change(), sources(), events, comparisons)
+    assert states(result) == strip(
+        prompt=explain.CAUSE,
+        model=explain.NOT_IT,
+        gateway=explain.AFTER,
+        tool=explain.NOT_IT,
+    )
+    assert result["cause_event_id"] == PROMPT["id"]
+
+
+def test_a_change_inside_the_onset_hour_still_fits():
+    inside = event("prompt", ONSET + timedelta(minutes=30), "Prompt v2.5")
+    comparisons = {inside["id"]: compared(-36.0)}
+    result = explain.explain(change(), sources(), [inside], comparisons)
+    assert states(result)["prompt"] == explain.CAUSE
+    assert result["verdict"]["sentence"].startswith(
+        "Prompt v2.5 caused almost all of the drop: it landed Nov 25, 00:30 UTC, "
+        "as the number started to drop"
+    )
+    assert check(result, "timing")["text"] == (
+        "Prompt v2.5 landed as it moved on Nov 25, 00:00 UTC."
+    )
+
+
+def test_the_edges_of_the_timing_window():
+    at_late = event("prompt", ONSET + HOUR, "Prompt v2.5")
+    at_early = event("model", ONSET - 3 * DAY, "openai/gpt-5.1")
+    too_early = event("tool", ONSET - 3 * DAY - MINUTE, "Search v2")
+    events = [too_early, at_early, at_late]
+    result = explain.explain(change(), sources(), events)
+    assert states(result) == strip(prompt=explain.AFTER, model=explain.NOT_TESTED)
+    tool = next(row for row in result["sources"] if row["source"] == "tool")
+    assert tool["word"] == "Nothing near Nov 25 · last change Nov 21"
+
+
+def test_parts_that_each_explain_under_half_are_partly():
+    halves = {
+        PROMPT["id"]: compared(-20.0, n_with=500, n_without=500),
+        MODEL["id"]: compared(-16.0, n_with=500, n_without=500),
+    }
+    result = explain.explain(change(), sources(), [MODEL, PROMPT], halves)
+    found = states(result)
+    assert found["prompt"] == found["model"] == explain.PARTLY
+    assert result["cause_event_id"] is None
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.PARTIAL
+    assert verdict["headline"] == (
+        "Prompt v2.4 + openai/gpt-5.1-mini · 18 of 30 points"
+    )
+    assert verdict["sentence"].endswith("but they explain only part of the drop.")
+    assert result["confidence"] == explain.LIKELY
+    assert [step["d"] for step in result["waterfall"][1:3]] == [-10.0, -8.0]
+
+
+def test_parts_that_tie_go_to_the_first_change_whatever_the_input_order():
+    tone = event("eval", ONSET - 3 * HOUR, "Tone v4")
+    # Two halves of the change, and two gaps scaled down to two halves.
+    for effect in (-30.0, -40.0):
+        each = compared(effect, n_with=500, n_without=500)
+        comparisons = {tone["id"]: each, PROMPT["id"]: each}
+        for events in ([tone, PROMPT], [PROMPT, tone]):
+            result = explain.explain(change(), sources(), events, comparisons)
+            assert result["cause_event_id"] == tone["id"]
+            assert result["family"] == explain.MEASUREMENT
+            assert states(result) == strip(eval=explain.CAUSE, prompt=explain.PARTLY)
+            steps = result["waterfall"][1:3]
+            assert [step["event_id"] for step in steps] == [tone["id"], PROMPT["id"]]
+            assert [step["d"] for step in steps] == [pytest.approx(-15.0)] * 2
+
+
+def test_a_single_part_explains_part_of_the_change():
+    one = {PROMPT["id"]: compared(-20.0, n_with=500, n_without=500)}
+    verdict = explain.explain(change(), sources(), [PROMPT], one)["verdict"]
+    assert verdict["headline"] == "Prompt v2.4 · 10 of 30 points"
+    assert verdict["sentence"].endswith("but it explains only part of the drop.")
+
+
+def test_a_changed_eval_is_the_cause_and_traffic_a_part_cause():
+    tone = event("eval", ONSET - HOUR, "Tone v4")
+    refund = event("traffic", ONSET - 2 * HOUR, "Refund status")
+    prompt = event("prompt", ONSET - 20 * HOUR, "Prompt v2.4")
+    events = [
+        event("model", ONSET - DAY, "Model A/B"),
+        prompt,
+        event("tool", ONSET - 12 * HOUR, "Refund tool"),
+        refund,
+        tone,
+        event("kb", ONSET + 4 * DAY, "Shipping FAQ"),
+    ]
+    comparisons = {
+        tone["id"]: compared(-30.0),
+        refund["id"]: compared(-8.0, n_with=500, n_without=500),
+        prompt["id"]: compared(-0.5, p=0.7),
+    }
+    result = explain.explain(change(), sources(), events, comparisons)
+    assert states(result) == strip(
+        eval=explain.CAUSE,
+        traffic=explain.PARTLY,
+        prompt=explain.NOT_IT,
+        kb=explain.AFTER,
+        model=explain.NOT_TESTED,
+        tool=explain.NOT_TESTED,
+    )
+    assert result["cause_event_id"] == tone["id"]
+    assert result["family"] == explain.MEASUREMENT
+    assert result["odds"]["bucket"] == "< 1 in 10,000"
+
+
+def test_a_new_kind_of_request_is_the_cause_and_a_prompt_a_part_cause():
+    cancel = event("traffic", ONSET - HOUR, "Cancel subscription")
+    events = [
+        event("tool", ONSET - 40 * HOUR, "Refund tool"),
+        event("model", ONSET - 30 * HOUR, "Model A/B"),
+        PROMPT,
+        cancel,
+        event("eval", ONSET + 2 * DAY, "Tone v4"),
+        event("kb", ONSET + 3 * DAY, "Shipping FAQ"),
+    ]
+    comparisons = {
+        cancel["id"]: compared(-30.0),
+        PROMPT["id"]: compared(-10.0, n_with=500, n_without=500),
+    }
+    result = explain.explain(change(), sources(), events, comparisons)
+    assert states(result) == strip(
+        traffic=explain.CAUSE,
+        prompt=explain.PARTLY,
+        eval=explain.AFTER,
+        kb=explain.AFTER,
+        model=explain.NOT_TESTED,
+        tool=explain.NOT_TESTED,
+    )
+    assert result["family"] == explain.USERS
+    assert adds_up(result)
+
+
+def test_a_release_is_the_cause_and_the_rest_points_at_the_lane_not_checked():
+    release = event("agent", ONSET - 2 * HOUR, "Agent 1.9")
+    sandbox = event("tool", ONSET - 5 * DAY, "Go sandbox")
+    slowdown = event("model", ONSET - 6 * DAY, "Provider slowdown")
+    events = [
+        slowdown,
+        sandbox,
+        event("kb", ONSET - DAY, "Docs index"),
+        release,
+        event("prompt", ONSET + DAY, "coder-v16"),
+        event("gateway", ONSET + 2 * DAY, "Long-run route"),
+    ]
+    cmp = compared(-30.0, n_with=700, n_without=300)
+    cmp["with"]["ci"], cmp["without"]["ci"] = 1.5, 2.0
+    comparisons = {
+        release["id"]: cmp,
+        sandbox["id"]: compared(-0.5, p=0.8),
+        slowdown["id"]: compared(0.3, p=0.9),
+    }
+    result = explain.explain(change(), sources(), events, comparisons)
+    assert states(result) == strip(
+        agent=explain.CAUSE,
+        tool=explain.NOT_IT,
+        model=explain.NOT_IT,
+        prompt=explain.AFTER,
+        gateway=explain.AFTER,
+        kb=explain.NOT_TESTED,
+    )
+    assert result["family"] == explain.AGENT
+    rest = result["waterfall"][-2]
+    assert rest["d"] == pytest.approx(-9.0)
+    assert rest["leads"] == {"state": explain.NOT_TESTED, "sources": ["kb"]}
+    assert result["odds"]["bucket"] == "< 1 in 10,000"
+    assert result["odds"]["half_widths"] == {"with": 1.5, "without": 2.0}
+
+
+def test_a_lane_quiet_all_window_reads_no_change_since_its_last_change():
+    speech = event("model", ONSET - 3 * HOUR, "nova-3-medical")
+    events = [
+        speech,
+        event("tool", ONSET + DAY, "SMS provider"),
+        event("gateway", ONSET + 2 * DAY, "Cache rule"),
+    ]
+    result = explain.explain(
+        change(),
+        sources(),
+        events,
+        {speech["id"]: compared(-30.0)},
+        last_change={"prompt": datetime(2026, 11, 12, 9, tzinfo=UTC)},
+    )
+    assert states(result) == strip(
+        model=explain.CAUSE, tool=explain.AFTER, gateway=explain.AFTER
+    )
+    prompt = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert prompt["word"] == "No change since Nov 12"
+    assert result["odds"]["bucket"] == "< 1 in 10,000"
+
+
+def test_a_traffic_cause_with_a_speech_part_names_what_came_after():
+    result = speech_and_traffic()
+    assert states(result) == strip(
+        traffic=explain.CAUSE,
+        model=explain.PARTLY,
+        tool=explain.AFTER,
+        gateway=explain.AFTER,
+    )
+    assert causes(result) == 1
+    assert result["family"] == explain.USERS
+    # With no lane left unchecked, the rest points at the changes after.
+    rest = result["waterfall"][-2]
+    assert rest["d"] == pytest.approx(-12.0)
+    assert rest["leads"] == {"state": explain.AFTER, "sources": ["tool", "gateway"]}
+
+
+def test_a_gateway_cause_on_a_rise_is_the_one_cause():
+    cache = event("gateway", ONSET - HOUR, "Cache rule")
+    comparisons = {cache["id"]: compared(0.5, n_with=800, n_without=200)}
+    result = explain.explain(
+        change(delta=0.5, before=1.0),
+        sources(),
+        [cache],
+        comparisons,
+        metric="cache hits",
+    )
+    assert states(result) == strip(gateway=explain.CAUSE)
+    assert causes(result) == 1
+    assert result["family"] == explain.AGENT
+    verdict = result["verdict"]
+    assert verdict["headline"] == "Cache rule · 0.4 of 0.5 points"
+    assert verdict["sentence"].startswith(
+        "Cache rule caused most of the rise: it landed Nov 24, 23:00 UTC, just "
+        "before cache hits started to rise"
+    )
+    assert adds_up(result)
