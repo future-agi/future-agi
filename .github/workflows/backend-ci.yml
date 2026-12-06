@@ -232,10 +232,18 @@ jobs:
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               if ! start=$(git merge-base --all "$BASE_SHA" "$HEAD_SHA"); then start=unknown; fi
             fi
-            if ! [[ $start =~ ^[0-9a-f]{40}$ ]] || ! git diff --quiet --no-renames "$start" "$HEAD_SHA" -- \
-                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt} ||
-                ! git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- \
-                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt}; then pin=true; fi
+            pin_inputs=(
+              .github/workflows/base-image-publish.yml
+              futureagi/code-executor/.dockerignore
+              futureagi/code-executor/Dockerfile.base
+              futureagi/code-executor/Dockerfile.base.dockerignore
+              futureagi/code-executor/requirements.sandbox.txt
+            )
+            if ! [[ $start =~ ^[0-9a-f]{40}$ ]] ||
+                ! git diff --quiet --no-renames "$start" "$HEAD_SHA" -- "${pin_inputs[@]}" ||
+                ! git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- "${pin_inputs[@]}"; then
+              pin=true
+            fi
           fi
           {
             for key in backend metrics any collector ordinary_update update_safety tooling built python; do echo "$key=true"; done
@@ -1267,7 +1275,9 @@ jobs:
           case "$code" in
             404) echo "futureagi/code-executor-base:${tag} is not published yet; the next release publishes it." ;;
             200)
-              echo "::error file=futureagi/code-executor/Dockerfile::Dockerfile.base or requirements.sandbox.txt changed, but CODE_EXECUTOR_BASE still pins the published ${tag}. Bump it to a new version."
+              echo "::error file=futureagi/code-executor/Dockerfile::CODE_EXECUTOR_BASE pins the published ${tag}." \
+                "Choose an unpublished tag when Dockerfile.base, requirements.sandbox.txt, .dockerignore," \
+                "Dockerfile.base.dockerignore or base-image-publish.yml changes."
               exit 1
               ;;
             *) echo "::error::Docker Hub answered HTTP ${code}; re-run the job"; exit 1 ;;

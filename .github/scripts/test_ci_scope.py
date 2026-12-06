@@ -461,6 +461,25 @@ def bootstrap(workflow):
     return textwrap.dedent(step.split("        run: |\n", 1)[1]).strip()
 
 
+def run_scope_loader(driver, event, tested, base, head):
+    with tempfile.TemporaryDirectory() as temp:
+        output = Path(temp) / "outputs"
+        env = dict(
+            os.environ,
+            BASE_SHA=base,
+            HEAD_SHA=head,
+            CI_SCOPE_MODE="qualified",
+            GITHUB_SHA=tested,
+            GITHUB_EVENT_NAME=event,
+            GITHUB_OUTPUT=str(output),
+            RUNNER_TEMP=temp,
+        )
+        subprocess.run(
+            ["bash", "-ec", driver], env=env, check=True, capture_output=True
+        )
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
 COLLECTOR_WORKFLOW = SCRIPTS.parent / "workflows/fi-collector-ci.yml"
 
 
@@ -513,6 +532,44 @@ class CandidateScope(unittest.TestCase):
         self.assertEqual(result["path_count"], 3003)
         for key in (*scope["SUITES"], "executor_base", "update_safety"):
             self.assertTrue(result["flags"][key], key)
+
+    def test_executor_base_pin_on_single_file_candidate_diffs(self):
+        driver = bootstrap("backend-ci.yml")  # All three bootstraps must be identical.
+        inputs = (
+            "futureagi/code-executor/Dockerfile.base",
+            "futureagi/code-executor/requirements.sandbox.txt",
+            "futureagi/code-executor/.dockerignore",
+            ".github/workflows/base-image-publish.yml",
+        )
+        optional = "futureagi/code-executor/Dockerfile.base.dockerignore"
+        for path in inputs:
+            self.write(path, "original")
+        base = self.commit()
+        for path, content, expected in (
+            *((path, "changed", True) for path in inputs),
+            (optional, "added", True),
+            (optional, "changed", True),
+            (optional, None, True),
+            ("futureagi/code-executor/Dockerfile.dockerignore", "added", False),
+        ):
+            self.git("checkout", "-q", "-B", "work", base)
+            if content is None:
+                Path(path).unlink()
+            else:
+                self.write(path, content)
+            head = self.commit()
+            self.git("checkout", "-q", "dev")
+            self.git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+            tested = self.git("rev-parse", "HEAD")
+            for event, tip in (("pull_request", head), ("merge_group", tested)):
+                with self.subTest(event=event, path=path, content=content):
+                    result = plan(event, tested, base, tip, "qualified")
+                    self.assertEqual(result["path_count"], 1)
+                    self.assertIs(result["flags"]["executor_base"], expected)
+                    legacy = run_scope_loader(driver, event, tested, base, tip)
+                    self.assertEqual(json.loads(legacy["scope"])["version"], 0)
+                    self.assertEqual(legacy["executor_base"], str(expected).lower())
+            base = tested
 
     def test_rename_deletion_newline_and_shared_inputs(self):
         self.write("delete\nthis")
@@ -1271,27 +1328,7 @@ class CandidateScope(unittest.TestCase):
             self.assertEqual(driver, bootstrap(name))
 
         def run_loader(base, head):
-            with tempfile.TemporaryDirectory() as temp:
-                output = Path(temp) / "outputs"
-                env = dict(
-                    os.environ,
-                    BASE_SHA=base,
-                    HEAD_SHA=head,
-                    CI_SCOPE_MODE="qualified",
-                    GITHUB_SHA=head,
-                    GITHUB_EVENT_NAME="merge_group",
-                    GITHUB_OUTPUT=str(output),
-                    RUNNER_TEMP=temp,
-                )
-                subprocess.run(
-                    ["bash", "-ec", driver],
-                    env=env,
-                    check=True,
-                    capture_output=True,
-                )
-                return dict(
-                    line.split("=", 1) for line in output.read_text().splitlines()
-                )
+            return run_scope_loader(driver, "merge_group", head, base, head)
 
         self.write(".github/scripts/ci_scope.py", (SCRIPTS / "ci_scope.py").read_text())
         published = self.commit()

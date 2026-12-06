@@ -16,7 +16,10 @@ VERSION = 1
 # Repository metadata, not application or CI inputs. Do not exempt docs/**.
 METADATA = {b".git-blame-ignore-revs", b"BRANCH_NAMING_CONVENTION.md"}
 PIN_INPUTS = {
+    b".github/workflows/base-image-publish.yml",
+    b"futureagi/code-executor/.dockerignore",
     b"futureagi/code-executor/Dockerfile.base",
+    b"futureagi/code-executor/Dockerfile.base.dockerignore",
     b"futureagi/code-executor/requirements.sandbox.txt",
 }
 SUITES = ("backend", "metrics", "any", "collector", "ordinary_update")
