@@ -39,11 +39,13 @@ def _activity_thread_kwargs(queue_name: str) -> dict[str, list]:
     return {}
 
 
-def _worker_interceptors(queue_name: str) -> list:
+def _worker_interceptors(queue_name: str, pool_interceptor=None) -> list:
     """Every queue maps a missing ffmpeg to a non-retryable failure; some
-    queues also run each activity on its own thread."""
+    queues also run each activity on its own thread. The activity-pool
+    interceptor, when given, comes first so admission runs before the rest."""
 
     return [
+        *([pool_interceptor] if pool_interceptor is not None else []),
         MediaToolActivityInterceptor(),
         *_activity_thread_kwargs(queue_name).get("interceptors", []),
     ]
@@ -401,6 +403,12 @@ class Command(BaseCommand):
             if not await _wait_for_namespace(client, shutdown_event, log):
                 return
 
+            # Eval work gets threads no other activity can take, and the
+            # background sweeps get capped pools (see activity_pools).
+            from tfc.temporal.common import activity_pools
+
+            pool_interceptor = activity_pools.install(asyncio.get_running_loop())
+
             # Send reload signal to dispatcher if enabled
             if reload_dispatcher:
                 try:
@@ -458,7 +466,9 @@ class Command(BaseCommand):
                     "max_heartbeat_throttle_interval": timedelta(seconds=5),
                 }
                 kwargs.update(_workflow_cache_kwargs(queue_name))
-                kwargs["interceptors"] = _worker_interceptors(queue_name)
+                kwargs["interceptors"] = _worker_interceptors(
+                    queue_name, pool_interceptor
+                )
 
                 # Resource-based tuning is disabled by default due to a known
                 # bug where workers stop polling queues.

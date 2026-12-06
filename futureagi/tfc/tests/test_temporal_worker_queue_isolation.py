@@ -9,10 +9,12 @@ from asgiref.sync import sync_to_async
 from tfc.management.commands.start_temporal_worker import (
     _activity_thread_kwargs,
     _generic_all_queues,
+    _worker_interceptors,
     _workflow_cache_kwargs,
     disable_litellm_logging_worker,
 )
 from tfc.temporal.common.activity_thread import OwnThreadActivityInterceptor
+from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
 
 _LOGGING_WORKER = "litellm.litellm_core_utils.logging_worker"
 _PATCHED = ("start", "enqueue", "ensure_initialized_and_enqueue")
@@ -68,6 +70,19 @@ def test_a_slow_runner_activity_does_not_hold_up_the_others():
 
     # On one shared thread these four take 0.8 s.
     assert asyncio.run(run()) < 0.6
+
+
+@pytest.mark.unit
+def test_activity_pool_admission_runs_before_the_other_interceptors():
+    pool_interceptor = object()
+
+    assert _worker_interceptors("tasks_s", pool_interceptor)[0] is pool_interceptor
+    runner = _worker_interceptors("simulation_runner", pool_interceptor)
+    assert runner[0] is pool_interceptor
+    assert [type(one) for one in runner[1:]] == [
+        MediaToolActivityInterceptor,
+        OwnThreadActivityInterceptor,
+    ]
 
 
 @pytest.mark.unit
