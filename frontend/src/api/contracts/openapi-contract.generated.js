@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1456,
+  endpointCount: 1457,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -49980,6 +49980,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/dashboard/{id}/resolve-workspace/": {
+      get: {
+        operationId: "tracer_dashboard_resolve_workspace",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/Dashboard",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
