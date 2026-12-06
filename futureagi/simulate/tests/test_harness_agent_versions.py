@@ -2762,7 +2762,18 @@ class TestErrorTrackerScrubbing:
                 "secret_set",
                 "secret_item",
             ),
-            service._version_values: ("secret_set", "pinned_secrets"),
+            service._version_values: ("pinned_secrets",),
+            service._version_secret_parts: ("secret_set", "provider_secrets"),
+            service.version_values_for: (
+                "secret_set",
+                "provider_secrets",
+                "pinned_secrets",
+            ),
+            service.redaction_values_for: (
+                "secret_set",
+                "provider_secrets",
+                "masked_secrets",
+            ),
             service._resolve_refs: ("secret_set", "provider_secrets", "secret_value"),
             service.submitted_credentials: (
                 "secret_values",

@@ -471,12 +471,15 @@ def _close_cards(locked: HostedHarnessJob, nudges: Any, state: str) -> None:
 
 
 def _effective(environment: HostedHarnessJob, version: AgentVersion | None) -> Any:
-    from simulate.services.harness_agent_versions import _side_row
+    from simulate.services.harness_agent_versions import _side_row, lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if version is None:
         return None
-    return effective_runtime(environment, _side_row(version.id), version=version)
+    # A row a build recorded is none unless this is the build made from it.
+    return effective_runtime(
+        environment, lent_side_row(environment, _side_row(version.id)), version=version
+    )
 
 
 def _source(base: Any, new: Any) -> dict[str, Any]:
@@ -868,19 +871,20 @@ def _agent_secrets(
     environment: HostedHarnessJob, agent_version_ids: Iterable[Any]
 ) -> dict[str, set[str]]:
     """Every value the versions hold, by name; a legacy one's from this environment's
-    stored secrets. Kept in memory only."""
+    stored secrets. Kept in memory only, to mask: a row recorded at build time lends
+    its values to the environment built from it only, as its sandbox held them."""
     from simulate.services.harness_agent_versions import (
         _flat_values,
         _legacy_values,
-        _version_values,
+        redaction_values_for,
     )
 
     secret_values: dict[str, set[str]] = {}
     legacy_read = False
     # No version named: the sandbox ran with this environment's stored secrets.
     for version_id in {str(one) for one in agent_version_ids if one} or {None}:
-        version_secrets = version_id and _version_values(
-            environment.organization_id, version_id
+        version_secrets = version_id and redaction_values_for(
+            environment.organization_id, version_id, environment=environment
         )
         if version_secrets is None:
             if legacy_read:

@@ -1541,11 +1541,7 @@ def connected_agent_connection(
     adaptation's `agent` (the provider and its agent id from the definition), and the provider
     key from the version's stored credentials, stored as a secret only once a job is made.
     Only Retell and Vapi agents are adapted (contract §7.5)."""
-    from simulate.services.harness_agent_versions import (
-        _own_provider_row,
-        _row_values,
-        _version_values,
-    )
+    from simulate.services.harness_agent_versions import values_row, version_values_for
 
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
@@ -1563,9 +1559,11 @@ def connected_agent_connection(
             409,
         )
     key_name = "VAPI_API_KEY" if provider == "vapi" else "RETELL_API_KEY"
-    secret_values = _version_values(organization.id, agent_version.id) or {}
-    if not secret_values.get(key_name):
-        secret_values = _row_values(_own_provider_row(agent_version.id))
+    # The version's set and its own provider row; never a row recorded at build time,
+    # whose values only the build made from it reads.
+    secret_values = version_values_for(
+        values_row(organization.id, agent_version.id), agent_version.id, job=None
+    )
     if not secret_values.get(key_name):
         raise _error(
             "provider_credentials_missing",

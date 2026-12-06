@@ -1614,16 +1614,21 @@ def _rollback_unavailable(piece: str) -> HostedHarnessError:
 
 
 def _default_runtime(job: HostedHarnessJob) -> HarnessAgentVersionRuntime | None:
-    """The default agent's side row, with the facts it runs with in ``job``."""
+    """The default agent's side row, with the facts it runs with in ``job``; a row a
+    build recorded is none unless ``job`` is the build made from it."""
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if not job.agent_version_id:
         return None
     return effective_runtime(
         job,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
-        ).first(),
+        lent_side_row(
+            job,
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=job.agent_version_id
+            ).first(),
+        ),
     )
 
 

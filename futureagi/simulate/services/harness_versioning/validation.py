@@ -373,16 +373,25 @@ def needs_reading(
 def can_validate(environment: HostedHarnessJob, agent_version_id: Any) -> bool:
     """Whether a pairing of this agent version can be validated in ``environment``:
     certifying is on, the environment pins an agent and versions, and the version has a
-    side row."""
-    return (
+    side row. A row a build recorded counts as none unless ``environment`` is the build
+    made from it (``lent_side_row``)."""
+    from simulate.services.harness_agent_versions import lent_side_row
+
+    if not (
         assembly.certify_enabled()
         and environment.agent_version_id is not None
         and environment.environment_version_id is not None
         and environment.suite_version_id is not None
-        and HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    ):
+        return False
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id=agent_version_id
-        ).exists()
+        )
+        .defer("credential_blob")
+        .first()
     )
+    return lent_side_row(environment, runtime) is not None
 
 
 def live_validation(bundle_id: Any) -> HostedHarnessJob | None:

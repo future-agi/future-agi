@@ -30,7 +30,10 @@ from simulate.serializers.response.run_test_evals import (
 from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.agent_definition import CredentialsNeedReentry
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import (
+    connected_agent,
+    withhold_recorded_source_keys,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -64,9 +67,11 @@ from tracer.services.observability_switch import (
 )
 
 
-def _error_response(message, status_code, *, code=None):
+def _error_response(message, status_code, *, code=None, details=None):
     return Response(
-        build_error_envelope(message, status_code=status_code, code=code),
+        build_error_envelope(
+            message, status_code=status_code, code=code, details=details
+        ),
         status=status_code,
     )
 
@@ -176,6 +181,11 @@ class CreateAgentVersionView(APIView):
                     validated, request.data, source.provider or agent.provider or ""
                 )
                 plan = plan_write(source, data, copying=True)
+                # A version a build recorded lends the copy no key, whether it is
+                # the one selected or the owner of the row the copy reads: a copy
+                # not typing afresh every key that row holds is refused, naming
+                # the keys to type, as on the Agents page.
+                withhold_recorded_source_keys(plan, source, data)
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -277,7 +287,10 @@ class CreateAgentVersionView(APIView):
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
             return _error_response(
-                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+                error.message,
+                status.HTTP_400_BAD_REQUEST,
+                code=error.code,
+                details=error.details,
             )
         except Exception as e:
             return _error_response(

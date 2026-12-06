@@ -42,6 +42,7 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     promote_to_production,
     record_hand_move,
+    recorded_at_build,
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
@@ -122,6 +123,28 @@ def connected_payload(
     return payload
 
 
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def connect_kind(fields: Mapping[str, Any]) -> str | None:
+    """The connector an agent with these settings connects through: Vapi or Retell
+    with both an assistant and a key (a Retell agent that is not a voice agent
+    connects as Retell chat), a LiveKit voice agent, or a voice agent reached on its
+    own number; None for any other. The create form and a build recording an older
+    version both ask this."""
+    from simulate.serializers.requests.agent_definition import configured_connector
+    from simulate.services.provider_profile import reads_at_connect
+
+    provider = _text(fields.get("provider"))
+    if reads_at_connect(
+        provider, _text(fields.get("assistant_id")), _text(fields.get("api_key"))
+    ):
+        voice = fields.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
+        return "retell_chat" if provider == "retell" and not voice else provider
+    return configured_connector(fields)
+
+
 def environment_of(
     definition: AgentDefinition, environment_id: UUID
 ) -> HostedHarnessJob:
@@ -161,6 +184,15 @@ def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
         .defer("credential_blob", "diff")
         .first()
     )
+
+
+def _change_parent_runtime(
+    parent: AgentVersion | None,
+) -> HarnessAgentVersionRuntime | None:
+    """The parent's side row as a change of the agent reads it: a row a build recorded
+    stands for none, so the change is made as before that build."""
+    runtime = _runtime(parent)
+    return None if recorded_at_build(runtime) else runtime
 
 
 def _parent(definition: AgentDefinition) -> AgentVersion:
@@ -285,7 +317,7 @@ def sync_version(definition: AgentDefinition, *, user: Any = None) -> AgentVersi
     from simulate.services.provider_profile import PROVIDERS
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind == SourceKind.PROVIDER:
         return provider_sync(definition, parent, dict(runtime.source or {}), user=user)
     connector = str(definition.provider or "")
@@ -364,7 +396,7 @@ def version_at_head(
     from simulate.services.harness_versioning.backfill import source_access
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
     if head_sha.lower() == str(source.get("commit_sha") or "").lower():
@@ -629,7 +661,7 @@ def upload_version(
     from simulate.services.hosted_harness_gateway import _source_object_key
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind not in (
         SourceKind.ARCHIVE,
         SourceKind.GITHUB,
@@ -825,7 +857,7 @@ def manual_version(
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind in (
         SourceKind.GITHUB,
         SourceKind.ARCHIVE,
@@ -1396,8 +1428,10 @@ def build_preflight(
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
+        connected_agent,
         credential_file_names,
         names_without_values,
+        recordable_at_build,
         stored_rejections,
         values_to_warn_of,
         version_build_refusal,
@@ -1420,7 +1454,17 @@ def build_preflight(
     runtime = _runtime(version)
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
-    if runtime is None:
+    if runtime is None and recordable_at_build(definition, version):
+        # Not blocked: the build's own check decides, and records the version if it
+        # passes. A warning lets the Build dialog send that build.
+        checks.append(
+            {
+                "name": "version",
+                "status": "warning",
+                "message": f"{label} is checked when you build it",
+            }
+        )
+    elif runtime is None:
         connector = str(definition.provider or "")
         remedy = (
             "Add a version of the agent"
@@ -1432,6 +1476,20 @@ def build_preflight(
             False,
             f"{label} can't be built from here: it was made before agent versions"
             f" were checked. {remedy} to make a version that can be built",
+        )
+    elif (
+        refusal == VERSION_UNOWNED
+        and recorded_at_build(runtime)
+        and (connected_agent(definition.id) or environment_owned(definition.id))
+    ):
+        # Refused as the build refuses it (``stamp_recorded_build``), whatever the
+        # switch: the agent was connected or made by environments after a build
+        # recorded this version.
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: a build checked it before the agent"
+            " got a version of its own. Build the agent's current version instead",
         )
     elif refusal == VERSION_UNOWNED:
         check(

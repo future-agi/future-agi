@@ -231,8 +231,14 @@ def wanted_agent_version(
     environment: HostedHarnessJob, conversation: HostedHarnessConversation | None
 ) -> AgentVersion | None:
     """The agent a chat sandbox runs as: an environment rebuild's trigger, else the
-    default when it has a credential set of its own; ``None`` keeps the payload's."""
-    from simulate.services.harness_agent_versions import _side_row, own_credential_set
+    default when it has a credential set of its own; ``None`` keeps the payload's. A
+    default whose row a build recorded counts as one without a row, unless this is
+    the build made from it (``lent_side_row``)."""
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        lent_side_row,
+        own_credential_set,
+    )
 
     if nudge_composition(environment, conversation) == Target.ENVIRONMENT:
         trigger = _trigger(_open_nudge(environment.id))
@@ -240,7 +246,7 @@ def wanted_agent_version(
             return trigger
     if environment.agent_version_id is None:
         return None
-    runtime = _side_row(environment.agent_version_id)
+    runtime = lent_side_row(environment, _side_row(environment.agent_version_id))
     if runtime is None or not own_credential_set(runtime):
         return None
     return AgentVersion._base_manager.filter(id=environment.agent_version_id).first()

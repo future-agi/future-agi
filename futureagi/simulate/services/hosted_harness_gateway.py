@@ -4560,16 +4560,20 @@ class HostedHarnessGateway:
             from simulate.services.harness_agent_versions import (
                 _side_row,
                 apply_agent_version,
+                lent_side_row,
             )
             from simulate.services.harness_versioning.backfill import (
                 effective_runtime,
             )
 
             payload = copy.deepcopy(job.payload)
+            # A row a build recorded is none here unless ``job`` is that build.
             apply_agent_version(
                 payload,
                 effective_runtime(
-                    job, _side_row(agent_version.id), version=agent_version
+                    job,
+                    lent_side_row(job, _side_row(agent_version.id)),
+                    version=agent_version,
                 ),
                 environment_id=job.id,
             )
@@ -4662,8 +4666,13 @@ class HostedHarnessGateway:
             )
             sandbox.fs.upload_file(_CHAT_POLICY, _CHAT_POLICY_PATH)
             # A rebuild onto a provider agent's version sees that version's
-            # definition, not whatever the build fetched.
-            profile = _provider_profile_bytes(agent_version)
+            # definition, not whatever the build fetched; never one read with a key
+            # this environment may not use.
+            profile = (
+                None
+                if _profile_withheld(job, agent_version)
+                else _provider_profile_bytes(agent_version)
+            )
             if profile is not None:
                 sandbox.fs.upload_file(profile, _PROVIDER_PROFILE_PATH)
             from simulate.services import evidence_drafts
@@ -8131,6 +8140,35 @@ def _provider_profile_bytes(agent_version: Any) -> bytes | None:
     return profile_bytes_for_version(agent_version)
 
 
+def _profile_withheld(job: HostedHarnessJob, version: Any) -> bool:
+    """Whether the provider profile of ``version`` is read with a key ``job`` may not
+    use: a row recorded at build time lends its key to its own build alone. A version
+    whose own provider row holds no key is read with the agent's legacy row, which
+    0076 may have left owned by another version; recorded, that row is withheld too,
+    as no job reading this version is the build made from it."""
+    from simulate.models.agent_definition import ProviderCredentials
+    from simulate.services.harness_agent_versions import (
+        _recorded_version,
+        recorded_values_withheld,
+    )
+
+    if version is None:
+        return False
+    if recorded_values_withheld(job, version.id):
+        return True
+    rows = ProviderCredentials._base_manager.only("agent_version_id", "api_key")
+    own = rows.filter(agent_version_id=version.id).first()
+    if own is not None and own.api_key:
+        return False
+    legacy = rows.filter(agent_definition_id=version.agent_definition_id).first()
+    return bool(
+        legacy is not None
+        and legacy.agent_version_id
+        and legacy.agent_version_id != version.id
+        and _recorded_version(legacy.agent_version_id)
+    )
+
+
 def _read_connected_profile(job: HostedHarnessJob) -> None:
     from simulate.services.hosted_harness import frozen_build_pin
     from simulate.services.provider_profile import profile_for_version
@@ -8138,7 +8176,7 @@ def _read_connected_profile(job: HostedHarnessJob) -> None:
     if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
         return
     version = frozen_build_pin(job) or job.agent_version
-    if version is not None:
+    if version is not None and not _profile_withheld(job, version):
         profile_for_version(version, at_build=True)
 
 
@@ -8148,7 +8186,10 @@ def _seed_profile_for(job: HostedHarnessJob) -> bytes | None:
     if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
         return None
     pinned = frozen_build_pin(job)
-    return _provider_profile_bytes(pinned if pinned is not None else job.agent_version)
+    version = pinned if pinned is not None else job.agent_version
+    if _profile_withheld(job, version):
+        return None
+    return _provider_profile_bytes(version)
 
 
 def _live_sandbox_refs(job: HostedHarnessJob) -> set[str]:
@@ -8190,7 +8231,10 @@ def push_provider_profile_into_live_sandbox(
     job: HostedHarnessJob, agent_version: Any
 ) -> bool:
     """Put a version's provider definition into every live workspace of the
-    environment, so a rebuild onto it reads the agent as that version holds it."""
+    environment, so a rebuild onto it reads the agent as that version holds it; none
+    read with a key the environment may not use."""
+    if _profile_withheld(job, agent_version):
+        return False
     profile = _provider_profile_bytes(agent_version)
     if profile is None:
         return False

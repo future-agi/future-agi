@@ -134,6 +134,17 @@ def _fresh(value):
     return bool(value) and not is_masked(value) and not value.startswith("enc::")
 
 
+def _recorded_owner(row):
+    """Whether ``row`` is owned by a version whose side row a build recorded (live
+    or deleted). A copy never takes such a row's key: no request of this writer is
+    the build made from it."""
+    if row is None or not row.agent_version_id:
+        return False
+    from simulate.services.harness_agent_versions import _recorded_version
+
+    return _recorded_version(row.agent_version_id)
+
+
 def _secret(incoming, row, *, secret=False):
     if _fresh(incoming):
         return incoming
@@ -484,8 +495,11 @@ def plan_write(
             and row is not None
             and row.agent_definition_id == source.agent.pk
             and row.provider_type == STORAGE[provider]
+            and not _recorded_owner(row)
         ):
-            # As the masked copy read it before: the agent's legacy row.
+            # As the masked copy read it before: the agent's legacy row. Never one
+            # that 0076 left owned by another version a build recorded: that row
+            # lends its key to the build made from it alone.
             base = row
         plan.legacy_compat = True
         plan.legacy_base = base
