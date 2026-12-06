@@ -27,29 +27,10 @@ from tracer.tests._feed_member_ab import (
     load_arms,
     observe,
 )
+from tracer.tests._feed_member_ab_db import require_test_db
 
 pytestmark = pytest.mark.django_db(databases=["default", "default_direct"])
 ORDER = ("AB", "BA", "BA", "AB", "BA", "AB", "AB", "BA")
-
-
-def _require_test_db():
-    for alias in ("default", "default_direct"):
-        db = connections[alias]
-        cfg = db.settings_dict
-        if not (
-            db.vendor == "postgresql"
-            and cfg["HOST"] in {"127.0.0.1", "localhost", "::1"}
-            and str(cfg["PORT"]) == "15432"
-            and cfg["NAME"] == "test_tfc_test"
-        ):
-            raise AssertionError(f"unexpected test database target: {alias}")
-    # Django's active test mirror shares the default connection settings;
-    # its TEST.MIRROR declaration has already been replaced during setup.
-    if (
-        connections["default_direct"].settings_dict
-        is not connections["default"].settings_dict
-    ):
-        raise AssertionError("expected active default_direct test mirror")
 
 
 def _issue(project, public_id, **fields):
@@ -270,7 +251,7 @@ def test_feed_member_projection_ab(n, k, request, record_property):
     }
     try:
         receipt["stage"] = "apparatus"
-        _require_test_db()
+        require_test_db(connections)
         run = load_arms()
         receipt["stage"] = "seed"
         # Resolve the ordinary Django fixture only AFTER guarding its write target.
