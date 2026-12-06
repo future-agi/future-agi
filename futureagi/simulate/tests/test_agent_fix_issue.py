@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
 from threading import Barrier, Event, local
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 import pytest
 from django.db import connection, transaction
@@ -62,9 +62,13 @@ from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _fix_run,
+    _github_lists,
+    _listing,
     _locked_version,
+    _pin_github,
     _receipts,
     _run,
+    _tree,
 )
 from simulate.tests.test_agent_fix_services import (
     any_suite_may_launch as any_suite_may_launch,
@@ -941,7 +945,112 @@ class TestCreate:
                 assert refused.value.code == code
 
 
+def _expect_unlocked_reads(github):
+    # pytest-django may wrap the test in a transaction, but neither external
+    # read may run in a transaction opened by the job.
+    outer = tuple(connection.atomic_blocks)
+
+    def unlocked(*args, **kwargs):
+        assert tuple(connection.atomic_blocks) == outer
+        return DEFAULT
+
+    github.listing.side_effect = unlocked
+    github.archive.side_effect = unlocked
+
+
 class TestRunEpoch:
+    def test_an_issue_no_longer_in_review_is_refused_without_a_tree_check(
+        self, environment, issue, user
+    ):
+        job, case = _in_review(environment, issue, user)
+        EvidenceImportCase.objects.filter(id=case.id).update(status="discarded")
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "issue_epoch_not_in_review"
+        check.assert_not_called()
+
+    @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
+    @pytest.mark.parametrize("pin_field", ["commit_sha", "ref"])
+    def test_an_oversized_current_version_is_refused_before_creating_the_baseline(
+        self, environment, issue, user, settings, boundaries, from_issue, pin_field
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        # The current version supplies the pin, not the environment payload.
+        commit = uuid.uuid4().hex + "a" * 8
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=environment.agent_version_id
+        ).update(
+            source_kind="github",
+            source={"repository": "acme/current", pin_field: commit},
+            preflight_status="passed",
+        )
+        made = _import(
+            environment, issue if from_issue else None, ["t1"], project=issue.project
+        )
+        case = _drafted(environment, made.cases.get())
+        if from_issue:
+            review = _job(environment, made, created_by=user)
+            launch = jobs.run_issue_job
+        else:
+            review = made
+            launch = jobs.run_import_epoch
+        reply = _listing(2) if from_issue else _listing(1, truncated=True)
+        with (
+            _github_lists(reply, stored=_tree({"one": b"1", "two": b"2"})) as github,
+            patch.object(jobs, "create_selected_harness_run") as create,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _expect_unlocked_reads(github)
+            launch(review, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_tree_too_large",
+            413,
+        )
+        assert github.listing.call_args.args[0] == (
+            f"/repos/acme/current/git/trees/{commit}?recursive=1"
+        )
+        create.assert_not_called()
+        boundaries.dispatch.assert_not_called()
+        case.refresh_from_db()
+        assert case.status == "drafted"
+        if from_issue:
+            review.refresh_from_db()
+            assert review.baseline_run_id is None
+        else:
+            assert github.archive.call_args.kwargs["commit_sha"] == commit
+            assert not AgentFixIssueJob.no_workspace_objects.filter(
+                evidence_import=made
+            ).exists()
+
+    def test_a_commit_changed_during_the_listing_never_starts_a_baseline(
+        self, environment, issue, user
+    ):
+        job, case = _in_review(environment, issue, user)
+        # A legacy version takes its source from the environment payload.
+        _pin_github(environment)
+
+        def move_pin(*args, **kwargs):
+            _pin_github(environment)
+            return _listing(1)
+
+        with (
+            _github_lists(_listing(1)) as github,
+            patch.object(jobs, "create_selected_harness_run") as create,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            github.listing.side_effect = move_pin
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "fix_tree_source_changed"
+        github.listing.assert_called_once()
+        create.assert_not_called()
+
     def test_the_drafts_join_the_suite_and_the_epoch_starts_from_the_baseline(
         self,
         environment,
@@ -1248,6 +1357,25 @@ class TestAdvance:
         )
         job.refresh_from_db()
         return job
+
+    def test_a_commit_first_known_after_the_baseline_can_end_the_job(
+        self, environment, issue, user, settings
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(job.baseline_run)
+        with _github_lists(
+            _listing(1, truncated=True), stored=_tree({"one": b"1", "two": b"2"})
+        ) as github:
+            _expect_unlocked_reads(github)
+            assert jobs.advance_issue_job(str(job.id)) is True
+
+        github.archive.assert_called_once()
+        job.refresh_from_db()
+        assert job.ending["code"] == "fix_tree_too_large"
+        assert job.fix_run_id is None
 
     def test_a_plan_limit_at_launch_ends_the_job_and_frees_the_environment(
         self, environment, issue, user, monkeypatch

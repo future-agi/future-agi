@@ -52,6 +52,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_tree import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_usage import require_harness_call_usage
@@ -486,9 +487,8 @@ def archive_files(body: bytes) -> dict[str, bytes]:
     or ".." part.
 
     The headers are read one at a time, and reading stops at the first over the limit: a
-    small gzip of a huge number of entries, files, folders or links, is never expanded."""
-    max_bytes = settings.AGENT_FIX_MAX_TREE_BYTES
-    max_files = settings.AGENT_FIX_MAX_TREE_FILES
+    small gzip of a huge number of entries, files, folders or links, is never expanded.
+    A launch checks the agent's repository against the same limits (agent_fix_tree)."""
     too_large = HostedHarnessError(
         "fix_tree_too_large",
         "the candidate's tree is over the size limit",
@@ -503,13 +503,7 @@ def archive_files(body: bytes) -> dict[str, bytes]:
                 if member.isfile():
                     size += member.size
                     members.append(member)
-                # A folder or link is an entry too. A tree has fewer of them than files,
-                # so twice the file limit bounds the entries of every kind.
-                if (
-                    len(members) > max_files
-                    or entries > 2 * max_files
-                    or size > max_bytes
-                ):
+                if over_tree_limits(len(members), size, entries):
                     raise too_large
             files = {}
             for member in members:

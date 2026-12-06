@@ -984,14 +984,20 @@ class TestSubmit:
             payload=payload
         )
 
-        response = _submit(auth_client, source_run, base_commit=sent)
+        # The run now names a commit: its tree's listing is not asked of GitHub here.
+        with patch(
+            "simulate.services.agent_fix_tree.listed_tree_size", return_value=None
+        ):
+            response = _submit(auth_client, source_run, base_commit=sent)
+            started = AgentFixRun.no_workspace_objects.exists()
+            accepted = _submit(auth_client, source_run, base_commit="a" * 40)
 
         assert (response.status_code, response.json()["error"]) == (
             409,
             "fix_base_commit_moved",
         )
-        assert not AgentFixRun.no_workspace_objects.exists()
-        assert _submit(auth_client, source_run, base_commit="a" * 40).status_code == 201
+        assert not started
+        assert accepted.status_code == 201
 
     def test_a_run_takes_four_attempts(self, auth_client, source_run, temporal):
         previous = None
