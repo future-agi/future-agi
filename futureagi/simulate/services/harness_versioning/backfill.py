@@ -485,10 +485,12 @@ def legacy_source(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
             }
         )
     if kind == "bundle":
-        return Kind.BUNDLE, _clean({
-            "archive_artifact_id": str(source.get("archive_artifact_id") or ""),
-            "bundle_artifact_id": str(source.get("bundle_artifact_id") or ""),
-        })
+        return Kind.BUNDLE, _clean(
+            {
+                "archive_artifact_id": str(source.get("archive_artifact_id") or ""),
+                "bundle_artifact_id": str(source.get("bundle_artifact_id") or ""),
+            }
+        )
     if kind == "archive":
         return Kind.ARCHIVE, _clean(
             {"archive_artifact_id": str(source.get("archive_artifact_id") or "")}

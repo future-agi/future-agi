@@ -23,9 +23,9 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioListResponseSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessBundleUploadResponseSerializer,
     HarnessBundleUploadSerializer,
-    HARNESS_OPERATION_KEY,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,

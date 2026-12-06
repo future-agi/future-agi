@@ -2686,7 +2686,9 @@ class HostedHarnessProvider:
             if replayed is None and source.get("kind") == "bundle":
                 from simulate.services.harness_bundle_upload import prepare_bundle_job
 
-                prepare_bundle_job(organization.id, getattr(workspace, "id", None), payload)
+                prepare_bundle_job(
+                    organization.id, getattr(workspace, "id", None), payload
+                )
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import (
                     refuse_rejected_values,

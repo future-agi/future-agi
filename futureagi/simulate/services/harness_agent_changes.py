@@ -1247,9 +1247,11 @@ def change_agent_source(
             and archive_exists(previous_key)
             and sha256_hex(get_archive(previous_key))
             == sha256_hex(
-                get_archive(_source_object_key(
-                    environment.organization_id, str(archive_artifact_id)
-                ))
+                get_archive(
+                    _source_object_key(
+                        environment.organization_id, str(archive_artifact_id)
+                    )
+                )
             )
         ):
             return parent

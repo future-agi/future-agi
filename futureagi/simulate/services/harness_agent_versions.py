@@ -830,8 +830,11 @@ def _flat_values(
     return {
         **secret_set.env,
         **{
-            alias: (one.content.decode("utf-8", errors) if alias == "GOOGLE_APPLICATION_CREDENTIALS_JSON"
-                    else encode_credential_file(alias, one.content))
+            alias: (
+                one.content.decode("utf-8", errors)
+                if alias == "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+                else encode_credential_file(alias, one.content)
+            )
             for alias, one in secret_set.files.items()
         },
         **provider_secrets,
@@ -887,11 +890,17 @@ def _resolve_refs(
             ) from None
         if is_credential_file_ref(ref):
             from simulate.services.harness_credentials import decode_credential_file
+
             secret_file = decode_credential_file(secret_value)
             if secret_file is not None and secret_file[0] != alias:
-                raise HostedHarnessError("credential_file_invalid", "Credential file alias does not match", status_code=422)
+                raise HostedHarnessError(
+                    "credential_file_invalid",
+                    "Credential file alias does not match",
+                    status_code=422,
+                )
             secret_set.files[alias] = CredentialFile(
-                alias=alias, content=secret_file[1] if secret_file else secret_value.encode("utf-8")
+                alias=alias,
+                content=secret_file[1] if secret_file else secret_value.encode("utf-8"),
             )
         elif alias in hashing.PROVIDER_CREDENTIAL_ALIASES:
             provider_secrets[alias] = secret_value
@@ -1796,6 +1805,7 @@ def staged_credential_files(
             organization, TARGET_GOOGLE_ADC_ALIAS, ref, workspace=workspace
         )
         from simulate.services.harness_credentials import decode_credential_file
+
         secret_file = decode_credential_file(secret_value)
         secret_files.append(
             CredentialFile(
@@ -1879,6 +1889,7 @@ def change_credentials(
     # A rerun's caller checks against the rerun's own pair.
     if activate and not changed_set_runnable(environment, environment, parent, names):
         from simulate.services.harness_versioning.backfill import effective_runtime
+
         runtime = effective_runtime(environment, _side_row(parent.id), version=parent)
         held = set(version_credential_names(runtime)) if runtime is not None else set()
         raise HostedHarnessError(
@@ -1886,7 +1897,12 @@ def change_credentials(
             "These variables can't be used yet: this environment would have to be"
             " prepared again with them, and that's turned off",
             status_code=422,
-            details={"detail": {"names_added": sorted(set(names) - held), "names_removed": []}},
+            details={
+                "detail": {
+                    "names_added": sorted(set(names) - held),
+                    "names_removed": [],
+                }
+            },
         )
     return create_agent_version(
         parent.agent_definition,

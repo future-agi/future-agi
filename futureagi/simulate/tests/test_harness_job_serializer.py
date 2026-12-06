@@ -194,9 +194,14 @@ def test_subfolder_refuses_an_unsafe_path(settings, subfolder):
 @pytest.mark.parametrize("missing", ["bundle_artifact_id", "archive_artifact_id"])
 def test_bundle_source_requires_bundle_and_archive_ids(missing):
     from uuid import uuid4
+
     from simulate.serializers.harness_job import HarnessSourceSerializer
 
-    source = {"kind": "bundle", "bundle_artifact_id": str(uuid4()), "archive_artifact_id": str(uuid4())}
+    source = {
+        "kind": "bundle",
+        "bundle_artifact_id": str(uuid4()),
+        "archive_artifact_id": str(uuid4()),
+    }
     source.pop(missing)
     serializer = HarnessSourceSerializer(data=source)
     assert not serializer.is_valid()
@@ -205,13 +210,22 @@ def test_bundle_source_requires_bundle_and_archive_ids(missing):
 
 def test_bundle_source_accepted():
     from uuid import uuid4
+
     from simulate.serializers.harness_job import HarnessSourceSerializer
 
-    serializer = HarnessSourceSerializer(data={"kind": "bundle", "bundle_artifact_id": str(uuid4()), "archive_artifact_id": str(uuid4())})
+    serializer = HarnessSourceSerializer(
+        data={
+            "kind": "bundle",
+            "bundle_artifact_id": str(uuid4()),
+            "archive_artifact_id": str(uuid4()),
+        }
+    )
     assert serializer.is_valid(), serializer.errors
 
 
-@pytest.mark.parametrize("key", ["authoring_object_key", "simulation_only", "provided_bundle"])
+@pytest.mark.parametrize(
+    "key", ["authoring_object_key", "simulation_only", "provided_bundle"]
+)
 def test_user_metadata_cannot_set_authoring_object_key(key):
     assert RESERVED_MESSAGE in str(_errors({key: True}).get("metadata", ""))
 

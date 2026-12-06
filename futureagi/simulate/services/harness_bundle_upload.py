@@ -1,11 +1,12 @@
 """Cheap admission checks for untrusted Bundle V2 uploads; certification stays in the guest."""
+
 from __future__ import annotations
 
 import hashlib
 import io
-import tarfile
 import json
 import re
+import tarfile
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -25,11 +26,15 @@ class UploadedBundle:
 
 
 def _error(code):
-    return HostedHarnessError(code, "The uploaded bundle failed validation", status_code=422)
+    return HostedHarnessError(
+        code, "The uploaded bundle failed validation", status_code=422
+    )
 
 
 def _read(archive):
-    if len(archive) > getattr(settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024):
+    if len(archive) > getattr(
+        settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024
+    ):
         raise _error("bundle_too_large")
     try:
         files = archives.read_archive(archive)
@@ -43,48 +48,72 @@ def _read(archive):
     except HostedHarnessError as exc:
         if exc.code == "bundle_unexpected_path":
             raise
-        raise _error("bundle_too_large" if exc.code == "archive_too_large" else "bundle_unsafe_path") from None
+        raise _error(
+            "bundle_too_large"
+            if exc.code == "archive_too_large"
+            else "bundle_unsafe_path"
+        ) from None
 
 
 def _canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
 
 
 def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
     tree = _read(archive)
     if "contract.json" not in tree:
         raise _error("bundle_authoring_missing")
-    files = {path.removeprefix("environment-bundle/"): data for path, data in tree.items()
-             if path.startswith("environment-bundle/")
-             and path.rsplit("/", 1)[-1] != "runtime-validation.json"}
+    files = {
+        path.removeprefix("environment-bundle/"): data
+        for path, data in tree.items()
+        if path.startswith("environment-bundle/")
+        and path.rsplit("/", 1)[-1] != "runtime-validation.json"
+    }
     try:
         manifest = json.loads(files.get("manifest.json", b""))
     except (ValueError, UnicodeDecodeError):
         raise _error("bundle_schema_unsupported") from None
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != "futureagi.environment-bundle.v2":
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema_version") != "futureagi.environment-bundle.v2"
+    ):
         raise _error("bundle_schema_unsupported")
     digest = manifest.get("digest")
     provenance = manifest.get("provenance")
     records = manifest.get("files")
-    if (not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-        or not isinstance(provenance, dict) or not isinstance(records, list)
+    if (
+        not isinstance(digest, str)
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+        or not isinstance(provenance, dict)
+        or not isinstance(records, list)
         or not isinstance(provenance.get("source_digest"), str)
         or not re.fullmatch(r"[0-9a-f]{64}", provenance["source_digest"])
         or not isinstance(provenance.get("generator_version"), str)
-        or not provenance["generator_version"]):
+        or not provenance["generator_version"]
+    ):
         raise _error("bundle_file_mismatch")
-    actual = {path: (hashlib.sha256(data).hexdigest(), len(data)) for path, data in files.items()}
+    actual = {
+        path: (hashlib.sha256(data).hexdigest(), len(data))
+        for path, data in files.items()
+    }
     listed = set()
-    core = {key: value for key, value in manifest.items() if key not in {"digest", "files"}}
+    core = {
+        key: value for key, value in manifest.items() if key not in {"digest", "files"}
+    }
     sealed = hashlib.sha256(_canonical(core))
     for record in records:
         if not isinstance(record, dict) or set(record) != {"path", "sha256", "size"}:
             raise _error("bundle_file_mismatch")
         path = record["path"]
-        if (not isinstance(path, str) or path in listed
+        if (
+            not isinstance(path, str)
+            or path in listed
             or path in {"manifest.json", "runtime-validation.json"}
             or type(record["size"]) is not int
-            or actual.get(path) != (record["sha256"], record["size"])):
+            or actual.get(path) != (record["sha256"], record["size"])
+        ):
             raise _error("bundle_file_mismatch")
         listed.add(path)
         encoded = _canonical(record)
@@ -94,7 +123,12 @@ def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
         raise _error("bundle_unlisted_file")
     if digest != "sha256:" + sealed.hexdigest():
         raise _error("bundle_file_mismatch")
-    return UploadedBundle(digest, provenance["source_digest"], provenance["generator_version"], len(listed))
+    return UploadedBundle(
+        digest,
+        provenance["source_digest"],
+        provenance["generator_version"],
+        len(listed),
+    )
 
 
 def _index_key(organization_id, workspace_id, artifact_id):
@@ -105,41 +139,68 @@ def _index_key(organization_id, workspace_id, artifact_id):
 def store_uploaded_bundle(organization_id, workspace_id, archive: bytes) -> dict:
     bundle = check_uploaded_bundle(archive)
     files = _read(archive)
-    files = {path: data for path, data in files.items()
-             if path.rsplit("/", 1)[-1] != "runtime-validation.json"}
+    files = {
+        path: data
+        for path, data in files.items()
+        if path.rsplit("/", 1)[-1] != "runtime-validation.json"
+    }
     body = archives.pack_archive(files)
     artifact_id = str(uuid4())
     key = archives.sealed_key(organization_id, workspace_id or "none", body)
     archives.put_archive(key, body)
-    archives.put_archive(_index_key(organization_id, workspace_id, artifact_id),
-                         archives.pack_archive({"object_key": key.encode()}))
-    return {"bundle_artifact_id": artifact_id, "digest": bundle.digest,
-            "source_digest": bundle.source_digest, "generator_version": bundle.generator_version}
+    archives.put_archive(
+        _index_key(organization_id, workspace_id, artifact_id),
+        archives.pack_archive({"object_key": key.encode()}),
+    )
+    return {
+        "bundle_artifact_id": artifact_id,
+        "digest": bundle.digest,
+        "source_digest": bundle.source_digest,
+        "generator_version": bundle.generator_version,
+    }
 
 
 def load_uploaded_bundle(organization_id, workspace_id, artifact_id) -> bytes:
     try:
-        index = archives.read_archive(archives.get_archive(_index_key(organization_id, workspace_id, artifact_id)))
+        index = archives.read_archive(
+            archives.get_archive(_index_key(organization_id, workspace_id, artifact_id))
+        )
         return archives.get_archive(index["object_key"].decode())
     except (ValueError, KeyError, S3Error):
-        raise HostedHarnessError("bundle_not_found", "Uploaded bundle not found", status_code=404) from None
+        raise HostedHarnessError(
+            "bundle_not_found", "Uploaded bundle not found", status_code=404
+        ) from None
 
 
 def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> UploadedBundle:
     """Resolve this workspace's upload and preserve its authoring archive unchanged."""
-    body = load_uploaded_bundle(organization_id, workspace_id, payload["source"]["bundle_artifact_id"])
+    body = load_uploaded_bundle(
+        organization_id, workspace_id, payload["source"]["bundle_artifact_id"]
+    )
     bundle = check_uploaded_bundle(body)
     accepted = settings.HARNESS_BUNDLE_GENERATOR_VERSIONS
     expected = ",".join(accepted)
     if not expected:
-        raise HostedHarnessError("bundle_version_unconfigured", "The accepted bundle generator versions are not configured", status_code=503)
+        raise HostedHarnessError(
+            "bundle_version_unconfigured",
+            "The accepted bundle generator versions are not configured",
+            status_code=503,
+        )
     if bundle.generator_version not in accepted:
-        raise HostedHarnessError("bundle_version_mismatch", "Rebuild the bundle with an accepted bundle generator version", status_code=409,
-                                 details={"expected": expected, "got": bundle.generator_version})
+        raise HostedHarnessError(
+            "bundle_version_mismatch",
+            "Rebuild the bundle with an accepted bundle generator version",
+            status_code=409,
+            details={"expected": expected, "got": bundle.generator_version},
+        )
     key = archives.pair_key(organization_id, workspace_id or "none", body)
     archives.put_archive(key, body)
-    payload["metadata"] = {**(payload.get("metadata") or {}), "authoring_object_key": key,
-                           "provided_bundle": True, "bundle_digest": bundle.digest,
-                           "generator_version": bundle.generator_version,
-                           "bundle_source_digest": bundle.source_digest}
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "authoring_object_key": key,
+        "provided_bundle": True,
+        "bundle_digest": bundle.digest,
+        "generator_version": bundle.generator_version,
+        "bundle_source_digest": bundle.source_digest,
+    }
     return bundle

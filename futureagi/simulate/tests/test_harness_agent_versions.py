@@ -2809,9 +2809,11 @@ class TestErrorTrackerScrubbing:
             connected_agent_connection: ("secret_values",),
             staged_files_view: ("secret_content", "secret_document"),
         }
+
         def local_names(code):
             # Python 3.11 keeps comprehensions in nested code objects; 3.12 inlines them.
             from types import CodeType
+
             found = {*code.co_varnames, *code.co_cellvars}
             for constant in code.co_consts:
                 if isinstance(constant, CodeType):

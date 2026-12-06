@@ -3417,8 +3417,15 @@ def _refusal(**overrides):
     ("refusal_file", "expected_code", "expected_retry"),
     [
         (_refusal(), "agent_type_unsupported", False),
-        (_refusal(domain="artifact", stage="validating_runtime", code="bundle_changed_by_certification"),
-         "bundle_changed_by_certification", False),
+        (
+            _refusal(
+                domain="artifact",
+                stage="validating_runtime",
+                code="bundle_changed_by_certification",
+            ),
+            "bundle_changed_by_certification",
+            False,
+        ),
         (
             _refusal(code="subfolder_not_found", stage="acquiring_source"),
             "subfolder_not_found",
@@ -8284,7 +8291,11 @@ def provided_bundle_launch(organization, settings, monkeypatch):
 
     payload = _payload()
     payload["source"] = {"kind": "remote", "endpoint": "https://agent.example.com"}
-    payload["metadata"] = {"provided_bundle": True, "bundle_source_digest": "a" * 64, "bundle_digest": "sha256:" + "b" * 64}
+    payload["metadata"] = {
+        "provided_bundle": True,
+        "bundle_source_digest": "a" * 64,
+        "bundle_digest": "sha256:" + "b" * 64,
+    }
     job, _ = create_hosted_job(organization, payload, idempotency_key="provided-bundle")
     client = _Daytona()
     gateway = object.__new__(HostedHarnessGateway)
@@ -8293,11 +8304,22 @@ def provided_bundle_launch(organization, settings, monkeypatch):
     gateway.snapshot_digest = "sha256:" + "b" * 64
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
     settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
-    monkeypatch.setattr("simulate.services.hosted_harness_gateway._platform_simulator_material", lambda: {})
-    monkeypatch.setattr("simulate.services.hosted_harness_gateway._authoring_archive_for", lambda job: pack_archive({
-        **{f"environment-bundle/{key}": value for key, value in bundle_files().items()},
-        "runtime-validation.json": b'{"status":"CERTIFIED"}',
-    }))
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._authoring_archive_for",
+        lambda job: pack_archive(
+            {
+                **{
+                    f"environment-bundle/{key}": value
+                    for key, value in bundle_files().items()
+                },
+                "runtime-validation.json": b'{"status":"CERTIFIED"}',
+            }
+        ),
+    )
     gateway.launch(job, endpoint_base_url="https://platform.example.com")
     return client.sandbox.process.session_request, client.sandbox.fs.uploads
 
@@ -8310,14 +8332,30 @@ def test_provided_bundle_never_copies_runtime_validation(provided_bundle_launch)
 
 
 @pytest.mark.django_db
-def test_provided_bundle_runs_certify_and_source_check_before_entrypoint(provided_bundle_launch):
+def test_provided_bundle_runs_certify_and_source_check_before_entrypoint(
+    provided_bundle_launch,
+):
     request, uploads = provided_bundle_launch
     commands = [step.command for step in request.steps]
     certify = next(i for i, text in enumerate(commands) if "--certify-only" in text)
-    source = next(i for i, text in enumerate(commands) if "bundle_source_mismatch" in text)
-    copy = next(i for i, text in enumerate(commands) if "cp -a /work/authoring/environment-bundle /work/bundle" in text)
-    entrypoint = next(i for i, text in enumerate(commands) if "python -m fi.alk.harness.hosted_entrypoint " in text)
-    unchanged = next(i for i, text in enumerate(commands) if "bundle_changed_by_certification" in text)
+    source = next(
+        i for i, text in enumerate(commands) if "bundle_source_mismatch" in text
+    )
+    copy = next(
+        i
+        for i, text in enumerate(commands)
+        if "cp -a /work/authoring/environment-bundle /work/bundle" in text
+    )
+    entrypoint = next(
+        i
+        for i, text in enumerate(commands)
+        if "python -m fi.alk.harness.hosted_entrypoint " in text
+    )
+    unchanged = next(
+        i
+        for i, text in enumerate(commands)
+        if "bundle_changed_by_certification" in text
+    )
     assert certify < unchanged < source < copy < entrypoint
     assert "/work/bundle/manifest.json" in commands[unchanged]
     assert "sha256:" + "b" * 64 in commands[unchanged]
@@ -8326,7 +8364,11 @@ def test_provided_bundle_runs_certify_and_source_check_before_entrypoint(provide
     assert "--prove-scenarios" not in request.command
     assert "/work/certify-job.json" in uploads
     # Uploaded certificates are removed before certification, not the newly created certificate afterward.
-    cleanup = next(i for i, text in enumerate(commands) if "rm -f /work/runtime-validation.json" in text)
+    cleanup = next(
+        i
+        for i, text in enumerate(commands)
+        if "rm -f /work/runtime-validation.json" in text
+    )
     assert cleanup < certify
 
 
@@ -8335,30 +8377,56 @@ def test_provided_bundle_skips_authoring(provided_bundle_launch):
     request, _ = provided_bundle_launch
     assert "bundle_author_v2" not in request.command
     assert "--await-harness" not in request.command
-    assert all("hosted_authoring_entrypoint" not in step.command or "--certify-only" in step.command for step in request.steps)
+    assert all(
+        "hosted_authoring_entrypoint" not in step.command
+        or "--certify-only" in step.command
+        for step in request.steps
+    )
 
 
 def test_uploaded_bundle_guest_source_uses_existing_archive_contract():
-    payload = {"source": {"kind": "bundle", "bundle_artifact_id": "bundle-id", "archive_artifact_id": "source-id"}, "metadata": {"provided_bundle": True}}
+    payload = {
+        "source": {
+            "kind": "bundle",
+            "bundle_artifact_id": "bundle-id",
+            "archive_artifact_id": "source-id",
+        },
+        "metadata": {"provided_bundle": True},
+    }
     dispatched = guest_job_document(payload)
-    assert dispatched["source"] == {"kind": "archive", "archive_artifact_id": "source-id"}
+    assert dispatched["source"] == {
+        "kind": "archive",
+        "archive_artifact_id": "source-id",
+    }
     assert payload["source"]["kind"] == "bundle"
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("manifest", [{"digest": "sha256:" + "b" * 64}, {"digest": "different"}, {}, None, []])
-def test_provided_bundle_digest_guard_executes(provided_bundle_launch, manifest, tmp_path):
+@pytest.mark.parametrize(
+    "manifest",
+    [{"digest": "sha256:" + "b" * 64}, {"digest": "different"}, {}, None, []],
+)
+def test_provided_bundle_digest_guard_executes(
+    provided_bundle_launch, manifest, tmp_path
+):
     import shlex
+
     from simulate.services.hosted_harness_gateway import refusal_failure
 
     request, _ = provided_bundle_launch
-    command = next(step.command for step in request.steps if "bundle_changed_by_certification" in step.command)
+    command = next(
+        step.command
+        for step in request.steps
+        if "bundle_changed_by_certification" in step.command
+    )
     code = shlex.split(command)[2]
     bundle = tmp_path / "manifest.json"
     failure = tmp_path / "failure.json"
     if manifest is not None:
         bundle.write_text(json.dumps(manifest))
-    code = code.replace("/work/bundle/manifest.json", str(bundle)).replace("/work/authoring/failure.json", str(failure))
+    code = code.replace("/work/bundle/manifest.json", str(bundle)).replace(
+        "/work/authoring/failure.json", str(failure)
+    )
     if manifest == {"digest": "sha256:" + "b" * 64}:
         exec(code, {})
         assert not failure.exists()

@@ -765,7 +765,6 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
-            "authoring_object_key",
             "simulation_only",
             "provided_bundle",
             "agent_definition_owner",

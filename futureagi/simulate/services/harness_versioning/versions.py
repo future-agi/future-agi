@@ -433,13 +433,18 @@ def prepare_pieces(
     }
     manifest = _json(split.sealed, SEALED_MANIFEST) or {}
     uploaded = bool(
-        built and (payload.get("metadata") or {}).get("provided_bundle")
+        built
+        and (payload.get("metadata") or {}).get("provided_bundle")
         and manifest.get("digest") == job.bundle_digest
     )
     from django.utils.dateparse import parse_datetime
 
     manifest_metadata = manifest.get("metadata")
-    stamp = manifest_metadata.get("built_at") if uploaded and isinstance(manifest_metadata, dict) else None
+    stamp = (
+        manifest_metadata.get("built_at")
+        if uploaded and isinstance(manifest_metadata, dict)
+        else None
+    )
     try:
         built_at = parse_datetime(stamp) if isinstance(stamp, str) else None
     except ValueError:

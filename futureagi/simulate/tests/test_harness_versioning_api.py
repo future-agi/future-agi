@@ -118,20 +118,29 @@ class TestVersionsList:
         )
 
     @pytest.mark.parametrize("uploaded", [True, False])
-    def test_environment_version_provenance(self, auth_client, user, workspace, storage, uploaded):
+    def test_environment_version_provenance(
+        self, auth_client, user, workspace, storage, uploaded
+    ):
         import json
+
         from simulate.services.harness_versioning import archives
 
         environment = _versioned(user, workspace, "api-provenance", storage)
         environment.payload["metadata"]["provided_bundle"] = uploaded
         environment.bundle_digest = "sha256:" + "b" * 64
         environment.save(update_fields=["payload", "bundle_digest"])
-        files = archives.read_archive(_authoring(contract={"agent": "changed", "tools": []}))
-        files["environment-bundle/manifest.json"] = json.dumps({
-            "digest": environment.bundle_digest,
-            "metadata": {"built_at": "2026-12-01T10:00:00Z"},
-        }).encode()
-        record_authoring(environment, archives.pack_archive(files), origin="authoring", user=user)
+        files = archives.read_archive(
+            _authoring(contract={"agent": "changed", "tools": []})
+        )
+        files["environment-bundle/manifest.json"] = json.dumps(
+            {
+                "digest": environment.bundle_digest,
+                "metadata": {"built_at": "2026-12-01T10:00:00Z"},
+            }
+        ).encode()
+        record_authoring(
+            environment, archives.pack_archive(files), origin="authoring", user=user
+        )
         # The response must use the version snapshot, not mutable job metadata.
         environment.payload["metadata"]["provided_bundle"] = False
         environment.bundle_digest = "sha256:" + "c" * 64

@@ -247,17 +247,22 @@ def encode_credential_file(alias: str, secret_content: bytes) -> str:
 def decode_credential_file(secret_value: str):
     import base64
     import json
+
     from simulate.serializers.harness_job import check_credential_values
     from simulate.services.hosted_harness import HostedHarnessError
 
     if not secret_value.startswith(_CREDENTIAL_FILE_PREFIX):
         return None
     try:
-        secret_document = json.loads(secret_value[len(_CREDENTIAL_FILE_PREFIX):])
+        secret_document = json.loads(secret_value[len(_CREDENTIAL_FILE_PREFIX) :])
         alias = secret_document["name"]
         if not isinstance(alias, str) or check_credential_values({alias: ""}):
             raise ValueError
         secret_content = base64.b64decode(secret_document["content"], validate=True)
     except (ValueError, KeyError, TypeError):
-        raise HostedHarnessError("credential_file_invalid", "Stored credential file is invalid", status_code=422) from None
+        raise HostedHarnessError(
+            "credential_file_invalid",
+            "Stored credential file is invalid",
+            status_code=422,
+        ) from None
     return alias, secret_content
