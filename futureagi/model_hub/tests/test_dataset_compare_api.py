@@ -21,6 +21,10 @@ from model_hub.models.choices import (
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.views.develop_dataset import CompareDatasetsView
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    FIX_CHECK_RUN_EVAL_SOURCE,
+)
 from tfc.utils import storage
 from tfc.utils.storage import get_compare_local_dir, get_compare_metadata_path
 
@@ -2198,9 +2202,9 @@ def preview_rows_evaluated(monkeypatch):
     return rows
 
 
-def _preview_compare_eval(client, template, datasets, rows=None):
+def _preview_compare_eval(client, template, datasets, rows=None, extra=None):
     """Preview an eval on one row of each dataset. ``rows`` defaults to the
-    only row of each dataset."""
+    only row of each dataset; ``extra`` adds fields to the request body."""
     if rows is None:
         rows = [Row.objects.get(dataset=dataset) for dataset in datasets]
     return client.post(
@@ -2215,6 +2219,7 @@ def _preview_compare_eval(client, template, datasets, rows=None):
                     for dataset, row in zip(datasets, rows, strict=True)
                 }
             },
+            **(extra or {}),
         },
         format="json",
     )
@@ -2290,6 +2295,50 @@ def test_compare_preview_eval_on_own_datasets_evaluates_their_rows(
         compare_datasets["base_row"].id,
         compare_datasets["other_row"].id,
     }
+
+
+@pytest.fixture
+def preview_runner_class(monkeypatch):
+    """The runner class the compare preview builds its runner from. No
+    evaluation runs."""
+    runner_class = Mock()
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.EvaluationRunner", runner_class
+    )
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.process_eval_for_single_row",
+        lambda runner, user, row, *args: {"row_id": str(row.id)},
+    )
+    return runner_class
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"source": FIX_CHECK_RUN_EVAL_SOURCE},
+        {"source": "dataset_optimization"},
+        {"source": ""},
+        {},
+    ],
+    ids=["fix-check-run", "other-source", "blank", "absent"],
+)
+def test_compare_preview_eval_records_the_server_usage_source(
+    auth_client, compare_datasets, compare_eval_template, preview_runner_class, extra
+):
+    """The compare preview records its own usage source whatever source the
+    request names, so the call counts towards the organization's eval rate
+    limits."""
+    datasets = [compare_datasets["base_dataset"], compare_datasets["other_dataset"]]
+
+    response = _preview_compare_eval(
+        auth_client, compare_eval_template, datasets, extra=extra
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert preview_runner_class.call_count == 1
+    source = preview_runner_class.call_args.kwargs["source"]
+    assert source == DATASET_EVALUATION_SOURCE
 
 
 @pytest.fixture
