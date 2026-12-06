@@ -296,7 +296,8 @@ class StandaloneEvalView(APIView):
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
         except UpstreamUnavailableError:
-            # The model gateway gave no response: retryable, not a server bug.
+            # The model gateway could not be reached (connection, timeout or
+            # 5xx after retries): retryable, not a server bug.
             logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
             return self._gm.custom_error_response(
                 503,

@@ -4,6 +4,10 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import httpx
+import openai
+import pytest
+
 
 class TestLLMOrgId:
     def test_org_id_defaults_to_none(self):
@@ -202,3 +206,132 @@ class TestLLMGatewayFirstRouting:
         mock_gateway.chat.completions.create.assert_not_called()
         mock_litellm.completion.assert_not_called()
         assert llm.token_usage["total_tokens"] == 5
+
+
+_GATEWAY_REQUEST = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
+
+
+def _status_error(cls, status_code):
+    return cls(
+        f"synthetic status {status_code}",
+        response=httpx.Response(status_code, request=_GATEWAY_REQUEST),
+        body=None,
+    )
+
+
+# Connection, timeout and gateway 5xx: the only outage a caller may retry.
+TRANSPORT_ERRORS = [
+    pytest.param(
+        lambda: openai.APIConnectionError(request=_GATEWAY_REQUEST), id="connection"
+    ),
+    pytest.param(
+        lambda: openai.APITimeoutError(request=_GATEWAY_REQUEST), id="timeout"
+    ),
+    pytest.param(lambda: _status_error(openai.InternalServerError, 500), id="500"),
+    pytest.param(lambda: _status_error(openai.APIStatusError, 502), id="502"),
+    pytest.param(lambda: _status_error(openai.APIStatusError, 503), id="503"),
+]
+
+# Auth, other 4xx and unexpected errors: a fault to fix, never an outage.
+NON_TRANSPORT_ERRORS = [
+    pytest.param(lambda: _status_error(openai.AuthenticationError, 401), id="401"),
+    pytest.param(lambda: _status_error(openai.PermissionDeniedError, 403), id="403"),
+    pytest.param(lambda: _status_error(openai.BadRequestError, 400), id="400"),
+    pytest.param(lambda: RuntimeError("synthetic failure"), id="other"),
+]
+
+_PAYLOAD = {
+    "model": "protect_toxicity",
+    "messages": [{"role": "user", "content": "hello"}],
+}
+
+
+class TestGatewayTransportClassification:
+    """The real retry loop against a synthetic gateway client."""
+
+    def _llm(self, gateway_client, api_key=None):
+        from agentic_eval.core.llm.llm import LLM
+
+        llm = LLM.__new__(LLM)
+        llm.provider = "protect"
+        llm.model_name = "protect_toxicity"
+        llm.temperature = 0.0
+        llm.max_tokens = 20
+        llm.api_key = api_key
+        llm.org_id = None
+        llm._gateway_client = gateway_client
+        llm._requires_managed_transport = lambda model=None: False
+        llm.GATEWAY_RETRY_BACKOFF = (0, 0, 0)
+        return llm
+
+    def _gateway(self, side_effect):
+        gateway = MagicMock()
+        gateway.chat.completions.create.side_effect = side_effect
+        return gateway
+
+    @pytest.mark.parametrize("make_error", TRANSPORT_ERRORS)
+    def test_transport_failure_raises_after_every_attempt(self, make_error):
+        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
+
+        error = make_error()
+        gateway = self._gateway(error)
+        with pytest.raises(GatewayTransportError) as raised:
+            self._llm(gateway)._try_gateway_completion(
+                dict(_PAYLOAD), raise_on_transport_failure=True
+            )
+        assert gateway.chat.completions.create.call_count == LLM.GATEWAY_MAX_ATTEMPTS
+        assert raised.value.__cause__ is error
+
+    @pytest.mark.parametrize("make_error", TRANSPORT_ERRORS)
+    def test_transport_failure_returns_none_without_opt_in(self, make_error):
+        """Other callers fall back to litellm on None: unchanged."""
+        gateway = self._gateway(make_error())
+        assert self._llm(gateway)._try_gateway_completion(dict(_PAYLOAD)) is None
+
+    @pytest.mark.parametrize("make_error", NON_TRANSPORT_ERRORS)
+    def test_auth_4xx_and_other_errors_are_not_transport(self, make_error):
+        from agentic_eval.core.llm.llm import LLM
+
+        gateway = self._gateway(make_error())
+        result = self._llm(gateway)._try_gateway_completion(
+            dict(_PAYLOAD), raise_on_transport_failure=True
+        )
+        assert result is None
+        assert gateway.chat.completions.create.call_count == LLM.GATEWAY_MAX_ATTEMPTS
+
+    def test_one_non_transport_attempt_is_not_an_outage(self):
+        gateway = self._gateway(
+            [
+                openai.APIConnectionError(request=_GATEWAY_REQUEST),
+                _status_error(openai.AuthenticationError, 401),
+                openai.APIConnectionError(request=_GATEWAY_REQUEST),
+            ]
+        )
+        result = self._llm(gateway)._try_gateway_completion(
+            dict(_PAYLOAD), raise_on_transport_failure=True
+        )
+        assert result is None
+
+    def test_missing_gateway_client_is_not_transport(self):
+        result = self._llm(None)._try_gateway_completion(
+            dict(_PAYLOAD), raise_on_transport_failure=True
+        )
+        assert result is None
+
+    def test_skipped_gateway_with_api_key_is_not_transport(self):
+        gateway = self._gateway(openai.APIConnectionError(request=_GATEWAY_REQUEST))
+        result = self._llm(
+            gateway, api_key="synthetic-not-a-key"
+        )._try_gateway_completion(dict(_PAYLOAD), raise_on_transport_failure=True)
+        assert result is None
+        gateway.chat.completions.create.assert_not_called()
+
+    def test_transport_recovery_returns_the_response(self):
+        response = MagicMock()
+        gateway = self._gateway(
+            [openai.APIConnectionError(request=_GATEWAY_REQUEST), response]
+        )
+        result = self._llm(gateway)._try_gateway_completion(
+            dict(_PAYLOAD), raise_on_transport_failure=True
+        )
+        assert result is response

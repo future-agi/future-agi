@@ -24,7 +24,7 @@ from clickhouse_driver import Client
 from google import genai
 from google.genai.types import GenerateContentConfig, HttpOptions, Part, ThinkingConfig
 from litellm import completion
-from openai import AsyncOpenAI, OpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm.provider_keys import (
@@ -99,6 +99,25 @@ LogData = Dict[str, Any]
 Message = Dict[str, Any]
 Messages = List[Message]
 Payload = Dict[str, Any]
+
+
+class GatewayTransportError(Exception):
+    """Every gateway attempt failed in transport: connection error, timeout,
+    or an HTTP 5xx from the gateway. Raised by ``_try_gateway_completion``
+    only when its caller opts in; a 4xx/auth error, a missing gateway client
+    or a skipped gateway is never this error."""
+
+
+def _is_gateway_transport_error(exc: BaseException) -> bool:
+    """Connection failure, timeout (``APITimeoutError`` is an
+    ``APIConnectionError``) or a gateway 5xx. The builtin ``TimeoutError``
+    is not one: ``_try_gateway_completion`` raises it for its own deadline."""
+    if isinstance(exc, APIConnectionError):
+        return True
+    if isinstance(exc, APIStatusError):
+        status_code = getattr(exc, "status_code", None)
+        return isinstance(status_code, int) and status_code >= 500
+    return False
 
 
 def log_to_clickhouse(log_data: LogData) -> None:
@@ -485,8 +504,14 @@ class LLM:
         payload: dict,
         tools: Optional[list] = None,
         deadline_monotonic: Optional[float] = None,
+        raise_on_transport_failure: bool = False,
     ) -> Optional[Any]:
-        """Attempt completion via the Agentcc gateway. Returns response or None on failure."""
+        """Attempt completion via the Agentcc gateway. Returns response or None on failure.
+
+        With ``raise_on_transport_failure``, a run whose every attempt failed
+        in transport (connection, timeout, gateway 5xx) raises
+        ``GatewayTransportError`` instead of returning None. Any other
+        failure, a missing client and a skipped gateway still return None."""
         if deadline_monotonic is not None and self._requires_managed_transport(
             payload.get("model")
         ):
@@ -515,6 +540,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        last_error: Optional[BaseException] = None
+        all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
                 gateway_client = self._gateway_client
@@ -534,6 +561,9 @@ class LLM:
                         kwargs["timeout"] = remaining
                 return gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                last_error = gw_err
+                if not _is_gateway_transport_error(gw_err):
+                    all_transport = False
                 logger.warning(
                     "gateway_attempt_failed",
                     error=str(gw_err),
@@ -551,6 +581,10 @@ class LLM:
                             ) from gw_err
                         delay = min(delay, remaining)
                     time.sleep(delay)
+        if raise_on_transport_failure and last_error is not None and all_transport:
+            raise GatewayTransportError(
+                f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
+            ) from last_error
         return None
 
     def _try_managed_ai_completion(

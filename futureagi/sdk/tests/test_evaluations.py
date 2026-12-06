@@ -418,7 +418,7 @@ class TestStandaloneEvalCostLogging:
         bill = Mock(return_value=log_row)
         monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", bill)
         error = (
-            UpstreamUnavailableError("gateway gave no response")
+            UpstreamUnavailableError("gateway unreachable (synthetic)")
             if upstream_unavailable
             else RuntimeError("Evaluation engine failed")
         )
@@ -636,7 +636,7 @@ class TestStandaloneEvalV1API:
         )
 
         error = (
-            UpstreamUnavailableError("gateway gave no response")
+            UpstreamUnavailableError("gateway unreachable (synthetic)")
             if upstream_unavailable
             else RuntimeError("Evaluation engine failed")
         )

@@ -621,8 +621,9 @@ def _run_protect(
             )
         except Exception as e:
             if isinstance(e, UpstreamUnavailableError):
-                # The gateway gave no response: not a server bug, so no
-                # error-level log (and no error alert) for it.
+                # A gateway transport outage: not a server bug, so no
+                # error-level log (and no error alert) for it. Auth/4xx and
+                # a missing gateway client stay on the error path below.
                 logger.warning("protect_eval_upstream_unavailable", user_id=user.id)
             else:
                 logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")

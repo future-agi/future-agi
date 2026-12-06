@@ -1566,7 +1566,7 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
 
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
@@ -1574,18 +1574,29 @@ class AgentEvaluator:
             temperature=0.0,
             max_tokens=protect_max_tokens,
         )
-        response = llm._try_gateway_completion(
-            {
-                "model": alias,
-                "messages": messages,
-                "temperature": 0.0,
-                "max_tokens": protect_max_tokens,
-                "stream": False,
-            }
-        )
+        try:
+            response = llm._try_gateway_completion(
+                {
+                    "model": alias,
+                    "messages": messages,
+                    "temperature": 0.0,
+                    "max_tokens": protect_max_tokens,
+                    "stream": False,
+                },
+                raise_on_transport_failure=True,
+            )
+        except GatewayTransportError as exc:
+            # Only a transport outage (connection, timeout, gateway 5xx after
+            # the retries) is retryable upstream unavailability.
+            raise UpstreamUnavailableError(
+                "Protect evaluation failed: gateway unreachable "
+                "(connection, timeout or 5xx)."
+            ) from exc
 
         if response is None:
-            raise UpstreamUnavailableError(
+            # No gateway client, a skipped gateway, or a 4xx/auth error: a
+            # configuration fault, kept on the server-error path.
+            raise ValueError(
                 "Protect evaluation failed: gateway unavailable or returned no response."
             )
 

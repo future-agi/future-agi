@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+import openai
 import pytest
 from structlog.testing import capture_logs
 
@@ -782,7 +783,7 @@ def test_protect_runtime_context_is_not_shared_with_nested_evaluation(call_type)
     with patch("agentic_eval.core.llm.llm.LLM") as llm:
         completion = llm.return_value._try_gateway_completion
 
-        def reply(payload):
+        def reply(payload, **kwargs):
             if completion.call_count == 1:
                 with pytest.raises(GradingError) as exc:
                     evaluator.run(**inputs)
@@ -948,28 +949,13 @@ def sdk_protect_post(monkeypatch, protect_engine):
     monkeypatch.setattr(eval_views, "get_mixpanel_properties", Mock(return_value={}))
     monkeypatch.setattr(eval_views, "track_mixpanel_event_in_background", Mock())
 
-    def post(content, *, protect_flash=False, unavailable=False):
-        call_type = "protect_flash" if protect_flash else "protect"
-        request = SimpleNamespace(
-            method="POST",
-            user=SimpleNamespace(
-                id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
-            ),
-            workspace=None,
-            data={
-                "inputs": [
-                    {"input": "hello", "call_type": call_type, "max_tokens": 20}
-                ],
-                "config": {"1": {"call_type": call_type}},
-                "protect_flash": protect_flash,
-            },
-        )
+    def post(content, *, protect_flash=False):
         with patch("agentic_eval.core.llm.llm.LLM") as llm:
             completion = llm.return_value._try_gateway_completion
-            completion.return_value = (
-                None if unavailable else _protect_response(content)
+            completion.return_value = _protect_response(content)
+            response = eval_views.StandaloneEvalView().post(
+                _sdk_protect_request(protect_flash)
             )
-            response = eval_views.StandaloneEvalView().post(request)
         completion.assert_called_once()
         payload = completion.call_args.args[0]
         assert payload["model"] == (
@@ -979,6 +965,72 @@ def sdk_protect_post(monkeypatch, protect_engine):
         return response
 
     return post
+
+
+def _sdk_protect_request(protect_flash):
+    call_type = "protect_flash" if protect_flash else "protect"
+    return SimpleNamespace(
+        method="POST",
+        user=SimpleNamespace(
+            id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
+        ),
+        workspace=None,
+        data={
+            "inputs": [{"input": "hello", "call_type": call_type, "max_tokens": 20}],
+            "config": {"1": {"call_type": call_type}},
+            "protect_flash": protect_flash,
+        },
+    )
+
+
+@pytest.fixture
+def sdk_protect_gateway_post(sdk_protect_post):
+    """The same SDK path, with the real LLM gateway retry loop: only the
+    gateway client (or its absence) is synthetic. Returns (response, logs)."""
+    from agentic_eval.core.llm.llm import LLM as RealLLM
+    from sdk.views import evaluations as eval_views
+
+    def post(gateway_client, *, protect_flash=False, api_key=None):
+        def build(*args, **kwargs):
+            llm = RealLLM.__new__(RealLLM)
+            llm.provider = kwargs.get("provider")
+            llm.model_name = kwargs.get("model_name")
+            llm.temperature = kwargs.get("temperature", 0.0)
+            llm.max_tokens = kwargs.get("max_tokens")
+            llm.api_key = api_key
+            llm.org_id = None
+            llm._gateway_client = gateway_client
+            llm._requires_managed_transport = lambda model=None: False
+            llm.GATEWAY_RETRY_BACKOFF = (0, 0, 0)
+            return llm
+
+        with (
+            capture_logs() as logs,
+            patch("agentic_eval.core.llm.llm.LLM", side_effect=build),
+        ):
+            response = eval_views.StandaloneEvalView().post(
+                _sdk_protect_request(protect_flash)
+            )
+        return response, logs
+
+    return post
+
+
+_GATEWAY_REQUEST = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
+
+
+def _gateway_status_error(cls, status_code):
+    return cls(
+        f"synthetic status {status_code}",
+        response=httpx.Response(status_code, request=_GATEWAY_REQUEST),
+        body=None,
+    )
+
+
+def _failing_gateway(error):
+    gateway = Mock()
+    gateway.chat.completions.create.side_effect = error
+    return gateway
 
 
 @pytest.mark.parametrize("protect_flash", [False, True])
@@ -1023,14 +1075,109 @@ def test_flash_structured_verdict_sdk_labels(sdk_protect_post, content, label):
     assert result["output_type"] == "Pass/Fail"
 
 
+def _server_error_events(logs):
+    """The utility's and the view's error-level records (the alerting ones)."""
+    return [
+        e
+        for e in logs
+        if e.get("log_level") in ("error", "critical")
+        and str(e.get("event", "")).startswith(
+            ("Protect Eval | Failed", "Error in running standalone eval")
+        )
+    ]
+
+
+def _upstream_events(logs):
+    return [e for e in logs if e.get("event") == "protect_eval_upstream_unavailable"]
+
+
 @pytest.mark.parametrize("protect_flash", [False, True])
-def test_protect_sdk_runtime_gateway_unavailable_returns_503(
-    sdk_protect_post, protect_flash
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        pytest.param(
+            lambda: openai.APIConnectionError(request=_GATEWAY_REQUEST),
+            id="connection",
+        ),
+        pytest.param(
+            lambda: openai.APITimeoutError(request=_GATEWAY_REQUEST), id="timeout"
+        ),
+        pytest.param(
+            lambda: _gateway_status_error(openai.InternalServerError, 502), id="502"
+        ),
+        pytest.param(
+            lambda: _gateway_status_error(openai.APIStatusError, 503), id="503"
+        ),
+    ],
+)
+def test_protect_sdk_gateway_transport_outage_returns_503_with_a_warning(
+    sdk_protect_gateway_post, protect_flash, make_error
 ):
-    """No gateway response is retryable and not a verdict, nor a server bug."""
-    response = sdk_protect_post(None, protect_flash=protect_flash, unavailable=True)
-    assert response.status_code == 503
+    """A gateway outage after the retries is retryable: 503, warning only."""
+    from agentic_eval.core.llm.llm import LLM
+
+    gateway = _failing_gateway(make_error())
+    response, logs = sdk_protect_gateway_post(gateway, protect_flash=protect_flash)
+    assert response.status_code == 503, response.data
     assert response.data["code"] == "service_unavailable"
+    assert gateway.chat.completions.create.call_count == LLM.GATEWAY_MAX_ATTEMPTS
+    assert [e["log_level"] for e in _upstream_events(logs)] == ["warning"]
+    assert [
+        e["log_level"]
+        for e in logs
+        if e.get("event") == "sdk_protect_upstream_unavailable"
+    ] == ["warning"]
+    # Neither server-error record (utility or view) is written for an outage.
+    assert _server_error_events(logs) == []
+
+
+@pytest.mark.parametrize("protect_flash", [False, True])
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        pytest.param(
+            lambda: _gateway_status_error(openai.AuthenticationError, 401), id="401"
+        ),
+        pytest.param(
+            lambda: _gateway_status_error(openai.PermissionDeniedError, 403),
+            id="403",
+        ),
+        pytest.param(
+            lambda: _gateway_status_error(openai.BadRequestError, 400), id="400"
+        ),
+    ],
+)
+def test_protect_sdk_gateway_auth_or_4xx_is_not_503_and_logs_an_error(
+    sdk_protect_gateway_post, protect_flash, make_error
+):
+    """A rejected gateway request is a fault to fix, not an outage: it keeps
+    the 500 path and its error-level log, so it still alerts."""
+    response, logs = sdk_protect_gateway_post(
+        _failing_gateway(make_error()), protect_flash=protect_flash
+    )
+    assert response.status_code == 500, response.data
+    assert response.data["code"] != "service_unavailable"
+    assert _upstream_events(logs) == []
+    assert _server_error_events(logs)
+
+
+@pytest.mark.parametrize("protect_flash", [False, True])
+@pytest.mark.parametrize("api_key", [None, "synthetic-not-a-key"])
+def test_protect_sdk_missing_or_skipped_gateway_is_not_503_and_logs_an_error(
+    sdk_protect_gateway_post, protect_flash, api_key
+):
+    """No gateway client (or a gateway skipped for an api_key) is a
+    misconfiguration: 500 with an error-level log, never a retryable 503."""
+    gateway = None if api_key is None else _failing_gateway(AssertionError("unused"))
+    response, logs = sdk_protect_gateway_post(
+        gateway, protect_flash=protect_flash, api_key=api_key
+    )
+    assert response.status_code == 500, response.data
+    assert response.data["code"] != "service_unavailable"
+    assert _upstream_events(logs) == []
+    assert _server_error_events(logs)
+    if gateway is not None:
+        gateway.chat.completions.create.assert_not_called()
 
 
 @pytest.mark.parametrize(
