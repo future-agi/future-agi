@@ -123,6 +123,7 @@ from simulate.serializers.harness_environment import (
     HarnessCapabilitySelectionReportSerializer,
     HarnessCapabilitySelectionSerializer,
     HarnessCertifiedPairingPageSerializer,
+    HarnessChooseSplitSerializer,
     HarnessDefaultMoveSerializer,
     HarnessDefaultMoveValidatingSerializer,
     HarnessDraftReviewSerializer,
@@ -146,6 +147,8 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
     HarnessEnvironmentRunEvaluationsSerializer,
     HarnessEnvironmentToolCallEvaluationSerializer,
+    HarnessHistoryQuerySerializer,
+    HarnessHistoryResponseSerializer,
     HarnessLockPreviewSerializer,
     HarnessLockRefusalSerializer,
     HarnessLockVersionSerializer,
@@ -158,12 +161,16 @@ from simulate.serializers.harness_environment import (
     HarnessRunPlanQuerySerializer,
     HarnessRunPlanSerializer,
     HarnessScenarioArchiveSerializer,
+    HarnessScenarioBulkArchiveResponseSerializer,
+    HarnessScenarioBulkArchiveSerializer,
     HarnessScenarioLifecycleResponseSerializer,
     HarnessScenarioRecordsQuerySerializer,
     HarnessScenarioRecordsResponseSerializer,
     HarnessScenarioRestoreSerializer,
     HarnessScenarioRevisionsSerializer,
     HarnessScenarioRunningValidationSerializer,
+    HarnessScenarioRunsQuerySerializer,
+    HarnessScenarioRunsResponseSerializer,
     HarnessScenarioValidateResponseSerializer,
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
@@ -178,6 +185,7 @@ from simulate.serializers.harness_environment import (
     HarnessSourcePrepareSerializer,
     HarnessSourceSummarySerializer,
     HarnessSourceUploadPrepareSerializer,
+    HarnessSplitBoardSerializer,
     HarnessSuiteMemberPageSerializer,
     HarnessSuiteMemberSerializer,
     HarnessSuiteMembersQuerySerializer,
@@ -194,12 +202,17 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services import (
     harness_actor_reads,
     harness_actor_uploads,
@@ -249,11 +262,18 @@ from simulate.services.harness_verify import (
 )
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
@@ -589,6 +609,57 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(lock_preview(job))
+
+    @validated_request(responses={200: HarnessSplitBoardSerializer})
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="versions/lock-split",
+        url_name="lock_split",
+    )
+    def lock_split(self, request, pk=None):
+        """The default pair's tasks and the split each has or would get at lock: fixed
+        by an earlier lock, picked by a user, or the lock's own pick."""
+        from simulate.services.harness_versioning.locked_versions import split_board
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(split_board(job))
+
+    @viewer_denied("move a task between train and test")
+    @validated_request(
+        request_serializer=HarnessChooseSplitSerializer,
+        responses={
+            200: HarnessSplitBoardSerializer,
+            409: HarnessLockRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="versions/lock-split/choose",
+        url_name="lock_split_choose",
+    )
+    def lock_split_choose(self, request, pk=None):
+        """Move one task to train or test before the pair is locked (split null gives it
+        back to the lock's pick). A task an earlier lock fixed never moves."""
+        from simulate.services.harness_versioning.locked_versions import choose_split
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            choose_split(
+                job,
+                request.validated_data["scenario_id"],
+                request.validated_data["split"],
+                user=request.user,
+            )
+        )
 
     @validated_request(
         query_serializer=HarnessVersionDiffQuerySerializer,
@@ -1588,6 +1659,95 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(scenario_revisions(job, key))
+
+    @viewer_denied("archive scenarios")
+    @validated_request(
+        request_serializer=HarnessScenarioBulkArchiveSerializer,
+        responses={200: HarnessScenarioBulkArchiveResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_archive_scenarios",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="scenarios/archive",
+    )
+    def bulk_archive_scenarios(self, request, pk=None):
+        """Archive up to 50 scenarios in one request, returning archived rows and per-key skips."""
+        from simulate.services.harness_scenario_actions import archive_scenarios
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        return Response(
+            archive_scenarios(
+                job,
+                body["scenario_keys"],
+                reason=body.get("reason") or "",
+                user=request.user,
+            )
+        )
+
+    @validated_request(
+        query_serializer=HarnessScenarioRunsQuerySerializer,
+        responses={200: HarnessScenarioRunsResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_scenario_runs",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"scenarios/(?P<key>[^/]{1,255})/runs",
+    )
+    def scenario_runs(self, request, pk=None, key=None):
+        """Bounded per-run trial outcomes for one scenario, newest first."""
+        from simulate.selectors.harness_scenario_runs import scenario_run_history
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            scenario_run_history(
+                job,
+                key,
+                current_suite_version_id=request.validated_query_data.get(
+                    "suite_version_id"
+                ),
+                limit=request.validated_query_data["limit"],
+            )
+        )
+
+    @validated_request(
+        query_serializer=HarnessHistoryQuerySerializer,
+        responses={200: HarnessHistoryResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_scenarios_history",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="scenarios/history",
+    )
+    def scenarios_history(self, request, pk=None):
+        """Chronological history combining suite/environment versions, runs and evidence imports."""
+        from simulate.selectors.harness_history import environment_history
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        return Response(
+            environment_history(
+                job,
+                kinds=query.get("kind") or None,
+                limit=query["limit"],
+                before=query.get("before"),
+                before_id=query.get("before_id"),
+                versioning_enabled=version_reads.versioning_enabled(),
+            )
+        )
 
     @viewer_denied("save environment drafts")
     @validated_request(
@@ -2681,6 +2841,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 scenario_keys=scenario_keys,
                 hidden=hidden,
                 split=query.get("split"),
+                trials=query.get("trials", 1),
             )
         )
 
@@ -2698,6 +2859,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         from simulate.models import TestExecution
         from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_cost import run_cost_summaries
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare import run_versions
@@ -2768,6 +2930,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
+        costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = _execution_payload(
                 run,
@@ -2776,6 +2939,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 pinned=pinned.get(str(run.id)) or {},
                 resume=resumes[run.id],
                 connected_calls=connected[str(run.id)],
+                cost=costs[run.id],
             )
         return Response(page)
 
@@ -2861,6 +3025,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": "Environment not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(job)
         job.name = request.validated_data["name"]
         # The list sorts and reports "last updated" from this column, so a
         # rename that left it alone would show a stale time on the row it just
@@ -2895,7 +3062,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
@@ -3650,3 +3820,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # list's clock beats a special case for a no-op request.
             _touch_content(job)
         return Response(environment_detail(job))
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized build sandbox logs for one environment."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        job = self._job(request, pk, designs=True, adaptations=True)
+        if job is None or job.verify_of_id is not None:
+            return self._not_found()
+        filters, download = filters_from_request(request)
+        payload = build_job_sandbox_logs(job, scope="build", filters=filters)
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"environment-{job.id}",
+        )

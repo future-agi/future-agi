@@ -1806,19 +1806,34 @@ class TestOneAgentPerRepository:
         assert again.created is False
         assert again.definition.id == job.agent_version.agent_definition_id
 
+    def test_a_build_on_the_default_branch_naming_no_entry_is_the_agents_page_agent(
+        self, client, user, workspace, gates
+    ):
+        body = _repo(values=VALUES)
+        del body["source"]["ref"]
+        with patch(
+            "simulate.services.agent_connect._default_branch", return_value="main"
+        ):
+            job = _job(_post(client, workspace, body))
+            again = _connected_from_agents_page(user, workspace, entry="agent.py")
+
+        assert again.created is False
+        assert again.definition.id == job.agent_version.agent_definition_id
+        assert _definitions(user.organization).count() == 1
+
     @pytest.mark.parametrize(
-        "other",
+        ("base_entry", "other"),
         [
-            {"subfolder": "billing"},
-            {"entry": "billing/agent.py"},
-            {"ref": "dev"},
+            (None, {"subfolder": "billing"}),
+            ("support/agent.py", {"entry": "billing/agent.py"}),
+            (None, {"ref": "dev"}),
         ],
         ids=["folder", "entry", "branch"],
     )
     def test_another_folder_entry_or_branch_gets_its_own_agent(
-        self, client, user, workspace, gates, other
+        self, client, user, workspace, gates, base_entry, other
     ):
-        base = _job(_post(client, workspace, _repo(values=VALUES)))
+        base = _job(_post(client, workspace, _repo(values=VALUES, entry=base_entry)))
         entry = other.pop("entry", None)
 
         job = _job(_post(client, workspace, _repo(values=VALUES, entry=entry, **other)))
@@ -2000,6 +2015,120 @@ class TestOneAgentPerRepository:
         assert response.status_code == 200, response.content
         present = {check["id"]: check["status"] for check in response.json()["checks"]}
         assert present["credentials_present"] == "passed"
+
+    def test_preflight_names_the_connected_agents_rejected_keys_from_its_check(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=connected.version.id
+        ).update(preflight_report={"rejected": ["OPENAI_API_KEY", "VAPI_API_KEY"]})
+
+        with patch(STORED_PROBES) as probes:
+            response = client.post(
+                PREFLIGHT_URL,
+                _repo(values={"VAPI_API_KEY": "val-vapi-1"}),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        probes.assert_not_called()
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["ready_to_submit"] is False
+        assert body["rejected"] == ["OPENAI_API_KEY", "VAPI_API_KEY"]
+        assert body["agent_definition_id"] == str(connected.definition.id)
+        keys = next(
+            check for check in body["checks"] if check["id"] == "connected_agent_keys"
+        )
+        assert keys["status"] == "failed"
+        assert keys["missing"] == ["OPENAI_API_KEY", "VAPI_API_KEY"]
+
+    def test_a_build_sending_a_live_key_is_refused_on_the_agents_dead_key(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services.harness_credential_probes import ProbeResult
+
+        connected = _connected_from_agents_page(user, workspace)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        def dead_stored_key(values):
+            if values.get("OPENAI_API_KEY") != AGENT_VALUES["OPENAI_API_KEY"]:
+                return []
+            return [
+                ProbeResult(
+                    "openai",
+                    "OpenAI",
+                    ("OPENAI_API_KEY",),
+                    False,
+                    "OpenAI rejected OPENAI_API_KEY (HTTP 401)",
+                    rejected=True,
+                )
+            ]
+
+        with patch(STORED_PROBES, side_effect=dead_stored_key):
+            response = _post(
+                client, workspace, _repo(values={"OPENAI_API_KEY": "val-openai-live"})
+            )
+
+        assert response.status_code == 422, response.content
+        body = response.json()
+        assert body["error"] == "agent_preflight_failed"
+        assert body["preflight_report"]["rejected"] == ["OPENAI_API_KEY"]
+        assert body["agent_definition_id"] == str(connected.definition.id)
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+
+    def test_an_adaptation_keeps_the_version_it_adapts(self, user, workspace):
+        _connected_from_agents_page(user, workspace)
+        body = _repo()
+        scope = (user.organization.id, workspace.id)
+
+        reused = service.reused_agent_runtime(*scope, body)
+        body["metadata"]["adaptation"] = {"agent_version_id": str(uuid.uuid4())}
+        adapted = service.reused_agent_runtime(*scope, body)
+
+        assert reused is not None
+        assert adapted is None
+
+
+STORED_PROBES = "simulate.services.harness_agent_versions._probe_values"
+
+
+class TestPreflightRejectedNames:
+    def test_every_key_a_provider_refused_is_named_once(self, client, workspace, gates):
+        from simulate.services.harness_credential_probes import ProbeResult
+
+        gates.scan.return_value = ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 3)
+        gates.probe.return_value = [
+            ProbeResult(
+                "vapi_target",
+                "Vapi assistant",
+                ("VAPI_API_KEY",),
+                False,
+                "Vapi assistant lookup rejected VAPI_API_KEY (HTTP 401)",
+                rejected=True,
+            ).as_dict(),
+            ProbeResult(
+                "openai",
+                "OpenAI",
+                ("OPENAI_API_KEY",),
+                False,
+                "Couldn't reach OpenAI (ConnectTimeout); try again",
+                retryable=True,
+            ).as_dict(),
+        ]
+
+        response = client.post(
+            PREFLIGHT_URL,
+            _vapi(),
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["rejected"] == ["VAPI_API_KEY"]
+        assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
 
 
 def _agents_page_vapi(auth_client, **overrides):

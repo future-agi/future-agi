@@ -216,6 +216,18 @@ _CHAT_RUNTIME_PATH = (
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
+# The platform model routing a long-lived ALK process in a sandbox runs with.
+MODEL_ROUTING_EXPORTS = frozenset(
+    {
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "CLAUDE_CODE_USE_VERTEX",
+    }
+)
 # Where the builder chat keeps its spend ledger (ALK reads ALK_SPEND_JOURNAL); a build runs
 # as a chat turn, so its spend is here. Outside /work/authoring: a chat beside a CLI build
 # would otherwise overwrite that build's cost.json, and checkpoints of that directory would
@@ -526,15 +538,18 @@ _ADAPTATION_MAX_BYTES = 64 * 1024 * 1024
 _ADAPTATION_TOO_LARGE_EXIT = 90
 
 
-def _extract_adaptation(body: bytes, directory: str) -> bool:
+def _extract_adaptation(
+    body: bytes, directory: str, *, max_bytes: int | None = None
+) -> bool:
     """Unpack an adaptation's output, or say that it can't be: the builder's session writes the
     directory it is packed from."""
+    limit = _ADAPTATION_MAX_BYTES if max_bytes is None else max_bytes
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             total = 0
             for member in archive:
                 total += member.size
-                if total > _ADAPTATION_MAX_BYTES:
+                if total > limit:
                     return False
             archive.extractall(directory, filter="data")
     except (tarfile.TarError, OSError, EOFError, zlib.error):
@@ -1345,6 +1360,7 @@ FAILURE_CAUSES = frozenset(
         "dependency_not_ready_in_time",
         "chat_target_timeout",
         "chat_target_refused",
+        "chat_target_failed",
     }
 )
 UNKNOWN_FAILURE_CAUSE = "unknown"
@@ -2213,6 +2229,28 @@ def attach_observability_export_secret_refs(
     agent["secret_refs"] = refs
     dispatched["agent"] = agent
     return dispatched
+
+
+def _with_policy_endpoint(payload: Mapping[str, Any], base_url: str) -> dict[str, Any]:
+    """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
+    which ALK hands only to the relay in front of the agent (RL path B)."""
+    from simulate.services.rl_runs import POLICY_SECRET_ALIAS, POLICY_SECRET_PURPOSE
+
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata["policy_endpoint"] = {"base_url": base_url}
+    document["metadata"] = metadata
+    agent = dict(document.get("agent") or {})
+    agent["secret_refs"] = {
+        **(agent.get("secret_refs") or {}),
+        POLICY_SECRET_ALIAS: {
+            "manager": "platform-config",
+            "key": POLICY_SECRET_ALIAS,
+            "purpose": POLICY_SECRET_PURPOSE,
+        },
+    }
+    document["agent"] = agent
+    return document
 
 
 def _ingest_key_values(organization_id: Any) -> tuple[str, ...]:
@@ -3299,6 +3337,18 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        from simulate.services.phone_telephony import (
+            refuse_while_platform_telephony_paused,
+        )
+
+        # A run or rerun that would call over the platform LiveKit project stops while
+        # it is paused, before source, attempt or sandbox. Its credential names resolve
+        # `auto` as the egress policy does; resolve_authored_connector below only ever
+        # turns `auto` into LiveKit, which needs no platform telephony.
+        credential_names = (job.payload.get("agent") or {}).get("secret_refs") or {}
+        refuse_while_platform_telephony_paused(
+            job.payload, _effective_connector(job.payload, credential_names)
+        )
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))
@@ -3319,7 +3369,10 @@ class HostedHarnessGateway:
             assembly_error = bundle_cache.assembly_unavailable()
         certify = assembled is not None and not assembled.hit
         authoring_archive = None if reviewed else _authoring_archive_for(job)
-        from simulate.services.harness_designs import design_launch_for
+        from simulate.services.harness_designs import (
+            design_launch_for,
+            with_design_attempt,
+        )
         from simulate.services.harness_releases import (
             CODE_AGENT,
             adaptation_launch_for,
@@ -3328,17 +3381,23 @@ class HostedHarnessGateway:
             customization_launch_for,
             release_launch_for,
         )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_egress_domains,
+            benchmark_launch_for,
+        )
 
         # A run of a composition receives immutable releases instead of an authoring archive;
         # an adaptation receives the releases it adapts the agent to and runs nothing else; a
-        # design receives its template, its documents and, continued, its checkpoint.
+        # design receives its template, its documents and, continued, its checkpoint; a public
+        # benchmark worker runs parity/sealing inside E2B.
         release = release_launch_for(job)
         adaptation = adaptation_launch_for(job)
         design = design_launch_for(job)
         # A copy of a ready environment receives the releases its builder starts from.
         customization = customization_launch_for(job)
+        benchmark_job = benchmark_launch_for(job)
         # What is staged in the sandbox: a job carries one of these at most.
-        staged = release or adaptation or design or customization
+        staged = release or adaptation or design or customization or benchmark_job
         payload = dict(job.payload)
         if authoring_archive is not None:
             # Resolve cached authoring created before connector resolution shipped as well as
@@ -3367,6 +3426,7 @@ class HostedHarnessGateway:
         if (
             authoring_archive is None
             and customization is None
+            and benchmark_job is None
             and not (payload.get("metadata") or {}).get("simulation_only")
             and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
         ):
@@ -3398,6 +3458,13 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
+        # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
+        # the relay in front of the agent reads it.
+        policy = policy_launch(job)
+        if policy is not None:
+            secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
         # before any sandbox exists: no launch reads a connector from key names.
         connector_error = _explicit_connector_refusal(payload, secrets_map)
@@ -3431,6 +3498,7 @@ class HostedHarnessGateway:
             and adaptation is None
             and design is None
             and customization is None
+            and benchmark_job is None
             and seed_profile is None
             else ({}, "")
         )
@@ -3469,6 +3537,26 @@ class HostedHarnessGateway:
                     ),
                 ]
             )
+        if benchmark_job is not None:
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *benchmark_job_egress_domains(job)]
+            )
+        if policy is not None:
+            # The agent's model is the trainer's: the provider hosts its own keys would open
+            # stay closed, so it cannot answer without the trainer. Hosts the run itself needs
+            # (the trainer's, the simulator's providers and gateway, Platform) stay open.
+            # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
+            # a customer wildcard covering one, or unrestricted egress leaves it reachable;
+            # policy_not_called still leaves such an episode unlabelled.
+            policy_host = _hostname_from_url(policy[0])
+            needed = _provider_egress_domains(simulator_env) | {
+                policy_host,
+                platform_host,
+                _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+            }
+            allowed_domains -= _provider_egress_domains(secrets_map) - needed
+            if policy_host:
+                allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -3508,6 +3596,8 @@ class HostedHarnessGateway:
         dispatch_payload = _with_used_scenario_keys(
             _with_simulation_mark(dispatch_payload, simulation_mark), job
         )
+        if policy is not None:
+            dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
         )
@@ -3554,6 +3644,11 @@ class HostedHarnessGateway:
         dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
         if design is not None:
             dispatch_payload["metadata"] = design.guest_metadata(
+                dispatch_payload["metadata"], attempt.id
+            )
+        elif customization is not None:
+            # A copy runs the same design control process, which needs its attempt too.
+            dispatch_payload["metadata"] = with_design_attempt(
                 dispatch_payload["metadata"], attempt.id
             )
         self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
@@ -3746,7 +3841,11 @@ class HostedHarnessGateway:
                 "mkdir -p /work/authoring && "
                 "tar -xzf /work/authoring.tar.gz -C /work/authoring && "
                 "rm /work/authoring.tar.gz; fi && "
-                + (f"{staged.prepare_command} && " if staged is not None else "")
+                + (
+                    f"{staged.prepare_command} && "
+                    if staged is not None and staged.prepare_command
+                    else ""
+                )
                 + (f"{reviewed_builds.PRIVATE_PERMISSIONS} && " if reviewed else "")
                 + "tar -xzf /work/source.tar.gz -C /work && "
                 "rm /work/source.tar.gz && "
@@ -3819,6 +3918,7 @@ class HostedHarnessGateway:
                 and adaptation is None
                 and design is None
                 and customization is None
+                and benchmark_job is None
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             )
             bundle_command = (
@@ -3900,6 +4000,9 @@ class HostedHarnessGateway:
             elif customization is not None:
                 # A copy is designed by the builder; the design's control process waits for it.
                 steps = [SandboxCommandStep(customization.command)]
+            elif benchmark_job is not None:
+                # Public benchmark parity/seal runs exclusively inside E2B.
+                steps = [SandboxCommandStep(benchmark_job.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
                 steps = [SandboxCommandStep(release.bundle_command)]
@@ -4668,16 +4771,7 @@ class HostedHarnessGateway:
             chat_exports = {
                 name: value
                 for name, value in simulator_env.items()
-                if name
-                in {
-                    "ALK_HARNESS",
-                    "ALK_HARNESS_MODEL",
-                    "AGENTCC_BASE_URL",
-                    "AGENTCC_API_KEY",
-                    "ALK_CLAUDE_GATEWAY_URL",
-                    "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "CLAUDE_CODE_USE_VERTEX",
-                }
+                if name in MODEL_ROUTING_EXPORTS
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
@@ -4731,7 +4825,13 @@ class HostedHarnessGateway:
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
+                from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
+                # A path-B run's trainer key is scrubbed from the sandbox's logs too.
+                policy = policy_launch(attempt.job)
+                if policy is not None:
+                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
@@ -5868,12 +5968,19 @@ class HostedHarnessGateway:
             customization_of,
             customization_settled,
         )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_of,
+            benchmark_job_settled,
+            complete_benchmark_job,
+        )
 
         if adaptation_settled(job):
             # A worker died after recording it: only its run and its sandbox's end are left.
             return self._end_adaptation(attempt, complete_adaptation(job, None))
         if customization_settled(job):
             return self._end_adaptation(attempt, complete_customization(job, None))
+        if benchmark_job_settled(job):
+            return self._end_adaptation(attempt, complete_benchmark_job(job, None))
 
         try:
             observation = self.inspect(attempt)
@@ -5975,6 +6082,8 @@ class HostedHarnessGateway:
             return self._finish_design(attempt)
         if exit_code in {0, 2} and customization_of(job) is not None:
             return self._finish_customization(attempt)
+        if exit_code in {0, 2} and benchmark_job_of(job) is not None:
+            return self._finish_benchmark_job(attempt)
         if exit_code == 0 and reviewed_builds.sourced(job):
             sandbox = self.client.get(
                 str(attempt.provider_ref),
@@ -6354,7 +6463,44 @@ class HostedHarnessGateway:
                         # A checkpoint that can't be kept never will be.
                         job = fail_customization(attempt.job, exc.code, exc.message)
             else:
-                job = complete_customization(attempt.job, output)
+                job = complete_customization(attempt.job, output, attempt.id)
+        return self._end_adaptation(attempt, job)
+
+    def _finish_benchmark_job(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle a public benchmark parity/seal worker job from `/work/benchmark-output`,
+        then clean up through the normal attempt protocol."""
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            BENCHMARK_OUTPUT,
+            BENCHMARK_OUTPUT_MAX_BYTES,
+            complete_benchmark_job,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {BENCHMARK_OUTPUT} && "
+            f"tar -czf /tmp/benchmark-output.tar.gz -C {BENCHMARK_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/benchmark-output.tar.gz)" '
+            f"-le {BENCHMARK_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "benchmark_output_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = sandbox.fs.download_file("/tmp/benchmark-output.tar.gz", 300)
+                if _extract_adaptation(
+                    body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
+                ):
+                    output = Path(directory)
+            job = complete_benchmark_job(attempt.job, output)
         return self._end_adaptation(attempt, job)
 
     def _end_adaptation(
@@ -7137,6 +7283,8 @@ _SERVER_ONLY_METADATA = (
     "source_review_basis",
     "source_review_receipt",
     "assigned_source_cases",
+    # Names the stored key; the launch sends the sandbox its own view (``_with_policy_endpoint``).
+    "policy_endpoint",
 )
 
 
@@ -7253,7 +7401,7 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return briefing_evals(
             job.organization,
             job.workspace,
-            "" if seeded else _authored_modality(job),
+            "" if seeded else authored_modality(job),
             artifact_level=getattr(job, "artifact_level", None),
         )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
@@ -7264,20 +7412,34 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return []
 
 
-def _authored_modality(job: Any) -> str:
-    """Voice or text where a contract has been authored, empty where none exists yet.
-
-    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
-    contract that really says text, or a voice run is filtered down to the wrong catalogue.
-    """
+def _contract_modalities(job: Any) -> Iterator[str]:
+    """The modality each of a job's authored contracts states, lowercased as written."""
     for output in job.stage_outputs or []:
         if not isinstance(output, dict) or output.get("kind") != "contract":
             continue
         data = output.get("data")
-        if isinstance(data, dict):
-            authored = str(data.get("modality") or "").lower()
-            if authored in {"text", "voice"}:
-                return authored
+        if isinstance(data, dict) and (authored := str(data.get("modality") or "")):
+            yield authored.lower()
+
+
+def contract_modality(job: Any) -> str:
+    """The modality a job's authored contract states, as written (a build writes ``chat``
+    for a text agent); empty where none exists yet."""
+    return next(_contract_modalities(job), "")
+
+
+def authored_modality(job: Any) -> str:
+    """Voice or text where a contract has been authored, empty where none exists yet.
+
+    Builds write "chat" for a chat agent; it is the same modality as "text" and reads as text.
+    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
+    contract that really says text, or a voice run is filtered down to the wrong catalogue.
+    """
+    for authored in _contract_modalities(job):
+        if authored in {"chat", "text"}:
+            return "text"
+        if authored == "voice":
+            return authored
     return ""
 
 

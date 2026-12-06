@@ -57,7 +57,9 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
+from simulate.selectors.run_resume import unfinished_summaries
 from simulate.selectors.runs import planned_scenario_count, user_executions
+from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
     CallExecutionStatusUpdateSerializer,
@@ -1011,6 +1013,7 @@ class RunTestExecutionView(APIView):
             200: RunTestExecutionResponseSerializer,
             400: RunTestErrorResponseSerializer,
             404: RunTestErrorResponseSerializer,
+            422: RunLimitRefusalSerializer,
             500: RunTestErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -1035,6 +1038,7 @@ class RunTestExecutionView(APIView):
                 deleted=False,
             )
 
+            is_voice_agent = False
             if run_test.agent_definition:
                 from simulate.services.hosted_runner import agent_field_for_run
 
@@ -1044,7 +1048,8 @@ class RunTestExecutionView(APIView):
                 agent_type = agent_field_for_run(
                     run_test, "agent_type", run_test.agent_definition.agent_type
                 )
-                if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
+                is_voice_agent = agent_type == AgentDefinition.AgentTypeChoices.VOICE
+                if is_voice_agent:
                     forbidden = _voice_sim_gate_response(user_organization, self.gm)
                     if forbidden is not None:
                         return forbidden
@@ -1052,6 +1057,7 @@ class RunTestExecutionView(APIView):
             # Get parameters from the runtime-validated request contract.
             scenario_ids = request.validated_data.get("scenario_ids", [])
             simulator_id = request.validated_data.get("simulator_id", None)
+            requested_max_credits = request.validated_data.get("max_credits")
             # select_all = request.data.get("select_all", False)
 
             # Get all available scenario IDs for this run test
@@ -1082,6 +1088,17 @@ class RunTestExecutionView(APIView):
             # Compose/process environment or seeded world.
             repository_execution = _latest_repository_harness_execution(run_test)
             if repository_execution is not None:
+                if requested_max_credits is not None:
+                    from simulate.services.hosted_harness import HostedHarnessError
+
+                    return Response(
+                        HostedHarnessError(
+                            "run_limit_unavailable",
+                            "Run credit limits must be set on the environment run endpoint for repository harness runs.",
+                            status_code=422,
+                        ).as_dict(),
+                        status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    )
                 if set(map(str, final_scenario_ids)) != set(
                     map(str, repository_execution.scenario_ids or [])
                 ):
@@ -1089,9 +1106,16 @@ class RunTestExecutionView(APIView):
                         "Repository harness reruns currently require the complete saved scenario "
                         "suite so the recreated environment and seeded worlds remain aligned."
                     )
-                queued = _dispatch_repository_harness_rerun(
-                    repository_execution, environment_values={}
-                )
+                from simulate.services.hosted_harness import HostedHarnessError
+
+                try:
+                    queued = _dispatch_repository_harness_rerun(
+                        repository_execution, environment_values={}
+                    )
+                except HostedHarnessError as exc:
+                    if exc.code not in _CREDENTIALS_RERUN_REFUSALS:
+                        raise
+                    return Response(exc.as_dict(), status=exc.status_code)
                 return Response(
                     {
                         "message": (
@@ -1107,12 +1131,42 @@ class RunTestExecutionView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
+            from simulate.services.harness_usage import resolve_run_limit
+            from simulate.services.hosted_harness import HostedHarnessError
+
+            use_hosted_runner = getattr(
+                app_settings, "HOSTED_RUNNER_ENABLED", False
+            ) and self._hosted_runner_eligible(run_test)
+            # Only the native voice paths (CallExecutionWorkflow / legacy TestExecutor)
+            # enforce per-run credit limits per call. SimulationRunnerWorkflow and
+            # non-voice native paths have no per-call credit gate, so never promise a cap.
+            enforces_run_limit = is_voice_agent and not use_hosted_runner
+            if enforces_run_limit:
+                try:
+                    resolved_max_credits = resolve_run_limit(
+                        run_test.workspace_id,
+                        requested_max_credits,
+                        apply_policy=True,
+                        voice=True,
+                    )
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
+            else:
+                if requested_max_credits is not None:
+                    return Response(
+                        HostedHarnessError(
+                            "run_limit_unavailable",
+                            "Run credit limits are not enforced on this execution path.",
+                            status_code=422,
+                        ).as_dict(),
+                        status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    )
+                resolved_max_credits = None
+
             # Route to the hosted runner (released SDK) when enabled and the run
             # is eligible; otherwise fall through to the native Temporal/Celery
             # paths. Default off — existing flows are unaffected.
-            if getattr(
-                app_settings, "HOSTED_RUNNER_ENABLED", False
-            ) and self._hosted_runner_eligible(run_test):
+            if use_hosted_runner:
                 result = self._execute_with_hosted_runner(
                     run_test=run_test,
                     scenario_ids=final_scenario_ids,
@@ -1124,6 +1178,8 @@ class RunTestExecutionView(APIView):
                     run_test=run_test,
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
+                    max_credits=resolved_max_credits,
+                    track_run_budget=enforces_run_limit,
                 )
             else:
                 # Execute the test using the legacy test executor (Celery)
@@ -1132,6 +1188,8 @@ class RunTestExecutionView(APIView):
                     user_id=str(request.user.id),
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
+                    max_credits=resolved_max_credits,
+                    track_run_budget=enforces_run_limit,
                 )
 
             if result["success"]:
@@ -1146,6 +1204,7 @@ class RunTestExecutionView(APIView):
                         "scenario_ids": [
                             str(scenario_id) for scenario_id in final_scenario_ids
                         ],
+                        "max_credits": resolved_max_credits,
                     },
                     status=status.HTTP_200_OK,
                 )
@@ -1160,7 +1219,12 @@ class RunTestExecutionView(APIView):
             )
 
     def _execute_with_temporal(
-        self, run_test: RunTest, scenario_ids: list[str], simulator_id: str | None
+        self,
+        run_test: RunTest,
+        scenario_ids: list[str],
+        simulator_id: str | None,
+        max_credits: int | None = None,
+        track_run_budget: bool = False,
     ) -> dict:
         """
         Execute test using Temporal workflow.
@@ -1168,6 +1232,10 @@ class RunTestExecutionView(APIView):
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
         """
+        from simulate.services.harness_usage import (
+            NATIVE_RUN_BUDGET_KEY,
+            is_cloud_billing_active,
+        )
         from simulate.temporal.client import start_test_execution_workflow
 
         try:
@@ -1181,6 +1249,16 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
+            exec_metadata: dict = {
+                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+            }
+            if track_run_budget and (
+                max_credits is not None or is_cloud_billing_active()
+            ):
+                exec_metadata[NATIVE_RUN_BUDGET_KEY] = {
+                    "max_credits": max_credits,
+                    "eval_cost_usd": "0.0000",
+                }
             # Create TestExecution record
             test_execution = TestExecution.objects.create(
                 run_test=run_test,
@@ -1192,9 +1270,7 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
-                execution_metadata={
-                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-                },
+                execution_metadata=exec_metadata,
             )
 
             # Start Temporal workflow
@@ -1263,7 +1339,10 @@ class RunTestExecutionView(APIView):
         return resolve_runner_mode(run_test.agent_definition, agent_version)
 
     def _execute_with_hosted_runner(
-        self, run_test: RunTest, scenario_ids: list[str], simulator_id: str | None
+        self,
+        run_test: RunTest,
+        scenario_ids: list[str],
+        simulator_id: str | None,
     ) -> dict:
         """Dispatch the run to the hosted simulation-runner (released SDK).
 
@@ -1285,6 +1364,9 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
+            exec_metadata: dict = {
+                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+            }
             test_execution = TestExecution.objects.create(
                 run_test=run_test,
                 status=TestExecution.ExecutionStatus.PENDING,
@@ -1295,9 +1377,7 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
-                execution_metadata={
-                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-                },
+                execution_metadata=exec_metadata,
             )
             call_execution_ids = precreate_alk_sim_call_executions(test_execution)
 
@@ -5965,6 +6045,7 @@ class RunTestExecutionsView(APIView):
             stops = stop_summaries(
                 test_execution.id for test_execution in result_page or []
             )
+            unfinished = unfinished_summaries(list(result_page or []))
 
             for test_execution in result_page:
                 # Use annotated values instead of querying
@@ -6148,6 +6229,7 @@ class RunTestExecutionsView(APIView):
                         **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
+                        "unfinished": unfinished.get(test_execution.id),
                     }
                 )
 
@@ -7053,9 +7135,17 @@ def _latest_repository_harness_execution(run_test):
     return None
 
 
-# Refusals of a rerun with changed credentials, answered as the harness states them.
+# Refusals of a saved-environment rerun answered as the harness states them: those of
+# changed credentials, and a pause of the platform telephony its calls need.
 _CREDENTIALS_RERUN_REFUSALS = frozenset(
-    {"agent_preflight_failed", "credential_blob_too_large", "version_not_runnable"}
+    {
+        "agent_preflight_failed",
+        "credential_blob_too_large",
+        "platform_telephony_paused",
+        "version_not_runnable",
+        "run_limit_unpriced",
+        "run_limit_unavailable",
+    }
 )
 
 
@@ -7145,7 +7235,8 @@ class CallExecutionRerunView(APIView):
             202: RerunCallsResponseSerializer,
             400: ErrorResponseSerializer,
             404: ErrorResponseSerializer,
-            409: ErrorResponseSerializer,
+            409: RunLimitRefusalSerializer,
+            422: RunLimitRefusalSerializer,
             500: ErrorResponseSerializer,
             503: ErrorResponseSerializer,
         },
@@ -7188,15 +7279,55 @@ class CallExecutionRerunView(APIView):
                 )
 
             rerun_type = request.validated_data["rerun_type"]
+            requested_max_credits = request.validated_data.get("max_credits")
             if request.validated_data.get("unfinished_only"):
                 # Resume: the calls an interrupted run did not finish, in that same run.
+                from simulate.selectors.run_resume import (
+                    native_has_usage_refusal,
+                    resumable_job,
+                )
                 from simulate.services.hosted_harness import (
                     HostedHarnessError,
                     resume_run,
                 )
+                from simulate.services.native_run_budget import (
+                    resume_native_voice_run,
+                )
+
+                if resumable_job(test_execution) is None and native_has_usage_refusal(
+                    test_execution
+                ):
+                    try:
+                        resumed = resume_native_voice_run(
+                            test_execution,
+                            user=request.user,
+                            organization=user_organization,
+                            max_credits=requested_max_credits,
+                            create_rerun_call_execution=_create_rerun_call_execution,
+                        )
+                    except HostedHarnessError as exc:
+                        return Response(exc.as_dict(), status=exc.status_code)
+                    return Response(
+                        {
+                            "message": "The calls that did not finish are running again in this run",
+                            "test_execution_id": str(test_execution.id),
+                            "rerun_type": rerun_type,
+                            "total_processed": len(resumed),
+                            "successful_reruns": [str(call_id) for call_id in resumed],
+                            "failed_reruns": [],
+                            "success_count": len(resumed),
+                            "failure_count": 0,
+                            "dispatch_error": None,
+                        },
+                        status=status.HTTP_202_ACCEPTED,
+                    )
 
                 try:
-                    resumed = resume_run(test_execution, user=request.user)
+                    resumed = resume_run(
+                        test_execution,
+                        user=request.user,
+                        max_credits=requested_max_credits,
+                    )
                 except HostedHarnessError as exc:
                     return Response(exc.as_dict(), status=exc.status_code)
                 return Response(
@@ -7381,6 +7512,18 @@ class CallExecutionRerunView(APIView):
                     },
                     status=status.HTTP_202_ACCEPTED,
                 )
+
+            if rerun_type == "call_and_eval":
+                from simulate.services.hosted_harness import HostedHarnessError
+                from simulate.services.native_run_budget import (
+                    prepare_native_chosen_call_rerun,
+                )
+
+                try:
+                    prepare_native_chosen_call_rerun(test_execution.id)
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
+                test_execution.refresh_from_db(fields=["execution_metadata"])
 
             # Process each call execution
             successful_reruns = []
@@ -7929,8 +8072,19 @@ class TestExecutionRerunView(APIView):
                             source_execution, environment_values={}
                         )
                     except Exception as dispatch_error:
-                        from simulate.services.hosted_harness import is_harness_refusal
+                        from simulate.services.hosted_harness import (
+                            HostedHarnessError,
+                            is_harness_refusal,
+                        )
 
+                        if (
+                            isinstance(dispatch_error, HostedHarnessError)
+                            and dispatch_error.code in _CREDENTIALS_RERUN_REFUSALS
+                        ):
+                            return Response(
+                                dispatch_error.as_dict(),
+                                status=dispatch_error.status_code,
+                            )
                         if is_harness_refusal(dispatch_error):
                             # A refusal of the request, not a fault: no error event.
                             logger.warning(
