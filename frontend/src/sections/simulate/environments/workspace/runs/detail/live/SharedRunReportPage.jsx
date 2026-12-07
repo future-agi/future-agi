@@ -143,7 +143,7 @@ function FilterPill({ label, count, active, onClick }) {
       label={`${label} ${count}`}
       sx={{
         borderColor: active ? "text.primary" : "divider",
-        bgcolor: active ? "action.selected" : "background.paper",
+        bgcolor: active ? "action.selected" : "transparent",
         color: active ? "text.primary" : "text.secondary",
       }}
     />
@@ -418,7 +418,7 @@ function CriticalScenariosBar({ critical }) {
           <Box sx={{ flexGrow: failed, bgcolor: "status.danger.solid" }} />
         )}
         {remaining > 0 && (
-          <Box sx={{ flexGrow: remaining, bgcolor: "action.hover" }} />
+          <Box sx={{ flexGrow: remaining, bgcolor: "divider" }} />
         )}
       </Box>
     </Section>
@@ -469,7 +469,7 @@ function StopHistorySection({ stops }) {
                 borderRadius: "6px",
                 border: "1px solid",
                 borderColor: "divider",
-                bgcolor: "background.default",
+                bgcolor: "background.neutral",
               }}
             >
               <Stack
@@ -869,11 +869,7 @@ export default function SharedRunReportPage({ token: tokenProp = null }) {
 
             {/* Additive counts */}
             {metricItems.length > 0 && (
-              <MetricStrip
-                items={metricItems}
-                wrap
-                sx={{ bgcolor: "background.paper" }}
-              />
+              <MetricStrip items={metricItems} wrap />
             )}
 
             {/* Critical scenarios bar */}
@@ -973,7 +969,7 @@ export default function SharedRunReportPage({ token: tokenProp = null }) {
                     >
                       <Table size="small">
                         <TableHead>
-                          <TableRow sx={{ bgcolor: "background.default" }}>
+                          <TableRow sx={{ bgcolor: "background.neutral" }}>
                             <TableCell
                               sx={{
                                 fontSize: 12,

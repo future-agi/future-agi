@@ -128,12 +128,16 @@ export const coloursOf = (theme) => ({
   line: theme.palette.divider,
   code: theme.palette.background.neutral,
   paper: theme.palette.background.paper,
-  bad: theme.palette.error.main,
-  warn: theme.palette.warning.main,
+  bad: theme.palette.status?.danger?.fg ?? theme.palette.error.main,
+  warn: theme.palette.status?.warning?.solid ?? theme.palette.warning.main,
   sel: alpha(theme.palette.primary.main, 0.08),
   selLine: theme.palette.primary.main,
   hover: theme.palette.action.hover,
-  onColour: theme.palette.common.white,
+  onColour: theme.palette.status?.danger?.onSolid ?? theme.palette.common.white,
+  onBad: theme.palette.status?.danger?.onSolid ?? theme.palette.common.white,
+  onWarn:
+    theme.palette.status?.warning?.onSolid ??
+    theme.palette.warning.contrastText,
 });
 
 /* Where everything sits for a width: lane x positions, lane heads, and each

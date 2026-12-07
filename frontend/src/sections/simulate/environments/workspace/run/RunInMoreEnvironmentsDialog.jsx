@@ -865,7 +865,7 @@ export default function RunInMoreEnvironmentsDialog({
               width: 420,
               maxWidth: "calc(100vw - 32px)",
               mt: 0.5,
-              bgcolor: "background.paper",
+              bgcolor: "background.overlay",
               backgroundImage: "none",
               backdropFilter: "none",
               WebkitBackdropFilter: "none",

@@ -202,7 +202,7 @@ function resolveSubGoalAppearance(subgoal, trialState) {
       return {
         status: "loading",
         note: LIVE_RUN_COPY.rightPane.subgoalGrading,
-        noteColor: "primary.main",
+        noteColor: "status.discovery.fg",
         nameColor: "text.secondary",
         nameWeight: 500,
         isLoading: true,
@@ -212,7 +212,7 @@ function resolveSubGoalAppearance(subgoal, trialState) {
       return {
         status: "loading",
         note: LIVE_RUN_COPY.rightPane.subgoalPending,
-        noteColor: "primary.main",
+        noteColor: "status.discovery.fg",
         nameColor: "text.secondary",
         nameWeight: 500,
         isLoading: true,
@@ -234,7 +234,7 @@ function resolveSubGoalAppearance(subgoal, trialState) {
     return {
       status: "unmeasured",
       note: LIVE_RUN_COPY.rightPane.subgoalUnmeasured,
-      noteColor: "text.disabled",
+      noteColor: "text.tertiary",
       nameColor: "text.tertiary",
       nameWeight: 400,
       isLoading: false,
@@ -245,7 +245,7 @@ function resolveSubGoalAppearance(subgoal, trialState) {
     return {
       status: "unmeasured",
       note: LIVE_RUN_COPY.rightPane.subgoalNotApplicable,
-      noteColor: "text.disabled",
+      noteColor: "text.tertiary",
       nameColor: "text.tertiary",
       nameWeight: 400,
       isLoading: false,
@@ -255,7 +255,7 @@ function resolveSubGoalAppearance(subgoal, trialState) {
     return {
       status: "unmeasured",
       note: LIVE_RUN_COPY.rightPane.subgoalInconclusive,
-      noteColor: "text.disabled",
+      noteColor: "text.tertiary",
       nameColor: "text.tertiary",
       nameWeight: 400,
       isLoading: false,
@@ -264,7 +264,7 @@ function resolveSubGoalAppearance(subgoal, trialState) {
   return {
     status: "unmeasured",
     note: LIVE_RUN_COPY.rightPane.subgoalUnmeasured,
-    noteColor: "text.disabled",
+    noteColor: "text.tertiary",
     nameColor: "text.tertiary",
     nameWeight: 400,
     isLoading: false,
@@ -311,7 +311,7 @@ function SubGoalRow({ subgoal, trialState }) {
             flexShrink: 0,
             border: "1.5px solid",
             borderColor: appearance.isLoading
-              ? "primary.main"
+              ? "status.discovery.solid"
               : "text.disabled",
             ...(appearance.isLoading && {
               animation: `${pulseIndicator} 1.4s ease-in-out infinite`,
@@ -395,13 +395,13 @@ function EvalRow({ evalItem, trialState, stageType }) {
           <Iconify
             icon="solar:check-circle-bold"
             width={13}
-            sx={{ color: "status.success.solid", flexShrink: 0 }}
+            sx={{ color: "status.success.fg", flexShrink: 0 }}
           />
         ) : evalItem.passed === false ? (
           <Iconify
             icon="solar:close-circle-bold"
             width={13}
-            sx={{ color: "status.danger.solid", flexShrink: 0 }}
+            sx={{ color: "status.danger.fg", flexShrink: 0 }}
           />
         ) : (
           <Box
@@ -442,7 +442,7 @@ function EvalRow({ evalItem, trialState, stageType }) {
             height: 6,
             borderRadius: "50%",
             flexShrink: 0,
-            bgcolor: isScoring ? "primary.main" : "text.disabled",
+            bgcolor: isScoring ? "status.discovery.solid" : "text.disabled",
             animation: `${pulseIndicator} 1.4s ease-in-out infinite`,
           }}
         />
@@ -450,7 +450,7 @@ function EvalRow({ evalItem, trialState, stageType }) {
       <Typography
         sx={{
           typography: "s3",
-          color: isScoring ? "primary.main" : "text.tertiary",
+          color: isScoring ? "status.discovery.fg" : "text.tertiary",
           whiteSpace: "nowrap",
         }}
       >
