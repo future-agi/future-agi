@@ -1,5 +1,10 @@
+from typing import Any, TypeVar
+
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
+from django.db.models import Model, QuerySet
+
+M = TypeVar("M", bound=Model)
 
 
 def _has_organization_id(model):
@@ -108,7 +113,7 @@ def workspace_q(workspace, workspace_lookup, model):
     return models.Q(**{workspace_lookup: workspace})
 
 
-def reads_every_workspace(request):
+def reads_every_workspace(request: Any) -> bool:
     """Whether a request that resolved no workspace may read workspace-owned rows.
 
     Only an organization Admin or Owner reads every workspace of the
@@ -117,14 +122,14 @@ def reads_every_workspace(request):
     return _reads_every_workspace(request)
 
 
-def without_workspace(queryset, request):
+def without_workspace(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
     """``queryset`` for a request that resolved no workspace (see above)."""
     if _reads_every_workspace(request):
         return queryset
     return queryset.none()
 
 
-def limit_without_workspace(queryset, request):
+def limit_without_workspace(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
     """``queryset`` as is when the request resolved a workspace, whose rows the
     model manager already scopes; otherwise :func:`without_workspace`."""
     if getattr(request, "workspace", None) is not None:

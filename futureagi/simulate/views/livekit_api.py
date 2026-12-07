@@ -518,15 +518,17 @@ class LiveCallListenerTokenView(APIView):
 
         from simulate.models.test_execution import CallExecution
 
-        # The call must belong to a run of the requesting organization, in the
-        # request's workspace.
+        # The call must belong to a run and an agent of the requesting
+        # organization, in the request's workspace. A run without an agent has
+        # no call to listen to.
         user_organization = (
             getattr(request, "organization", None) or request.user.organization
         )
         if not user_organization:
             return self.gm.not_found("Not found")
         calls = CallExecution.objects.filter(
-            test_execution__run_test__organization=user_organization
+            test_execution__run_test__organization=user_organization,
+            test_execution__run_test__agent_definition__organization=user_organization,
         )
         workspace = getattr(request, "workspace", None)
         if workspace is not None:

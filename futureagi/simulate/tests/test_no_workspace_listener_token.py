@@ -218,3 +218,28 @@ def test_member_with_workspace_gets_tokens_for_that_workspace_only(scope):
     assert own.status_code == status.HTTP_200_OK
     assert own.data["result"]["token"] == LISTENER_JWT
     assert other.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_admin_gets_no_token_when_the_run_agent_belongs_to_another_organization(scope):
+    other_org = Organization.objects.create(name="Synthetic Agent Organization")
+    other_admin = _org_user(other_org, Level.ADMIN, OrganizationRoles.ADMIN)
+    other_workspace = _workspace(other_org, other_admin, "Listener agent org")
+    foreign_call = _ongoing_call(other_org, other_workspace, "foreign")
+    foreign_agent = foreign_call.test_execution.run_test.agent_definition
+    RunTest.objects.filter(pk=scope.call_a.test_execution.run_test_id).update(
+        agent_definition=foreign_agent
+    )
+
+    response = _token(scope.admin, scope.org, None, scope.call_a)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_admin_gets_no_token_for_a_run_without_an_agent(scope):
+    RunTest.objects.filter(pk=scope.call_a.test_execution.run_test_id).update(
+        agent_definition=None
+    )
+
+    response = _token(scope.admin, scope.org, None, scope.call_a)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
