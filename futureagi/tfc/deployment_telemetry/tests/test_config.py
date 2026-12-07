@@ -124,9 +124,7 @@ def test_version_placeholders_do_not_hide_a_baked_version(monkeypatch, placehold
 
 
 def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        config_module, "_RELEASE_MANIFEST", tmp_path / "missing-manifest.json"
-    )
+    monkeypatch.setattr(config_module, "_SOURCE_CHECKOUT_ROOT", tmp_path)
     monkeypatch.setenv("FUTURE_AGI_VERSION", "latest")
     monkeypatch.delenv("SERVICE_VERSION", raising=False)
     monkeypatch.delenv("GIT_SHA", raising=False)
@@ -141,40 +139,60 @@ def _clear_version_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def _use_manifest(monkeypatch, tmp_path, content):
-    manifest = tmp_path / ".release-please-manifest.json"
-    if isinstance(content, bytes):
-        manifest.write_bytes(content)
-    else:
-        manifest.write_text(content, encoding="utf-8")
-    monkeypatch.setattr(config_module, "_RELEASE_MANIFEST", manifest)
-    return manifest
+def _use_checkout(monkeypatch, root, manifest, *, git="dir"):
+    """Point the lookup at ``root`` laid out as a checkout: ``.git`` (a
+    directory, or a file as in a git worktree) and the release manifest."""
+    if git == "dir":
+        (root / ".git").mkdir()
+    elif git == "file":
+        (root / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    path = root / ".release-please-manifest.json"
+    if isinstance(manifest, bytes):
+        path.write_bytes(manifest)
+    elif manifest is not None:
+        path.write_text(manifest, encoding="utf-8")
+    monkeypatch.setattr(config_module, "_SOURCE_CHECKOUT_ROOT", root)
+    return path
 
 
-def test_source_install_reports_the_release_manifest_version(monkeypatch, tmp_path):
-    """A source or bare-metal install sets no version variable; the
-    checkout's release manifest names the release it contains."""
+@pytest.mark.parametrize("git", ["dir", "file"])
+def test_source_checkout_reports_its_release_as_a_source_build(
+    monkeypatch, tmp_path, git
+):
+    """A bare-metal install runs from a checkout and sets no version
+    variable; it reports the release the checkout contains, marked +source
+    so it never counts as that release's published image."""
     _clear_version_env(monkeypatch)
-    _use_manifest(monkeypatch, tmp_path, '{\n  ".": "1.63.0"\n}\n')
-    assert get_version() == "v1.63.0"
+    _use_checkout(monkeypatch, tmp_path, '{\n  ".": "1.63.0"\n}\n', git=git)
+    assert get_version() == "v1.63.0+source"
 
 
 @pytest.mark.parametrize("placeholder", ["unknown", "latest", "", "  "])
-def test_release_manifest_beats_a_placeholder(monkeypatch, tmp_path, placeholder):
+def test_source_checkout_beats_a_placeholder(monkeypatch, tmp_path, placeholder):
     _clear_version_env(monkeypatch)
     monkeypatch.setenv("FUTURE_AGI_VERSION", placeholder)
-    _use_manifest(monkeypatch, tmp_path, '{".": "1.63.0"}')
-    assert get_version() == "v1.63.0"
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}')
+    assert get_version() == "v1.63.0+source"
 
 
 @pytest.mark.parametrize("name", ["FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"])
-def test_a_real_version_variable_beats_the_release_manifest(
-    monkeypatch, tmp_path, name
-):
+def test_a_real_version_variable_beats_the_source_checkout(monkeypatch, tmp_path, name):
     _clear_version_env(monkeypatch)
     monkeypatch.setenv(name, "v1.59.1")
-    _use_manifest(monkeypatch, tmp_path, '{".": "1.63.0"}')
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}')
     assert get_version() == "v1.59.1"
+
+
+def test_a_manifest_without_git_is_not_a_checkout(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}', git=None)
+    assert get_version() == "unknown"
+
+
+def test_git_without_a_manifest_reports_unknown(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, None)
+    assert get_version() == "unknown"
 
 
 @pytest.mark.parametrize(
@@ -190,52 +208,55 @@ def test_a_real_version_variable_beats_the_release_manifest(
         '{".": "v1.63.0"}',
         '{".": "1.63"}',
         '{".": "1.63.0-rc.1"}',
+        '{".": "1.63.0+source"}',
+        '{".": "01.63.0"}',
+        '{".": "1.63.10000"}',
         '{".": " 1.63.0"}',
         '{".": "1.63.0\\n"}',
         '{".": "1.63.0; echo"}',
-        '{".": "١.63.0"}',
+        '{".": "\\u0661.63.0"}',
         '{"futureagi": "1.63.0"}',
         b"\xff\xfe\x00",
     ],
 )
 def test_an_unusable_release_manifest_is_ignored(monkeypatch, tmp_path, content):
     _clear_version_env(monkeypatch)
-    _use_manifest(monkeypatch, tmp_path, content)
+    _use_checkout(monkeypatch, tmp_path, content)
     assert get_version() == "unknown"
 
 
 def test_an_oversized_release_manifest_is_ignored(monkeypatch, tmp_path):
     _clear_version_env(monkeypatch)
     padding = " " * config_module._RELEASE_MANIFEST_MAX_BYTES
-    _use_manifest(monkeypatch, tmp_path, '{".": "1.63.0"}' + padding)
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}' + padding)
     assert get_version() == "unknown"
 
 
 def test_a_directory_in_place_of_the_manifest_is_ignored(monkeypatch, tmp_path):
     _clear_version_env(monkeypatch)
-    manifest = tmp_path / ".release-please-manifest.json"
-    manifest.mkdir()
-    monkeypatch.setattr(config_module, "_RELEASE_MANIFEST", manifest)
+    _use_checkout(monkeypatch, tmp_path, None)
+    (tmp_path / ".release-please-manifest.json").mkdir()
     assert get_version() == "unknown"
 
 
-def test_no_manifest_location_reports_unknown(monkeypatch):
+def test_no_checkout_root_reports_unknown(monkeypatch):
     _clear_version_env(monkeypatch)
-    monkeypatch.setattr(config_module, "_RELEASE_MANIFEST", None)
+    monkeypatch.setattr(config_module, "_SOURCE_CHECKOUT_ROOT", None)
     assert get_version() == "unknown"
 
 
-def test_release_manifest_path_is_the_repository_root():
+def test_checkout_root_is_the_fixed_root_above_the_package():
     """config.py sits at <root>/futureagi/tfc/deployment_telemetry/; the
-    manifest lookup must point at <root>, not at the futureagi/ directory
-    an image copies to its working directory."""
+    lookup uses that <root> only, never the working directory, and finds
+    none when the package is not laid out that way (an image copies
+    futureagi/ to its working directory)."""
     here = Path(config_module.__file__).resolve()
+    root = config_module._SOURCE_CHECKOUT_ROOT
     if here.parents[2].name != "futureagi":
-        pytest.skip("not running from a repository checkout")
-    manifest = config_module._RELEASE_MANIFEST
-    assert manifest is not None
-    assert manifest.name == ".release-please-manifest.json"
-    assert here.relative_to(manifest.parent).parts == (
+        assert root is None
+        return
+    assert root == here.parents[3]
+    assert here.relative_to(root).parts == (
         "futureagi",
         "tfc",
         "deployment_telemetry",
@@ -243,15 +264,16 @@ def test_release_manifest_path_is_the_repository_root():
     )
 
 
-def test_checkout_manifest_matches_the_reported_version(monkeypatch):
+def test_this_checkout_reports_its_manifest_release(monkeypatch):
     """Running from a repository checkout, the shipped lookup reads the
     real root manifest."""
-    manifest = config_module._RELEASE_MANIFEST
-    if manifest is None or not manifest.is_file():
+    root = config_module._SOURCE_CHECKOUT_ROOT
+    if root is None or not (root / ".git").exists():
         pytest.skip("not running from a repository checkout")
+    manifest = root / ".release-please-manifest.json"
     _clear_version_env(monkeypatch)
     expected = json.loads(manifest.read_text(encoding="utf-8"))["."]
-    assert get_version() == f"v{expected}"
+    assert get_version() == f"v{expected}+source"
 
 
 def test_deployment_detection(monkeypatch):

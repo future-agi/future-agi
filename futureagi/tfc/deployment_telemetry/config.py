@@ -173,33 +173,42 @@ def is_self_hosted_deployment() -> bool:
 _PLACEHOLDER_VERSIONS = frozenset({"", "unknown", "latest"})
 
 # Installs that run straight from a source checkout (bare metal) set none of
-# the variables above. release-please keeps the repository-root manifest at
-# the last release the checkout contains, so it is the best version source
-# left for them. Only reached when no variable names a real version: images
-# bake SERVICE_VERSION, and they copy only futureagi/, so the file is not
-# there anyway.
+# the variables above. They report the last release the checkout contains,
+# marked as a source build: v<release>+source. A checkout is recognized only
+# at the fixed root above this package (never searched for from the working
+# directory), and only when that root holds .git and the release-please
+# manifest; a manifest alone is not enough. Only reached when no variable
+# names a real version: images bake SERVICE_VERSION, and they copy only
+# futureagi/, so neither file is there anyway.
 _RELEASE_MANIFEST_NAME = ".release-please-manifest.json"
-_RELEASE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_RELEASE_PART = r"(?:0|[1-9][0-9]{0,3})"
+_RELEASE_VERSION = re.compile(rf"{_RELEASE_PART}\.{_RELEASE_PART}\.{_RELEASE_PART}")
 _RELEASE_MANIFEST_MAX_BYTES = 4096
+_PACKAGE_PATH = ("futureagi", "tfc", "deployment_telemetry", "config.py")
 
 
-def _repository_root_manifest() -> Path | None:
-    parents = Path(__file__).resolve().parents
-    # config.py sits at <root>/futureagi/tfc/deployment_telemetry/.
+def _source_checkout_root() -> Path | None:
+    here = Path(__file__).resolve()
+    parents = here.parents
     if len(parents) <= 3:
         return None
-    return parents[3] / _RELEASE_MANIFEST_NAME
+    root = parents[3]
+    if here.relative_to(root).parts != _PACKAGE_PATH:
+        return None
+    return root
 
 
-_RELEASE_MANIFEST = _repository_root_manifest()
+_SOURCE_CHECKOUT_ROOT = _source_checkout_root()
 
 
 @functools.lru_cache(maxsize=4)
-def _manifest_release_version(path: Path | None) -> str | None:
-    if path is None:
+def _source_checkout_version(root: Path | None) -> str | None:
+    if root is None:
         return None
     try:
-        with path.open("rb") as handle:
+        if not (root / ".git").exists():
+            return None
+        with (root / _RELEASE_MANIFEST_NAME).open("rb") as handle:
             raw = handle.read(_RELEASE_MANIFEST_MAX_BYTES + 1)
     except OSError:
         return None
@@ -212,7 +221,7 @@ def _manifest_release_version(path: Path | None) -> str | None:
     value = data.get(".") if isinstance(data, dict) else None
     if not isinstance(value, str) or not _RELEASE_VERSION.fullmatch(value):
         return None
-    return f"v{value}"
+    return f"v{value}+source"
 
 
 def get_version() -> str:
@@ -223,9 +232,9 @@ def get_version() -> str:
     for value in candidates:
         if value.lower() not in _PLACEHOLDER_VERSIONS:
             return value
-    manifest_version = _manifest_release_version(_RELEASE_MANIFEST)
-    if manifest_version:
-        return manifest_version
+    source_version = _source_checkout_version(_SOURCE_CHECKOUT_ROOT)
+    if source_version:
+        return source_version
     return next((value for value in candidates if value), "unknown")
 
 
