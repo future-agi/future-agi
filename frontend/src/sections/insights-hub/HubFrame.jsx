@@ -30,11 +30,13 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import { InsightsHubContext } from "./hubContext";
 import { HUB_TABS, hubPath } from "./insightsHubLinks";
 import { useTopicsTabEnabled } from "./topicsTabFlag";
 
 // The Insights hub's chrome: title, project picker, tab row, then the tab.
+// With Topics on, a first visit also gets a compact strip above the tab row.
 // No toolbar row: each tab brings its own controls (Topics its lens switch,
 // Ask and Reports their scope).
 
@@ -74,18 +76,26 @@ const HAND_OFFS = [
   [HUB_TABS.TOPICS, HUB_TABS.REPORTS, "Explain a topic"],
 ];
 
-function FitTab({ tab, projectId, isActive, locked = false, onPick }) {
+function FitTab({
+  tab,
+  projectId,
+  isActive,
+  locked = false,
+  compact = false,
+  onPick,
+}) {
   const { label, icon } = TAB_META[tab];
   const { pathname, search, hash } = useLocation();
   const disabled = !projectId;
+  // Compact is one line: the icon, then the question and the tab's name.
   const sx = {
     flex: 1,
     minWidth: 0,
     display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: 1,
-    p: 1,
+    flexDirection: compact ? "row" : "column",
+    alignItems: compact ? "center" : "flex-start",
+    gap: compact ? 1.25 : 1,
+    ...(compact ? { py: 0.75, px: 1 } : { p: 1 }),
     borderRadius: 1,
     textAlign: "left",
     color: "text.primary",
@@ -109,16 +119,27 @@ function FitTab({ tab, projectId, isActive, locked = false, onPick }) {
           borderRadius: 1,
           bgcolor: "background.paper",
           color: disabled ? "text.disabled" : "text.primary",
+          flexShrink: 0,
         }}
       >
         <Iconify icon={icon} width={16} />
       </Box>
-      <Box sx={{ minWidth: 0 }}>
+      <Box
+        sx={{
+          minWidth: 0,
+          ...(compact && {
+            display: "flex",
+            alignItems: "baseline",
+            gap: 0.75,
+            flexWrap: "wrap",
+          }),
+        }}
+      >
         <Typography
           variant="s1"
           component="span"
           sx={{
-            display: "block",
+            display: compact ? "inline" : "block",
             fontWeight: 600,
             color: disabled ? "text.disabled" : "text.primary",
           }}
@@ -140,7 +161,7 @@ function FitTab({ tab, projectId, isActive, locked = false, onPick }) {
           {/* As on the tab row: the link still opens, onto the upgrade gate. */}
           {locked && <EnterpriseMark compact />}
         </Typography>
-        {TAB_NOTE[tab] && (
+        {!compact && TAB_NOTE[tab] && (
           <Typography
             variant="s3"
             component="span"
@@ -220,17 +241,135 @@ FitTab.propTypes = {
   projectId: PropTypes.string,
   isActive: PropTypes.bool.isRequired,
   locked: PropTypes.bool,
+  compact: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
 };
 
-function HubFit({ projectId, activeTab, tabs, denied, onPick }) {
+// The project's tabs in order, each a link under its question, then the
+// hand-offs. `noHandOffs` is the compact form: question and name only.
+export function HubFitColumns({
+  projectId,
+  activeTab,
+  tabs,
+  denied,
+  onPick,
+  noHandOffs = false,
+}) {
+  const handOffs = noHandOffs
+    ? []
+    : HAND_OFFS.filter(
+        ([from, to]) => tabs.includes(from) && tabs.includes(to),
+      );
+
+  return (
+    <>
+      <Box sx={{ display: "flex", alignItems: "stretch" }}>
+        {tabs.map((tab, index) => (
+          <React.Fragment key={tab}>
+            {index > 0 && (
+              <Box
+                aria-hidden
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  px: 0.5,
+                  color: "text.disabled",
+                }}
+              >
+                <Iconify icon="solar:arrow-right-linear" width={16} />
+              </Box>
+            )}
+            <FitTab
+              tab={tab}
+              projectId={projectId}
+              isActive={tab === activeTab}
+              locked={Boolean(denied[TAB_META[tab].feature])}
+              compact={noHandOffs}
+              onPick={onPick}
+            />
+          </React.Fragment>
+        ))}
+      </Box>
+      {handOffs.length > 0 && (
+        <Box
+          component="ul"
+          aria-label="Hand-offs"
+          sx={{
+            listStyle: "none",
+            m: 0,
+            mt: 1,
+            p: 0,
+            px: 1,
+            pt: 1,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            display: "flex",
+            flexWrap: "wrap",
+            columnGap: 2,
+            rowGap: 0.5,
+          }}
+        >
+          {handOffs.map(([from, to, label]) => (
+            <Box
+              component="li"
+              key={`${from}-${to}`}
+              sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}
+            >
+              <Typography
+                variant="s3"
+                component="span"
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.5,
+                  fontWeight: 500,
+                  color: "text.primary",
+                }}
+              >
+                {TAB_META[from].label}
+                <Iconify
+                  icon="solar:arrow-right-linear"
+                  width={12}
+                  sx={{ color: "text.tertiary" }}
+                />
+                <Box component="span" sx={visuallyHidden}>
+                  {" to "}
+                </Box>
+                {TAB_META[to].label}
+              </Typography>
+              <Box component="span" sx={visuallyHidden}>
+                {": "}
+              </Box>
+              <Typography
+                variant="s3"
+                component="span"
+                sx={{ color: "text.secondary" }}
+              >
+                {label}
+              </Typography>
+            </Box>
+          ))}
+        </Box>
+      )}
+    </>
+  );
+}
+
+HubFitColumns.propTypes = {
+  projectId: PropTypes.string,
+  activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
+    .isRequired,
+  denied: PropTypes.objectOf(PropTypes.bool).isRequired,
+  onPick: PropTypes.func.isRequired,
+  noHandOffs: PropTypes.bool,
+};
+
+function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
   const popover = usePopover();
   const titleId = useId();
   const dialogId = useId();
   const open = Boolean(popover.open);
-  const handOffs = HAND_OFFS.filter(
-    ([from, to]) => tabs.includes(from) && tabs.includes(to),
-  );
   const pick = (tab) => {
     popover.onClose();
     onPick(tab);
@@ -239,6 +378,7 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick }) {
   return (
     <>
       <IconButton
+        ref={buttonRef}
         size="small"
         aria-label="How they fit together"
         aria-haspopup="dialog"
@@ -274,93 +414,13 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick }) {
           >
             How they fit together
           </Typography>
-          <Box sx={{ display: "flex", alignItems: "stretch" }}>
-            {tabs.map((tab, index) => (
-              <React.Fragment key={tab}>
-                {index > 0 && (
-                  <Box
-                    aria-hidden
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      px: 0.5,
-                      color: "text.disabled",
-                    }}
-                  >
-                    <Iconify icon="solar:arrow-right-linear" width={16} />
-                  </Box>
-                )}
-                <FitTab
-                  tab={tab}
-                  projectId={projectId}
-                  isActive={tab === activeTab}
-                  locked={Boolean(denied[TAB_META[tab].feature])}
-                  onPick={pick}
-                />
-              </React.Fragment>
-            ))}
-          </Box>
-          {handOffs.length > 0 && (
-            <Box
-              component="ul"
-              aria-label="Hand-offs"
-              sx={{
-                listStyle: "none",
-                m: 0,
-                mt: 1,
-                p: 0,
-                px: 1,
-                pt: 1,
-                borderTop: "1px solid",
-                borderColor: "divider",
-                display: "flex",
-                flexWrap: "wrap",
-                columnGap: 2,
-                rowGap: 0.5,
-              }}
-            >
-              {handOffs.map(([from, to, label]) => (
-                <Box
-                  component="li"
-                  key={`${from}-${to}`}
-                  sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}
-                >
-                  <Typography
-                    variant="s3"
-                    component="span"
-                    sx={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 0.5,
-                      fontWeight: 500,
-                      color: "text.primary",
-                    }}
-                  >
-                    {TAB_META[from].label}
-                    <Iconify
-                      icon="solar:arrow-right-linear"
-                      width={12}
-                      sx={{ color: "text.tertiary" }}
-                    />
-                    <Box component="span" sx={visuallyHidden}>
-                      {" to "}
-                    </Box>
-                    {TAB_META[to].label}
-                  </Typography>
-                  <Box component="span" sx={visuallyHidden}>
-                    {": "}
-                  </Box>
-                  <Typography
-                    variant="s3"
-                    component="span"
-                    sx={{ color: "text.secondary" }}
-                  >
-                    {label}
-                  </Typography>
-                </Box>
-              ))}
-            </Box>
-          )}
+          <HubFitColumns
+            projectId={projectId}
+            activeTab={activeTab}
+            tabs={tabs}
+            denied={denied}
+            onPick={pick}
+          />
         </Box>
       </CustomPopover>
     </>
@@ -374,6 +434,7 @@ HubFit.propTypes = {
     .isRequired,
   denied: PropTypes.objectOf(PropTypes.bool).isRequired,
   onPick: PropTypes.func.isRequired,
+  buttonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };
 
 function ProjectPicker({ projectId, onChange }) {
@@ -414,9 +475,11 @@ export default function HubFrame({
   activeTab,
   tabs,
   trackView = true,
+  firstVisitStrip = false,
   children,
 }) {
   const navigate = useNavigate();
+  const fitButtonRef = useRef(null);
   const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
@@ -491,6 +554,7 @@ export default function HubFrame({
                   tabs={tabs}
                   denied={denied}
                   onPick={handleTab}
+                  buttonRef={fitButtonRef}
                 />
               ) : undefined
             }
@@ -499,6 +563,21 @@ export default function HubFrame({
             }
           />
         </Box>
+        {/* Only where the page asks for it, once its content can show: a
+            frame shown while data loads, or just before a redirect, would use
+            up its one showing. A project with one tab has nothing to relate. */}
+        {topicsOn && firstVisitStrip && tabs.length > 1 && (
+          <HubFirstVisitStrip onHide={() => fitButtonRef.current?.focus()}>
+            <HubFitColumns
+              projectId={projectId}
+              activeTab={activeTab}
+              tabs={tabs}
+              denied={denied}
+              onPick={handleTab}
+              noHandOffs
+            />
+          </HubFirstVisitStrip>
+        )}
         <Box
           role="navigation"
           aria-label="Insights tabs"
@@ -546,5 +625,6 @@ HubFrame.propTypes = {
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
     .isRequired,
   trackView: PropTypes.bool,
+  firstVisitStrip: PropTypes.bool,
   children: PropTypes.node,
 };

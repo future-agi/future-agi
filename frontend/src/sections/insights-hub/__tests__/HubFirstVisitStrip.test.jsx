@@ -1,0 +1,359 @@
+import React from "react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { HelmetProvider } from "react-helmet-async";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+
+const state = vi.hoisted(() => ({
+  details: {},
+  projects: { data: [], isLoading: false, isError: false },
+  auth: { user: { id: "u1" }, authenticated: true },
+}));
+
+vi.mock("src/api/project/project-detail", () => ({
+  useGetProjectDetails: (id) =>
+    state.details[id] ?? {
+      data: undefined,
+      error: null,
+      isError: false,
+      refetch: vi.fn(),
+    },
+}));
+vi.mock("src/api/errorFeed/error-feed", () => ({
+  useObserveProjectList: () => state.projects,
+}));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureDenied: () => false,
+}));
+vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackEvent: vi.fn(),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "ws-1", isReady: true }),
+}));
+vi.mock("src/components/loading-screen", () => ({
+  LoadingScreen: () => <div>loading</div>,
+}));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => state.auth,
+}));
+
+import { Events, trackEvent } from "src/utils/Mixpanel";
+import InsightsHubPage from "../InsightsHubPage";
+import PickProject from "../PickProject";
+import {
+  HUB_STRIP_HIDE_TIP,
+  resetHubFirstVisitStrip,
+} from "../HubFirstVisitStrip";
+import { setTopicsTabOverride } from "../topicsTabFlag";
+
+const theme = createTheme({ palette: palette("light") });
+const STRIP = "How Topics, Ask and Reports fit together";
+const seenKey = (userId) => `insights-hub-strip-seen:${userId}`;
+
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{`${pathname}${search}`}</output>;
+}
+
+const hubTree = (url) => (
+  <HelmetProvider>
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route
+            path="/dashboard/insights/topics"
+            element={<PickProject tab="topics" />}
+          />
+          <Route
+            path="/dashboard/insights/:observeId"
+            element={<InsightsHubPage />}
+          >
+            <Route path="topics" element={<div>topics page</div>} />
+            <Route path="ask" element={<div>ask page</div>} />
+            <Route path="reports" element={<div>reports page</div>} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </ThemeProvider>
+  </HelmetProvider>
+);
+const renderHub = (url) => render(hubTree(url));
+
+const location = () => screen.getByTestId("location").textContent;
+const strip = () => screen.queryByRole("note", { name: STRIP });
+const tabRow = () => screen.getByRole("navigation", { name: "Insights tabs" });
+const clickTab = (name) =>
+  fireEvent.click(within(tabRow()).getByRole("button", { name }));
+const loaded = () => ({
+  data: { id: "p1", name: "Alpha", source: "observe" },
+  error: null,
+  isError: false,
+  refetch: vi.fn(),
+});
+const eventCalls = (event) =>
+  vi.mocked(trackEvent).mock.calls.filter(([name]) => name === event);
+
+// The words a viewer reads in an element, text node by text node.
+const visibleWords = (element) => {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const words = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    words.push(...node.textContent.split(/\s+/).filter(Boolean));
+  }
+  return words;
+};
+
+beforeEach(() => {
+  state.details = { p1: loaded() };
+  state.projects = {
+    data: [{ value: "p1", label: "Alpha" }],
+    isLoading: false,
+    isError: false,
+  };
+  state.auth = { user: { id: "u1" }, authenticated: true };
+  vi.mocked(trackEvent).mockClear();
+  window.localStorage.clear();
+  resetHubFirstVisitStrip();
+  setTopicsTabOverride(true);
+});
+
+afterEach(() => {
+  // Unmount first, so no mounted flag listener updates state outside act().
+  cleanup();
+  setTopicsTabOverride(null);
+  window.localStorage.clear();
+});
+
+describe("the hub's first-visit strip", () => {
+  it("shows on the first visit and records it for this user", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeInTheDocument();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
+  });
+
+  it("does not show again on a later visit, even after a reload", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeInTheDocument();
+    cleanup();
+    // A reload forgets the page's memory; only storage remembers the visit.
+    resetHubFirstVisitStrip();
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeNull();
+  });
+
+  it("shows once for each user of the browser", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    cleanup();
+    resetHubFirstVisitStrip();
+    state.auth = { user: { id: "u2" }, authenticated: true };
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeInTheDocument();
+    expect(window.localStorage.getItem(seenKey("u2"))).toBe("1");
+    // The first user's visit is still remembered.
+    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
+    cleanup();
+    resetHubFirstVisitStrip();
+    state.auth = { user: { id: "u1" }, authenticated: true };
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeNull();
+  });
+
+  it("sits between the header and the tab row", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    const header = screen.getByRole("button", {
+      name: "How they fit together",
+    });
+    expect(
+      header.compareDocumentPosition(strip()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      strip().compareDocumentPosition(tabRow()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("hides on its close button, which names the way back", async () => {
+    renderHub("/dashboard/insights/p1/ask");
+    const hide = within(strip()).getByRole("button", { name: "Hide" });
+    fireEvent.mouseOver(hide);
+    expect(await screen.findByText(HUB_STRIP_HIDE_TIP)).toBeInTheDocument();
+    expect(HUB_STRIP_HIDE_TIP).toBe(
+      "Hide. The ⓘ next to Insights brings it back.",
+    );
+
+    vi.mocked(trackEvent).mockClear();
+    fireEvent.click(hide);
+    expect(strip()).toBeNull();
+    expect(trackEvent).not.toHaveBeenCalled();
+    // Focus lands on the way back rather than on the page.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "How they fit together" }),
+    );
+    // Back on the same page, it stays hidden.
+    clickTab("Reports");
+    clickTab("Ask");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(strip()).toBeNull();
+  });
+
+  it("retires on a pathname change and stays gone on the way back", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeInTheDocument();
+    clickTab("Reports");
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(strip()).toBeNull();
+    clickTab("Ask");
+    expect(strip()).toBeNull();
+  });
+
+  it("shows once per page load when storage is blocked", () => {
+    const blocked = () => {
+      throw new Error("storage blocked");
+    };
+    const getItem = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(blocked);
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(blocked);
+    try {
+      renderHub("/dashboard/insights/p1/ask");
+      expect(strip()).toBeInTheDocument();
+      cleanup();
+      // Same page load: the hub opened again does not bring it back.
+      renderHub("/dashboard/insights/p1/ask");
+      expect(strip()).toBeNull();
+      cleanup();
+      // A reload has nothing to read, so it shows once more.
+      resetHubFirstVisitStrip();
+      renderHub("/dashboard/insights/p1/ask");
+      expect(strip()).toBeInTheDocument();
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
+  });
+
+  it("shows three compact columns with no hand-off list", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    const note = strip();
+    expect(
+      within(note)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("aria-label")),
+    ).toEqual([
+      "Topics, What's happening?",
+      "Ask, Is this happening?",
+      "Reports, Why is it happening?",
+    ]);
+    expect(within(note).queryByRole("list", { name: "Hand-offs" })).toBeNull();
+    expect(within(note).queryByText("Checked on every row")).toBeNull();
+  });
+
+  it("stays within its word budget", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    const note = strip();
+    expect(visibleWords(note).length).toBeLessThanOrEqual(12);
+    within(note)
+      .getAllByRole("link")
+      .forEach((link) => {
+        expect(visibleWords(link).length).toBeLessThanOrEqual(5);
+      });
+    expect(HUB_STRIP_HIDE_TIP.split(/\s+/).length).toBeLessThanOrEqual(9);
+  });
+
+  it("is not shown, and records nothing, with the topicsTab flag off", () => {
+    setTopicsTabOverride(false);
+    renderHub("/dashboard/insights/p1/ask");
+    expect(screen.getByText("ask page")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
+  });
+
+  it("is not shown, and records nothing, for a project with one tab", () => {
+    state.details.p1 = {
+      ...loaded(),
+      data: { id: "p1", name: "Alpha", source: "simulator" },
+    };
+    renderHub("/dashboard/insights/p1/ask");
+    expect(screen.getByText("ask page")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
+  });
+
+  it("is not shown with no signed-in user", () => {
+    state.auth = { user: {}, authenticated: false };
+    renderHub("/dashboard/insights/p1/ask");
+    expect(strip()).toBeNull();
+    const keys = Array.from({ length: window.localStorage.length }, (_, i) =>
+      window.localStorage.key(i),
+    );
+    const seen = keys.filter((key) => key.startsWith("insights-hub-strip"));
+    expect(seen).toEqual([]);
+  });
+
+  it("opens a tab from a column through the tab row's handler", () => {
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(within(strip()).getByRole("link", { name: /^Reports/ }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
+      [
+        Events.insightsHubTabChanged,
+        { project_id: "p1", from_tab: "ask", to_tab: "reports" },
+      ],
+    ]);
+    expect(strip()).toBeNull();
+  });
+
+  it("waits for the project to load and the tab to open before showing", () => {
+    delete state.details.p1;
+    const { rerender } = renderHub("/dashboard/insights/p1");
+    expect(screen.getByText("loading")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
+
+    state.details.p1 = loaded();
+    rerender(hubTree("/dashboard/insights/p1"));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+    expect(strip()).toBeInTheDocument();
+  });
+
+  it("shows on the pick-a-project page with its columns disabled", () => {
+    renderHub("/dashboard/insights/topics");
+    expect(screen.getByText("Pick a project")).toBeInTheDocument();
+    const links = within(strip()).getAllByRole("link");
+    expect(links).toHaveLength(3);
+    links.forEach((link) => {
+      expect(link).toHaveAttribute("aria-disabled", "true");
+    });
+  });
+
+  it.each([
+    ["while projects load", { data: undefined, isLoading: true }],
+    ["when projects fail to load", { data: undefined, isError: true }],
+    ["with no projects", { data: [] }],
+  ])("is not shown, and records nothing, on the pick page %s", (_, list) => {
+    state.projects = {
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+      ...list,
+    };
+    renderHub("/dashboard/insights/topics");
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
+  });
+});

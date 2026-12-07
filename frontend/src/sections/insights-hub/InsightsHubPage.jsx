@@ -69,12 +69,14 @@ export default function InsightsHubPage() {
     if (unavailable) forgetProject(currentWorkspaceId, observeId);
   }, [unavailable, currentWorkspaceId, observeId]);
 
+  // A tab that can show counts as a view and may show the first-visit strip.
   const frame = (activeTab, content, trackView = false) => (
     <HubFrame
       projectId={observeId}
       activeTab={activeTab}
       tabs={tabs}
       trackView={trackView}
+      firstVisitStrip={trackView}
     >
       {content}
     </HubFrame>
