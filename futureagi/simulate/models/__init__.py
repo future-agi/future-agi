@@ -86,6 +86,7 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
@@ -163,6 +164,8 @@ __all__ = [
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlEvaluation",
+    "RlEvaluationTrial",
     "RlSession",
     "RunTest",
     "SimulateEvalConfig",

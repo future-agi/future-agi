@@ -1335,6 +1335,68 @@ def _rl_max_live_sandboxes() -> int:
 
 
 RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
+
+
+def _rl_positive_int(name: str, default: int) -> int:
+    """A positive whole number from the environment, ``default`` when unset. Zero, a negative
+    number or a typo refuses to start, as ``RL_MAX_LIVE_SANDBOXES`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise ImproperlyConfigured(
+            f"{name} must be a positive whole number, not {value!r}"
+        )
+    return number
+
+
+def _rl_flag(name: str, default: bool) -> bool:
+    """A true/false switch from the environment, ``default`` when unset; anything else refuses
+    to start, as ``RL_ADMISSIONS_OPEN`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Blind test evaluation of a trainer's checkpoint (RL WS-1). Caps bound how often one
+# organization scores a test split; the rest bound one evaluation's time and sandboxes.
+RL_TEST_EVALUATIONS_PER_DAY = _rl_positive_int("RL_TEST_EVALUATIONS_PER_DAY", 10)
+RL_TEST_EVALUATIONS_PER_TARGET = _rl_positive_int("RL_TEST_EVALUATIONS_PER_TARGET", 50)
+RL_TEST_EVALUATION_PARALLELISM = _rl_positive_int("RL_TEST_EVALUATION_PARALLELISM", 4)
+RL_TEST_EVALUATION_MAX_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_MAX_SECONDS", 3 * 60 * 60
+)
+RL_TEST_EVALUATION_EPISODE_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_EPISODE_SECONDS", 15 * 60
+)
+RL_TEST_EVALUATION_MAX_TURNS = _rl_positive_int("RL_TEST_EVALUATION_MAX_TURNS", 50)
+RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS", 120
+)
+RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = _rl_positive_int(
+    "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT", 90
+)
+# Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
+# organization's own environment. policy_only on a ready release is never gated.
+RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)
+RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
+    "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
+)
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
