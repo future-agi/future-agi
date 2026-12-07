@@ -67,7 +67,9 @@ def _rollback_target(*, skill: HubSkill, label: str, event_id: UUID):
             "This move has no earlier version to roll back to.",
             status=409,
         )
-    latest = skill.label_events.filter(label=label).order_by("-created_at", "-id").first()
+    latest = (
+        skill.label_events.filter(label=label).order_by("-created_at", "-id").first()
+    )
     current = skill.labels.select_related("version").filter(name=label).first()
     current_number = current.version.number if current else None
     if latest is None or latest.pk != event.pk or current_number != event.to_version:
@@ -469,8 +471,7 @@ def _request_rollback(
         # A new review-shaped send is never downgraded to a direct move.
         raise SkillsHubError(
             "review_stale",
-            "This label is no longer protected. Reload the rollback before "
-            "sending it.",
+            "This label is no longer protected. Reload the rollback before sending it.",
             status=409,
         )
     event, _, target = _rollback_target(skill=current, label=label, event_id=event_id)
