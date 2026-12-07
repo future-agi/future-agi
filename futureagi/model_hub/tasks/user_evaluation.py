@@ -283,9 +283,15 @@ def process_single_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
+    from sdk.utils.helpers import _without_unconfigured_jev_label
 
-    api_call_type = _get_api_call_type(
-        user_eval_metric.model or ModelChoices.TURING_LARGE.value
+    column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
+    # Can only remove the Jev label from what the column gives.
+    api_call_type = _without_unconfigured_jev_label(
+        _get_api_call_type(column_model),
+        column_model,
+        user_eval_metric.template,
+        user_eval_metric.config,
     )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
@@ -447,10 +453,20 @@ def process_experiment_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
+    from sdk.utils.helpers import _without_unconfigured_jev_label
 
-    api_call_type = _get_api_call_type(
-        user_eval_metric.model or ModelChoices.TURING_LARGE.value
-    )
+    column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
+    if user_eval_metric.template.template_type == "composite":
+        # A composite's children choose their own models and are each checked when they run.
+        api_call_type = _get_api_call_type(column_model)
+    else:
+        # Can only remove the Jev label from what the column gives.
+        api_call_type = _without_unconfigured_jev_label(
+            _get_api_call_type(column_model),
+            column_model,
+            user_eval_metric.template,
+            user_eval_metric.config,
+        )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:

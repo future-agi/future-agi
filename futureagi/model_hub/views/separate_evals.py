@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -4246,6 +4246,13 @@ class SetDefaultVersionView(APIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
 
+            # A composite grades with its child rows and aggregation columns,
+            # which a version cannot put back, so it keeps its newest version.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Set default is not available for a composite evaluator."
+                )
+
             try:
                 version = EvalTemplateVersion.objects.get(
                     id=version_id, eval_template=template
@@ -4319,6 +4326,12 @@ class RestoreVersionView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
+
+            # Same reason as SetDefaultVersionView: refused before any write.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Restore is not available for a composite evaluator."
+                )
 
             try:
                 source_version = EvalTemplateVersion.objects.get(
@@ -5734,6 +5747,12 @@ class GroundTruthUploadView(APIView):
             template = _get_accessible_eval_template_for_request(template_id, request)
         except EvalTemplate.DoesNotExist:
             return self._gm.not_found("Eval template not found.")
+
+        if template.template_type == "composite":
+            return self._gm.bad_request(
+                "Ground truth cannot be attached to a composite eval. "
+                "Attach it to one of its child evals instead."
+            )
 
         request_data = request.validated_data
         uploaded_file = request_data.get("file")
@@ -7548,7 +7567,14 @@ class EvalPlayGroundAPIView(APIView):
                     ),
                 },
             )
+            # Checked before the session mapping, which reads the template.
+            try:
+                eval_template = _get_accessible_eval_template(template_id, org)
+            except EvalTemplate.DoesNotExist:
+                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
+                from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
@@ -7565,19 +7591,42 @@ class EvalPlayGroundAPIView(APIView):
                 # ``_resolve_session_path`` (``traces`` branch) can re-derive the
                 # session's trace set from CH spans (the dead ``Trace.session`` FK
                 # is None post-flip). Absent → 400, preserving the old contract.
-                _map_fields = resolve_session_fields([_session_id]).get(
-                    str(_session_id)
+                # Same org check as the session_context branch above: a session
+                # whose project is outside ``org`` is treated as absent.
+                # Pinned to the org's projects, as the span_id branch is. An
+                # empty list would add no filter, so it answers "not found".
+                _map_org_project_ids = [
+                    str(p)
+                    for p in Project.objects.filter(organization=org).values_list(
+                        "id", flat=True
+                    )
+                ]
+                if not _map_org_project_ids:
+                    return self._gm.bad_request(f"Session {_session_id} not found")
+                _map_fields = resolve_session_fields(
+                    [_session_id], project_ids=_map_org_project_ids
+                ).get(str(_session_id))
+                _map_project_id = (
+                    cast("str | None", _map_fields.get("project_id"))
+                    if _map_fields
+                    else None
                 )
-                if _map_fields is None:
+                if _map_fields is None or not (
+                    _map_project_id
+                    and Project.objects.filter(
+                        id=_map_project_id, organization=org
+                    ).exists()
+                ):
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
-                    name=(
+                    name=cast(
+                        "str | None",
                         _map_fields["display_name"]
-                        or _map_fields["external_session_id"]
+                        or _map_fields["external_session_id"],
                     ),
                     bookmarked=bool(_map_fields["bookmarked"]),
-                    project_id=_map_fields["project_id"],
+                    project_id=_map_project_id,
                 )
                 try:
                     resolved_session_mapping = _process_session_mapping(
@@ -7697,11 +7746,6 @@ class EvalPlayGroundAPIView(APIView):
                 ) and isinstance(top_level_params, dict):
                     runtime_config["params"] = top_level_params
 
-            try:
-                eval_template = _get_accessible_eval_template(template_id, org)
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
-
             resolved_version = None
             if not use_working_copy:
                 from evaluations.engine import instance as eval_instance_module
@@ -7719,7 +7763,6 @@ class EvalPlayGroundAPIView(APIView):
                     eval_template = template_as_of_version(
                         eval_template, resolved_version
                     )
-
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
