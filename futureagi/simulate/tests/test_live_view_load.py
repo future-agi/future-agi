@@ -1552,8 +1552,9 @@ async def run_live_view_load_scenario(
                 == stream_plan.expected_running_count
             )
             assert len(latest_snapshot["trials"]) == trial_count
+            expected_min_agent_turns = (turn_rounds - 1) // 2
             assert all(
-                trial["turn_count"] >= turn_rounds - 1
+                trial["turn_count"] >= expected_min_agent_turns
                 for trial in latest_snapshot["trials"]
             )
 
@@ -2411,8 +2412,9 @@ async def run_live_view_load_scenario_multiworker(
                     == stream_plan.expected_running_count
                 )
                 assert len(latest_snapshot["trials"]) == trial_count
+                expected_min_agent_turns = (turn_rounds - 1) // 2
                 assert all(
-                    trial["turn_count"] >= turn_rounds - 1
+                    trial["turn_count"] >= expected_min_agent_turns
                     for trial in latest_snapshot["trials"]
                 )
 
@@ -2603,7 +2605,7 @@ def test_snapshot_query_count_invariant_across_trial_counts(settings) -> None:
                         scenario_key=scenario_key,
                         turn_number=1,
                         role=(
-                            LiveTurnRole.WORKER if index == 0 else LiveTurnRole.CALLER
+                            LiveTurnRole.WORKER if index == 0 else LiveTurnRole.AGENT
                         ),
                         handoff=(
                             {"from": "router", "to": "billing"} if index == 0 else None

@@ -124,12 +124,17 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-requested');
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toBeVisible({
+        const stoppedChip = page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true }).first();
+        await expect(stoppedChip).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await expect(page.getByText(LIVE_VIEW_COPY.sandboxStoppedLine).first()).toBeVisible({
+        await stoppedChip.hover();
+        await expect(
+          page.getByRole('tooltip').filter({ hasText: LIVE_VIEW_COPY.sandboxStoppedLine }).first(),
+        ).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await page.mouse.move(0, 0);
         const stoppedSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
@@ -489,7 +494,13 @@ test(
     await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-requested');
 
     controller.advanceSnapshot();
-    await expect(page.getByText(LIVE_VIEW_COPY.sandboxStoppedLine)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    const mockStoppedChip = page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true }).first();
+    await expect(mockStoppedChip).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await mockStoppedChip.hover();
+    await expect(
+      page.getByRole('tooltip').filter({ hasText: LIVE_VIEW_COPY.sandboxStoppedLine }).first(),
+    ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await page.mouse.move(0, 0);
     await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-confirmed');
 
     await page.getByRole('button', { name: LIVE_VIEW_COPY.runAgain }).click({ timeout: UI_READY_TIMEOUT_MS });

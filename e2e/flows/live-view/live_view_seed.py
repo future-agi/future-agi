@@ -746,7 +746,7 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
             key = scenario_key_for(case)
             epoch_title = epoch_scenario_titles[idx % len(epoch_scenario_titles)]
             drafted_doc = {
-                "name": epoch_title,
+                "name": key,
                 "title": epoch_title,
                 "scenario_key": key,
                 "persona": {"name": f"Affected customer {idx + 1}"},

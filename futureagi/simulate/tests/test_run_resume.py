@@ -151,6 +151,7 @@ def test_resume_is_recorded_on_the_run_and_shown_on_its_read(
         "finished": 1,
         "unfinished": 1,
         "history": [],
+        "retried_count": 0,
     }
     [entry] = _read(auth_client, interrupted_run)["history"]
     assert (entry["by"], entry["calls"]) == (str(user.id), 1)

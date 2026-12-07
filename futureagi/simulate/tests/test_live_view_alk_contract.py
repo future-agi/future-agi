@@ -1240,7 +1240,7 @@ def test_ci_contract_all_v14_events_projected_and_counts_invariants(
             if trial["scenario_key"] == scenario_keys[0]
         )
         assert trial_one["state"] == LiveTrialState.RUNNING.value
-        assert trial_one["turn_count"] == 4
+        assert trial_one["turn_count"] == 2
 
         _, pre_receipt_trial = _fetch_live_trial_detail(
             auth_client, execution.id, trial_one_call_id
@@ -1853,8 +1853,8 @@ def test_ci_contract_unknown_future_event_type_rejected_per_event_t4(
                 payload={
                     "scenario_key": scenario_key,
                     "turn": 0,
-                    "role": LiveTurnRole.CALLER.value,
-                    "participant": "caller",
+                    "role": LiveTurnRole.AGENT.value,
+                    "participant": "agent",
                     "start_ms": 0,
                     "end_ms": 250,
                     "text": "Still running after unknown future event.",
@@ -3045,7 +3045,7 @@ def test_real_alk_hosted_entrypoint_vapi_full_lifecycle_against_local_platform(
         for trial in active_snapshot["trials"]
         if trial["scenario_key"] == scenario_keys[0]
     )
-    assert active_trial_one["turn_count"] == 4
+    assert active_trial_one["turn_count"] == 2
 
     assert len(captured_30s_pause_snapshots) >= 1
     pause_banner = captured_30s_pause_snapshots[0]["run"]["pause"]
@@ -3522,8 +3522,8 @@ def test_real_alk_events_client_unknown_future_event_t4_against_local_platform(
                     payload={
                         "scenario_key": scenario_key,
                         "turn": 0,
-                        "role": outbound.ScenarioTurnRole.CALLER.value,
-                        "participant": "caller",
+                        "role": outbound.ScenarioTurnRole.AGENT.value,
+                        "participant": "agent",
                         "start_ms": 0,
                         "end_ms": 200,
                         "text": "Post-unknown turn still delivered.",

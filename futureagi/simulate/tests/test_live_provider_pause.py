@@ -1002,7 +1002,21 @@ class TestLiveRunProviderPauseIntegration:
         run_job.state = job_state
         run_job.failure = failure
         run_job.terminal_at = t0 + timedelta(seconds=2)
-        run_job.save(update_fields=["state", "failure", "terminal_at", "updated_at"])
+        update_fields = ["state", "failure", "terminal_at", "updated_at"]
+        if job_state == HostedHarnessJob.State.CANCELED:
+            run_job.cancel_requested_at = t0 + timedelta(seconds=1)
+            run_job.cancel_confirmed_at = t0 + timedelta(seconds=2)
+            run_job.cancel_confirmed_by = (
+                HostedHarnessJob.CancelConfirmation.PROVIDER_CALL_ENDED
+            )
+            update_fields.extend(
+                [
+                    "cancel_requested_at",
+                    "cancel_confirmed_at",
+                    "cancel_confirmed_by",
+                ]
+            )
+        run_job.save(update_fields=update_fields)
 
         snapshot = build_live_run_snapshot(
             _load_scoped_execution(run_job.test_execution_id),
