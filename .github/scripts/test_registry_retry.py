@@ -153,12 +153,8 @@ class RegistryRetry(unittest.TestCase):
             for line in text.splitlines():
                 if re.search(r"compose\b.*\bpull\b", line):
                     self.assertIn("registry-retry.sh", line, line)
-        # The backend pulls go through the mirror-first script, which ends in
-        # a registry-retry.sh pull.
-        pull_script = (SCRIPTS / "pull-service-images.sh").read_text()
-        self.assertIn('registry-retry.sh" "$label" "${compose[@]}" pull', pull_script)
         self.assertEqual(
-            backend.count('bash "$GITHUB_WORKSPACE/.github/scripts/pull-service-images.sh"'),
+            backend.count('bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh"'),
             3,
         )
         for up in ("Start test services", "Start test dependencies"):
@@ -166,7 +162,7 @@ class RegistryRetry(unittest.TestCase):
                 0
             ]
             self.assertLess(
-                step.index("pull-service-images.sh"), step.index(" up -d --wait")
+                step.index("registry-retry.sh"), step.index(" up -d --wait")
             )
         for text in (e2e, profile):
             prefetch = text.split("      - name: Prefetch vendor images\n", 1)[1]
@@ -193,145 +189,8 @@ class RegistryRetry(unittest.TestCase):
         ee = next(i for i, n in enumerate(names) if n.startswith("name: Checkout EE"))
         for step in steps[:ee]:
             self.assertNotIn("registry-retry.sh", step)
-            self.assertNotIn("pull-service-images.sh", step)
         prefetch = next(i for i, n in enumerate(names) if "Prefetch service images" in n)
         self.assertGreater(prefetch, ee)
-
-
-IMAGES = [
-    "postgres:16-alpine",
-    "redis:7-alpine",
-    "clickhouse/clickhouse-server:25.3-alpine",
-    "ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:" + "6" * 64,
-    "registry.example:5000/team/tool:1",
-]
-MIRRORED = {
-    "postgres:16-alpine": "mirror.gcr.io/library/postgres:16-alpine",
-    "redis:7-alpine": "mirror.gcr.io/library/redis:7-alpine",
-    "clickhouse/clickhouse-server:25.3-alpine": "mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine",
-}
-COMPOSE_PULL = "compose -f docker-compose.test.yml -p futureagi-test pull --policy missing --quiet"
-
-
-class PullServiceImages(unittest.TestCase):
-    """pull-service-images.sh against a fake docker, offline."""
-
-    def run_script(self, mirror_fail=(), compose_outputs=(), config_fails=False):
-        """compose_outputs[i] is what the i-th `compose pull` prints before failing."""
-        with tempfile.TemporaryDirectory() as temp:
-            temp = Path(temp)
-            docker = temp / "docker"
-            docker.write_text(
-                textwrap.dedent(
-                    f"""\
-                    #!/usr/bin/env python3
-                    import json, pathlib, sys
-                    temp = pathlib.Path({str(temp)!r})
-                    args = sys.argv[1:]
-                    with open(temp / "calls", "a") as log:
-                        log.write(" ".join(args) + "\\n")
-                    cfg = json.loads((temp / "cfg.json").read_text())
-                    if args[0] == "compose" and "config" in args:
-                        if cfg["config_fails"]:
-                            sys.exit(1)
-                        print("\\n".join(cfg["images"]))
-                    elif args[0] == "compose" and "pull" in args:
-                        count = temp / "compose_pulls"
-                        n = int(count.read_text()) if count.exists() else 0
-                        count.write_text(str(n + 1))
-                        if n < len(cfg["compose_outputs"]):
-                            print(cfg["compose_outputs"][n])
-                            sys.exit(18)
-                    elif args[0] == "pull":
-                        if args[-1] in cfg["mirror_fail"]:
-                            print("Error response from daemon: " + args[-1] + ": not found", file=sys.stderr)
-                            sys.exit(1)
-                    elif args[0] != "tag":
-                        sys.exit(99)
-                    """
-                )
-            )
-            docker.chmod(0o755)
-            (temp / "cfg.json").write_text(
-                json.dumps(
-                    {
-                        "images": IMAGES,
-                        "mirror_fail": list(mirror_fail),
-                        "compose_outputs": list(compose_outputs),
-                        "config_fails": config_fails,
-                    }
-                )
-            )
-            sleep = temp / "sleep"
-            sleep.write_text(f'#!/bin/sh\necho "$1" >> {temp / "slept"}\n')
-            sleep.chmod(0o755)
-            env = {"PATH": f"{temp}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"}
-            run = subprocess.run(
-                ["bash", str(SCRIPTS / "pull-service-images.sh"), "Service image pull"],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            calls = (temp / "calls").read_text().splitlines()
-            slept = (
-                [int(s) for s in (temp / "slept").read_text().split()]
-                if (temp / "slept").exists()
-                else []
-            )
-            return run, calls, slept
-
-    def test_docker_hub_images_come_through_the_mirror_and_keep_their_names(self):
-        run, calls, slept = self.run_script()
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        pulls = {c.split()[-1] for c in calls if c.startswith("pull ")}
-        self.assertEqual(pulls, set(MIRRORED.values()))
-        tags = {tuple(c.split()[1:]) for c in calls if c.startswith("tag ")}
-        self.assertEqual(tags, {(mirror, name) for name, mirror in MIRRORED.items()})
-        # The digest-pinned ghcr image and the other registry never reach the mirror.
-        self.assertFalse(
-            any("minio" in c or "registry.example" in c for c in calls if c.startswith(("pull ", "tag ")))
-        )
-        # The last step pulls only what is still missing, so it asks Docker Hub for nothing.
-        self.assertEqual([c for c in calls if c.endswith("--quiet") and " pull " in c], [COMPOSE_PULL])
-        self.assertEqual(slept, [])
-
-    def test_an_image_the_mirror_cannot_serve_falls_back_to_docker_hub(self):
-        run, calls, _ = self.run_script(mirror_fail=[MIRRORED["redis:7-alpine"]])
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        tagged = {c.split()[-1] for c in calls if c.startswith("tag ")}
-        self.assertEqual(tagged, {"postgres:16-alpine", "clickhouse/clickhouse-server:25.3-alpine"})
-        self.assertIn("::warning::Service image pull: mirror.gcr.io could not serve redis:7-alpine", run.stdout)
-        # The compose pull that follows is what fetches redis, from its own registry.
-        self.assertIn(COMPOSE_PULL, calls)
-
-    def test_the_fallback_keeps_the_rate_limit_retry(self):
-        rate_limit = "toomanyrequests: You have reached your pull rate limit."
-        run, calls, slept = self.run_script(
-            mirror_fail=list(MIRRORED.values()), compose_outputs=[rate_limit, rate_limit]
-        )
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(slept, [30, 60])
-        self.assertEqual(calls.count(COMPOSE_PULL), 3)
-        self.assertEqual([c for c in calls if c.startswith("tag ")], [])
-
-    def test_a_failed_fallback_fails_the_step(self):
-        run, _, _ = self.run_script(
-            mirror_fail=list(MIRRORED.values()), compose_outputs=["manifest unknown: manifest unknown"]
-        )
-        self.assertEqual(run.returncode, 18)
-        self.assertIn("Service image pull failed (attempt 1/4, exit 18)", run.stdout)
-
-    def test_an_unreadable_compose_file_fails_before_any_pull(self):
-        run, calls, _ = self.run_script(config_fails=True)
-        self.assertEqual(run.returncode, 2)
-        self.assertFalse(any(c.startswith(("pull ", "tag ")) for c in calls))
-
-    def test_the_mirror_serves_the_images_the_compose_file_names(self):
-        # The tags the script retags are the ones the test stack actually uses.
-        compose = (SCRIPTS.parent.parent / "futureagi" / "docker-compose.test.yml").read_text()
-        for name in MIRRORED:
-            self.assertIn(f"image: {name}\n", compose)
 
 
 if __name__ == "__main__":
