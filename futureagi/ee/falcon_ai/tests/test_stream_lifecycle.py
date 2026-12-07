@@ -3,9 +3,11 @@
 import asyncio
 import json
 from contextlib import aclosing
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from ee.falcon_ai import views_quick_analysis
 from ee.falcon_ai.llm_client import FalconLLMClient
@@ -19,6 +21,8 @@ METADATA = {
     "usage": {"total_tokens": 5},
     "agentcc_metadata": {"cost": 0.25},
 }
+WHITESPACE = {"choices": [{"delta": {"content": " \n "}, "finish_reason": None}]}
+QUICK_ANALYSIS_URL = "/falcon-ai/quick-analysis/"
 
 
 class SSEBody(httpx.AsyncByteStream):
@@ -27,9 +31,18 @@ class SSEBody(httpx.AsyncByteStream):
         self.done = False
         self.stall = False
         self.malformed = False
+        self.events = None
         self.waiting = asyncio.Event()
+        self.status = 200
+        self.headers = {}
 
     async def __aiter__(self):
+        if self.events is not None:
+            for chunk in self.events:
+                yield ("data: " + json.dumps(chunk) + "\n\n").encode()
+            self.done = True
+            yield b"data: [DONE]\n\n"
+            return
         for chunk in (CONTENT, STOP):
             yield ("data: " + json.dumps(chunk) + "\n\n").encode()
         if self.stall:
@@ -51,11 +64,11 @@ def managed_transport(monkeypatch, request):
     clients = []
     real_client = httpx.AsyncClient
 
+    def respond(req):
+        return httpx.Response(body.status, headers=body.headers, stream=body)
+
     def make_client(**kwargs):
-        client = real_client(
-            transport=httpx.MockTransport(lambda req: httpx.Response(200, stream=body)),
-            **kwargs,
-        )
+        client = real_client(transport=httpx.MockTransport(respond), **kwargs)
         clients.append(client)
         return client
 
@@ -106,6 +119,28 @@ def test_quick_analysis_drains_metadata_before_loop_shutdown(
 
     asyncio.run(run())
     assert not errors
+
+
+@pytest.mark.parametrize(
+    ("upstream", "expected", "retry_after"),
+    [(429, 429, "12"), (500, 502, None)],
+    ids=["rate-limited", "service-error"],
+)
+def test_quick_analysis_reports_managed_rate_limit_with_retry_after(
+    managed_transport, upstream, expected, retry_after
+):
+    body, _ = managed_transport
+    body.status = upstream
+    body.headers = {"Retry-After": "12"}
+    request = APIRequestFactory().post(
+        "/quick-analysis/", {"prompt": "Summarize this trace."}, format="json"
+    )
+    force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+
+    response = views_quick_analysis.QuickAnalysisView.as_view()(request)
+
+    assert response.status_code == expected
+    assert response.get("Retry-After") == retry_after
 
 
 @pytest.mark.parametrize("retry", [False, True])
@@ -185,3 +220,45 @@ def test_quick_analysis_deadline_cancels_stalled_trailing_stream(
         assert_closed(body, clients)
 
     asyncio.run(run())
+
+
+# The self-hosted variant is gated by license middleware before the view runs;
+# the transport behaviour under test is the same in both modes.
+@pytest.mark.django_db
+@pytest.mark.parametrize("managed_transport", [True], ids=["cloud"], indirect=True)
+@pytest.mark.parametrize(
+    "events",
+    [[], [METADATA], [WHITESPACE, STOP, METADATA]],
+    ids=["terminator-only", "metadata-only", "whitespace-only"],
+)
+def test_quick_analysis_endpoint_fails_when_stream_has_no_text(
+    auth_client, managed_transport, events
+):
+    body, clients = managed_transport
+    body.events = events
+
+    resp = auth_client.post(
+        QUICK_ANALYSIS_URL, {"prompt": "Summarize this trace."}, format="json"
+    )
+
+    assert resp.status_code == 502
+    assert body.done, "the stream must drain through [DONE] before failing"
+    assert_closed(body, clients)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("managed_transport", [True], ids=["cloud"], indirect=True)
+def test_quick_analysis_endpoint_returns_text_followed_by_metadata(
+    auth_client, managed_transport
+):
+    body, clients = managed_transport
+    body.events = [CONTENT, METADATA]
+
+    resp = auth_client.post(
+        QUICK_ANALYSIS_URL, {"prompt": "Summarize this trace."}, format="json"
+    )
+
+    assert resp.status_code == 200
+    assert resp.data == {"status": True, "result": "Analysis"}
+    assert body.done, "the stream must drain through [DONE]"
+    assert_closed(body, clients)
