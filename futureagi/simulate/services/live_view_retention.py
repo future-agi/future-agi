@@ -84,6 +84,7 @@ def prune_old_live_view_events_rows(
     candidate_queryset = (
         HostedHarnessEvent.no_workspace_objects.filter(
             event_type__in=PRUNABLE_LIVE_VIEW_EVENT_TYPES,
+            created_at__lt=cutoff,
             attempt__job__state__in=TERMINAL_HARNESS_JOB_STATES,
         )
         .filter(
@@ -124,6 +125,8 @@ def prune_old_live_view_events_rows(
         batch_queryset = candidate_queryset
         if cursor_created_at is not None and cursor_event_id is not None:
             batch_queryset = batch_queryset.filter(
+                created_at__gte=cursor_created_at
+            ).filter(
                 Q(created_at__gt=cursor_created_at)
                 | Q(created_at=cursor_created_at, event_id__gt=cursor_event_id)
             )

@@ -73,7 +73,12 @@ green.
       - `futureagi/simulate/migrations/0159_run_stop_record.py` (`simulate_run_stop_record`)
       - `futureagi/simulate/migrations/0160_simulation_run_share_link.py` (`simulate_run_share_link`)
       - `futureagi/simulate/migrations/0161_hosted_harness_attempt_uploaded_tool_traces.py`
-      - **Concurrent index recovery (`0155`/`0158`):** if an interrupted `AddIndexConcurrently` build leaves an `INVALID` index before retry, drop that index first with `DROP INDEX CONCURRENTLY IF EXISTS "<index_name>";` (`idx_hevent_attempt_live_seq`, `idx_hevent_attempt_scen_lseq`, `idx_hevent_prunable_created`, or `idx_hjob_run_group`) and re-run `migrate`.
+      - **Concurrent index recovery (`0155`/`0158`):** `0155` creates three indexes in one `atomic = False` migration and Django records the migration only after all three complete. An interruption after the first or second index completes leaves already-finished `VALID` indexes (not only `INVALID` ones) that fail a rerun with `relation already exists`. Before rerunning `migrate` after any interrupted `0155` run, drop all three `0155` index names whether valid or invalid:
+        `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_live_seq";`
+        `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_scen_lseq";`
+        `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_prunable_created";`
+        Similarly, after any interrupted `0158` run, drop its index whether valid or invalid before rerunning `migrate`:
+        `DROP INDEX CONCURRENTLY IF EXISTS "idx_hjob_run_group";`
 - [ ] Event ingestion allow-list (`_EVENT_TYPES` in
       `futureagi/simulate/services/hosted_harness_ingestion.py`) accepts all six
       v1.4 event types (`heartbeat`, `scenario_turn`, `scenario_grading`,

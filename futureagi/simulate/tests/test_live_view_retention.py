@@ -7,7 +7,9 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from simulate.constants.live_view import AlkV14EventType
@@ -148,13 +150,14 @@ def _create_event(
     event_type: str,
     live_seq: int | None = None,
     scenario_key: str = "s1",
+    created_at=None,
 ) -> HostedHarnessEvent:
     payload = (
         {"active": [], "queued": 0}
         if event_type == AlkV14EventType.HEARTBEAT
         else {"scenario_key": scenario_key}
     )
-    return HostedHarnessEvent.no_workspace_objects.create(
+    event = HostedHarnessEvent.no_workspace_objects.create(
         event_id=f"evt-{uuid.uuid4().hex}",
         attempt=attempt,
         sequence=sequence,
@@ -166,6 +169,17 @@ def _create_event(
         emitted_at=timezone.now(),
         accepted=True,
     )
+    target_created_at = created_at
+    if target_created_at is None:
+        job_timestamp = attempt.job.terminal_at or attempt.job.updated_at
+        if job_timestamp is not None and job_timestamp < event.created_at:
+            target_created_at = job_timestamp
+    if target_created_at is not None:
+        HostedHarnessEvent.no_workspace_objects.filter(pk=event.pk).update(
+            created_at=target_created_at
+        )
+        event.refresh_from_db()
+    return event
 
 
 def test_prune_old_live_view_events_preserves_unreceipted_turns_and_prunes_heartbeats_and_receipted_turns(
@@ -460,3 +474,60 @@ def test_live_view_event_retention_task_is_registered_in_temporal_schedules_and_
         result = prune_old_live_view_events._original_func()
     assert result == {"deleted": 5, "batches": 1, "retention_days": 14}
     prune_mock.assert_called_once_with()
+
+
+def test_prune_old_live_view_events_keyset_query_uses_created_at_index_bounds(
+    organization, workspace
+):
+    now = timezone.now()
+    aged_cutoff = now - timedelta(days=20)
+    _, aged_attempt = _create_job_with_attempt(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.COMPLETED,
+        terminal_at=aged_cutoff,
+    )
+    # Four aged events eligible for pruning across two keyset batches (batch_size=2).
+    aged_events = [
+        _create_event(
+            aged_attempt,
+            sequence=seq,
+            event_type=AlkV14EventType.HEARTBEAT.value,
+            live_seq=seq,
+            created_at=aged_cutoff + timedelta(seconds=seq),
+        )
+        for seq in range(1, 5)
+    ]
+    # An event whose own created_at is newer than the retention cutoff must stay out of scope.
+    recent_created_event = _create_event(
+        aged_attempt,
+        sequence=99,
+        event_type=AlkV14EventType.HEARTBEAT.value,
+        live_seq=99,
+        created_at=now - timedelta(days=1),
+    )
+
+    with (
+        override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14),
+        CaptureQueriesContext(connection) as captured,
+    ):
+        summary = prune_old_live_view_events_rows(batch_size=2, now=now)
+
+    assert summary == {"deleted": 4, "batches": 2, "retention_days": 14}
+    assert not HostedHarnessEvent.no_workspace_objects.filter(
+        event_id__in=[event.event_id for event in aged_events]
+    ).exists()
+    assert HostedHarnessEvent.no_workspace_objects.filter(
+        event_id=recent_created_event.event_id
+    ).exists()
+
+    batch_select_sqls = [
+        query["sql"]
+        for query in captured
+        if query["sql"].lstrip().upper().startswith("SELECT")
+        and "simulate_hosted_harness_event" in query["sql"]
+    ]
+    assert len(batch_select_sqls) >= 2
+    assert '"simulate_hosted_harness_event"."created_at" <' in batch_select_sqls[0]
+    assert '"simulate_hosted_harness_event"."created_at" <' in batch_select_sqls[1]
+    assert '"simulate_hosted_harness_event"."created_at" >=' in batch_select_sqls[1]

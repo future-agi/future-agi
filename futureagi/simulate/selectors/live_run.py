@@ -143,6 +143,14 @@ class _StopKindValue(StrEnum):
     ENDPOINT = "endpoint"
 
 
+_VOICE_NON_AGENT_TURN_ROLES: frozenset[str] = frozenset(
+    {
+        LiveTurnRole.CALLER.value,
+        "user",
+        LiveTurnRole.SYSTEM.value,
+    }
+)
+
 _CALL_STAGE_CONNECTORS: frozenset[str] = frozenset(
     {
         LiveAgentConnector.VAPI.value,
@@ -327,6 +335,7 @@ class _CallSnapshotRow:
     completed_at: datetime | None
     ended_reason: str | None
     scenario_metadata: Any = None
+    conversation_metrics_data: Any = None
 
 
 _CallProjectionRow = CallExecution | _CallSnapshotRow
@@ -903,7 +912,11 @@ def _build_live_run_snapshot_with_expiry(
     )
 
     attempt = _latest_attempt(job) if job is not None else None
-    event_projection = _project_attempt_events(job, attempt)
+    is_voice_run = (
+        _resolve_stage_type_for_run(execution=execution, job=job)
+        == LiveStageType.CALL
+    )
+    event_projection = _project_attempt_events(job, attempt, is_voice=is_voice_run)
     must_pass_keys = _must_pass_scenario_keys(job)
     trial_sources = _load_trial_sources(execution, job, must_pass_keys)
     all_receipts = _load_job_receipts(job) if job is not None else []
@@ -1102,6 +1115,8 @@ def _pending_rerun_keys_for_attempt(
 def _project_attempt_events(
     job: HostedHarnessJob | None,
     attempt: HostedHarnessAttempt | None,
+    *,
+    is_voice: bool = False,
 ) -> _EventProjection:
     if attempt is None:
         return _EventProjection(
@@ -1207,14 +1222,18 @@ def _project_attempt_events(
             trial_state.started = True
             if trial_state.started_at is None:
                 trial_state.started_at = emitted_at
-            if (
-                isinstance(turn_number, str)
-                and turn_number.isascii()
-                and turn_number.isdigit()
-            ):
-                trial_state.turn_indices.add(int(turn_number))
-            else:
-                trial_state.fallback_turn_count += 1
+            normalized_turn_role = (
+                turn_role.strip().lower() if isinstance(turn_role, str) else ""
+            )
+            if not is_voice or normalized_turn_role not in _VOICE_NON_AGENT_TURN_ROLES:
+                if (
+                    isinstance(turn_number, str)
+                    and turn_number.isascii()
+                    and turn_number.isdigit()
+                ):
+                    trial_state.turn_indices.add(int(turn_number))
+                else:
+                    trial_state.fallback_turn_count += 1
         elif event_type == LiveViewEventType.SCENARIO_GRADING.value:
             trial_state.started = True
             trial_state.grading = True
@@ -1322,6 +1341,7 @@ def _load_trial_sources(
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
                 "call_execution__scenario__metadata",
+                "call_execution__conversation_metrics_data",
             )[:MAX_LIVE_VIEW_TRIALS]
         )
         if execution_rows:
@@ -1355,6 +1375,7 @@ def _load_trial_sources(
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
                 "call_execution__scenario__metadata",
+                "call_execution__conversation_metrics_data",
             )[:MAX_LIVE_VIEW_TRIALS]
         )
         if registration_rows:
@@ -1381,6 +1402,7 @@ def _load_trial_sources(
             "ended_reason",
             "scenario__name",
             "scenario__metadata",
+            "conversation_metrics_data",
         )[:MAX_LIVE_VIEW_TRIALS]
     )
     return [_trial_source_from_call_row(row, must_pass_keys) for row in call_rows]
@@ -1411,6 +1433,7 @@ def _trial_source_from_execution_row(
         call_ended_reason,
         call_scenario_name,
         call_scenario_metadata,
+        call_conversation_metrics_data,
     ) = row
     call_execution = _CallSnapshotRow(
         id=call_id,
@@ -1423,6 +1446,7 @@ def _trial_source_from_execution_row(
         completed_at=call_completed_at,
         ended_reason=call_ended_reason,
         scenario_metadata=call_scenario_metadata,
+        conversation_metrics_data=call_conversation_metrics_data,
     )
     scenario_name = (
         source_scenario_name
@@ -1470,6 +1494,7 @@ def _trial_source_from_registration_row(
         call_ended_reason,
         call_scenario_name,
         call_scenario_metadata,
+        call_conversation_metrics_data,
     ) = row
     call_execution = _CallSnapshotRow(
         id=call_id,
@@ -1482,6 +1507,7 @@ def _trial_source_from_registration_row(
         completed_at=call_completed_at,
         ended_reason=call_ended_reason,
         scenario_metadata=call_scenario_metadata,
+        conversation_metrics_data=call_conversation_metrics_data,
     )
     scenario_name = (
         registration_name
@@ -1523,6 +1549,7 @@ def _trial_source_from_call_row(
         call_ended_reason,
         call_scenario_name,
         call_scenario_metadata,
+        call_conversation_metrics_data,
     ) = row
     call_execution = _CallSnapshotRow(
         id=call_id,
@@ -1535,6 +1562,7 @@ def _trial_source_from_call_row(
         completed_at=call_completed_at,
         ended_reason=call_ended_reason,
         scenario_metadata=call_scenario_metadata,
+        conversation_metrics_data=call_conversation_metrics_data,
     )
     metadata = call_metadata if isinstance(call_metadata, Mapping) else {}
     scenario_key = str(metadata.get("harness_scenario_key") or call_id)[:255]
@@ -1840,7 +1868,12 @@ def _project_from_receipt(
         )
         or receipt.created_at
     )
-    turn_count = _receipt_turn_count(call_payload)
+    metrics_turn_count = _call_metrics_turn_count(call_execution)
+    turn_count = (
+        metrics_turn_count
+        if metrics_turn_count is not None
+        else _receipt_turn_count(call_payload)
+    )
 
     if receipt_status == _ReceiptStatus.SKIPPED.value:
         skip_code = (
@@ -2239,6 +2272,16 @@ def _terminal_missing_receipt_reason(
     )
 
 
+def _call_metrics_turn_count(call_execution: _CallProjectionRow) -> int | None:
+    metrics = getattr(call_execution, "conversation_metrics_data", None)
+    if not isinstance(metrics, Mapping):
+        return None
+    turns = metrics.get("turn_count")
+    if isinstance(turns, int) and not isinstance(turns, bool) and turns >= 0:
+        return turns
+    return None
+
+
 def _receipt_turn_count(call_payload: Mapping[str, Any] | None) -> int:
     if call_payload is None:
         return 0
@@ -2318,6 +2361,31 @@ def _compute_counts_and_critical(
                 counts["not_scored"] += 1
 
     return counts, critical
+
+
+def _resolve_stage_type_for_run(
+    *,
+    execution: TestExecution,
+    job: HostedHarnessJob | None,
+) -> LiveStageType:
+    payload: Mapping[str, Any] = (
+        job.payload if job is not None and isinstance(job.payload, Mapping) else {}
+    )
+    raw_agent = payload.get("agent")
+    agent_config: Mapping[str, Any] = (
+        raw_agent if isinstance(raw_agent, Mapping) else {}
+    )
+    raw_source = payload.get("source")
+    source_config: Mapping[str, Any] = (
+        raw_source if isinstance(raw_source, Mapping) else {}
+    )
+    connector = _resolve_connector(
+        raw_connector=str(agent_config.get("connector") or "").strip().lower(),
+        raw_source_kind=str(source_config.get("kind") or "").strip().lower(),
+        raw_source_provider=str(source_config.get("provider") or "").strip().lower(),
+        execution=execution,
+    )
+    return _resolve_stage_type(connector=connector, execution=execution)
 
 
 def _resolve_agent(

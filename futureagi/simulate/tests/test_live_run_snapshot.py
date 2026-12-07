@@ -2246,3 +2246,127 @@ def test_write_liveness_cache_local_lock_prevents_overlapping_callback_regressio
             "last_event_at": t_new.isoformat().replace("+00:00", "Z"),
             "cursor": 10,
         }
+
+
+@pytest.mark.django_db
+def test_voice_turn_count_counts_agent_turns_only_during_streaming_and_after_receipt(
+    organization, workspace
+):
+    script = load_script("voice_vapi_happy")
+    run_job = _create_run_for_script(
+        organization, workspace, script, key_prefix="voice-turn-parity"
+    )
+    attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+    run_job.state = HostedHarnessJob.State.RUNNING
+    run_job.save(update_fields=["state", "updated_at"])
+
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+        .select_related("source_scenario", "call_execution")
+        .order_by("execution_key")
+    )
+    first_exec, second_exec = executions[0], executions[1]
+    test_execution = TestExecution.no_workspace_objects.get(
+        id=run_job.test_execution_id
+    )
+
+    # Trial 1: [caller, agent] -> 1 agent turn
+    _create_accepted_event(
+        attempt,
+        sequence=1,
+        event_type=LiveViewEventType.SCENARIO_STARTED.value,
+        payload={"scenario_key": first_exec.execution_key, "world_index": 0},
+    )
+    for idx, role in enumerate([LiveTurnRole.CALLER.value, LiveTurnRole.AGENT.value]):
+        _create_accepted_event(
+            attempt,
+            sequence=2 + idx,
+            event_type=LiveViewEventType.SCENARIO_TURN.value,
+            payload={
+                "scenario_key": first_exec.execution_key,
+                "turn": idx,
+                "role": role,
+                "participant": "Caller" if role == LiveTurnRole.CALLER.value else "Agent",
+                "start_ms": idx * 500,
+                "end_ms": idx * 500 + 300,
+                "text": f"Turn {idx}",
+                "truncated": False,
+                "interrupted": False,
+                "tool_calls": [],
+                "handoff": None,
+            },
+        )
+
+    # Trial 2: [agent, caller, agent, caller] -> 2 agent turns
+    _create_accepted_event(
+        attempt,
+        sequence=10,
+        event_type=LiveViewEventType.SCENARIO_STARTED.value,
+        payload={"scenario_key": second_exec.execution_key, "world_index": 1},
+    )
+    for idx, role in enumerate(
+        [
+            LiveTurnRole.AGENT.value,
+            LiveTurnRole.CALLER.value,
+            LiveTurnRole.AGENT.value,
+            LiveTurnRole.CALLER.value,
+        ]
+    ):
+        _create_accepted_event(
+            attempt,
+            sequence=11 + idx,
+            event_type=LiveViewEventType.SCENARIO_TURN.value,
+            payload={
+                "scenario_key": second_exec.execution_key,
+                "turn": idx,
+                "role": role,
+                "participant": "Caller" if role == LiveTurnRole.CALLER.value else "Agent",
+                "start_ms": idx * 500,
+                "end_ms": idx * 500 + 300,
+                "text": f"Turn {idx}",
+                "truncated": False,
+                "interrupted": False,
+                "tool_calls": [],
+                "handoff": None,
+            },
+        )
+
+    streaming_snapshot = build_live_run_snapshot(test_execution)
+    streaming_by_key = {row["scenario_key"]: row for row in streaming_snapshot["trials"]}
+    assert streaming_by_key[first_exec.execution_key]["turn_count"] == 1
+    assert streaming_by_key[second_exec.execution_key]["turn_count"] == 2
+
+    # Post-receipt: conversation_metrics_data["turn_count"] (written by alk_simulate_ingestion)
+    # wins over receipt.call.turns (total message count) so Live View matches Results & Share.
+    now = timezone.now()
+    for exec_row, total_messages, agent_turns in (
+        (first_exec, 2, 1),
+        (second_exec, 4, 2),
+    ):
+        receipt_body = _make_signed_receipt(
+            attempt,
+            exec_row,
+            receipt_status="passed",
+            call_payload={
+                "started_at": (now - timedelta(seconds=10))
+                .astimezone(UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": total_messages,
+                "transcript_artifact": None,
+                "recording_artifacts": [],
+                "stop_reason": "script_completed",
+                "script_completed": True,
+            },
+        )
+        ingest_result_receipt(attempt, receipt_body, replay_usage=False)
+        CallExecution.no_workspace_objects.filter(id=exec_row.call_execution_id).update(
+            conversation_metrics_data={"turn_count": agent_turns, "message_count": total_messages}
+        )
+
+    post_receipt_snapshot = build_live_run_snapshot(test_execution)
+    post_by_key = {row["scenario_key"]: row for row in post_receipt_snapshot["trials"]}
+    assert post_by_key[first_exec.execution_key]["turn_count"] == 1
+    assert post_by_key[second_exec.execution_key]["turn_count"] == 2
