@@ -7,6 +7,7 @@ import {
   assert,
   createAuthenticatedContext,
 } from "../lib/api-client.mjs";
+import { providerDisplayName } from "../../../src/sections/gateway/providers/providerDisplayName.js";
 
 const require = createRequire(import.meta.url);
 const puppeteer = require("puppeteer-core");
@@ -344,7 +345,9 @@ async function preflightMonitoring(client, runId, baseline) {
     health_provider_count: health?.provider_count,
     health_model_count: health?.model_count,
     provider_count: providerList.length,
-    sample_provider_name: providerList[0]?.name || null,
+    sample_provider_name: providerList[0]
+      ? providerDisplayName(providerList[0], 0)
+      : null,
     analytics_total_requests: unwrapAnalyticsValue(overview?.total_requests),
     analytics_error_rate: unwrapAnalyticsValue(overview?.error_rate),
     analytics_avg_latency_ms: unwrapAnalyticsValue(overview?.avg_latency_ms),

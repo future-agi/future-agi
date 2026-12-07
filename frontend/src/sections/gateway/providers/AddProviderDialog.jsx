@@ -55,6 +55,7 @@ import {
   withDecisionModels,
 } from "./modelCompatibility";
 
+// Each named preset's label is also in PROVIDER_LABELS (providerDisplayName.js).
 const PROVIDER_PRESETS = {
   openai: {
     label: "OpenAI",
@@ -149,6 +150,51 @@ const PROVIDER_PRESETS = {
     baseUrl: "https://global.api-route.com/v1",
     apiFormat: "openai",
     keyPlaceholder: "Enter your API Route API key",
+    supportedFormats: ["openai"],
+  },
+  // OpenAI-compatible; the gateway presets these too
+  // (agentcc-gateway/internal/config/provider_presets.go). Each base URL is
+  // the gateway's preset base URL with its /v1 path prefix.
+  cerebras: {
+    label: "Cerebras",
+    baseUrl: "https://api.cerebras.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "csk-...",
+    supportedFormats: ["openai"],
+  },
+  deepinfra: {
+    label: "DeepInfra",
+    baseUrl: "https://api.deepinfra.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your DeepInfra API key",
+    supportedFormats: ["openai"],
+  },
+  huggingface: {
+    label: "Hugging Face",
+    baseUrl: "https://router.huggingface.co/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "hf_...",
+    supportedFormats: ["openai"],
+  },
+  anyscale: {
+    label: "Anyscale",
+    baseUrl: "https://api.endpoints.anyscale.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Anyscale API key",
+    supportedFormats: ["openai"],
+  },
+  replicate: {
+    label: "Replicate",
+    baseUrl: "https://api.replicate.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "r8_...",
+    supportedFormats: ["openai"],
+  },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "sk-or-...",
     supportedFormats: ["openai"],
   },
   custom: {

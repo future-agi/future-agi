@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import { useNavigate } from "react-router-dom";
+import { providerDisplayName } from "./providerDisplayName";
 
 const CHIP_ROLE = {
   success: "success",
@@ -97,13 +98,11 @@ const ProviderHealthTable = ({ providerHealth, orgConfig }) => {
           <TableBody>
             {providerList.map((p, idx) => {
               const status = getProviderStatus(p);
-              const originalName =
-                p.originalName || p.name || p.id || `Provider ${idx + 1}`;
-              const displayName =
-                (p.display_name || "").trim() ||
-                (originalName
-                  ? originalName.charAt(0).toUpperCase() + originalName.slice(1)
-                  : originalName);
+              const originalName = p.originalName || p.name || p.id || "";
+              const displayName = providerDisplayName(
+                { ...p, name: originalName },
+                idx,
+              );
               const models =
                 p.models || orgProviders[originalName]?.models || [];
               const modelCount = Array.isArray(models)

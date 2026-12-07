@@ -23,6 +23,7 @@ import {
   RESPONSES_ONLY_TAG,
   SYSTEM_ONE_MODELS_HELP,
 } from "./modelCompatibility";
+import { providerDisplayName } from "./providerDisplayName";
 import AddProviderDialog from "./AddProviderDialog";
 
 const { updateMutate, fetchMutate, fetchState, refreshState, snackbars } =
@@ -1947,6 +1948,7 @@ describe("AddProviderDialog provider names", () => {
   it.each([
     ["custom", /A provider named "custom" already exists/],
     ["openai", /"openai" is a built-in provider/],
+    ["openrouter", /"openrouter" is a built-in provider/],
     ["Perplexity Sonar", /Use lowercase letters, digits, - and _/],
     ["", /Name is required/],
   ])("refuses the name %j", async (customName, message) => {
@@ -2000,5 +2002,53 @@ describe("AddProviderDialog provider names", () => {
     expect(payload.config.api_format).toBe("openai");
     expect(payload.config.base_url).toBe("https://global.api-route.com/v1");
     expect(payload.config.api_path_prefix).toBe("/v1");
+  });
+
+  // The gateway's own presets for these: base URL plus the /v1 path prefix.
+  it.each([
+    ["Cerebras", "cerebras", "https://api.cerebras.ai/v1"],
+    ["DeepInfra", "deepinfra", "https://api.deepinfra.com/v1"],
+    ["Hugging Face", "huggingface", "https://router.huggingface.co/v1"],
+    ["Anyscale", "anyscale", "https://api.endpoints.anyscale.com/v1"],
+    ["Replicate", "replicate", "https://api.replicate.com/v1"],
+    ["OpenRouter", "openrouter", "https://openrouter.ai/api/v1"],
+  ])("offers %s on the gateway's preset endpoint", async (label, id, url) => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: label }));
+
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+    expect(screen.getByLabelText(/Base URL/).value).toBe(url);
+    expect(screen.getByLabelText(/API Path Prefix/i).value).toBe("/v1");
+    await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    const payload = updateMutate.mock.calls[0][0];
+    expect(payload.name).toBe(id);
+    expect(payload.config.api_format).toBe("openai");
+    expect(payload.config.base_url).toBe(url);
+    expect(payload.config.api_path_prefix).toBe("/v1");
+  });
+
+  it("labels each built-in provider as the gateway pages name it", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    const named = screen
+      .getAllByRole("option")
+      .filter(
+        (option) => !option.getAttribute("data-value").startsWith("custom"),
+      );
+
+    expect(named.map((option) => option.textContent)).toEqual(
+      expect.arrayContaining(["Cerebras", "OpenRouter"]),
+    );
+    named.forEach((option) => {
+      expect(
+        providerDisplayName({ name: option.getAttribute("data-value") }),
+      ).toBe(option.textContent);
+    });
   });
 });

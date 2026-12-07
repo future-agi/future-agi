@@ -31,6 +31,7 @@ import {
   useProviderHealth,
   useUpdateConfig,
 } from "../providers/hooks/useGatewayConfig";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useGatewayContext } from "../context/useGatewayContext";
 
@@ -415,7 +416,7 @@ const LiveMetricsTab = ({
               return (
                 <Chip
                   key={p.name || idx}
-                  label={p.name || `Provider ${idx + 1}`}
+                  label={providerDisplayName(p, idx)}
                   color={isHealthy ? "success" : "error"}
                   variant="outlined"
                 />

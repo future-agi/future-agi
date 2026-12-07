@@ -7,6 +7,7 @@ import {
   assert,
   createAuthenticatedContext,
 } from "../lib/api-client.mjs";
+import { providerDisplayName } from "../../../src/sections/gateway/providers/providerDisplayName.js";
 
 const require = createRequire(import.meta.url);
 const puppeteer = require("puppeteer-core");
@@ -283,10 +284,10 @@ async function preflightGateway(client) {
   const providerEntries = Object.entries(config?.providers || {}).map(
     ([name, providerConfig]) => ({
       name,
-      health_display_name:
-        providerConfig.display_name ||
-        providerConfig.displayName ||
-        name.charAt(0).toUpperCase() + name.slice(1),
+      health_display_name: providerDisplayName({
+        name,
+        display_name: providerConfig.display_name ?? providerConfig.displayName,
+      }),
       base_url: providerConfig.base_url ?? providerConfig.baseUrl ?? "",
       api_format: providerConfig.api_format ?? providerConfig.apiFormat ?? "",
       models: Array.isArray(providerConfig.models)
