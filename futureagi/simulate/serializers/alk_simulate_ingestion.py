@@ -58,11 +58,11 @@ class ALKSimulateResultSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=ALLOWED_INGESTION_STATUSES)
     started_at = serializers.DateTimeField(required=False, allow_null=True)
     ended_at = serializers.DateTimeField(required=False, allow_null=True)
+    # For an SDK caller the ingestion service holds the call's final duration,
+    # whatever supplied it, to MAX_RESULT_DURATION_SECONDS, after a retry of a
+    # result the call already holds has been answered.
     duration_seconds = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        min_value=0,
-        max_value=MAX_RESULT_DURATION_SECONDS,
+        required=False, allow_null=True, min_value=0
     )
     ended_reason = serializers.CharField(
         required=False, allow_blank=True, max_length=10000

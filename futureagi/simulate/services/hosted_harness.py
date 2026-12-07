@@ -37,6 +37,7 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
+    HOSTED_HARNESS_RESULT_SINK,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
     create_alk_sim_call_execution_batch,
@@ -44,6 +45,7 @@ from simulate.services.alk_simulate_ingestion import (
     precreate_alk_sim_call_executions,
     provision_alk_sim_run_test,
     resolved_agent_version,
+    with_result_sink,
 )
 from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     _json_value,
@@ -907,18 +909,26 @@ def create_selected_harness_run(
                 if pins is not None and pins.agent_version is not None
                 else _unpinned_agent_version(environment)
             ),
-            execution_metadata={
-                "environment_job_id": str(environment.id),
-                "harness_job_id": str(child.id),
-                "selected_scenario_keys": run_keys,
-                "trials": trials,
-                "harness_executions": manifest,
-                **(
-                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
-                    if environment.run_test is not None
-                    else {}
-                ),
-            },
+            # The hosted harness records this execution's call results.
+            execution_metadata=with_result_sink(
+                {
+                    "environment_job_id": str(environment.id),
+                    "harness_job_id": str(child.id),
+                    "selected_scenario_keys": run_keys,
+                    "trials": trials,
+                    "harness_executions": manifest,
+                    **(
+                        {
+                            GRADING_SNAPSHOT_KEY: build_grading_snapshot(
+                                environment.run_test
+                            )
+                        }
+                        if environment.run_test is not None
+                        else {}
+                    ),
+                },
+                HOSTED_HARNESS_RESULT_SINK,
+            ),
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
         calls = CallExecution.no_workspace_objects.filter(id__in=call_ids)
@@ -2526,8 +2536,18 @@ def rerun_calls_in_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
+        # The hosted harness records the rerun calls' results.
+        execution.execution_metadata = with_result_sink(
+            execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
-            update_fields=["status", "completed_at", "error_reason", "updated_at"]
+            update_fields=[
+                "status",
+                "completed_at",
+                "error_reason",
+                "execution_metadata",
+                "updated_at",
+            ]
         )
         update_execution_counts(job)
 
@@ -2812,7 +2832,10 @@ def resume_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
-        execution.execution_metadata = exec_metadata
+        # The hosted harness records the resumed calls' results.
+        execution.execution_metadata = with_result_sink(
+            exec_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
             update_fields=[
                 "status",
@@ -4658,7 +4681,14 @@ def begin_scenarios(
             if added_ids:
                 execution.scenario_ids = existing_ids + added_ids
                 execution.total_scenarios = len(execution.scenario_ids)
-                execution.save(update_fields=["scenario_ids", "total_scenarios"])
+            # The hosted harness records this execution's call results, the
+            # calls added here included.
+            execution.execution_metadata = with_result_sink(
+                execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+            )
+            execution.save(
+                update_fields=["scenario_ids", "total_scenarios", "execution_metadata"]
+            )
         try:
             batch = create_alk_sim_call_execution_batch(execution, count=len(unlinked))
         except ALKSimulateIngestionError as exc:
@@ -4692,6 +4722,8 @@ def begin_scenarios(
             if agent_definition_owner(job) == "environment"
             else job.agent_version or _unpinned_agent_version(job)
         ),
+        # The hosted harness records this execution's call results.
+        result_sink=HOSTED_HARNESS_RESULT_SINK,
     )
     try:
         batch = create_alk_sim_call_execution_batch(

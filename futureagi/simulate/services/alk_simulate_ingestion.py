@@ -20,7 +20,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from model_hub.models.evals_metric import EvalTemplate
@@ -74,10 +74,15 @@ logger = structlog.get_logger(__name__)
 DEFAULT_BATCH_SIZE = 9
 # The origin of a run test's one scenario that holds every persona as a dataset row.
 GROUPED_SCENARIOS_ORIGIN = "alk_sdk_ingestion_grouped"
-# Where an execution's call results come from. The platform's hosted runner
-# records the calls of the executions it starts; no other caller does.
+# Who records an execution's call results, kept in its ``execution_metadata``.
+# The SDK start route marks the executions an SDK caller starts and so records
+# itself; the platform's hosted runner and hosted harness mark the executions
+# they start. Written once the execution exists, before any call is allocated.
 RESULT_SINK_KEY = "result_sink"
+SDK_RESULT_SINK = "sdk"
 HOSTED_RUNNER_RESULT_SINK = "hosted_runner"
+HOSTED_HARNESS_RESULT_SINK = "hosted_harness"
+PLATFORM_RESULT_SINKS = (HOSTED_RUNNER_RESULT_SINK, HOSTED_HARNESS_RESULT_SINK)
 _ALK_BATCH_CLAIMED_KEY = "alk_batch_claimed"
 # Bookkeeping keys the backend owns inside ``call_metadata``. A result PATCH
 # merges caller-supplied ``call_metadata`` caller-wins, so the caller must not be
@@ -184,7 +189,77 @@ class ALKSimulateFinishedCallError(ALKSimulateIngestionError):
     """An SDK write reached a call that has already finished."""
 
 
+class ALKSimulateCallNotFoundError(ALKSimulateIngestionError):
+    """The call is not one an SDK caller may write; answered as a missing call."""
+
+
+class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
+    """The execution is not one an SDK caller allocates calls for; answered as a
+    missing execution."""
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+
+
+def with_result_sink(execution_metadata: dict | None, sink: str) -> dict:
+    """A copy of ``execution_metadata`` naming ``sink`` as who records the
+    execution's call results."""
+    metadata = dict(execution_metadata or {})
+    metadata[RESULT_SINK_KEY] = sink
+    return metadata
+
+
+def sdk_writable_calls(queryset):
+    """``queryset`` narrowed to the calls an SDK caller may write: marked for an
+    ALK runner, never queued for the platform to place, and not on an execution
+    whose results the platform records."""
+    from simulate.models.run_test import CreateCallExecution
+
+    placed_by_platform = Exists(
+        CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
+    )
+    queryset = queryset.filter(
+        ~placed_by_platform, call_metadata__contains={"external_runner": "alk"}
+    )
+    for sink in PLATFORM_RESULT_SINKS:
+        queryset = queryset.exclude(
+            test_execution__execution_metadata__contains={RESULT_SINK_KEY: sink}
+        )
+    return queryset
+
+
+def _refuse_unless_sdk_writable(call_execution: CallExecution) -> None:
+    """Raise unless the call, as it is now, is one an SDK caller may write.
+    Called with the call's row locked, so the answer holds for the write."""
+    calls = CallExecution._base_manager.filter(id=call_execution.id, deleted=False)
+    if not sdk_writable_calls(calls).exists():
+        raise ALKSimulateCallNotFoundError("Call execution not found")
+
+
+def is_sdk_owned_execution(test_execution: TestExecution) -> bool:
+    """Whether an SDK caller started this execution and so allocates its calls.
+
+    An execution started before executions recorded who records their results
+    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it already
+    holds a call marked for an ALK runner and no call queued for the platform
+    to place, as an SDK run past its first page does.
+    """
+    from simulate.models.run_test import CreateCallExecution
+
+    metadata = test_execution.execution_metadata or {}
+    if RESULT_SINK_KEY in metadata:
+        return metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK
+    has_runner_call = CallExecution._base_manager.filter(
+        test_execution_id=test_execution.id,
+        deleted=False,
+        call_metadata__contains={"external_runner": "alk"},
+    ).exists()
+    if not has_runner_call:
+        return False
+    return not CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists()
+
 
 # A call in one of these states has finished and takes no further SDK writes.
 # ANALYZING is a chat whose conversation has ended and is being scored.
@@ -255,6 +330,7 @@ def store_alk_recording(
     expected_sha256: str | None = None,
     kind: str = "combined",
     refuse_finished: bool = False,
+    sdk_caller: bool = False,
 ) -> RecordingUploadResult:
     """Persist an ALK-supplied recording to the shared upload bucket.
 
@@ -266,6 +342,10 @@ def store_alk_recording(
 
     With ``refuse_finished`` (an SDK caller), a call that has finished takes
     no recording; that is checked under the row lock, before storage.
+
+    With ``sdk_caller``, a call an SDK caller may not write (see
+    ``sdk_writable_calls``) raises ``ALKSimulateCallNotFoundError``; checked
+    with the row locked, before anything else.
     """
     if call_execution.simulation_call_type != CallExecution.SimulationCallType.VOICE:
         raise ALKSimulateInvalidCallTypeError(
@@ -287,6 +367,8 @@ def store_alk_recording(
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
         )
+        if sdk_caller:
+            _refuse_unless_sdk_writable(call_execution)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
@@ -784,12 +866,16 @@ def create_alk_sim_test_execution(
     simulator_agent: SimulatorAgent | None = None,
     harness_job_id: str | None = None,
     agent_version: AgentVersion | None = None,
+    result_sink: str | None = None,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
     Unlike ``RunTestExecutionView`` this does not dispatch Temporal or Celery
     orchestration — the SDK already ran the simulation and will PATCH results
     into the CallExecution rows created by ``create_alk_sim_call_execution_batch``.
+
+    ``result_sink`` names who records the execution's call results (see
+    ``RESULT_SINK_KEY``); none is recorded when it is not given.
     """
     active_scenario_ids = list(
         run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
@@ -851,6 +937,7 @@ def create_alk_sim_test_execution(
         agent_version=agent_version or resolved_agent_version(run_test),
         execution_metadata={
             **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
+            **({RESULT_SINK_KEY: result_sink} if result_sink else {}),
             GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
         },
     )
@@ -875,6 +962,7 @@ def create_alk_sim_call_execution_batch(
     *,
     count: int | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    sdk_caller: bool = False,
 ) -> BatchCreateResult:
     """Claim rows for an ALK runner batch.
 
@@ -885,6 +973,10 @@ def create_alk_sim_call_execution_batch(
 
     An explicit ``count`` selects at most that exact number of remaining rows.
     When omitted, the legacy ``batch_size + 1`` behavior is preserved.
+
+    With ``sdk_caller``, only an execution the SDK start route marked as its
+    own (``is_sdk_owned_execution``) takes a batch; checked under the
+    execution's lock.
     """
     if count is not None and count < 1:
         raise ALKSimulateIngestionError("count must be at least 1")
@@ -893,6 +985,8 @@ def create_alk_sim_call_execution_batch(
         locked_execution = TestExecution.objects.select_for_update().get(
             id=test_execution.id
         )
+        if sdk_caller and not is_sdk_owned_execution(locked_execution):
+            raise ALKSimulateExecutionNotFoundError("Test execution not found")
         expected_calls = _build_expected_call_executions(locked_execution)
         existing_calls = list(
             locked_execution.calls.select_for_update()
@@ -998,15 +1092,37 @@ def precreate_alk_sim_call_executions(
         return [str(call.id) for call in ordered_calls]
 
 
-def mark_alk_sim_call_ongoing(call_execution: CallExecution) -> bool:
+def mark_alk_sim_call_ongoing(
+    call_execution: CallExecution, *, sdk_caller: bool = False
+) -> bool:
     """Flip a pre-created PENDING call row to ONGOING when its case starts.
 
     A single PENDING-gated UPDATE, so it is idempotent and a late/duplicate ping
     can never clobber a terminal result — a row already COMPLETED/FAILED/CANCELLED
     (or already ONGOING) is left untouched. Returns whether a row transitioned.
+
+    With ``sdk_caller``, a call an SDK caller may not write (see
+    ``sdk_writable_calls``) is left untouched; checked with the row locked.
     """
+    if not sdk_caller:
+        return _flip_pending_to_ongoing(call_execution.id)
+    with transaction.atomic():
+        try:
+            locked = CallExecution.objects.select_for_update().get(
+                id=call_execution.id
+            )
+        except CallExecution.DoesNotExist:
+            return False
+        try:
+            _refuse_unless_sdk_writable(locked)
+        except ALKSimulateCallNotFoundError:
+            return False
+        return _flip_pending_to_ongoing(locked.id)
+
+
+def _flip_pending_to_ongoing(call_execution_id) -> bool:
     updated = CallExecution.objects.filter(
-        id=call_execution.id,
+        id=call_execution_id,
         status=CallExecution.CallStatus.PENDING,
     ).update(status=CallExecution.CallStatus.ONGOING)
     return bool(updated)
@@ -1018,6 +1134,7 @@ def ingest_alk_sim_result(
     payload: dict[str, Any],
     *,
     refuse_finished: bool = False,
+    sdk_caller: bool = False,
 ) -> IngestionResult:
     """Apply a finished LiveKit result to a CallExecution.
 
@@ -1028,6 +1145,11 @@ def ingest_alk_sim_result(
     only a retry of the result it holds (see ``is_sealed_result_retry``), and
     that retry writes, charges and dispatches nothing; any other result is
     refused. Checked under the row lock, before the digest claim.
+
+    With ``sdk_caller``, a call an SDK caller may not write (see
+    ``sdk_writable_calls``) raises ``ALKSimulateCallNotFoundError``; checked
+    with the row locked, before anything else. The call's final duration is
+    then also held to ``_refuse_unbillable_duration``.
     """
     from simulate.services.harness_evals import _tool_evaluation_on
 
@@ -1043,6 +1165,8 @@ def ingest_alk_sim_result(
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
         )
+        if sdk_caller:
+            _refuse_unless_sdk_writable(call_execution)
         # The caller's own check read an unlocked row; a concurrent first
         # result may have finished the call since, so decide again here.
         if refuse_finished and is_terminal_call(call_execution):
@@ -1050,7 +1174,7 @@ def ingest_alk_sim_result(
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
             return sealed_retry_outcome(call_execution)
         _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload)
+        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
@@ -1552,7 +1676,9 @@ def _build_call_execution(
     )
 
 
-def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> None:
+def _apply_payload(
+    call_execution: CallExecution, payload: dict[str, Any], *, sdk_caller: bool = False
+) -> None:
     call_execution.status = _STATUS_MAP[payload["status"]]
 
     started_at = payload.get("started_at")
@@ -1567,15 +1693,11 @@ def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> No
     if duration is not None:
         call_execution.duration_seconds = duration
     elif call_execution.started_at and call_execution.ended_at:
-        derived = int(
+        call_execution.duration_seconds = int(
             (call_execution.ended_at - call_execution.started_at).total_seconds()
         )
-        # The same limit the result's own duration_seconds has.
-        if derived > MAX_RESULT_DURATION_SECONDS:
-            raise ALKSimulateIngestionError(
-                "started_at and ended_at span longer than the longest call"
-            )
-        call_execution.duration_seconds = derived
+    if sdk_caller:
+        _refuse_unbillable_duration(call_execution)
 
     for field in ("ended_reason", "error_message", "call_summary"):
         value = payload.get(field)
@@ -1642,6 +1764,8 @@ def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> No
         from simulate.utils.chat_simulation import _aggregate_chat_metrics
 
         _aggregate_chat_metrics(call_execution)
+        if sdk_caller:
+            _refuse_unbillable_duration(call_execution)
         call_execution.save()
         _deduct_alk_sim_cost_once(call_execution)
         return
@@ -1687,8 +1811,26 @@ def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> No
             call_execution.transcript_available = True
 
         _apply_conversation_metrics(call_execution)
+        # The transcript can supply the duration when the result gave none.
+        if sdk_caller:
+            _refuse_unbillable_duration(call_execution)
         call_execution.save()
     _deduct_alk_sim_cost_once(call_execution)
+
+
+def _refuse_unbillable_duration(call_execution: CallExecution) -> None:
+    """Raise unless the call's duration, whatever supplied it, lies between zero
+    and the longest call a simulator agent can run. Applied to an SDK caller's
+    results; the internal runner's are taken as reported."""
+    duration = call_execution.duration_seconds
+    if duration is None:
+        return
+    if duration < 0:
+        raise ALKSimulateIngestionError("the call's duration cannot be negative")
+    if duration > MAX_RESULT_DURATION_SECONDS:
+        raise ALKSimulateIngestionError(
+            "the call's duration is longer than the longest call"
+        )
 
 
 _ALK_CHAT_SESSION_PREFIX = "alk-chat"

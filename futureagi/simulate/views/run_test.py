@@ -1358,8 +1358,8 @@ class RunTestExecutionView(APIView):
         """
         from simulate.services.alk_simulate_ingestion import (
             HOSTED_RUNNER_RESULT_SINK,
-            RESULT_SINK_KEY,
             precreate_alk_sim_call_executions,
+            with_result_sink,
         )
         from simulate.temporal.client import start_simulation_runner_workflow
 
@@ -1373,11 +1373,11 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
-            exec_metadata: dict = {
-                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-                # The hosted runner records this execution's call results.
-                RESULT_SINK_KEY: HOSTED_RUNNER_RESULT_SINK,
-            }
+            # The hosted runner records this execution's call results.
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                HOSTED_RUNNER_RESULT_SINK,
+            )
             test_execution = TestExecution.objects.create(
                 run_test=run_test,
                 status=TestExecution.ExecutionStatus.PENDING,
@@ -7269,11 +7269,22 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     ``build_start_runner_job`` uses for the rebuilt job, so this dispatch's
     mode cannot disagree with the transport the builder derives for it.
     """
+    from simulate.services.alk_simulate_ingestion import (
+        HOSTED_RUNNER_RESULT_SINK,
+        with_result_sink,
+    )
     from simulate.services.hosted_runner import (
         resolve_run_agent_version,
         resolve_runner_mode,
     )
     from simulate.temporal.client import start_simulation_runner_workflow
+
+    # From here the hosted runner records this execution's call results. Set on
+    # the instance the caller saves afterwards too, so that save keeps it.
+    test_execution.execution_metadata = with_result_sink(
+        test_execution.execution_metadata, HOSTED_RUNNER_RESULT_SINK
+    )
+    test_execution.save(update_fields=["execution_metadata", "updated_at"])
 
     run_test = test_execution.run_test
     scenario_ids = [str(sid) for sid in (test_execution.scenario_ids or [])]
@@ -7658,12 +7669,15 @@ class CallExecutionRerunView(APIView):
                         if is_hosted:
                             clear_call_for_rerun(call_execution)
                         else:
-                            self._clear_call_execution_data(call_execution)
-                            # Native path only: prepare_call reads
-                            # CreateCallExecution for system_prompt / voice_settings
-                            # / phone. The hosted runner ignores it and drives the
-                            # released SDK instead.
-                            _create_rerun_call_execution(call_execution)
+                            # The reset and the queue record land together, so
+                            # the call is never reset without its queue record.
+                            with transaction.atomic():
+                                self._clear_call_execution_data(call_execution)
+                                # Native path only: prepare_call reads
+                                # CreateCallExecution for system_prompt /
+                                # voice_settings / phone. The hosted runner ignores
+                                # it and drives the released SDK instead.
+                                _create_rerun_call_execution(call_execution)
 
                         # Mark as pending - will be launched via Temporal below
                         call_execution.status = CallExecution.CallStatus.PENDING
