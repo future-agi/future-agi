@@ -43,6 +43,7 @@ def assert_pending_member(email, organization, workspace, invited_by):
     )
     assert membership.is_active is True
     assert membership.role == "workspace_member"
+    assert membership.level == Level.WORKSPACE_MEMBER
     assert membership.invited_by_id == invited_by.id
     assert membership.organization_membership.user_id == member.id
     assert membership.organization_membership.organization_id == organization.id

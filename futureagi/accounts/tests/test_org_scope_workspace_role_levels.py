@@ -154,6 +154,13 @@ class TestWorkspaceRoleOnOrgMembership:
         assert membership.level == Level.ADMIN
         assert membership.role == "workspace_admin"
 
+    def test_stored_pair_role_reads_member(self, org):
+        from accounts.utils import resolve_org_role
+
+        user = _member(org, "legacy@test.com", "workspace_admin", Level.ADMIN)
+        assert _membership(user, org).effective_role == "Member"
+        assert resolve_org_role(user, org) == "Member"
+
     def test_keeps_workspace_admin_only_where_granted(self, org):
         owner = _member(org, "owner@test.com", "Owner", Level.OWNER)
         granted = _workspace(org, owner, "Granted")

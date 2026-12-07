@@ -5,6 +5,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -12,8 +13,16 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_tokens import invalidate_pending_invite_links
+from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
-from tfc.permissions.utils import can_invite_at_level, get_org_membership
+from tfc.permissions.utils import (
+    can_assign_workspace_level,
+    can_invite_at_level,
+    can_manage_level,
+    get_effective_workspace_level,
+    get_org_membership,
+)
 
 
 class MemberRoleUpdateError(Exception):
@@ -78,6 +87,11 @@ def update_member_role(
     )
 
     changes: dict[str, Any] = {}
+    # An organization level change and a single workspace level change both
+    # rewrite the target's pending invites (level, workspace access).
+    rewrites_invites = org_level is not None or (
+        ws_level is not None and workspace_id is not None
+    )
 
     with transaction.atomic():
         # Lock order, as on every member-changing path: the account rows, then
@@ -90,7 +104,30 @@ def update_member_role(
             organization=organization,
             target_user_id=target_user_id,
             target_membership=target_membership,
-            lock_invites=org_level is not None,
+            lock_invites=rewrites_invites,
+        )
+        # Only the invites locked above are checked and rewritten; one created
+        # since keeps the level and access its creator wrote.
+        locked_invite_ids = list(checked_invite_levels)
+
+        # Checked under the locks, before anything below is written.
+        _check_workspace_scope(
+            organization=organization,
+            actor=actor,
+            target_user_id=target_user_id,
+            org_level=org_level,
+            ws_level=ws_level,
+            workspace_id=workspace_id,
+            workspace_access=workspace_access or [],
+            pending_invites=list(
+                OrganizationInvite.objects.filter(pk__in=locked_invite_ids)
+            ),
+        )
+        invitee = User.objects.filter(id=target_user_id).first()
+        grants_before = (
+            pending_invite_grants(organization, invitee)
+            if invitee is not None
+            else None
         )
 
         if org_level is not None:
@@ -117,8 +154,333 @@ def update_member_role(
                 ws_level=ws_level,
                 changes=changes,
             )
+            # OrganizationInvite.accept() writes this workspace from the
+            # pending invite, so the invite carries the new level too.
+            if invitee is not None:
+                _set_invite_workspace_level(
+                    organization,
+                    invitee,
+                    workspace_id,
+                    ws_level,
+                    invite_ids=locked_invite_ids,
+                )
+
+        if invitee is not None:
+            # A raise makes accept links sent before it unusable; the invitee
+            # is sent a new one.
+            invalidate_invite_links_after_raise(
+                organization=organization,
+                target_user=invitee,
+                before=grants_before,
+                resend_from=actor,
+            )
 
     return changes
+
+
+def pending_invite_grants(
+    organization: Organization, target_user: User
+) -> tuple[int, dict[str, int]] | None:
+    """What ``target_user``'s pending invites in ``organization`` grant on
+    accept: the org level and the level in each workspace, keyed by workspace
+    id. ``None`` without a pending invite."""
+    invites = list(
+        OrganizationInvite.objects.filter(
+            organization=organization,
+            target_email__iexact=target_user.email,
+            status=InviteStatus.PENDING,
+        )
+    )
+    if not invites:
+        return None
+    org_level = max(invite.level or 0 for invite in invites)
+    ws_levels: dict[str, int] = {}
+    for invite in invites:
+        for entry in invite.workspace_access or []:
+            if not entry.get("workspace_id"):
+                continue
+            key = str(entry["workspace_id"])
+            level = entry.get("level", Level.WORKSPACE_VIEWER)
+            ws_levels[key] = max(ws_levels.get(key, 0), level)
+    return org_level, ws_levels
+
+
+def _invite_grants_raised(
+    before: tuple[int, dict[str, int]] | None,
+    after: tuple[int, dict[str, int]] | None,
+) -> bool:
+    """Whether ``after`` grants a higher org level, or a higher level in any
+    workspace (a new workspace included), than ``before``."""
+    if before is None or after is None:
+        return False
+    before_org, before_ws = before
+    after_org, after_ws = after
+    if after_org > before_org:
+        return True
+    return any(level > before_ws.get(ws_id, 0) for ws_id, level in after_ws.items())
+
+
+def invalidate_invite_links_after_raise(
+    *,
+    organization: Organization,
+    target_user: User,
+    before: tuple[int, dict[str, int]] | None,
+    resend_from: User | None = None,
+) -> bool:
+    """Make ``target_user``'s earlier accept links unusable when their pending
+    invites in ``organization`` now grant more than ``before`` (read with
+    ``pending_invite_grants`` ahead of the change). Call inside the
+    transaction that made the change. Returns whether links were reset.
+
+    With ``resend_from``, a reset also emails the invitee a new link, sent as
+    from that inviter once the change commits. Routes that send the invite
+    email themselves leave it out."""
+    after = pending_invite_grants(organization, target_user)
+    if not _invite_grants_raised(before, after):
+        return False
+    reset = invalidate_pending_invite_links(target_user, organization)
+    if reset and resend_from is not None:
+        _send_invite_email_on_commit(
+            email=target_user.email,
+            organization=organization,
+            inviter=resend_from,
+            user_id=target_user.pk,
+        )
+    return reset
+
+
+def _send_invite_email_on_commit(
+    *, email: str, organization: Organization, inviter: User, user_id: Any
+) -> None:
+    """Send the invite email, with a link minted from the committed account
+    whose links were reset (found by id, not by address), after the current
+    transaction commits. A rolled-back change sends nothing."""
+
+    def send() -> None:
+        from accounts import utils as account_utils
+
+        account_utils.send_invite_email(email, organization, inviter, user_id=user_id)
+
+    transaction.on_commit(send)
+
+
+def actor_may_rewrite_pending_invites(
+    *, organization: Organization, actor: User, target_user: User
+) -> bool:
+    """Whether ``actor`` may change ``target_user``'s pending invites in
+    ``organization``. An org Admin or Owner may; below org Admin, each
+    pending invite must pass ``_actor_may_replace_invite``. Without a pending
+    invite there is nothing to refuse. The invites are locked in pk order:
+    call after the account rows and before the membership rows."""
+    scope = _revocable_workspace_ids(organization, actor)
+    if scope is None:
+        return True
+    pending_invites = (
+        OrganizationInvite.objects.select_for_update()
+        .filter(
+            organization=organization,
+            target_email__iexact=target_user.email,
+            status=InviteStatus.PENDING,
+        )
+        .order_by("pk")
+    )
+    managed = {str(ws_id) for ws_id in scope}
+    actor_membership = get_org_membership(actor, organization=organization)
+    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    return all(
+        _actor_may_replace_invite(
+            organization=organization,
+            actor=actor,
+            actor_level=actor_level,
+            managed=managed,
+            invite=invite,
+        )
+        for invite in pending_invites
+    )
+
+
+def actor_outranks_pending_invites(
+    *, organization: Organization, actor_level: int, target_user: User
+) -> bool:
+    """Whether an actor at org ``actor_level`` ranks above each of
+    ``target_user``'s pending invites in ``organization``, as
+    ``CanManageTargetUser`` requires on the members role endpoint: strictly
+    above the invite's level, or an Owner. Without a pending invite there is
+    nothing to refuse. The invites are locked in pk order: call after the
+    account rows and before the membership rows."""
+    if actor_level >= Level.OWNER:
+        return True
+    pending_invites = (
+        OrganizationInvite.objects.select_for_update()
+        .filter(
+            organization=organization,
+            target_email__iexact=target_user.email,
+            status=InviteStatus.PENDING,
+        )
+        .order_by("pk")
+    )
+    return _outranks_invites(actor_level, pending_invites)
+
+
+def _outranks_invites(actor_level: int, invites) -> bool:
+    """Whether an actor at org ``actor_level`` ranks above each of ``invites``:
+    strictly above the invite's level, or an Owner."""
+    if actor_level >= Level.OWNER:
+        return True
+    return all(can_manage_level(actor_level, invite.level or 0) for invite in invites)
+
+
+def _check_workspace_scope(
+    *,
+    organization: Organization,
+    actor: User,
+    target_user_id: UUID,
+    org_level: int | None,
+    ws_level: int | None,
+    workspace_id: UUID | None,
+    workspace_access: list[dict],
+    pending_invites: list[OrganizationInvite],
+) -> None:
+    """Refuse a change by an actor below org Admin that reaches past the
+    workspaces they administer. An org Admin's or Owner's changes are not
+    limited here, beyond the pending invite rank below.
+
+    Runs inside ``update_member_role``'s transaction, after
+    ``_lock_and_reread_target``: ``pending_invites`` are the target's pending
+    invites it locked, the ones the change rewrites. This re-checks under the
+    locks what ``_check_workspace_access_in_actor_scope`` and
+    ``_check_sub_admin_level_change`` checked before them, and adds the
+    target's pending invite entries to the levels read.
+
+    Below org Admin, each workspace in ``workspace_access`` and the direct
+    ``workspace_id`` must be one the actor administers, the same set that
+    limits revokes (``_revocable_workspace_ids``). There, as on the workspace
+    members endpoint, the new level and the target's current level (an
+    inactive seat and a pending invite entry included) must both be below the
+    actor's level in that workspace. A target's pending invite is changed only
+    when ``_actor_may_replace_invite`` allows it.
+
+    A ``ws_level`` edit without ``org_level`` skips the rank check of the org
+    level path, yet rewrites the target's pending invite. Any actor, an org
+    Admin included, must then rank above each pending invite's level (an
+    Owner may change any), as ``actor_outranks_pending_invites`` reads it.
+
+    Raises ``MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN")`` (403).
+    """
+    if org_level is None and ws_level is not None and workspace_id is not None:
+        ranking_membership = get_org_membership(actor, organization=organization)
+        ranking_level = ranking_membership.level_or_legacy if ranking_membership else 0
+        if not _outranks_invites(ranking_level, pending_invites):
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+    scope = _revocable_workspace_ids(organization, actor)
+    if scope is None:
+        return
+    managed = {str(ws_id) for ws_id in scope}
+    actor_membership = get_org_membership(actor)
+    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+
+    # The level _apply_workspace_access writes for an entry without one.
+    default_ws_level = (
+        Level.WORKSPACE_MEMBER
+        if (org_level or 0) >= Level.MEMBER
+        else Level.WORKSPACE_VIEWER
+    )
+    grants = [
+        (str(entry["workspace_id"]), entry.get("level", default_ws_level))
+        for entry in workspace_access
+        if entry.get("workspace_id")
+    ]
+    if ws_level is not None and workspace_id is not None:
+        grants.append((str(workspace_id), ws_level))
+
+    current_levels = _target_workspace_levels(
+        organization, target_user_id, pending_invites
+    )
+
+    for ws_id, level in grants:
+        if ws_id not in managed:
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+        actor_ws_level = get_effective_workspace_level(
+            actor, ws_id, organization=organization
+        )
+        if actor_ws_level is None or not can_assign_workspace_level(
+            actor_ws_level, level, current_levels.get(ws_id, 0)
+        ):
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+    for invite in pending_invites:
+        if not _actor_may_replace_invite(
+            organization=organization,
+            actor=actor,
+            actor_level=actor_level,
+            managed=managed,
+            invite=invite,
+        ):
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+
+def _target_workspace_levels(
+    organization: Organization,
+    target_user_id: UUID,
+    pending_invites: list[OrganizationInvite],
+) -> dict[str, int]:
+    """The target's level in each workspace of ``organization``, keyed by
+    workspace id: the higher of their seat there (an inactive one included)
+    and a pending invite's entry, which ``OrganizationInvite.accept()``
+    grants."""
+    levels: dict[str, int] = {}
+    seats = WorkspaceMembership._base_manager.filter(
+        user_id=target_user_id,
+        workspace__organization=organization,
+        deleted=False,
+    )
+    for seat in seats:
+        key = str(seat.workspace_id)
+        levels[key] = max(levels.get(key, 0), seat.level_or_legacy)
+    for invite in pending_invites:
+        for entry in invite.workspace_access or []:
+            if not entry.get("workspace_id"):
+                continue
+            key = str(entry["workspace_id"])
+            level = entry.get("level", Level.WORKSPACE_VIEWER)
+            levels[key] = max(levels.get(key, 0), level)
+    return levels
+
+
+def _actor_may_replace_invite(
+    *,
+    organization: Organization,
+    actor: User,
+    actor_level: int,
+    managed: set[str],
+    invite: OrganizationInvite,
+) -> bool:
+    """Whether an actor below org Admin may change a pending ``invite``.
+
+    The actor's org level must be above the invite's, and the actor must
+    administer every workspace the invite lists (``managed``), each entry
+    below the actor's level in that workspace. An invite that lists no
+    workspace is left to org Admins and Owners.
+    """
+    if actor_level <= (invite.level or 0):
+        return False
+    entries = [
+        entry for entry in invite.workspace_access or [] if entry.get("workspace_id")
+    ]
+    if not entries:
+        return False
+    for entry in entries:
+        ws_id = str(entry["workspace_id"])
+        if ws_id not in managed:
+            return False
+        actor_ws_level = get_effective_workspace_level(
+            actor, ws_id, organization=organization
+        )
+        level = entry.get("level", Level.WORKSPACE_VIEWER)
+        if actor_ws_level is None or level >= actor_ws_level:
+            return False
+    return True
 
 
 def _has_pending_invite(organization: Organization, target_user_id: UUID) -> bool:
@@ -344,7 +706,8 @@ def _lock_and_reread_target(
 
     Order, as on every member-changing path: the account rows (already held),
     then the target's pending invites in pk order (for an organization level
-    change, which rewrites them), then the membership rows: the target's with
+    or single workspace level change, which rewrite them), then the
+    membership rows: the target's with
     the organization's active Owner rows, in one pk-ordered statement. Refuses
     a membership removed, or deactivated with no pending invite, after the
     checks made before the transaction. Returns invite id -> level for the
@@ -352,26 +715,8 @@ def _lock_and_reread_target(
     """
     checked_invite_levels: dict[UUID, int] = {}
     if lock_invites:
-        checked_invite_levels = dict(
-            _pending_invites(organization, target_user_id)
-            .select_for_update()
-            .order_by("pk")
-            .values_list("id", "level")
-        )
-    # The target's membership row is locked together with the organization's
-    # active Owner rows in one pk-ordered statement, as the removal and
-    # last-owner paths take them, so a role change and a removal of two
-    # different Owners cannot each hold one row and wait for the other.
-    owner_rows = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
-    locked = dict(
-        OrganizationMembership.all_objects.select_for_update()
-        .filter(
-            Q(pk=target_membership.pk)
-            | (owner_rows & Q(organization=organization, is_active=True, deleted=False))
-        )
-        .order_by("pk")
-        .values_list("pk", "deleted")
-    )
+        checked_invite_levels = _lock_pending_invites(organization, target_user_id)
+    locked = _lock_membership_with_owner_rows(organization, target_membership.pk)
     if locked.get(target_membership.pk, True):
         raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
     target_membership.refresh_from_db(fields=["level", "role", "is_active"])
@@ -380,6 +725,43 @@ def _lock_and_reread_target(
     ):
         raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
     return checked_invite_levels
+
+
+def _lock_pending_invites(
+    organization: Organization, target_user_id: UUID
+) -> dict[UUID, int]:
+    """Lock the target's pending invites here in pk order and return invite
+    id -> level. In the lock order, after the account rows and before the
+    membership rows."""
+    return dict(
+        _pending_invites(organization, target_user_id)
+        .select_for_update()
+        .order_by("pk")
+        .values_list("id", "level")
+    )
+
+
+def _lock_membership_with_owner_rows(
+    organization: Organization, membership_pk: Any | None
+) -> dict[Any, bool]:
+    """Lock the membership row ``membership_pk`` together with the
+    organization's active Owner rows, and return pk -> deleted for the
+    locked rows.
+
+    One pk-ordered statement, as the removal and last-owner paths take them,
+    so a role change and a removal of two different Owners cannot each hold
+    one row and wait for the other. With no ``membership_pk`` only the Owner
+    rows are locked."""
+    owner_rows = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    rows = owner_rows & Q(organization=organization, is_active=True, deleted=False)
+    if membership_pk is not None:
+        rows |= Q(pk=membership_pk)
+    return dict(
+        OrganizationMembership.all_objects.select_for_update()
+        .filter(rows)
+        .order_by("pk")
+        .values_list("pk", "deleted")
+    )
 
 
 def _apply_org_level_change(
@@ -406,6 +788,10 @@ def _apply_org_level_change(
     # and re-read them, so check again here: an Admin's role change or invite
     # that landed in between must not be overwritten.
     old_level = target_membership.level_or_legacy
+    target_user = User.objects.filter(id=target_user_id).first()
+    # The rank to check: the higher of the target's row and the level of a
+    # pending invite locked above, which OrganizationInvite.accept() grants.
+    target_rank = max([old_level, *checked_invite_levels.values()])
 
     if below_admin and (
         new_level != old_level
@@ -413,6 +799,9 @@ def _apply_org_level_change(
     ):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
     if not can_invite_at_level(actor_level, new_level):
+        raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+    # Owners manage anyone; everyone else only users ranked below them.
+    if not can_manage_level(actor_level, target_rank):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
 
     if old_level >= Level.OWNER and new_level < Level.OWNER:
@@ -431,6 +820,20 @@ def _apply_org_level_change(
             target_membership=target_membership,
         )
     else:
+        if (
+            target_rank >= Level.ADMIN
+            and not workspace_access_provided
+            and target_user is not None
+        ):
+            # No desired workspace set was sent: bring the workspace access
+            # that came with the Admin role down to the new role's default,
+            # as change_org_role does. A ws_level edit below still applies.
+            _lower_workspace_access(
+                organization,
+                target_user,
+                new_level,
+                invite_ids=list(checked_invite_levels),
+            )
         _apply_workspace_access(
             organization=organization,
             actor=actor,
@@ -450,7 +853,6 @@ def _apply_org_level_change(
         organization_role=Level.to_org_string(new_level)
     )
 
-    target_user = User.objects.filter(id=target_user_id).first()
     if target_user:
         pending_invites = OrganizationInvite.objects.filter(
             organization=organization,
@@ -551,6 +953,334 @@ def _enforce_not_last_owner(organization: Organization) -> None:
     )
     if len(owner_ids) + len(legacy_owner_ids) <= 1:
         raise MemberRoleUpdateError("LAST_OWNER_DEMOTE")
+
+
+def change_org_role(
+    *,
+    organization: Organization,
+    actor_level: int,
+    target_user: User,
+    new_level: int,
+) -> int:
+    """Set ``target_user``'s organization role to ``new_level``; return the old level.
+
+    For the endpoints that take an organization role name. The membership's
+    ``level`` and ``role`` change together (as in ``_apply_org_level_change``),
+    so checks that read either one see the new role; the legacy
+    ``User.organization_role`` field (only for an account whose own
+    organization is this one) and any pending invite follow. An account with
+    no membership row in this organization keeps only the legacy field, which
+    is what its checks read. A change from Admin or above to a lower role also
+    lowers the workspace access that came with it.
+
+    Takes the locks in the order every member-changing path takes them: the
+    account rows (the target's with the legacy Owner accounts), then the
+    target's pending invites in pk order, then the target's membership row
+    with the organization's active Owner rows in one pk-ordered statement.
+    A caller that locks first must take the same order: no ``lock_row()`` on
+    the target ahead of this, use ``lock_owner_accounts`` instead.
+
+    Raises ``MemberRoleUpdateError``:
+    - ``ROLE_ASSIGN_FORBIDDEN`` (403) unless ``new_level`` is at or below the
+      actor's own level and the actor outranks the target (Owners manage
+      anyone, other Owners included);
+    - ``MEMBER_DEACTIVATED_ROLE_UPDATE`` when the membership is deactivated and
+      no invite is pending;
+    - ``LAST_OWNER_DEMOTE`` when the change would leave no active owner.
+    """
+    if not can_invite_at_level(actor_level, new_level):
+        raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+    new_role = Level.to_org_string(new_level)
+    with transaction.atomic():
+        legacy_owner_ids = lock_owner_accounts(organization, target_user.pk)
+        invite_levels = _lock_pending_invites(organization, target_user.pk)
+        membership_pk = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, organization=organization
+            )
+            .values_list("pk", flat=True)
+            .first()
+        )
+        _lock_membership_with_owner_rows(organization, membership_pk)
+        membership = (
+            OrganizationMembership.no_workspace_objects.filter(pk=membership_pk).first()
+            if membership_pk is not None
+            else None
+        )
+        if membership is not None:
+            old_level = membership.level_or_legacy
+            # Read under the locks, as the last-owner count reads it.
+            target_is_active_owner = (
+                bool(membership.is_active) and old_level >= Level.OWNER
+            )
+        else:
+            # Organization scope: a workspace role name on the account is
+            # never read as an Admin grant.
+            old_level = Level.ORG_STRING_TO_LEVEL.get(
+                target_user.organization_role or "", 0
+            )
+            target_is_active_owner = str(target_user.pk) in {
+                str(owner_id) for owner_id in legacy_owner_ids
+            }
+        # The rank to check: the higher of the target's role and the level of
+        # a pending invite locked above, which OrganizationInvite.accept()
+        # grants.
+        target_rank = max([old_level, *invite_levels.values()])
+
+        if not can_manage_level(actor_level, target_rank):
+            raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
+        # A deactivated member is reactivated first, as in update_member_role;
+        # a member still awaiting an invite accept can be changed.
+        if (
+            membership is not None
+            and not membership.is_active
+            and not _has_pending_invite(organization, target_user.id)
+        ):
+            raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
+
+        # Only active owners are counted, so lowering a pending Owner invitee
+        # leaves the count as is.
+        if target_is_active_owner and new_level < Level.OWNER:
+            _enforce_not_last_owner(organization)
+
+        if membership is not None:
+            membership.level = new_level
+            membership.role = new_role
+            membership.save(update_fields=["level", "role"])
+
+        # User.organization_role is one value per account and describes the
+        # account's own organization (User.organization). A change in any
+        # other organization lives on that organization's membership row only.
+        User.objects.filter(id=target_user.id, organization_id=organization.id).update(
+            organization_role=new_role
+        )
+        if target_user.organization_id == organization.id:
+            target_user.organization_role = new_role
+
+        # OrganizationInvite.accept() grants the invite's level and workspace
+        # access, so a pending invite has to carry the new level too. An
+        # Admin or Owner gets every workspace as workspace admin, as on the
+        # members endpoint. Only the invites locked above; one created since
+        # keeps the level and access its creator wrote.
+        pending_invites = OrganizationInvite.objects.filter(pk__in=list(invite_levels))
+        if new_level >= Level.ADMIN:
+            pending_invites.update(
+                level=new_level,
+                workspace_access=_invite_workspace_access(
+                    organization=organization,
+                    new_level=new_level,
+                    workspace_access=[],
+                    workspace_access_provided=True,
+                ),
+            )
+        else:
+            pending_invites.update(level=new_level)
+
+        if target_rank >= Level.ADMIN > new_level:
+            _lower_workspace_access(
+                organization, target_user, new_level, invite_ids=list(invite_levels)
+            )
+
+    return old_level
+
+
+def _lower_workspace_access(
+    organization: Organization,
+    target_user: User,
+    new_level: int,
+    *,
+    invite_ids: list | None = None,
+) -> None:
+    """Bring the workspace access granted with an Admin role down to the default
+    for ``new_level``: the target's workspace memberships in this organization
+    and the workspace access on a pending invite. Inactive and soft-deleted
+    memberships are lowered too, so a later restore does not bring the old
+    level back. Levels are lowered; no entry is removed and no membership is
+    activated or restored.
+
+    Call inside a transaction, after the target's org membership row is
+    locked: the workspace rows are locked in pk order before they are
+    written. With ``invite_ids``, only those pending invites (the ones the
+    caller locked) are lowered."""
+    cap = Level.get_default_ws_level(new_level)
+    ws_memberships = (
+        WorkspaceMembership._base_manager.select_for_update(of=("self",))
+        .filter(user=target_user, workspace__organization=organization)
+        .order_by("pk")
+    )
+    for ws_membership in ws_memberships:
+        if ws_membership.level_or_legacy > cap:
+            ws_membership.level = cap
+            ws_membership.role = Level.to_ws_role(cap)
+            ws_membership.save(update_fields=["level", "role"])
+
+    pending_invites = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
+    if invite_ids is not None:
+        pending_invites = pending_invites.filter(pk__in=invite_ids)
+    for invite in pending_invites:
+        invite.workspace_access = [
+            {**entry, "level": min(entry.get("level", Level.WORKSPACE_VIEWER), cap)}
+            for entry in invite.workspace_access or []
+        ]
+        invite.save(update_fields=["workspace_access"])
+
+
+def pending_workspace_invitees(organization, emails, user_ids=None):
+    """The rows of :func:`pending_workspace_invitee_rows`, keyed by
+    normalized address."""
+    return {
+        membership.email_lower: membership
+        for membership in pending_workspace_invitee_rows(
+            organization, emails, user_ids=user_ids
+        )
+    }
+
+
+def pending_workspace_invitee_rows(organization, emails, user_ids=None):
+    """Lock the org memberships of the pending invitees in a batch of
+    normalized addresses, one row per account: accounts whose addresses
+    differ only in case each keep their own row.
+
+    A pending invitee has a pending invite in ``organization`` and has not
+    accepted it: their org row is inactive, or their account is inactive and
+    has never signed in. A re-sent invite, or one sent again after a
+    cancel, can leave such an account's org row active, so the row's
+    ``is_active`` alone does not decide it.
+
+    With ``user_ids``, only those accounts are looked at: a caller that
+    locked the named accounts first passes the ones it locked, so no org
+    row is locked ahead of its account."""
+    invites = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=OuterRef("user__email"),
+        status=InviteStatus.PENDING,
+    )
+    memberships = (
+        OrganizationMembership.no_workspace_objects.select_for_update(of=("self",))
+        .select_related("user")
+        .annotate(email_lower=Lower("user__email"))
+        .filter(
+            Q(is_active=False)
+            | Q(user__is_active=False, user__last_login__isnull=True),
+            Exists(invites),
+            organization=organization,
+            email_lower__in=emails,
+        )
+        .order_by("pk")
+    )
+    if user_ids is not None:
+        memberships = memberships.filter(user_id__in=user_ids)
+    return list(memberships)
+
+
+def assign_pending_workspace_seat(*, org_membership, workspace, seat, level, actor):
+    """Record the requested seat now; invite acceptance activates it.
+
+    The caller locks the invitee's account, then their pending invites (pk
+    order), then their membership rows, before this writes the seat and the
+    invite."""
+    role = Level.to_ws_role(level)
+    with transaction.atomic():
+        if seat is None:
+            seat = create_workspace_membership(
+                workspace=workspace,
+                user=org_membership.user,
+                organization_membership=org_membership,
+                role=role,
+                level=level,
+                invited_by=actor,
+                is_active=False,
+            )
+            _set_invite_workspace_level(
+                workspace.organization, org_membership.user, workspace.pk, level
+            )
+        else:
+            seat.organization_membership = org_membership
+            seat.is_active = False
+            if seat.deleted:
+                seat.deleted = False
+                seat.deleted_at = None
+                seat.invited_by = actor
+            set_member_workspace_role(
+                organization=workspace.organization,
+                target_user=org_membership.user,
+                membership=seat,
+                role=role,
+                level=level,
+            )
+    return seat
+
+
+def set_member_workspace_role(
+    *,
+    organization: Organization,
+    target_user: User,
+    membership: WorkspaceMembership,
+    role: str,
+    level: int,
+) -> None:
+    """Set the role and level of ``target_user``'s workspace ``membership`` and
+    save it, with any other field changes the caller made on it.
+
+    ``OrganizationInvite.accept()`` writes workspace memberships from the
+    invite's ``workspace_access``, so a pending invite's entry for this
+    workspace takes the same level (and is added if it is missing). Without a
+    pending invite only the membership changes. The caller locks the target's
+    pending invites before their membership rows, as every member-changing
+    path does.
+    """
+    with transaction.atomic():
+        membership.role = role
+        membership.level = level
+        membership.save()
+        _set_invite_workspace_level(
+            organization, target_user, membership.workspace_id, level
+        )
+
+
+def _set_invite_workspace_level(
+    organization: Organization,
+    target_user: User,
+    workspace_id: Any,
+    level: int,
+    *,
+    invite_ids: list | None = None,
+) -> None:
+    """Set the level of ``workspace_id`` in the target's pending invite's
+    ``workspace_access`` (adding the entry if missing). Call inside a
+    transaction, with the target's pending invites already locked (after the
+    account rows, before the membership rows): this takes them again in pk
+    order. With ``invite_ids``, only those invites (the ones the caller
+    locked) are changed."""
+    workspace_id = str(workspace_id)
+    pending_invites = (
+        OrganizationInvite.objects.select_for_update()
+        .filter(
+            organization=organization,
+            target_email__iexact=target_user.email,
+            status=InviteStatus.PENDING,
+        )
+        .order_by("pk")
+    )
+    if invite_ids is not None:
+        pending_invites = pending_invites.filter(pk__in=invite_ids)
+    for invite in pending_invites:
+        entries = [dict(entry) for entry in invite.workspace_access or []]
+        matched = False
+        for entry in entries:
+            if str(entry.get("workspace_id")) == workspace_id:
+                entry["level"] = int(level)
+                matched = True
+        if not matched:
+            entries.append({"workspace_id": workspace_id, "level": int(level)})
+        invite.workspace_access = entries
+        invite.save(update_fields=["workspace_access"])
 
 
 def _active_ws_membership_defaults(

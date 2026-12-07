@@ -64,6 +64,7 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services import member_role_service
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -74,11 +75,9 @@ from accounts.utils import (
     build_password_reset_link,
     first_signup,
     refresh_pending_invite_expiration,
+    resolve_org_role,
 )
-from accounts.views.workspace_management import (
-    clear_user_redis_cache,
-    is_last_active_owner,
-)
+from accounts.views.workspace_management import clear_user_redis_cache
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -95,6 +94,7 @@ from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
 
@@ -1514,48 +1514,56 @@ def update_user(request):
         current_org = (
             getattr(request, "organization", None) or request.user.organization
         )
-        _membership = None
-        if current_org:
-            from accounts.models.organization_membership import OrganizationMembership
-
-            _membership = OrganizationMembership.no_workspace_objects.filter(
-                user=request.user, organization=current_org, is_active=True
-            ).first()
-        _org_role = _membership.role if _membership else request.user.organization_role
+        _org_role = resolve_org_role(request.user, current_org) if current_org else None
         if _org_role != OrganizationRoles.OWNER:
             return _gm.bad_request("Only owners can change roles in organization")
 
-        # ``user`` is looked up in this organization above, so
-        # User.organization_role here describes this organization.
-        user.organization_role = data["organization_role"]
-        update_fields.append("organization_role")
+        # Only organization roles are accepted, so a workspace role string
+        # never sets an organization level here (organization Admin least of
+        # all).
+        new_role = data["organization_role"]
+        if new_role not in Level.LEVEL_TO_ORG_STRING.values():
+            return _gm.bad_request("Invalid organization role.")
 
-    with transaction.atomic():
-        # Prevent demoting the last owner, read from the database under the
-        # locks before anything is written (the role set on ``user`` above is
-        # not saved yet and is not what the check reads).
-        if (
-            "organization_role" in data
-            and data["organization_role"] != OrganizationRoles.OWNER
-            and is_last_active_owner(user, user.organization)
-        ):
+    # One transaction: the role change, with its checks read under the locks
+    # before anything is written, then the name.
+    try:
+        with transaction.atomic():
+            if "organization_role" in data:
+                # Lock order: the account rows first (the target's with the
+                # legacy Owner accounts, as change_org_role takes them), so
+                # the grants read below are the ones the change starts from.
+                member_role_service.lock_owner_accounts(current_org, user.pk)
+                grants_before = member_role_service.pending_invite_grants(
+                    current_org, user
+                )
+                # The membership role and level change together; the legacy
+                # field (``user`` is looked up in this organization above),
+                # the pending invite and the last-owner rule, read under the
+                # locks, are applied there.
+                member_role_service.change_org_role(
+                    organization=current_org,
+                    actor_level=Level.OWNER,
+                    target_user=user,
+                    new_level=Level.from_string(new_role),
+                )
+                # A raise makes accept links sent before it unusable; the
+                # invitee is sent a new one.
+                member_role_service.invalidate_invite_links_after_raise(
+                    organization=current_org,
+                    target_user=user,
+                    before=grants_before,
+                    resend_from=request.user,
+                )
+
+            if update_fields:
+                user.save(update_fields=update_fields)
+    except member_role_service.MemberRoleUpdateError as exc:
+        # An owner passes the rank checks, so the refusals left are the
+        # last-owner rule and a deactivated membership.
+        if exc.code == "LAST_OWNER_DEMOTE":
             return _gm.bad_request("Cannot demote the last owner.")
-
-        if update_fields:
-            user.save(update_fields=update_fields)
-
-        if "organization_role" in data:
-            from accounts.models.organization_membership import OrganizationMembership
-
-            # Organization-scope mapping, and the role moves with the level, so
-            # a workspace role string never sets organization Admin here.
-            new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
-            if new_level is not None:
-                OrganizationMembership.objects.filter(
-                    user=user,
-                    organization=user.organization,
-                    is_active=True,
-                ).update(level=new_level, role=Level.to_org_string(new_level))
+        return _gm.bad_request(get_error_message(exc.code))
 
     return _gm.success_response("User updated successfully.")
 

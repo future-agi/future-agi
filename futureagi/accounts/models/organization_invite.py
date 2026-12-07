@@ -124,8 +124,10 @@ class OrganizationInvite(BaseModel):
             # then this invite, then the membership rows written below. A role
             # update that rewrites this invite takes the same order, so the two
             # wait on each other instead of deadlocking. Re-read the invite
-            # under its lock so a level, access or status changed since it was
-            # loaded is the one applied.
+            # under its lock so a level, access, inviter or status changed
+            # since it was loaded (a workspace seat recorded on it, a role
+            # change that named another inviter) is the one applied, and a
+            # second accept waits and then finds it no longer pending.
             user.lock_row()
             type(self).objects.select_for_update().filter(pk=self.pk).first()
             self.refresh_from_db(

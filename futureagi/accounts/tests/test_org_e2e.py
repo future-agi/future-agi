@@ -1269,6 +1269,45 @@ class TestOrgUpdate:
         org.refresh_from_db()
         assert org.name != "Hacked Name"
 
+    def test_member_level_with_admin_role_text_cannot_update_org(self, org, default_ws):
+        """The membership level decides, even when the role text says Admin."""
+        member = _make_user(
+            org,
+            "member-level-admin-text@acme.com",
+            OrganizationRoles.ADMIN,
+            Level.MEMBER,
+            default_ws,
+        )
+        client = _make_client(member, default_ws)
+        original_name = org.name
+        resp = client.patch(
+            "/accounts/organizations/update/",
+            {"name": "Renamed By Member"},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        org.refresh_from_db()
+        assert org.name == original_name
+
+    def test_admin_level_with_member_role_text_can_update_org(self, org, default_ws):
+        """An Admin level is honoured even when the role text was not updated."""
+        admin = _make_user(
+            org,
+            "admin-level-member-text@acme.com",
+            OrganizationRoles.MEMBER,
+            Level.ADMIN,
+            default_ws,
+        )
+        client = _make_client(admin, default_ws)
+        resp = client.patch(
+            "/accounts/organizations/update/",
+            {"name": "Renamed By Admin"},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        org.refresh_from_db()
+        assert org.name == "Renamed By Admin"
+
     def test_other_org_owner_update_does_not_mutate_foreign_org(self, org, db):
         """Org B owner can rename B; org A must remain unchanged."""
         other = Organization.objects.create(name="Other Corp For Update")

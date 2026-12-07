@@ -110,6 +110,11 @@ def get_effective_workspace_level(user, workspace_id, *, organization=None):
     return max(org_level, ws_level)
 
 
+def can_assign_workspace_level(actor_level, new_level, current_level=0):
+    """A workspace-scoped change manages only seats and roles below the actor."""
+    return max(current_level, new_level) < actor_level
+
+
 def can_invite_at_level(actor_level, target_level):
     """
     Check if an actor can invite someone at a given level.
@@ -120,3 +125,15 @@ def can_invite_at_level(actor_level, target_level):
     if actor_level >= Level.OWNER:
         return target_level <= Level.OWNER
     return target_level <= actor_level
+
+
+def can_manage_level(actor_level, target_level):
+    """
+    Check if an actor may change a user who holds ``target_level``.
+
+    Rule: the actor's level must be strictly above the target's.
+    Exception: Owner (15) can manage anyone, other Owners included.
+    """
+    if actor_level >= Level.OWNER:
+        return True
+    return actor_level > target_level

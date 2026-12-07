@@ -320,6 +320,95 @@ class TestWorkspaceCreateAPI:
         # camelCase: addedUsers
         assert member_user.email in result["added_users"]
 
+    def test_create_workspace_seats_exact_address_of_case_twins(
+        self, auth_client, organization, workspace
+    ):
+        """Of two members whose addresses differ only in case, the one named
+        exactly gets the seat and the other does not."""
+        set_workspace_context(workspace=workspace)
+        twins = []
+        for address in ("Twin@futureagi.com", "twin@futureagi.com"):
+            twin = User.objects.create_user(
+                email=address,
+                password="twinpassword123",
+                name="Twin User",
+                organization=organization,
+                organization_role=OrganizationRoles.MEMBER,
+            )
+            OrganizationMembership.no_workspace_objects.get_or_create(
+                user=twin,
+                organization=organization,
+                defaults={
+                    "role": OrganizationRoles.MEMBER,
+                    "level": Level.MEMBER,
+                    "is_active": True,
+                },
+            )
+            twins.append(twin)
+
+        # Each twin in turn, so the result does not hang on which is older.
+        for index, (named, other) in enumerate((twins, twins[::-1])):
+            response = auth_client.post(
+                "/accounts/workspaces/",
+                {
+                    "name": f"Case Twins {index}",
+                    "emails": [named.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_201_CREATED
+            result = response.json()["result"]
+            assert result["added_users"] == [named.email]
+            seats = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id=result["workspace"]["id"]
+            )
+            assert seats.filter(user=named).exists()
+            assert not seats.filter(user=other).exists()
+
+        # An address that is neither twin's exactly is refused, and no account
+        # is made for it.
+        response = auth_client.post(
+            "/accounts/workspaces/",
+            {
+                "name": "Case Twins Neither",
+                "emails": ["TWIN@futureagi.com"],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.json()["result"]
+        assert result["added_users"] == []
+        assert result["created_users"] == []
+        assert [entry["email"] for entry in result["failed_users"]] == [
+            "TWIN@futureagi.com"
+        ]
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=result["workspace"]["id"], user__in=twins
+        ).exists()
+        assert User.objects.filter(email__iexact="twin@futureagi.com").count() == 2
+
+        # Naming both twins exactly, each more than once, seats each of them
+        # once.
+        response = auth_client.post(
+            "/accounts/workspaces/",
+            {
+                "name": "Case Twins Both",
+                "emails": [twins[0].email, twins[1].email, twins[0].email],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.json()["result"]
+        assert sorted(result["added_users"]) == sorted(t.email for t in twins)
+        assert result["failed_users"] == []
+        seats = WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=result["workspace"]["id"], user__in=twins
+        )
+        assert sorted(seat.user_id for seat in seats) == sorted(t.pk for t in twins)
+
     def test_create_workspace_invalid_emails_format(self, auth_client):
         """Emails must be a list."""
         response = auth_client.post(
@@ -770,6 +859,33 @@ class TestWorkspaceMembersAddAPI:
             ).count()
             == before_count
         )
+
+    @pytest.mark.parametrize(
+        "old_role",
+        [OrganizationRoles.WORKSPACE_ADMIN, OrganizationRoles.WORKSPACE_VIEWER],
+    )
+    def test_readding_member_applies_viewer_access(
+        self, auth_client, workspace, member_user, old_role
+    ):
+        seat = WorkspaceMembership.no_workspace_objects.get(
+            workspace=workspace, user=member_user
+        )
+        seat.role = old_role
+        seat.level = Level.WORKSPACE_ADMIN
+        seat.save()
+        assert member_user.can_write_to_workspace(workspace)
+
+        response = auth_client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": "workspace_viewer"}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["result"]["added_users"][0]["action"] == "role_updated"
+        seat.refresh_from_db()
+        assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+        assert not member_user.can_write_to_workspace(workspace)
 
     def test_add_existing_member_updates_role(
         self, auth_client, workspace, member_user

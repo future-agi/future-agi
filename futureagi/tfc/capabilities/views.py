@@ -133,7 +133,7 @@ class CapabilitiesView(APIView):
                 OrganizationRoles.ADMIN,
             )
             membership = user.organization_memberships.filter(organization=org).first()
-            if membership and membership.role in admin_roles:
+            if membership and membership.effective_role in admin_roles:
                 return True
         except Exception:
             logger.debug("capabilities_view_membership_check_failed", exc_info=True)

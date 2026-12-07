@@ -48,11 +48,20 @@ class InviteUsersTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
+        from accounts.services.member_role_service import (
+            actor_outranks_pending_invites,
+            assign_pending_workspace_seat,
+            invalidate_invite_links_after_raise,
+            pending_invite_grants,
+            pending_workspace_invitee_rows,
+            set_member_workspace_role,
+        )
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
         )
         from accounts.utils import generate_password
+        from accounts.views.workspace_management import lock_pending_invites
         from tfc.constants.levels import Level
         from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
@@ -120,7 +129,10 @@ class InviteUsersTool(BaseTool):
                 )
             workspace_role = RoleMapping.get_workspace_role(role)
         else:
-            workspace_role = role
+            workspace_role = Level.normalize_ws_role(role)
+            if workspace_role not in Level.LEVEL_TO_WS_ROLE.values():
+                return ToolResult.validation_error("Invalid workspace role.")
+        workspace_level = Level.from_string(workspace_role)
 
         results = []
         errors = []
@@ -129,10 +141,24 @@ class InviteUsersTool(BaseTool):
             email = email.lower().strip()
             try:
                 with transaction.atomic():
-                    # Check if user exists in organization
+                    # Check if user exists in organization. The account is
+                    # locked first, as the accept view locks it, and held
+                    # through the link reset below.
                     try:
-                        target_user = User.objects.get(email=email, organization=org)
+                        target_user = User.objects.select_for_update(no_key=True).get(
+                            email=email, organization=org
+                        )
                         status = "existing"
+                        # A deactivated account comes back only through
+                        # Reactivate; nothing has been written for it here.
+                        if target_user.is_deactivated:
+                            errors.append(
+                                {
+                                    "email": email,
+                                    "error": "Account is deactivated",
+                                }
+                            )
+                            continue
                     except User.DoesNotExist:
                         # Check if user exists in another org
                         existing_user = (
@@ -165,9 +191,49 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
+                    # Then the target's pending invites, in pk order, before
+                    # any org row or seat; the later reads of them re-lock
+                    # rows already held.
+                    lock_pending_invites(org, [target_user.email])
+                    grants_before = pending_invite_grants(org, target_user)
+                    waiting = pending_workspace_invitee_rows(
+                        org, [target_user.email.lower()], user_ids=[target_user.pk]
+                    )
+                    locked_seats = (
+                        WorkspaceMembership._base_manager.select_for_update()
+                        .filter(workspace__in=workspaces, user=target_user)
+                        .order_by("pk")
+                    )
+                    seats = {seat.workspace_id: seat for seat in locked_seats}
+                    # A pending invite is changed only by an actor ranked
+                    # above it. Raised, so this address's savepoint, a new
+                    # account included, is rolled back.
+                    if not actor_outranks_pending_invites(
+                        organization=org,
+                        actor_level=membership_level(inviter, org),
+                        target_user=target_user,
+                    ):
+                        raise PermissionError(
+                            "Pending invite is ranked at or above your role"
+                        )
+
                     # Add to workspaces
                     ws_added = []
                     for workspace in workspaces:
+                        if waiting:
+                            # A pending invitee's seat is recorded inactive,
+                            # with the invite's entry for this workspace;
+                            # accepting the invite activates it.
+                            assign_pending_workspace_seat(
+                                org_membership=waiting[0],
+                                workspace=workspace,
+                                seat=seats.get(workspace.pk),
+                                level=workspace_level,
+                                actor=inviter,
+                            )
+                            ws_added.append(workspace.name)
+                            continue
+
                         # Check for soft-deleted membership
                         existing_deleted = WorkspaceMembership.all_objects.filter(
                             workspace=workspace,
@@ -178,9 +244,8 @@ class InviteUsersTool(BaseTool):
                         if existing_deleted:
                             existing_deleted.deleted = False
                             existing_deleted.is_active = True
-                            existing_deleted.role = workspace_role
                             existing_deleted.invited_by = inviter
-                            existing_deleted.save()
+                            membership, created = existing_deleted, False
                         else:
                             membership, created = (
                                 WorkspaceMembership.no_workspace_objects.get_or_create(
@@ -188,16 +253,31 @@ class InviteUsersTool(BaseTool):
                                     user=target_user,
                                     defaults={
                                         "role": workspace_role,
+                                        "level": workspace_level,
                                         "invited_by": inviter,
                                         "is_active": True,
                                     },
                                 )
                             )
-                            if not created:
-                                membership.role = workspace_role
-                                membership.save()
+                        if not created:
+                            set_member_workspace_role(
+                                organization=org,
+                                target_user=target_user,
+                                membership=membership,
+                                role=workspace_role,
+                                level=workspace_level,
+                            )
 
                         ws_added.append(workspace.name)
+
+                    # A raise makes accept links sent before it unusable; the
+                    # invitee is sent a new one, from this inviter, on commit.
+                    invalidate_invite_links_after_raise(
+                        organization=org,
+                        target_user=target_user,
+                        before=grants_before,
+                        resend_from=inviter,
+                    )
 
                     results.append(
                         {
