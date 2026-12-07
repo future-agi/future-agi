@@ -56,9 +56,11 @@ from accounts.utils import (
 )
 from tfc.constants.levels import Level
 from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
     CanManageTargetUser,
     IsOrganizationAdmin,
     IsOrganizationAdminOrWorkspaceAdmin,
+    bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import (
     can_invite_at_level,
@@ -209,6 +211,8 @@ class InviteCreateAPIView(APIView):
         # Validate workspace access levels
         for ws_entry in workspace_access:
             ws_id = ws_entry.get("workspace_id")
+            if bound_key_names_other_workspace(request, ws_id):
+                return gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             # Verify workspace belongs to org
             if not Workspace.objects.filter(
                 id=ws_id, organization=organization

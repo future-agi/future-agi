@@ -94,6 +94,7 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
+from tfc.permissions.rbac import BOUND_KEY_OTHER_WORKSPACE, bound_key_names_other_workspace
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.settings.settings import ssl
@@ -1117,6 +1118,8 @@ class UserRoleUpdateAPIView(APIView):
                 or request.query_params.get("workspace_id")
                 or request.query_params.get("workspaceId")
             )
+            if bound_key_names_other_workspace(request, workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             current_workspace = None
             if workspace_id:
                 try:
@@ -2054,6 +2057,8 @@ class ManageTeamView(APIView):
 
         # Get workspace context if provided
         workspace_id = request.query_params.get("workspace_id")
+        if bound_key_names_other_workspace(request, workspace_id):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
         workspace = None
         if workspace_id:
             try:
@@ -2695,6 +2700,8 @@ class ManageTeamView(APIView):
 
         # Get optional workspace_id from query params
         workspace_id = request.query_params.get("workspace_id")
+        if bound_key_names_other_workspace(request, workspace_id):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
         workspace = None
         if workspace_id:
             try:

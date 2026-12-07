@@ -76,11 +76,21 @@ class IsOrganizationAdminOrWorkspaceAdmin(BasePermission):
     1. request.data.get("workspace_id")
     2. request.headers.get("X-Workspace-Id")
     3. request.workspace
+
+    A workspace-bound API key may name only its own workspace.
     """
 
     message = "Organization admin or workspace admin access required."
 
     def has_permission(self, request, view):
+        for named in (
+            request.data.get("workspace_id"),
+            request.headers.get("X-Workspace-Id"),
+        ):
+            if bound_key_names_other_workspace(request, named):
+                self.message = BOUND_KEY_OTHER_WORKSPACE
+                return False
+
         # Check org-level first
         membership = get_org_membership(request.user)
         if membership is not None and membership.level_or_legacy >= Level.ADMIN:
@@ -152,3 +162,24 @@ class CanManageTargetUser(BasePermission):
 def _get_request_workspace_id(request):
     ws = getattr(request, "workspace", None)
     return str(ws.id) if ws else None
+
+
+BOUND_KEY_OTHER_WORKSPACE = "This API key can act only in its own workspace."
+
+
+def bound_key_names_other_workspace(request, workspace_id) -> bool:
+    """Whether a workspace-bound API key names a workspace other than its own.
+
+    Such a key acts only in the workspace authentication resolved for it. The
+    organization's system key acts for the whole organization and is not
+    limited this way.
+    """
+    org_api_key = getattr(request, "org_api_key", None)
+    if (
+        org_api_key is None
+        or org_api_key.workspace_id is None
+        or org_api_key.type == "system"
+        or not workspace_id
+    ):
+        return False
+    return str(workspace_id) != _get_request_workspace_id(request)
