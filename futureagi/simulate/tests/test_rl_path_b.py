@@ -1170,8 +1170,12 @@ def _isolation_boot(
         sid = _open(trainer_client)
         # First call triggers synchronous boot in test eager mode or returns 503;
         # second call sees READY or 410.
-        first = _call(trainer_client, "post", "/create", sid, {"split": "train", "index": 0})
-        second = _call(trainer_client, "post", "/create", sid, {"split": "train", "index": 0})
+        first = _call(
+            trainer_client, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        second = _call(
+            trainer_client, "post", "/create", sid, {"split": "train", "index": 0}
+        )
         session = RlSession.no_workspace_objects.get(id=sid)
         return sid, session, first, second, requests_sent, provider
 
@@ -1216,11 +1220,11 @@ def test_boot_fails_session_when_health_lacks_isolation(
     assert provider.deleted == ["sbx-0"]
     assert second.status_code == 410
     assert second.json()["error"] == "sandbox_isolation_unavailable"
+    assert "RL_SESSION_REQUIRE_ISOLATION" not in second.json()["message"]
+    assert "E2B" not in second.json()["message"]
 
 
-def test_boot_fails_session_when_marker_missing(
-    trainer, lock, monkeypatch, settings
-):
+def test_boot_fails_session_when_marker_missing(trainer, lock, monkeypatch, settings):
     from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
 
     run_boot = _isolation_boot(
@@ -1237,11 +1241,11 @@ def test_boot_fails_session_when_marker_missing(
     assert provider.deleted == ["sbx-0"]
     assert second.status_code == 410
     assert second.json()["error"] == "sandbox_isolation_unavailable"
+    assert "RL_SESSION_REQUIRE_ISOLATION" not in second.json()["message"]
+    assert "E2B" not in second.json()["message"]
 
 
-def test_boot_serves_when_health_per_user(
-    trainer, lock, monkeypatch, settings
-):
+def test_boot_serves_when_health_per_user(trainer, lock, monkeypatch, settings):
     run_boot = _isolation_boot(
         monkeypatch,
         settings,
@@ -1258,6 +1262,7 @@ def test_setting_off_sends_steps_without_requirement(
     trainer, lock, monkeypatch, settings
 ):
     import structlog.testing
+
     from simulate.services.hosted_sandbox import SandboxCommandStep
     from simulate.services.rl_sessions import SERVER_COMMAND
 
@@ -1295,9 +1300,7 @@ def test_boot_fails_when_health_unavailable_even_with_setting_off(
     assert second.status_code == 410
 
 
-def test_setting_off_serves_fixed_user(
-    trainer, lock, monkeypatch, settings
-):
+def test_setting_off_serves_fixed_user(trainer, lock, monkeypatch, settings):
     run_boot = _isolation_boot(
         monkeypatch,
         settings,

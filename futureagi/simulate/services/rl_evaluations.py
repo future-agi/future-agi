@@ -202,7 +202,16 @@ def _counted(queryset):
     never_played = Q(
         state=RlEvaluation.State.FAILED, mode=RlEvaluation.Mode.POLICY_ONLY
     ) & ~Exists(started_trial)
-    return _exposed(queryset).exclude(platform_failed).exclude(never_played)
+    isolation_outage = Q(
+        state=RlEvaluation.State.FAILED,
+        stop_reason="sandbox_isolation_unavailable",
+    )
+    return (
+        _exposed(queryset)
+        .exclude(platform_failed)
+        .exclude(never_played)
+        .exclude(isolation_outage)
+    )
 
 
 def _require_caps(organization, target_key: str) -> None:

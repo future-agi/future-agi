@@ -441,7 +441,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
         suite = next(
             (
                 suite
-                for suite in rl_sessions.ready_suites()
+                for suite in rl_sessions.ready_suites(include_withheld=True)
                 if suite.id == suite_release_id
             ),
             None,
@@ -459,6 +459,11 @@ class ReadyRlAccessView(_RlAccessScreenView):
             ),
             "locked_version__environment_id",
         ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+        if (
+            rl_sessions.is_ready_withheld(suite)
+            and not sessions.filter(state__in=rl_sessions.LIVE_STATES).exists()
+        ):
+            raise _environment_not_found()
         rows = []
         for session in sessions.order_by("-created_at")[:50]:
             row = rl_sessions.session_view(session)

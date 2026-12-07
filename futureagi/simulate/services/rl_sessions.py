@@ -104,15 +104,18 @@ MAX_LIVE_SANDBOXES_PER_ORGANIZATION = 20
 _SERVER_SESSION = "rl-serve"
 SERVER_COMMAND = "python -m fi.alk.harness.sandbox_server"
 ISOLATION_MESSAGE = (
-    "An RL session sandbox must run the agent's code as its own OS user, "
-    "away from the hidden checks. Rebuild the E2B template from an agent-learning-kit "
-    "release that has the isolation marker, or set RL_SESSION_REQUIRE_ISOLATION=false "
-    "to serve without isolation."
+    "Sandbox isolation is temporarily unavailable on our infrastructure. "
+    "You have not been charged for this attempt; please retry shortly."
+)
+_ISOLATION_OPERATOR_HINT = (
+    "Rebuild the E2B template from an agent-learning-kit release that has the "
+    "isolation marker, or set RL_SESSION_REQUIRE_ISOLATION=false to serve without isolation."
 )
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
 _LIVE = (RlSession.State.OPEN, RlSession.State.STARTING, RlSession.State.READY)
+LIVE_STATES = _LIVE
 _TERMINAL = (
     RlSession.State.CLOSED,
     RlSession.State.EXPIRED,
@@ -397,7 +400,24 @@ def _listed(lock: HarnessLockedVersion) -> bool:
     return why is None or why.retryable
 
 
-def ready_suites():
+def _ready_withheld_set() -> set[str]:
+    return {
+        item.strip()
+        for item in getattr(settings, "RL_READY_WITHHELD", ())
+        if isinstance(item, str) and item.strip()
+    }
+
+
+def is_ready_withheld(suite: HarnessSuiteRelease) -> bool:
+    """Whether a ready suite release is withheld by ``settings.RL_READY_WITHHELD``
+    (matched by either environment name or full ``<environment>@<release>`` name)."""
+    withheld = _ready_withheld_set()
+    if not withheld:
+        return False
+    return suite.environment.name in withheld or ready_name(suite) in withheld
+
+
+def ready_suites(*, include_withheld: bool = False):
     """The ready (system) suite releases any allowed organization may train on straight from
     the catalogue, newest first: an environment release that stands alone (the sandbox stages
     one), with a split of at least the lock's minimum test tasks and one train task."""
@@ -414,10 +434,9 @@ def ready_suites():
         .select_related("environment")
         .order_by("-created_at")
     )
-    withheld = list(getattr(settings, "RL_READY_WITHHELD", ()))
-    if withheld:
-        suites = suites.exclude(environment__name__in=withheld)
     for suite in suites:
+        if not include_withheld and is_ready_withheld(suite):
+            continue
         splits = list(release_roster(suite).values())
         if splits.count(TaskSplit.TEST) >= MIN_TEST_TASKS and TaskSplit.TRAIN in splits:
             yield suite
@@ -1312,6 +1331,13 @@ def _boot(session_id) -> None:
             ),
         )
     except SandboxIsolationUnavailable as exc:
+        logger.error(
+            "rl_session_isolation_unavailable",
+            session_id=str(session.id),
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+            hint=_ISOLATION_OPERATOR_HINT,
+            exc_info=exc,
+        )
         raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
         sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
@@ -1319,6 +1345,14 @@ def _boot(session_id) -> None:
     health = _wait_until_up(preview)
     isolation = health.get("isolation")
     if isolation == "unavailable" or (require_isolation and isolation != "per_user"):
+        logger.error(
+            "rl_session_isolation_unavailable",
+            session_id=str(session.id),
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+            isolation=isolation,
+            require_isolation=require_isolation,
+            hint=_ISOLATION_OPERATOR_HINT,
+        )
         raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503)
     logger.info(
         "rl_session_booted",

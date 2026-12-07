@@ -16,7 +16,9 @@ class Command(BaseCommand):
     help = "Print the platform's release_roster(suite) JSON for a ready world."
 
     def add_arguments(self, parser) -> None:
-        parser.add_argument("--world", required=True, help="Ready world name (e.g. retail).")
+        parser.add_argument(
+            "--world", required=True, help="Ready world name (e.g. retail)."
+        )
         parser.add_argument(
             "--pinned",
             default=str(PINNED),
@@ -29,7 +31,9 @@ class Command(BaseCommand):
         try:
             manifest = json.loads(pinned_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise CommandError(f"could not read pinned manifest {pinned_path}: {exc}") from exc
+            raise CommandError(
+                f"could not read pinned manifest {pinned_path}: {exc}"
+            ) from exc
         entry = next(
             (e for e in (manifest.get("environments") or []) if e.get("name") == world),
             None,
@@ -52,7 +56,9 @@ class Command(BaseCommand):
         )
         if suite is None:
             raise CommandError(f"no ready release found for world {world!r}")
-        if suite.environment.digest != entry.get("environment") or suite.digest != entry.get("suite"):
+        if suite.environment.digest != entry.get(
+            "environment"
+        ) or suite.digest != entry.get("suite"):
             raise CommandError(
                 f"digest mismatch for {world!r}: db=({suite.environment.digest}, {suite.digest}) "
                 f"pinned=({entry.get('environment')}, {entry.get('suite')}); "

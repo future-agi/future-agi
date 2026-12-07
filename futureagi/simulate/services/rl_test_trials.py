@@ -510,7 +510,9 @@ def _playable(evaluation: RlEvaluation) -> rl_sessions.Playable:
     lock = evaluation.locked_version
     if lock is not None:
         return rl_sessions.Playable.of(lock)
-    if evaluation.suite_release is None:
+    if evaluation.suite_release is None or rl_sessions.is_ready_withheld(
+        evaluation.suite_release
+    ):
         raise _Stop("release_removed")
     return rl_sessions.Playable.of_release(evaluation.suite_release)
 

@@ -23,10 +23,12 @@ from simulate.models import (
 from simulate.services import rl_evaluations, rl_sessions, rl_test_trials
 from simulate.tests.test_rl_front_door import BASE, ENV, FakeSandbox, _Response
 from simulate.tests.test_rl_front_door import provider as _provider_fixture
+from simulate.tests.test_rl_ready_releases import ready as _ready_fixture
 
 pytestmark = pytest.mark.django_db
 
 provider = _provider_fixture
+ready = _ready_fixture
 
 KEY = "sk-checkpoint-SENTINEL-po11"
 POLICY = {
@@ -963,7 +965,9 @@ def test_an_isolation_outage_stops_the_evaluation_and_gives_its_place_back(
 
     evaluation = _play_all(_evaluation(_start(trainer)))
 
-    assert len(asked) == 1  # one sandbox for the outage, no retry, no other trial booted
+    assert (
+        len(asked) == 1
+    )  # one sandbox for the outage, no retry, no other trial booted
     assert (evaluation.state, evaluation.stop_reason) == (
         "failed",
         "sandbox_isolation_unavailable",
@@ -993,10 +997,60 @@ def test_an_isolation_outage_mid_evaluation_keeps_the_graded_trials_and_shows_no
     assert graded.count() == 3
     assert all(reward is not None for reward in graded.values_list("reward", flat=True))
     assert set(
-        evaluation.trial_rows.exclude(state="graded").values_list("state", "ungraded_code")
+        evaluation.trial_rows.exclude(state="graded").values_list(
+            "state", "ungraded_code"
+        )
     ) == {("ungraded", "sandbox_isolation_unavailable")}
-    assert rl_evaluations._counted(
+    assert not rl_evaluations._counted(
         RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
     ).exists()
     body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
-    assert (body["graded"], body["pass_rate"], body["pass_rate_wilson_95"]) == (3, None, None)
+    assert (body["graded"], body["pass_rate"], body["pass_rate_wilson_95"]) == (
+        3,
+        None,
+        None,
+    )
+
+
+def test_isolation_outage_with_graded_trials_returns_daily_and_target_cap_slots(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
+    _isolation_outage_after(monkeypatch, served=2)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert evaluation.graded == 2
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+    # Both the daily and per-target cap slots are returned, so a retry can start.
+    retry = _start(trainer)
+    assert retry.status_code == 202
+
+
+def test_playable_stops_when_ready_world_becomes_withheld(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    response = _start(
+        trainer,
+        {"env_name": f"{ready.environment.name}@{ready.name}"},
+    )
+    assert response.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+
+    settings.RL_READY_WITHHELD = [f"{ready.environment.name}@{ready.name}"]
+    with pytest.raises(rl_test_trials._Stop, match="release_removed"):
+        rl_test_trials._playable(evaluation)

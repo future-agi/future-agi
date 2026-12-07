@@ -375,3 +375,43 @@ class TestReadySessionsSafety:
         settings.RL_READY_WITHHELD = [ENV]
         response = trainer.post(f"{BASE}/{READY}/tasks", {"split": "train"})
         assert response.status_code == 404
+
+    def test_withheld_full_ready_name_matches(self, trainer, ready, settings):
+        settings.RL_READY_WITHHELD = [READY]
+        listed = trainer.get(f"{BASE}/list_environments").json()
+        assert READY not in listed
+        response = trainer.post(f"{BASE}/{READY}/tasks", {"split": "train"})
+        assert response.status_code == 404
+
+    def test_withheld_world_keeps_running_sessions_visible_in_ready_rl_access(
+        self, trainer, ready, provider, settings, user, workspace
+    ):
+        session_id = _open(trainer, READY)
+        assert (
+            _create(
+                trainer, session_id, {"split": "train", "index": 0}, env=READY
+            ).status_code
+            == 200
+        )
+
+        settings.RL_READY_WITHHELD = [READY]
+        client = _Client()
+        client.force_authenticate(user=user)
+        response = client.get(
+            f"/simulate/api/rl-access/ready/{ready.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == 200
+        body = response.json()
+        body = body.get("result", body)
+        assert [row["session_id"] for row in body["sessions"]] == [session_id]
+
+        # Once no live sessions remain on the withheld world, the access view 404s.
+        RlSession.no_workspace_objects.filter(id=session_id).update(
+            state=RlSession.State.CLOSED
+        )
+        after_close = client.get(
+            f"/simulate/api/rl-access/ready/{ready.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert after_close.status_code == 404
