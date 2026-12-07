@@ -179,6 +179,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the ci:full label, read when the run starts
     outputs:
       queue_target: ${{ steps.queue.outputs.target }}
       backend: ${{ steps.filter.outputs.backend }}
@@ -206,12 +209,33 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Read the ci:full label
+        id: label
+        # Read now, not from the event: a re-run replays the event payload,
+        # which predates a label added after it. ci:full keeps the full
+        # backend suite on a pull request into dev whose paths the merge
+        # queue would otherwise test alone. Any failure keeps the suite.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if names=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --paginate --jq '.[].name'); then
+            if grep -qxF ci:full <<<"$names"; then full=true; else full=false; fi
+          else
+            echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
+            full=true
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
+          CI_FULL_LABEL: ${{ steps.label.outputs.full }}
+          # "on" runs the full backend suite on every pull request again.
+          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
@@ -1834,7 +1858,21 @@ jobs:
         name: Require exactly the outcomes the change plan selected
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
+        # The summary says what ran and never decides the verdict: the jq
+        # below is the last command, and policy tests read the script from
+        # here to the end of this file.
         run: |
+          {
+            if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label, then re-run all jobs or push."
+            elif [[ $BACKEND == true ]]; then
+              echo "Backend suite: full. Every app ran."
+            else
+              echo "Backend suite not selected: $(jq -r '.reason // "unknown"' <<<"$SCOPE" 2> /dev/null)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
           jq -e '
             def flag: if . == "true" then true elif . == "false" then false else error("invalid plan flag") end;
             def status: if . then "success" else "skipped" end;

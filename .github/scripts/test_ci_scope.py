@@ -950,6 +950,168 @@ class CandidateScope(unittest.TestCase):
             self.assertIn("    needs: changes\n", head, job)
             self.assertIn(gate, head, job)
 
+    def pull_request(self, *paths, backend_to_queue=True):
+        """plan() for a pull request off the base that writes these paths."""
+        self.git("checkout", "-qB", "work", self.base)
+        for path in paths:
+            self.write(path)
+        head = self.commit()
+        self.git("checkout", "-qB", "candidate", self.base)
+        self.git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+        tested = self.git("rev-parse", "HEAD")
+        return plan(
+            "pull_request",
+            tested,
+            self.base,
+            head,
+            "",
+            backend_to_queue=backend_to_queue,
+        )
+
+    def test_a_pull_request_into_dev_leaves_untouched_backend_to_the_queue(self):
+        for paths in (
+            ("frontend/src/pages/home.jsx",),
+            ("frontend/package.json", "frontend/yarn.lock"),
+            ("docs/guide.md", "e2e/flows/login.spec.ts"),
+            ("README.md", ".git-blame-ignore-revs"),
+            ("frontend/src/sections/evals/other.jsx",),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertTrue(result["backend_left_to_queue"])
+                self.assertFalse(result["flags"]["backend"])
+                self.assertFalse(result["flags"]["metrics"])
+                # Only the backend suite moves: every other suite keeps its plan.
+                full = self.pull_request(*paths, backend_to_queue=False)
+                self.assertTrue(full["flags"]["backend"])
+                self.assertFalse(full["backend_left_to_queue"])
+                for key, value in full["flags"].items():
+                    if key not in ("backend", "metrics"):
+                        self.assertEqual(result["flags"][key], value, key)
+        for paths in (
+            # What the backend suite reads from the frontend, e2e and docs trees.
+            ("frontend/src/generated/api-contracts/api.zod.ts",),
+            ("frontend/src/api/skills/client.js",),
+            ("frontend/Dockerfile",),
+            ("e2e/stack/e2e.env",),
+            ("INSTALLATION.md",),
+            # Backend code, CI and Markdown outside the repository root.
+            ("frontend/src/pages/home.jsx", "futureagi/tracer/views.py"),
+            ("frontend/src/pages/home.jsx", ".github/workflows/backend-ci.yml"),
+            ("deploy/README.md",),
+            ("futureagi/model_hub/README.md",),
+            ("api_contracts/new.json",),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertFalse(result["backend_left_to_queue"])
+                self.assertTrue(result["flags"]["backend"])
+                self.assertTrue(result["flags"]["metrics"])
+
+    def test_merge_groups_pushes_and_unknown_impact_run_the_backend_suite(self):
+        self.write("frontend/src/pages/home.jsx")
+        head = self.commit()
+        for event, base in (("merge_group", self.base), ("push", head)):
+            with self.subTest(event=event):
+                result = plan(event, head, base, head, "", backend_to_queue=True)
+                self.assertFalse(result["backend_left_to_queue"])
+                self.assertTrue(result["flags"]["backend"])
+
+        def unreadable(base, tip):
+            raise ValueError("unavailable")
+
+        with patch.dict(plan.__globals__, changes=unreadable):
+            result = self.pull_request("frontend/src/pages/home.jsx")
+        self.assertIsNone(result["path_count"])
+        self.assertTrue(result["flags"]["backend"])
+
+    def test_only_backend_ci_into_dev_without_label_or_switch_narrows(self):
+        seen = []
+
+        def fake(*args):
+            seen.append(args[-1])
+            return {"flags": {}}
+
+        narrow = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_SHA": "1" * 40,
+            "BASE_SHA": "2" * 40,
+            "HEAD_SHA": "3" * 40,
+            "GITHUB_BASE_REF": "dev",
+            "CI_FULL_LABEL": "false",
+        }
+        cases = (
+            ({}, True),
+            ({"GITHUB_BASE_REF": "main"}, False),
+            ({"CI_FULL_LABEL": "true"}, False),
+            # E2E CI and Update CI run this policy without reading the label.
+            ({"CI_FULL_LABEL": ""}, False),
+            ({"CI_FULL_LABEL": None}, False),
+            ({"BACKEND_FULL_ON_PULL_REQUESTS": "on"}, False),
+        )
+        with tempfile.NamedTemporaryFile() as output:
+            for change, expected in cases:
+                env = {**narrow, **change, "GITHUB_OUTPUT": output.name}
+                env = {key: value for key, value in env.items() if value is not None}
+                with (
+                    self.subTest(change=change),
+                    patch.dict(os.environ, env, clear=True),
+                    patch.dict(scope["main"].__globals__, plan=fake),
+                    patch("builtins.print"),
+                ):
+                    scope["main"]()
+                    self.assertIs(seen[-1], expected)
+
+    def test_backend_ci_reads_the_label_live_and_reports_what_ran(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        changes = workflow_job(workflow, "changes")
+        self.assertIn(
+            "    permissions:\n      contents: read\n      pull-requests: read", changes
+        )
+        label = changes.split("      - name: Read the ci:full label\n", 1)[1]
+        label = label.split("      - name: ", 1)[0]
+        self.assertIn("        if: github.event_name == 'pull_request'\n", label)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels"', label)
+        self.assertIn("grep -qxF ci:full", label)
+        # A failed read keeps the suite.
+        self.assertIn("            full=true\n", label.split("          else\n", 1)[1])
+        self.assertIn("CI_FULL_LABEL: ${{ steps.label.outputs.full }}", changes)
+        self.assertIn(
+            "BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}",
+            changes,
+        )
+        # The aggregate's summary, the part of its script before the verdict.
+        script = workflow_job(workflow, "backend-tests").split("        run: |\n")[1]
+        summary = textwrap.dedent(script.split("          jq -e '\n", 1)[0])
+        self.assertTrue(summary.endswith('} >> "$GITHUB_STEP_SUMMARY" || true\n'))
+        for scope_json, backend, expected in (
+            ('{"backend_left_to_queue": true}', "false", "no app ran"),
+            ('{"backend_left_to_queue": false}', "true", "Every app ran"),
+            # A base policy older than this field.
+            ('{"reason": "full control"}', "true", "Every app ran"),
+            ('{"reason": "empty diff"}', "false", "not selected: empty diff."),
+        ):
+            with self.subTest(scope=scope_json), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "summary.md"
+                env = {
+                    "PATH": os.environ["PATH"],
+                    "SCOPE": scope_json,
+                    "BACKEND": backend,
+                }
+                subprocess.run(
+                    ["bash", "-ec", summary],
+                    env={**env, "GITHUB_STEP_SUMMARY": str(out)},
+                    check=True,
+                )
+                self.assertIn(expected, out.read_text())
+        # An unwritable summary never fails the verdict step.
+        subprocess.run(
+            ["bash", "-ec", summary],
+            env={"PATH": os.environ["PATH"], "GITHUB_STEP_SUMMARY": "/nonexistent/x"},
+            capture_output=True,
+            check=True,
+        )
+
     def test_diverged_pr_selects_head_diff_but_records_actual_merge_tree(self):
         self.git("checkout", "-qb", "work")
         self.write(".git-blame-ignore-revs")
@@ -1237,6 +1399,70 @@ class CandidateScope(unittest.TestCase):
                     accepts({**required, "changes": {**changes, "outputs": invalid}})
                 )
 
+    def test_backend_aggregate_passes_a_pull_request_that_left_backend_to_the_queue(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        aggregate = workflow_job(workflow, "backend-tests")
+        verdict = aggregate.split("          jq -e '\n", 1)[1]
+        verdict = verdict.split('          \' <<<"$NEEDS"', 1)[0]
+        skipped = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "backend": "false",
+                    "metrics": "false",
+                    # Update safety still runs for any non-empty diff.
+                    "update_safety": "true",
+                    "executor_base": "false",
+                    "internal": "true",
+                    "shards": json.dumps({"include": []}),
+                },
+            },
+            "policy-self-test": {"result": "success"},
+            "update-safety": {"result": "success"},
+        }
+        for job in (
+            "code-executor-base-pin",
+            "plan",
+            "gce",
+            "test",
+            "gce-result",
+            "gce-rerun",
+            "collection",
+            "terminal-parity",
+            "saml-multiworker",
+            "migrated-database",
+            "agentic-eval",
+            "slim-smoke",
+        ):
+            skipped[job] = {"result": "skipped"}
+
+        def accepts(needs):
+            return (
+                subprocess.run(
+                    ["jq", "-e", verdict],
+                    input=json.dumps(needs),
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                ).returncode
+                == 0
+            )
+
+        self.assertTrue(accepts(skipped))
+        for job in ("test", "plan", "collection", "slim-smoke", "update-safety"):
+            with self.subTest(job=job):
+                wrong = "failure" if job == "update-safety" else "success"
+                self.assertFalse(accepts({**skipped, job: {"result": wrong}}))
+        planned = json.dumps(
+            {"include": [{"suite": "main", "name": "pytest", "group": 1}]}
+        )
+        changes = skipped["changes"]
+        outputs = {**changes["outputs"], "shards": planned}
+        with self.subTest(case="legs planned for a skipped suite"):
+            self.assertFalse(
+                accepts({**skipped, "changes": {**changes, "outputs": outputs}})
+            )
+
     def test_overlay_requires_an_internal_event_in_the_upstream_repository(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
         selector = workflow.split("      - id: overlay\n")[1].split(
@@ -1434,6 +1660,59 @@ class CandidateScope(unittest.TestCase):
         unrelated = self.commit()
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
+
+
+# Paths outside the backend that its sources name without reading them.
+NAMED_NOT_READ = {
+    # .ci/test_e2e_db.py writes these into a temporary repository.
+    "README.md",
+    "frontend/package.json",
+    # tracer/tests/test_simulation_managers.py joins the generated contract
+    # files to it; BACKEND_READS lists those files.
+    "frontend/src",
+}
+LITERAL = re.compile(r"""(["'])((?:frontend|e2e|docs)/[^"'\s]+)\1""")
+# ROOT / "frontend" / "src" / "x.js" and parents[3] / "INSTALLATION.md".
+CHAIN = re.compile(
+    r"""[\w)\]]\s*/\s*((?:(["'])[^"'\n]+\2\s*/\s*)*(["'])[^"'\n]+\3)"""
+)
+SEGMENT = re.compile(r"""(["'])([^"'\n]+)\1""")
+
+
+class BackendReads(unittest.TestCase):
+    def test_every_path_the_backend_names_outside_it_starts_the_suite(self):
+        sources = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "futureagi/*.py"]
+        ).split(b"\0")[:-1]
+        self.assertGreater(len(sources), 1000)
+        named = set()
+        for source in sources:
+            text = (ROOT / source.decode()).read_text(errors="replace")
+            named |= {match[2] for match in LITERAL.finditer(text)}
+            for chain in CHAIN.finditer(text):
+                named.add("/".join(m[2] for m in SEGMENT.finditer(chain[1])))
+        seen = set()
+        for path in sorted(named):
+            path = path.rstrip("/")
+            if not path or ".." in path or not (ROOT / path).exists():
+                continue
+            # A folder: whatever the source reads in it.
+            probe = path if (ROOT / path).is_file() else path + "/any"
+            if not scope["backend_untouched"]({probe.encode()}):
+                continue
+            seen.add(path)
+            with self.subTest(path=path):
+                self.assertIn(path, NAMED_NOT_READ)
+        # Each exception is still named; drop it when its source goes.
+        self.assertEqual(seen, NAMED_NOT_READ)
+        for pattern in scope["BACKEND_READS"]:
+            with self.subTest(pattern=pattern):
+                self.assertTrue(
+                    any(
+                        scope["glob_match"](free, pattern.replace("*", "x"))
+                        for free in scope["BACKEND_FREE"]
+                    )
+                )
 
 
 if __name__ == "__main__":
