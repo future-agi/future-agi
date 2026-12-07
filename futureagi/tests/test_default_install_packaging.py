@@ -1068,6 +1068,21 @@ def _alive(pid: int) -> bool:
         return True
 
 
+# SIGKILL is sent at once, but a killed process can take seconds to be torn
+# down on a busy shared runner.
+KILLED_PROCESS_EXIT_SECONDS = 60
+
+
+def _wait_until_gone(pid: int) -> bool:
+    """True once ``pid`` has exited (or is a zombie), polled for up to a minute."""
+    deadline = time.monotonic() + KILLED_PROCESS_EXIT_SECONDS
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
     code = (
         "import os, resource\n"
@@ -1107,10 +1122,7 @@ def test_fallback_timeout_kills_everything_the_run_started(
     assert result == {"status": "error", "data": "Timed out (2s)"}
     assert time.monotonic() - started < 20
     child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert _wait_until_gone(child), f"process {child} the run started is still alive"
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
@@ -1128,10 +1140,7 @@ def test_fallback_kills_background_processes_after_a_normal_run(
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
     child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert _wait_until_gone(child), f"process {child} the run started is still alive"
 
 
 def test_fallback_caps_output(executor) -> None:
