@@ -164,9 +164,24 @@ func (s *SeenStore) effectiveLimit(maxMem int64) (int64, bool) {
 	return cap, true
 }
 
-// sharedWriteLimit returns the cap for the writer's attributable reservation,
-// not a comparison against Redis instance occupancy. The same deadline covers
-// waiting, dialing and socket I/O. Failed refreshes replace prior successes.
+// seenReasonInstanceStop refuses the store's own writes while Redis
+// used_memory is above the instance stop; dedup is then pass-through.
+const seenReasonInstanceStop = "redis_instance_memory_over_stop"
+
+// overInstanceStop reports whether Redis used_memory, which counts the whole
+// instance (usage stream, metering and seen keys alike), is above the stop
+// share of maxmemory. With maxmemory 0 there is no denominator and no
+// maxmemory OOM for usage writes to hit, so the stop does not apply and the
+// reservation ledger (with the required absolute cap) alone bounds the store.
+func (s *SeenStore) overInstanceStop(used, maxMem int64) bool {
+	return maxMem > 0 && float64(used) > s.stopFrac*float64(maxMem)
+}
+
+// sharedWriteLimit returns the cap for the writer's attributable reservation.
+// It also refuses every shared write while the sampled instance used_memory is
+// above the instance stop. The same deadline covers waiting, dialing and
+// socket I/O. Failed refreshes replace prior successes. Only the seen store's
+// own writes are refused here; usage and metering writes never pass through it.
 func (s *SeenStore) sharedWriteLimit(ctx context.Context) (int64, bool) {
 	pctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
 	defer cancel()
@@ -175,7 +190,10 @@ func (s *SeenStore) sharedWriteLimit(ctx context.Context) (int64, bool) {
 		return limit, true
 	}
 	s.budgetSkips.Add(1)
-	s.logRateLimited(reason, slog.LevelWarn, "trajectory_seen_redis_budget_exceeded", "reason", reason, "max_bytes", s.maxBytes, "max_fraction", s.maxFrac)
+	if reason == seenReasonInstanceStop {
+		s.memStops.Add(1)
+	}
+	s.logRateLimited(reason, slog.LevelWarn, "trajectory_seen_redis_budget_exceeded", "reason", reason, "max_bytes", s.maxBytes, "max_fraction", s.maxFrac, "stop_fraction", s.stopFrac)
 	return 0, false
 }
 
@@ -195,10 +213,14 @@ func (s *SeenStore) sampledLimit(ctx context.Context) (int64, string) {
 		s.memAt, s.memValid = now, true
 		used, maxMem, err := s.memProbe(ctx)
 		cap, ok := s.effectiveLimit(maxMem)
-		if err != nil || ctx.Err() != nil || used < 0 || !ok {
+		switch {
+		case err != nil || ctx.Err() != nil || used < 0 || !ok:
 			s.memCap, s.memReason = 0, unavailable
 			s.probeErrs.Add(1)
-		} else {
+		case s.overInstanceStop(used, maxMem):
+			// Decided from this cached sample: no extra INFO per event.
+			s.memCap, s.memReason = 0, seenReasonInstanceStop
+		default:
 			s.memCap, s.memReason = cap, ""
 		}
 	}

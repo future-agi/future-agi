@@ -143,6 +143,15 @@ const (
 	// for shared seen data. Unrelated keys do not consume the store budget.
 	SeenDefaultRedisMaxFraction = 0.7
 
+	// SeenDefaultRedisStopFraction is the share of Redis maxmemory above which
+	// the store refuses its own writes whatever its reservations show. The
+	// store shares a noeviction instance with the usage stream and metering,
+	// and dedup must never be what pushes their writes into OOM. Above it,
+	// dedup passes items through (they are written and billed as new); it
+	// never blocks or fails a usage or metering write. It has no effect while
+	// Redis reports maxmemory 0. Matches DefaultSeenRedisStopPercent.
+	SeenDefaultRedisStopFraction = 0.9
+
 	seenKeyPrefix      = "traj:seen:v2:"
 	seenLegacyPrefix   = "traj:seen:"
 	seenFlagRefresh    = "r"
@@ -314,9 +323,15 @@ type SeenOptions struct {
 	// RedisMaxFraction also caps reservations at this share of Redis maxmemory
 	// (0 -> default; negative disables the fractional cap).
 	RedisMaxFraction float64
+	// RedisStopFraction refuses the store's own writes while Redis used_memory
+	// (the whole instance) is above this share of maxmemory (outside (0, 1) ->
+	// SeenDefaultRedisStopFraction). It has no effect while maxmemory is 0.
+	// It is independent of RedisMaxFraction and of the reservations.
+	RedisStopFraction float64
 	// MemoryProbe supplies validated INFO samples (including eviction policy).
 	// The default probe validates policy and both numeric fields. used_memory
-	// is required for a complete sample, not used as seen-store occupancy.
+	// is never seen-store occupancy; it decides only the instance stop
+	// (RedisStopFraction), from the same cached sample.
 	MemoryProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	// Logger receives rate-limited trajectory_seen_* events (nil -> slog.Default()).
 	Logger *slog.Logger
@@ -326,10 +341,14 @@ type SeenOptions struct {
 	WriterID string
 }
 
-// SeenStats are cumulative counters for health reporting.
+// SeenStats are cumulative counters for health reporting. BudgetSkips counts
+// every refused shared write, whatever the reason. InstanceMemStops counts the
+// subset refused because Redis used_memory was above the instance stop
+// (SeenOptions.RedisStopFraction): while it grows, dedup is in pass-through.
 type SeenStats struct {
 	RedisErrors       uint64
 	BudgetSkips       uint64
+	InstanceMemStops  uint64
 	MemProbeErrors    uint64
 	EpochUnavailable  uint64
 	InvalidCommitters uint64
@@ -364,6 +383,7 @@ type SeenStore struct {
 	memProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	maxBytes int64
 	maxFrac  float64
+	stopFrac float64
 
 	mu        sync.Mutex
 	cap       int
@@ -403,6 +423,7 @@ type SeenStore struct {
 
 	redisErr    atomic.Uint64
 	budgetSkips atomic.Uint64
+	memStops    atomic.Uint64
 	probeErrs   atomic.Uint64
 	epochUnav   atomic.Uint64
 	badCommit   atomic.Uint64
@@ -445,6 +466,12 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 	if maxFrac == 0 {
 		maxFrac = SeenDefaultRedisMaxFraction
 	}
+	stopFrac := opts.RedisStopFraction
+	if !(stopFrac > 0 && stopFrac < 1) {
+		// Zero, negative, NaN and >= 1 all mean the default: there is no
+		// setting that turns the instance stop off.
+		stopFrac = SeenDefaultRedisStopFraction
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -469,6 +496,7 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		epochGate: make(chan struct{}, 1),
 		maxBytes:  maxBytes,
 		maxFrac:   maxFrac,
+		stopFrac:  stopFrac,
 		cap:       lruCap,
 		ll:        list.New(),
 		entries:   make(map[ItemKey]*list.Element, min(lruCap, 4096)),
@@ -1142,6 +1170,7 @@ func (s *SeenStore) Stats() SeenStats {
 	return SeenStats{
 		RedisErrors:       s.redisErr.Load(),
 		BudgetSkips:       s.budgetSkips.Load(),
+		InstanceMemStops:  s.memStops.Load(),
 		MemProbeErrors:    s.probeErrs.Load(),
 		EpochUnavailable:  s.epochUnav.Load(),
 		InvalidCommitters: s.badCommit.Load(),
@@ -1466,6 +1495,7 @@ func (s *SeenStore) run(ctx context.Context, interval time.Duration) {
 			st := s.Stats()
 			s.log.Info("trajectory seen store stats", "event", "trajectory_seen_stats",
 				"redis_errors", st.RedisErrors, "budget_skips", st.BudgetSkips,
+				"instance_mem_stops", st.InstanceMemStops,
 				"mem_probe_errors", st.MemProbeErrors, "epoch_unavailable", st.EpochUnavailable,
 				"invalid_committers", st.InvalidCommitters)
 		}

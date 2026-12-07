@@ -1,6 +1,12 @@
 # Shared seen-store memory admission (dormant)
 
-`seen_redis_max_mb` is an absolute **store** budget in MiB (1,048,576 bytes). The fractional limit is a share of the configured Redis `maxmemory`, not a fraction of currently used memory. When both limits apply the smaller wins. There is no whole-instance occupancy guard. Redis's own eviction/OOM behavior still applies. This threshold controls new shared dedup entries, not ClickHouse insertion, billing, or erasure. It does not enable the store.
+`seen_redis_max_mb` is an absolute **store** budget in MiB (1,048,576 bytes). The fractional limit is a share of the configured Redis `maxmemory`, not a fraction of currently used memory. When both limits apply the smaller wins. Redis's own eviction/OOM behavior still applies. This threshold controls new shared dedup entries, not ClickHouse insertion, billing, or erasure. It does not enable the store.
+
+## Instance stop
+
+The reservations count only the store's own writes, but the store shares its Redis (noeviction) with the usage stream and metering. `seen_redis_stop_percent` (`FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT`, default 90, accepted 1..99, 0 means the default) is a second, whole-instance guard: while `used_memory` from `INFO memory` is above that percent of `maxmemory`, the store refuses all of its own shared writes, whatever the reservations show. Dedup then degrades to pass-through: every item is still classified, written to ClickHouse and billed as new (other pods cannot reuse it), and the pod-local cache keeps working. The stop never blocks, delays or fails a usage or metering write; it only removes the store's own writes. Each refused commit increments `InstanceMemStops` (logged as `instance_mem_stops` in `trajectory_seen_stats`) as well as `BudgetSkips`, and logs `trajectory_seen_redis_budget_exceeded` with reason `redis_instance_memory_over_stop` (rate-limited). Writes resume on the first sample below the stop.
+
+The stop uses the same cached `INFO memory` sample as admission (at most one probe per store every 10 seconds), so it can lag a sudden rise by up to one sample interval per pod; the ledger still bounds what the store can add in that window. With `maxmemory` 0 there is no denominator and Redis has no maxmemory OOM for usage writes to hit, so the stop does not apply; startup then requires `seen_redis_max_mb`, and the ledger alone bounds the store. The epoch bootstrap and the hourly contract record are small control writes and are not gated by the stop.
 
 At the write, all pods in a Redis logical DB use one atomic reservation protocol. Its units are bytes reserved, **not** exact heap or RSS bytes. The admission sum is:
 

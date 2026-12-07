@@ -150,6 +150,12 @@ trajectory:
   # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
   # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
   seen_redis_max_mb: 0
+  # Instance stop: while Redis used_memory (the whole instance) is above this
+  # percent of maxmemory, the seen store refuses its own writes and dedup
+  # passes items through. Usage and metering writes are never blocked.
+  # 0 uses 90; 1..99. No effect while Redis has no maxmemory.
+  # (FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT)
+  seen_redis_stop_percent: 90
 
 admin:
   # The Docker image checks http://127.0.0.1:9464/healthz. If you move the
