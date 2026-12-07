@@ -48,6 +48,9 @@ REVOKED_ACCESS_PREFIX = "mcp_oauth_revoked_access:"
 # Marks a refresh token revoked together with the access token issued with it.
 # The access record holds only a hash of the refresh token, not the token.
 REVOKED_REFRESH_PREFIX = "mcp_oauth_revoked_refresh:"
+# Records, by hash, an access token this provider issued and has not revoked.
+# /mcp accepts a provider token only while its record exists.
+ACCESS_LIVE_PREFIX = "mcp_oauth_access_live:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -89,22 +92,31 @@ class AccountCheckUnavailable(Exception):
     lost grant and drop the refresh token."""
 
 
-def _grant_connection(user_id, organization_id, workspace_id) -> str | None:
-    """The id of the MCP connection a new grant is tied to, or None to refuse.
+def _grant_connection(
+    user_id, organization_id, workspace_id, connection_id=None, *, create=False
+) -> str | None:
+    """The id of the MCP connection a grant is tied to, or None to refuse.
 
     Resolves the workspace the way requests to /mcp do: the code's workspace,
-    or the organization's default workspace when the code names none. Creates
-    the connection, enabled, when the user has none for that workspace, so a
-    refresh before the first /mcp request works. A connection the user turned
-    off is not turned back on here: the grant is refused, and the user turns
-    it on again in settings."""
+    or the organization's default workspace when the code names none. With
+    ``create``, as the consent step calls it, creates the connection, enabled,
+    when the user has none for that workspace, so a refresh before the first
+    /mcp request works. Otherwise only the connection ``connection_id`` names
+    is accepted, so a code cannot outlive the deletion of its connection. A
+    connection the user turned off is not turned back on here: the grant is
+    refused, and the user turns it on again in settings."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
     from accounts.models.user import User
     from accounts.models.workspace import Workspace
+    from mcp_server.models.connection import MCPConnection
     from mcp_server.usage_helpers import get_or_create_connection
 
+    # A code outlives the account and its membership, so both are checked
+    # again, as a refresh does.
+    if not _principal_is_active(user_id, organization_id):
+        return None
     try:
         user = User.objects.filter(id=user_id).first()
         organization = Organization.objects.filter(id=organization_id).first()
@@ -119,29 +131,38 @@ def _grant_connection(user_id, organization_id, workspace_id) -> str | None:
                 return None
         else:
             workspace = workspaces.filter(is_default=True).first()
-        connection = get_or_create_connection(user, organization, workspace)
+        if workspace is not None and not user.can_access_workspace(workspace):
+            return None
+        if create:
+            connection = get_or_create_connection(user, organization, workspace)
+        elif connection_id:
+            connection = MCPConnection.no_workspace_objects.filter(
+                id=connection_id, user=user, workspace=workspace, deleted=False
+            ).first()
+        else:
+            connection = None
     except (ValueError, ValidationError):
         return None
-    if not connection.is_active:
+    if connection is None or not connection.is_active:
         return None
     return str(connection.id)
 
 
 def _grant_connection_on_fresh_connection(
-    user_id, organization_id, workspace_id
+    user_id, organization_id, workspace_id, connection_id
 ) -> str | None:
     """_grant_connection with the database connection handling described in
     _principal_is_active_on_fresh_connection."""
     close_old_connections()
     try:
-        return _grant_connection(user_id, organization_id, workspace_id)
+        return _grant_connection(user_id, organization_id, workspace_id, connection_id)
     finally:
         close_old_connections()
 
 
 def _connection_is_active(user_id, connection_id) -> bool:
     """Whether the MCP connection a refresh token is tied to still exists, is
-    the user's, and is enabled.
+    the user's, is enabled, and is for a workspace the user can still open.
 
     The token names the connection created or reused when it was first issued.
     A connection that was turned off, deleted, or replaced by a new one after
@@ -155,11 +176,19 @@ def _connection_is_active(user_id, connection_id) -> bool:
     if not connection_id:
         return False
     try:
-        return MCPConnection.no_workspace_objects.filter(
-            id=connection_id, user_id=user_id, is_active=True
-        ).exists()
+        connection = (
+            MCPConnection.no_workspace_objects.select_related("user", "workspace")
+            .filter(id=connection_id, user_id=user_id, is_active=True, deleted=False)
+            .first()
+        )
     except (ValueError, ValidationError):
         return False
+    if connection is None:
+        return False
+    workspace = connection.workspace
+    return workspace is None or (
+        workspace.is_active and connection.user.can_access_workspace(workspace)
+    )
 
 
 def _principal_is_active_on_fresh_connection(
@@ -212,6 +241,22 @@ def _mark_access_hash_revoked(token_hash: str, expires_at: int | None) -> None:
 
 def _mark_access_token_revoked(token: str, expires_at: int | None) -> None:
     _mark_access_hash_revoked(_access_token_hash(token), expires_at)
+
+
+def _record_access_token_live(token: str, expires_at: int, connection_id) -> None:
+    # Kept for the rest of the token's life, rounded up as the marker is. The
+    # value is the connection the grant is bound to.
+    ttl = max(int(expires_at - time.time()) + 2, 1)
+    key = f"{ACCESS_LIVE_PREFIX}{_access_token_hash(token)}"
+    cache.set(key, str(connection_id or ""), ttl)
+
+
+def access_token_connection_id(token: str) -> str | None:
+    """The connection of an access token this provider issued and has not
+    revoked, or None. A record without one counts as no record. A cache error
+    propagates, as for access_token_is_revoked."""
+    value = cache.get(f"{ACCESS_LIVE_PREFIX}{_access_token_hash(token)}")
+    return value if isinstance(value, str) and value else None
 
 
 def _refresh_token_hash(token: str) -> str:
@@ -280,6 +325,9 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    # The MCP connection consent created or reused. The exchange accepts only
+    # that connection and never creates one; a code without it is refused.
+    connection_id: str | None = None
 
 
 class FutureAGIAccessToken(AccessToken):
@@ -553,14 +601,15 @@ class FutureAGIOAuthProvider:
             authorization_code.organization_id,
         )
 
-        # Tie the grant to the user's MCP connection, created here if there is
-        # none. Done before the code is consumed, so a database outage leaves
-        # the code usable for a retry.
+        # Tie the grant to the MCP connection consent bound the code to; none is
+        # created here. Done before the code is consumed, so a database outage
+        # leaves the code usable for a retry.
         try:
             connection_id = await sync_to_async(_grant_connection_on_fresh_connection)(
                 authorization_code.user_id,
                 authorization_code.organization_id,
                 authorization_code.workspace_id,
+                authorization_code.connection_id,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -570,8 +619,8 @@ class FutureAGIOAuthProvider:
             )
             raise AccountCheckUnavailable("the account could not be checked") from e
         if connection_id is None:
-            # The connection is turned off, or the code's workspace is gone.
-            # The code is spent and nothing is issued.
+            # The connection is turned off or deleted, the code names none, or
+            # the code's workspace is gone. The code is spent, nothing issued.
             await sync_to_async(cache.delete)(code_key)
             logger.warning(
                 "oauth_code_connection_inactive",
@@ -632,6 +681,9 @@ class FutureAGIOAuthProvider:
             f"{ACCESS_PREFIX}{access_token_str}",
             access_data.model_dump(mode="json"),
             ACCESS_TTL,
+        )
+        await sync_to_async(_record_access_token_live)(
+            access_token_str, access_data.expires_at, connection_id
         )
 
         # Store refresh token metadata in cache
@@ -772,8 +824,45 @@ class FutureAGIOAuthProvider:
                 error_description="refresh token is no longer valid",
             )
 
-        # Delete old refresh token
-        await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{refresh_token.token}")
+        # Consume the old refresh token. The delete is atomic, so of two
+        # exchanges of one token only one mints, and a /revoke of this refresh
+        # token that deleted it first leaves nothing to consume.
+        consumed = await sync_to_async(cache.delete)(
+            f"{REFRESH_PREFIX}{refresh_token.token}"
+        )
+        if not consumed:
+            logger.warning(
+                "oauth_refresh_replay_rejected",
+                client_id=refresh_token.client_id,
+                user_id=refresh_token.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+        # A /revoke of the paired access token cannot delete that entry, as it
+        # holds only the refresh token's hash; it marks the hash first. So
+        # re-check the marker after the delete, before anything is minted. A
+        # revoke that lands after this check is not stopped.
+        if await sync_to_async(_refresh_token_is_revoked)(refresh_token.token):
+            logger.warning(
+                "oauth_refresh_revoked_rejected",
+                client_id=refresh_token.client_id,
+                user_id=refresh_token.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+        # Retire the access token issued with the old refresh token, as its
+        # /revoke would, so only the newest pair of the grant works.
+        if refresh_token.access_token_hash:
+            await sync_to_async(cache.delete)(
+                f"{ACCESS_LIVE_PREFIX}{refresh_token.access_token_hash}"
+            )
+            await sync_to_async(_mark_access_hash_revoked)(
+                refresh_token.access_token_hash, refresh_token.access_expires_at
+            )
 
         effective_scopes = scopes if scopes else refresh_token.scopes
 
@@ -808,6 +897,9 @@ class FutureAGIOAuthProvider:
             f"{ACCESS_PREFIX}{access_token_str}",
             access_data.model_dump(mode="json"),
             ACCESS_TTL,
+        )
+        await sync_to_async(_record_access_token_live)(
+            access_token_str, access_data.expires_at, refresh_token.connection_id
         )
 
         # Store new refresh token
@@ -849,6 +941,9 @@ class FutureAGIOAuthProvider:
         token: FutureAGIAccessToken | FutureAGIRefreshToken,
     ) -> None:
         if isinstance(token, FutureAGIAccessToken):
+            await sync_to_async(cache.delete)(
+                f"{ACCESS_LIVE_PREFIX}{_access_token_hash(token.token)}"
+            )
             # The refresh token issued with it is revoked too. Tokens issued
             # before pairs were recorded, or loaded from their own contents
             # after the cached record is gone, name no refresh token. This
@@ -870,6 +965,9 @@ class FutureAGIOAuthProvider:
             # that names it. Refresh tokens issued before pairs were recorded
             # name no access token; that one lasts until it expires.
             if token.access_token_hash:
+                await sync_to_async(cache.delete)(
+                    f"{ACCESS_LIVE_PREFIX}{token.access_token_hash}"
+                )
                 await sync_to_async(_mark_access_hash_revoked)(
                     token.access_token_hash, token.access_expires_at
                 )

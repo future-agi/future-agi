@@ -19,6 +19,7 @@ from mcp_server import rate_limiter
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_utils import hash_client_secret
+from mcp_server.tests._oauth_fixtures import grant_connection
 from mcp_server.throttles import (
     MCPOAuthTokenIPThrottle,
     _invalid_attempt_key,
@@ -67,6 +68,8 @@ def _create_auth_code(user, workspace, client):
         organization=user.organization,
         user=user,
     )
+    # The exchange uses the user's enabled connection and never makes one.
+    grant_connection(user.id, user.organization_id, workspace.id)
     return MCPOAuthCode.objects.create(
         code="valid-code",
         client=client,

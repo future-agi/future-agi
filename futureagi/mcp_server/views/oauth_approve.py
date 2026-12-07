@@ -15,13 +15,14 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RefusesApiKey, RequiresIndependentAuth
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
     CODE_PREFIX,
     CODE_TTL,
     FutureAGIAuthorizationCode,
+    _grant_connection,
 )
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 from mcp_server.serializers.contracts import (
@@ -121,7 +122,7 @@ class MCPOAuthApproveView(APIView):
     Requires JWT auth (authenticated user).
     """
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, RefusesApiKey]
 
     @validated_request(
         request_serializer=MCPOAuthApproveRequestSerializer,
@@ -193,6 +194,13 @@ class MCPOAuthApproveView(APIView):
         # Approved - generate authorization code
         code_value = secrets.token_urlsafe(32)
         scopes = selected_groups if selected_groups else data.get("scopes", [])
+        workspace_id = str(workspace.id) if workspace else None
+        # Consent is the signed-in step that turns MCP access on: the code is
+        # bound to the connection made or found here. A refusal leaves it
+        # unbound, and the exchange then issues nothing.
+        connection_id = _grant_connection(
+            str(user.id), str(organization.id), workspace_id, create=True
+        )
 
         from pydantic import AnyUrl
 
@@ -209,7 +217,8 @@ class MCPOAuthApproveView(APIView):
             resource=data.get("resource"),
             user_id=str(user.id),
             organization_id=str(organization.id),
-            workspace_id=str(workspace.id) if workspace else None,
+            workspace_id=workspace_id,
+            connection_id=connection_id,
         )
 
         cache.set(

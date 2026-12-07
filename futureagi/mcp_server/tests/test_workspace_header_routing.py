@@ -196,6 +196,60 @@ def test_unbound_key_refuses_a_soft_deleted_or_nonexistent_workspace():
             _authenticate(key, target)
 
 
+def _bound_member_key():
+    """A key bound to the default workspace, acting as a Member who holds a
+    membership of that workspace and nothing wider."""
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    member = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, owner, key_type="mcp", user=member)
+    return key, _grant(member, key.workspace)
+
+
+def _revoke(membership):
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+
+
+def test_bound_key_refuses_once_its_user_loses_the_workspace():
+    key, membership = _bound_member_key()
+    assert _authenticate(key, None) is not None
+
+    _revoke(membership)
+
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, None)
+
+
+def test_unbound_key_refuses_a_default_workspace_its_user_lost():
+    from accounts.models.workspace import WorkspaceMembership
+
+    organization, member, key, _ = _member_tenant()
+    assert _authenticate(key, None) is not None
+
+    default = Workspace.no_workspace_objects.get(
+        organization=organization, is_default=True
+    )
+    _revoke(
+        WorkspaceMembership.no_workspace_objects.get(
+            user=member, workspace=default, is_active=True
+        )
+    )
+
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, None)
+
+
+def test_bound_key_refuses_its_deactivated_workspace():
+    _, _, key, default, _ = _tenant(bound=True)
+    assert _authenticate(key, None) is not None
+
+    Workspace.no_workspace_objects.filter(pk=default.pk).update(is_active=False)
+
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, None)
+
+
 def _refusals():
     """Every refused (case, key, workspace id): not the caller's, or not there."""
     organization, owner, key, _, _ = _tenant(bound=False)

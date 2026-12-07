@@ -18,6 +18,7 @@ from mcp.server.auth.provider import (
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyUrl
 
+from accounts.tests._api_key_tenant import user_key_tenant
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
     APPROVE_TTL,
@@ -379,6 +380,57 @@ class TestApproveView:
         assert query["code"][0]
         assert query["state"] == ["synthetic-state"]
 
+    def test_approval_binds_the_code_to_the_connection_it_turns_on(
+        self, auth_client, user, workspace
+    ):
+        from mcp_server.models.connection import MCPConnection
+        from mcp_server.oauth_provider import CODE_PREFIX
+
+        request_id = _seed_approval(HTTPS_REDIRECT)
+
+        response = auth_client.post(
+            "/mcp/oauth/approve/",
+            {"request_id": request_id, "approved": True},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        redirect_url = response.json()["result"]["redirect_url"]
+        [code] = parse_qs(urlsplit(redirect_url).query)["code"]
+        connection = MCPConnection.no_workspace_objects.get(
+            user=user, workspace=workspace
+        )
+        assert connection.is_active is True
+        assert cache.get(f"{CODE_PREFIX}{code}")["connection_id"] == str(connection.id)
+
+    def test_approve_with_an_org_api_key_is_refused_and_keeps_the_request(self):
+        key, _ = user_key_tenant(key_type="user", active=True)
+        request_id = _seed_approval(HTTPS_REDIRECT)
+        approval = cache.get(f"{APPROVE_PREFIX}{request_id}")
+
+        response = _post_with_key(
+            key, "/mcp/oauth/approve/", {"request_id": request_id, "approved": True}
+        )
+
+        assert response.status_code == 403, response.content
+        assert response.json()["code"] == "api_key_consent_refused"
+        assert "redirect_url" not in response.content.decode()
+        # The request is still there for the person to approve when signed in.
+        assert cache.get(f"{APPROVE_PREFIX}{request_id}") == approval
+
+
+def _post_with_key(key, path, data):
+    """POST with an organization API key pair, through the real authenticator."""
+    from rest_framework.test import APIClient
+
+    return APIClient().post(
+        path,
+        data,
+        format="json",
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+    )
+
 
 def _legacy_client(redirect_uris):
     from mcp_server.models.oauth_client import MCPOAuthClient
@@ -435,7 +487,13 @@ class TestLegacyAuthorizeAndConsent:
         ).exists()
 
     @pytest.mark.parametrize("redirect_uri", [HTTPS_REDIRECT, LOOPBACK_REDIRECT])
-    def test_allowed_uri_works_end_to_end(self, auth_client, redirect_uri):
+    def test_allowed_uri_is_answered_temporarily_unavailable(
+        self, auth_client, redirect_uri
+    ):
+        """Legacy consent is turned off: an allowed redirect URI gets the
+        temporarily_unavailable error and no code is issued."""
+        from mcp_server.models.oauth_code import MCPOAuthCode
+
         _legacy_client([redirect_uri])
 
         info = auth_client.get(
@@ -462,4 +520,35 @@ class TestLegacyAuthorizeAndConsent:
         assert response.status_code == 200, response.content
         redirect_url = response.json()["result"]["redirect_url"]
         assert redirect_url.startswith(f"{redirect_uri}?")
-        assert parse_qs(urlsplit(redirect_url).query)["code"][0]
+        query = parse_qs(urlsplit(redirect_url).query)
+        assert query == {
+            "error": ["temporarily_unavailable"],
+            "state": ["synthetic-state"],
+        }
+        assert not MCPOAuthCode.objects.filter(
+            client__client_id="legacy-client"
+        ).exists()
+
+    def test_consent_with_an_org_api_key_is_refused(self):
+        from mcp_server.models.oauth_code import MCPOAuthCode
+
+        key, _ = user_key_tenant(key_type="user", active=True)
+        _legacy_client([HTTPS_REDIRECT])
+
+        response = _post_with_key(
+            key,
+            "/mcp/oauth/consent/",
+            {
+                "client_id": "legacy-client",
+                "redirect_uri": HTTPS_REDIRECT,
+                "state": "synthetic-state",
+                "approved": True,
+                "selected_groups": [],
+            },
+        )
+
+        assert response.status_code == 403, response.content
+        assert response.json()["code"] == "api_key_consent_refused"
+        assert not MCPOAuthCode.objects.filter(
+            client__client_id="legacy-client"
+        ).exists()

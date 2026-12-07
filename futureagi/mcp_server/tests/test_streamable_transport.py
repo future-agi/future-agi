@@ -24,6 +24,10 @@ from mcp_server.oauth_provider import (
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
 )
+from mcp_server.tests._oauth_fixtures import (
+    consented_connection_id,
+    live_oauth_token,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -81,12 +85,10 @@ def oauth_protocol_client(user, workspace, monkeypatch):
     async def connect(
         token_user=None, token_workspace=None, expires_in=3600, token=None
     ):
-        from mcp_server.oauth_utils import generate_oauth_token
-
         if token is None:
             principal = token_user or user
             bound = token_workspace if token_workspace is not None else workspace
-            token, _ = await sync_to_async(generate_oauth_token)(
+            token, _ = await sync_to_async(live_oauth_token)(
                 principal.id,
                 principal.organization_id,
                 bound.id if bound is not None else None,
@@ -186,9 +188,7 @@ async def test_streamable_http_rejects_a_request_body_over_the_configured_limit(
 ):
     """A body past DATA_UPLOAD_MAX_MEMORY_SIZE must 413 before touching MCP
     dispatch, same as mcp 1.30's own default — we only move the ceiling."""
-    from mcp_server.oauth_utils import generate_oauth_token
-
-    token, _ = await sync_to_async(generate_oauth_token)(
+    token, _ = await sync_to_async(live_oauth_token)(
         user.id, user.organization_id, None, "test-client", "context", expires_in=3600
     )
     # A real body past the production 1 GiB ceiling would allocate multiple
@@ -214,9 +214,7 @@ async def test_streamable_http_accepts_a_request_body_past_mcps_old_default(
     overrides it to DATA_UPLOAD_MAX_MEMORY_SIZE so a >4 MiB request (e.g. an
     add_dataset_rows cell carrying inline base64 media) still dispatches
     instead of 413ing, matching what the rest of the ingress path accepts."""
-    from mcp_server.oauth_utils import generate_oauth_token
-
-    token, _ = await sync_to_async(generate_oauth_token)(
+    token, _ = await sync_to_async(live_oauth_token)(
         user.id, user.organization_id, None, "test-client", "context", expires_in=3600
     )
     payload = _initialize_payload(5 * 1024 * 1024)
@@ -304,6 +302,9 @@ async def _issue_access_token(user, workspace):
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         workspace_id=str(workspace.id),
+        connection_id=await sync_to_async(consented_connection_id)(
+            user.id, user.organization_id, workspace.id
+        ),
     )
     await sync_to_async(cache.set)(
         f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL
@@ -314,23 +315,30 @@ async def _issue_access_token(user, workspace):
     return issued.access_token
 
 
-async def _post_list_tools(authorization):
-    """POST a tools/list request with a raw header, so a refused token's 401
-    can be observed directly."""
+async def _post_jsonrpc(authorization, method, params, extra_headers=None):
+    """POST one JSON-RPC request with raw headers, so a refused credential's
+    answer can be observed directly."""
     mcp_app.get_mcp_streamable_app()
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        **(extra_headers or {}),
+    }
+    if authorization is not None:
+        headers["Authorization"] = authorization
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
         base_url="http://localhost",
     ) as http_client:
         return await http_client.post(
             "/mcp",
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-                "Authorization": authorization,
-            },
-            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers=headers,
+            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
         )
+
+
+async def _post_list_tools(authorization):
+    return await _post_jsonrpc(authorization, "tools/list", {})
 
 
 async def test_revoked_bearer_token_is_refused_while_another_still_lists_tools(
@@ -448,8 +456,8 @@ async def test_streamable_http_accepts_an_api_key_before_its_expiry(
 async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
     oauth_protocol_client, user, workspace
 ):
-    """The Bearer path carries no OrgApiKey, so the executor's tenant guards
-    are the only thing preventing a fallback into another tenant."""
+    """Once the token's user is no longer a member of its organization, the
+    transport answers 401 with the challenge before any tool is dispatched."""
     from accounts.models.organization_membership import OrganizationMembership
     from model_hub.models.develop_dataset import Dataset
 
@@ -459,25 +467,33 @@ async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
         ).first()
     )()
     assert membership is not None, "expected an organization membership to revoke"
+    token, _ = await sync_to_async(live_oauth_token)(
+        user.id, user.organization_id, workspace.id, "test-client", "context datasets"
+    )
 
-    async with oauth_protocol_client() as client:
+    async with oauth_protocol_client(token=token) as client:
         before = await client.call_tool(
             "create_dataset", {"new_dataset_name": "oauth before revoke"}
         )
         assert before.isError is False, before
 
-        membership.is_active = False
-        await sync_to_async(membership.save)(update_fields=["is_active"])
+    membership.is_active = False
+    await sync_to_async(membership.save)(update_fields=["is_active"])
 
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "oauth after revoke"}
-        )
-        listed = await client.call_tool("list_datasets", {})
+    called = await _post_jsonrpc(
+        f"Bearer {token}",
+        "tools/call",
+        {
+            "name": "create_dataset",
+            "arguments": {"new_dataset_name": "oauth after revoke"},
+        },
+    )
+    listed = await _post_list_tools(f"Bearer {token}")
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
+    for refused in (called, listed):
+        assert refused.status_code == 401
+        assert refused.json()["error"] == "invalid_token"
+        assert "oauth-protected-resource" in refused.headers["WWW-Authenticate"]
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="oauth after revoke").exists
     )()
@@ -591,7 +607,8 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
     protocol_client, user, workspace
 ):
     """A key scoped to a workspace that gets deactivated must fail with 403
-    instead of silently executing in the organization's default workspace."""
+    instead of silently executing in the organization's default workspace.
+    The transport refuses it before any tool is listed or called."""
     from accounts.models.workspace import Workspace
     from model_hub.models.develop_dataset import Dataset
 
@@ -612,18 +629,33 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
         )
         assert created.workspace_id == other.id
 
-        other.is_active = False
-        await sync_to_async(other.save)(update_fields=["is_active"])
+    credentials = await sync_to_async(OrgApiKey.objects.create)(
+        name="MCP key, workspace deactivated",
+        api_key=f"mcp-deactivated-{uuid4().hex}",
+        secret_key=uuid4().hex,
+        organization=user.organization,
+        workspace=other,
+        user=user,
+        type="mcp",
+    )
+    other.is_active = False
+    await sync_to_async(other.save)(update_fields=["is_active"])
 
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "keyed after deactivation"}
-        )
-        listed = await client.call_tool("list_datasets", {})
+    headers = {"X-Api-Key": credentials.api_key, "X-Secret-Key": credentials.secret_key}
+    called = await _post_jsonrpc(
+        None,
+        "tools/call",
+        {
+            "name": "create_dataset",
+            "arguments": {"new_dataset_name": "keyed after deactivation"},
+        },
+        extra_headers=headers,
+    )
+    listed = await _post_jsonrpc(None, "tools/list", {}, extra_headers=headers)
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
+    for refused in (called, listed):
+        assert refused.status_code == 403
+        assert refused.json()["error"] == "access_denied"
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="keyed after deactivation").exists
     )()
