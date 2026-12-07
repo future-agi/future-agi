@@ -4773,7 +4773,12 @@ def _select_platform_evals(
         if getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False):
             store_suggested_evals(job, run_test, list(chosen), modality)
         else:
-            create_selected_eval_configs(run_test, list(chosen), modality)
+            create_selected_eval_configs(
+                run_test,
+                list(chosen),
+                modality,
+                artifact_level=job.artifact_level,
+            )
     except UnknownEvalSelection as unknown:
         raise HostedHarnessError(
             "eval_selection_unknown",
