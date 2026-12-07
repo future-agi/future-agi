@@ -602,7 +602,11 @@ def render_template(
         template_format = DEFAULT_TEMPLATE_FORMAT
 
     if template_format == TEMPLATE_FORMAT_FSTRING:
-        return template_str.format(**context)
+        from tfc.utils.named_field_template import render_named_fields
+
+        # Named fields only: no attribute access, conversions or nested specs,
+        # so a saved template reads only the row data in ``context``.
+        return render_named_fields(template_str, context)
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         return chevron.render(template_str, context)

@@ -3,6 +3,9 @@ from rest_framework import serializers
 from model_hub.models.api_key import ApiKey
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
 
+# The run prompt renderer's formats; "jinja" is the frontend's name for jinja2.
+TEMPLATE_FORMATS = ("f-string", "mustache", "jinja2", "jinja")
+
 
 class ApiKeyCreateSerializer(serializers.Serializer):
     provider = serializers.CharField(max_length=50)
@@ -278,6 +281,14 @@ class PromptConfigSerializer(serializers.Serializer):
     #             raise serializers.ValidationError(f"Property '{prop_name}' must specify a 'type'")
 
     #     return value
+
+    def validate_run_prompt_config(self, value):
+        template_format = (value or {}).get("template_format")
+        if template_format not in (None, "", *TEMPLATE_FORMATS):
+            raise serializers.ValidationError(
+                "template_format must be one of: " + ", ".join(TEMPLATE_FORMATS) + "."
+            )
+        return value
 
     def validate_messages(self, value):
         if not value:
