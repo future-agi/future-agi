@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -107,7 +108,7 @@ def merge_routing_policies(policies, saved_routing=None, strict=True):
                 cache.incr(SKIPPED_COUNTER_KEY)
     if saved_routing:
         layers.append(saved_routing)
-    merged = {}
+    merged: dict[str, Any] = {}
     for fields in layers:
         if not any(field in merged for field in FAILOVER_GROUP):
             merged.update((f, v) for f, v in fields.items() if f in FAILOVER_GROUP)
