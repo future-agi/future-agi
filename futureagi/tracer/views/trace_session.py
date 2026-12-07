@@ -47,7 +47,7 @@ from rest_framework.viewsets import ModelViewSet
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
@@ -1752,6 +1752,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 code="server_error",
             )
 
+    # The POST body carries graph filters only and the handler writes nothing,
+    # so workspace Viewers may call it.
+    @read_only_post
     @_bounded_session_graph_request
     @validated_request(
         query_serializer=ObserveGraphDataQuerySerializer,

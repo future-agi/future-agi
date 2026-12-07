@@ -44,7 +44,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.score import Score
 from model_hub.utils.eval_list import derive_output_type
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
@@ -2875,6 +2875,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Trace data could not be loaded")
 
+    # The POST body carries graph filters only and the handler writes nothing,
+    # so workspace Viewers may call it.
+    @read_only_post
     @bounded_graph_action_request(resource="trace_graph")
     @validated_request(
         query_serializer=ObserveGraphDataQuerySerializer,
