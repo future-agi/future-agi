@@ -650,8 +650,8 @@ class RollupRuns(unittest.TestCase):
 
     def test_the_collection_check_red_with_its_shards_is_not_a_base_signal(self):
         # The non-green jobs of queue runs 47792691539 (#6602), 47733721267 (#6527) and
-        # 47792684836 (#6594): a shard failed or was cancelled before uploading its
-        # collection record, and "Every shard collected the same tests" failed with it.
+        # 47792684836 (#6594): a shard failed (two runs also had one cancelled), and
+        # "Every shard collected the same tests" failed with it.
         def jobs(*shards):
             return [{"name": "backend / " + name, "status": "completed", "conclusion": conclusion,
                      "completed_at": "2026-11-26T11:30:00Z"}
@@ -667,9 +667,12 @@ class RollupRuns(unittest.TestCase):
         named = {f["job"] for f in t.queue_failures(queue, by_run)}
         self.assertNotIn("backend / Every shard collected the same tests", named)
         self.assertEqual(t.detect_breaker(t.queue_failures(queue, by_run), NOW), [])
-        # A shard that never finished (cancelled) is enough on its own.
+        # A cancelled shard alone excuses nothing: it is not counted itself, so the
+        # checks still count (a base that only hangs shards stays loud).
         cancelled = {n: [j for j in by_run[1] if not j["name"].endswith("shard 10")] for n in (1, 2, 3)}
-        self.assertEqual(t.queue_failures(queue, cancelled), [])
+        self.assertEqual({f["job"] for f in t.queue_failures(queue, cancelled)},
+                         {"backend / Backend terminal inventory qualification",
+                          "backend / Every shard collected the same tests"})
 
     def test_the_inventory_job_red_on_its_own_still_counts(self):
         # No shard failed, so its failure is its own (shards disagree, a receipt is missing).

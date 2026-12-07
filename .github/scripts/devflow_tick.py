@@ -138,14 +138,14 @@ NOT_BASE_SIGNALS = frozenset({
 # Two checks read every shard's records: the terminal inventory qualification
 # (each shard's receipt, "unsuccessful producer") and the collection comparison
 # (each shard's collection record, "found 41 records for 42 shards"). Each also
-# fails whenever a shard of its run failed or never finished, and a failed shard
-# is counted itself. Counted only when every shard of the run finished green:
-# then the failure is the check's own (shards disagree, or a record is missing).
-# A shard's hosted rerun (a preempted GCE shard run again) is a shard too.
+# fails whenever a shard of its run failed, and that shard is counted itself, so
+# each is left out of a run where a shard failed. Otherwise it counts, a
+# cancelled or timed-out shard included: that shard is not counted itself, and
+# a base that only hangs shards must not go quiet. A shard's hosted rerun (a
+# preempted GCE shard run again) is a shard too.
 INVENTORY_JOB = "Backend terminal inventory qualification"
 SHARD_CHECKS = frozenset({INVENTORY_JOB, "Every shard collected the same tests"})
 SHARD_JOB = re.compile(r" shard \d+(?: \(hosted rerun\))?$")
-SHARD_UNFINISHED = frozenset({"failure", "cancelled", "timed_out"})
 BREAKER_LABEL = "base-red"
 BREAKER_TITLE = "Base looks red: "
 VARIABLE_NAME = "APPROVAL_MODE_TIGHT"
@@ -237,7 +237,7 @@ def queue_failures(
     out = []
     for r in runs:
         jobs = jobs_by_run.get(r["id"], [])
-        shard_failed = any(j.get("conclusion") in SHARD_UNFINISHED and SHARD_JOB.search(j["name"]) for j in jobs)
+        shard_failed = any(j.get("conclusion") == "failure" and SHARD_JOB.search(j["name"]) for j in jobs)
         for j in jobs:
             if (
                 j.get("status", "completed") == "completed"
