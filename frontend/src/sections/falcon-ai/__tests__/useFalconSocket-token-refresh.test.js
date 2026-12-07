@@ -214,6 +214,69 @@ describe("useFalconSocket token handling", () => {
     expect(sockets()).toHaveLength(5);
   });
 
+  it("keeps the back-off on the upgrade-required notice but resets it on a normal frame", async () => {
+    signIn("token-1");
+    renderHook(() => useFalconSocket());
+    for (const [i, delay] of [1000, 2000].entries()) {
+      lastSocket().open();
+      lastSocket().closeWith(1011);
+      await act(async () => vi.advanceTimersByTimeAsync(delay));
+      expect(sockets()).toHaveLength(i + 2);
+    }
+
+    // The notice arrives, but the close code is lost on the way.
+    lastSocket().open();
+    lastSocket().onmessage({
+      data: JSON.stringify({
+        error: "Not available on OSS. Upgrade your plan.",
+        upgrade_required: true,
+        feature: "falcon_ai",
+      }),
+    });
+    lastSocket().closeWith(1006);
+    await act(async () => vi.advanceTimersByTimeAsync(3999));
+    expect(sockets()).toHaveLength(3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(sockets()).toHaveLength(4);
+
+    lastSocket().open();
+    lastSocket().onmessage({ data: JSON.stringify({ type: "pong" }) });
+    lastSocket().closeWith(1006);
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(sockets()).toHaveLength(4);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(sockets()).toHaveLength(5);
+  });
+
+  it("keeps the rejection budget on the upgrade-required notice", async () => {
+    signIn("token-1");
+    localStorage.setItem("accessToken", "token-1");
+    refreshStoresNewTokens();
+
+    renderHook(() => useFalconSocket());
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => lastSocket().acceptThenReject());
+      await act(async () => vi.advanceTimersByTimeAsync(60000));
+    }
+    expect(sockets()).toHaveLength(3);
+
+    // Not a real server sequence; it shows the notice keeps the count.
+    await act(async () => {
+      lastSocket().open();
+      lastSocket().onmessage({
+        data: JSON.stringify({
+          error: "Not available on OSS. Upgrade your plan.",
+          upgrade_required: true,
+          feature: "falcon_ai",
+        }),
+      });
+      lastSocket().closeWith(4003);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(120000));
+
+    expect(sockets()).toHaveLength(3);
+  });
+
   it("backs off between repeated 4003 rejections and then stops reconnecting", async () => {
     signIn("token-1");
     localStorage.setItem("accessToken", "token-1");
@@ -328,6 +391,69 @@ describe("useFalconSocket token handling", () => {
 
     expect(mocks.get).not.toHaveBeenCalled();
     expect(sockets()).toHaveLength(1);
+  });
+
+  it.each([4002, 4402, 4403, 4404])(
+    "does not reconnect after the server refuses the connection with %i",
+    async (code) => {
+      signIn("token-1");
+      localStorage.setItem("accessToken", "token-1");
+
+      renderHook(() => useFalconSocket());
+      await act(async () => {
+        lastSocket().open();
+        lastSocket().closeWith(code);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120000);
+      });
+
+      expect(mocks.get).not.toHaveBeenCalled();
+      expect(sockets()).toHaveLength(1);
+    },
+  );
+
+  it("does not loop on the upgrade-required frame that precedes 4402", async () => {
+    signIn("token-1");
+    localStorage.setItem("accessToken", "token-1");
+
+    renderHook(() => useFalconSocket());
+    // 4402 is a refusal: the hook stops instead of reconnecting.
+    await act(async () => {
+      lastSocket().open();
+      lastSocket().onmessage({
+        data: JSON.stringify({
+          error: "Not available on OSS. Upgrade your plan.",
+          upgrade_required: true,
+          feature: "falcon_ai",
+        }),
+      });
+      lastSocket().closeWith(4402);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000);
+    });
+
+    expect(sockets()).toHaveLength(1);
+  });
+
+  it("backs off exponentially up to a cap while the handshake keeps failing", async () => {
+    signIn("token-1");
+    localStorage.setItem("accessToken", "token-1");
+
+    renderHook(() => useFalconSocket());
+    // A rejected handshake never opens and reaches the page as 1006.
+    const delays = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000];
+    for (const [i, delay] of delays.entries()) {
+      await act(async () => {
+        lastSocket().closeWith(1006);
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(sockets()).toHaveLength(i + 1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(sockets()).toHaveLength(i + 2);
+    }
+    expect(mocks.get).not.toHaveBeenCalled();
   });
 
   it("does not open a socket when unmounted while the token refresh is in flight", async () => {
