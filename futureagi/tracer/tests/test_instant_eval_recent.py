@@ -14,7 +14,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import generate_encrypted_message
+from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -22,6 +23,7 @@ from accounts.models.workspace import Workspace
 from analytics.posthog_util import posthog_tracker
 from conftest import WorkspaceAwareAPIClient
 from model_hub.models.ai_model import AIModel
+from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -308,11 +310,41 @@ def test_signing_in_refuses_a_caller_without_an_organization(
     assert "runs" not in str(response.content)
 
 
+def _signed_in_through_the_identity_provider(member, organization):
+    """``member`` signed in through ``organization``'s identity provider: a
+    session bound to that organization."""
+    provider = SAMLMetadataModel.objects.create(
+        id=str(uuid.uuid4()),
+        organization=organization,
+        is_enabled=True,
+        identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+        relay_state=str(uuid.uuid4()),
+    )
+    session = AuthToken.objects.create(
+        user=member,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+        auth_origin=AuthTokenOrigin.SAML,
+        scoped_organization=organization,
+        origin_idp=provider,
+        origin_idp_generation=provider.security_generation,
+    )
+    token = generate_encrypted_message(
+        {"user_id": str(member.id), "id": str(session.id)}
+    )
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    return client
+
+
 def test_recent_lists_nothing_without_a_workspace(
-    hub_on, user, organization, observe_project, eval_template, monkeypatch
+    hub_on, user, organization, observe_project, eval_template
 ):
-    """A member the sign-in finds no workspace for reads no project's runs,
-    in this workspace or any other."""
+    """A Viewer with no workspace of their own signs in through the
+    organization's identity provider, and the sign-in finds them no
+    workspace: Recent reads no project's runs, in the default workspace or
+    any other."""
     _run(observe_project, eval_template, hours_ago=2)
     elsewhere_space = Workspace.no_workspace_objects.create(
         name="Elsewhere",
@@ -323,9 +355,9 @@ def test_recent_lists_nothing_without_a_workspace(
     )
     elsewhere = _project(organization, elsewhere_space, "Elsewhere project")
     _run(elsewhere, eval_template, hours_ago=1)
-    client = _signed_in_without_a_workspace(_org_viewer(organization), organization)
-    for fallback in ("_get_user_default_workspace", "_get_scoped_default_workspace"):
-        monkeypatch.setattr(APIKeyAuthentication, fallback, lambda *_, **__: None)
+    client = _signed_in_through_the_identity_provider(
+        _org_viewer(organization), organization
+    )
 
     assert _listed(client.get(RECENT)) == []
 
@@ -424,24 +456,24 @@ def test_runs_are_read_only_for_the_projects_listed(
     eval_template,
     monkeypatch,
 ):
-    from tracer.views import instant_eval as view
-
     for n in range(3):
         older = _project(organization, workspace, f"Older {n}")
         for hours in range(10 + n * 5, 14 + n * 5):
             _run(older, eval_template, hours_ago=hours, question=f"Q{hours}?")
     newest = _run(observe_project, eval_template, hours_ago=1)
-    read: list = []
-    history_entries = view._history_entries
+    # Every run the request loads from the database, by its project.
+    loaded: list = []
+    from_db = EvalTask.from_db.__func__
 
-    def spy(tasks):
-        read.extend(task.project_id for task in tasks)
-        return history_entries(tasks)
+    def counted(cls, db, field_names, values):
+        task = from_db(cls, db, field_names, values)
+        loaded.append(task.project_id)
+        return task
 
-    monkeypatch.setattr(view, "_history_entries", spy)
+    monkeypatch.setattr(EvalTask, "from_db", classmethod(counted))
     listed = _listed(auth_client.get(RECENT, {"projects": 1}))
     assert listed == _ids((observe_project, newest))
-    assert read and set(read) == {observe_project.id}
+    assert loaded == [observe_project.id]
 
 
 def test_a_malformed_saved_question_is_passed_over(
@@ -463,6 +495,120 @@ def test_a_malformed_saved_question_is_passed_over(
     rows = response.json()["result"]["runs"]
     assert rows[1]["questions"] == ["Escalated?"]
     assert len(rows[1]["config_ids"]) == 1
+
+
+def test_a_project_ranks_by_its_newest_run_with_a_question_to_show(
+    hub_on, auth_client, organization, workspace, observe_project, eval_template
+):
+    """Newer runs whose question is saved as anything but text do not move
+    their project ahead of one whose newest shown question is newer."""
+    support = _project(organization, workspace, "Support agent")
+    for hours, question in enumerate((None, ["Was it", "resolved?"], "   ", 7), 1):
+        _run(observe_project, eval_template, hours_ago=hours, question=question)
+    _run(observe_project, eval_template, hours_ago=7 * 24)
+    yesterday = _run(support, eval_template, hours_ago=24, question="Did it refund?")
+
+    listed = _listed(auth_client.get(RECENT, {"projects": 1}))
+    assert listed == _ids((support, yesterday))
+
+
+def test_saved_questions_with_the_same_wording_are_listed_apart(
+    hub_on, auth_client, observe_project, eval_template
+):
+    """Saved questions with the same wording but other answers or another
+    unit are different questions; a repeat of one is listed once."""
+    wording = "How did it end?"
+    categories = _run(
+        observe_project,
+        eval_template,
+        hours_ago=1,
+        question=wording,
+        meta={"answer_type": "category", "labels": ["Solved", "Escalated"]},
+    )
+    of_users = _run(
+        observe_project,
+        eval_template,
+        hours_ago=2,
+        question=wording,
+        meta={"unit": "users"},
+    )
+    yes_no = _run(observe_project, eval_template, hours_ago=3, question=wording)
+    _run(observe_project, eval_template, hours_ago=4, question=wording)
+
+    rows = auth_client.get(RECENT, {"per_project": 5}).json()["result"]["runs"]
+    assert [(row["task_id"], row["answer_type"], row["unit"]) for row in rows] == [
+        (str(categories.id), "category", "sessions"),
+        (str(of_users.id), "yes_no", "users"),
+        (str(yes_no.id), "yes_no", "sessions"),
+    ]
+
+
+def _user_question_run(project, template, *, hours_ago, question):
+    """A finished run of a user question that also asked a question saved as
+    a number. Its one user's session has an answer to the first question
+    only, so the user still waits for the second."""
+    task = _run(project, template, hours_ago=hours_ago, question=question, also=(42,))
+    InstantEvalRun.objects.create(
+        eval_task=task,
+        project=project,
+        organization=project.organization,
+        unit="users",
+        row_type="sessions",
+        questions=2,
+        answers_synced=True,
+    )
+    answered_at = timezone.now() - timedelta(minutes=5)
+    row = InstantEvalRow.objects.create(
+        task=task,
+        row_id=str(uuid.uuid4()),
+        unit="sessions",
+        time=answered_at,
+        end_user_id=uuid.uuid4(),
+    )
+    InstantEvalAnswer.objects.create(
+        task=task,
+        row=row,
+        config_id=task.filters["instant_config_ids"][0],
+        label="Yes",
+        time=answered_at,
+        answered_at=answered_at,
+    )
+    return task
+
+
+def test_recent_and_history_count_a_run_over_the_same_questions(
+    hub_on, auth_client, observe_project, eval_template
+):
+    """Recent shows only the questions written as text, but counts a run's
+    totals over every question History counts it by, so both show (and
+    keep) the same totals, whichever of them is opened first."""
+
+    def totals(response, task):
+        assert response.status_code == status.HTTP_200_OK, response.content
+        runs = response.json()["result"]["runs"]
+        row = next(r for r in runs if r["task_id"] == str(task.id))
+        return row["answered"], row["pending"], row["status"]
+
+    def history(task):
+        return auth_client.get(
+            RUNS, {"project_id": str(observe_project.id), "task_id": str(task.id)}
+        )
+
+    waiting = (0, 1, "stalled")
+    # Recent first, then History.
+    first = _user_question_run(
+        observe_project, eval_template, hours_ago=2, question="Was it resolved?"
+    )
+    recent = auth_client.get(RECENT)
+    assert totals(recent, first) == waiting
+    assert recent.json()["result"]["runs"][0]["questions"] == ["Was it resolved?"]
+    assert totals(history(first), first) == waiting
+    # History first, then Recent.
+    second = _user_question_run(
+        observe_project, eval_template, hours_ago=1, question="Was it refunded?"
+    )
+    assert totals(history(second), second) == waiting
+    assert totals(auth_client.get(RECENT), second) == waiting
 
 
 def test_a_row_names_its_questions_answer_type_and_labels(

@@ -10,12 +10,14 @@ The runs themselves (estimate, start, summary, rows, export, control) are in
 ``tracer.views.instant_eval_scale``.
 """
 
+import json
 from collections import Counter
 from datetime import UTC
 from functools import wraps
 
 from django.core.cache import cache
-from django.db.models import Exists, F, Max, OuterRef, Window
+from django.db.models import CharField, Exists, F, Func, Max, OuterRef, Window
+from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import RowNumber
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
@@ -364,13 +366,21 @@ def _history_entries(tasks: list) -> list[tuple]:
     return entries
 
 
-def _history_rows(page: list[tuple], billed: bool) -> list[dict]:
-    """History's line for each (task, unit, its questions) on a page."""
+def _history_rows(
+    page: list[tuple], billed: bool, tallied: dict[str, list[str]] | None = None
+) -> list[dict]:
+    """History's line for each (task, unit, its questions) on a page.
+
+    ``tallied`` names, by task id, the questions a run's totals are counted
+    over when its line shows only some of them; by default, those it shows.
+    """
     tids = [str(t.id) for t, _, _ in page]
     found = InstantEvalRun.objects.filter(eval_task_id__in=tids)
     instant_runs = {str(r.eval_task_id): r for r in found.select_related("created_by")}
+    counted = {str(t.id): [cid for cid, _ in m] for t, _, m in page}
+    counted.update(tallied or {})
     tally = _history_tally(
-        [(t, instant_runs.get(str(t.id)), [cid for cid, _ in m]) for t, _, m in page]
+        [(t, instant_runs.get(str(t.id)), counted[str(t.id)]) for t, _, _ in page]
     )
     out = []
     for task, unit, metas in page:
@@ -509,13 +519,59 @@ def _recent_tasks(project_ids: list):
     ).exclude(run_type=RunType.CONTINUOUS)
 
 
+def _shown_questions(metas: list) -> list:
+    """Those of a run's questions (History's) that Recent shows: the ones
+    written as text. A question saved as anything else is passed over."""
+    return [
+        (cid, m)
+        for cid, m in metas
+        if isinstance(m["question"], str) and m["question"].strip()
+    ]
+
+
+def _question_key(meta: dict) -> str:
+    """What makes two saved questions one, as the Ask page decides when it
+    reuses a saved question: the wording, the answers and what they mean,
+    what it reads and the unit it asks about."""
+    answer_type, labels = _answer_shape(meta)
+    definitions = meta.get("definitions")
+    if not isinstance(definitions, dict):
+        definitions = {}
+    return json.dumps(
+        [
+            meta["question"],
+            answer_type,
+            labels,
+            {str(label): text for label, text in definitions.items() if text},
+            meta.get("reads"),
+            meta.get("unit") or "traces",
+        ],
+        sort_keys=True,
+        default=str,
+    )
+
+
 def _recent_projects(project_ids: list) -> list:
-    """Those of these projects with a run that asked a question, the one with
-    the newest such run first. Reads ids only."""
-    asked = EvalTask.evals.through.objects.filter(
-        evaltask_id=OuterRef("pk"),
-        customevalconfig__deleted=False,
-        customevalconfig__config__instant_eval__has_key="question",
+    """Those of these projects with a run that asked a question Recent shows
+    (``_shown_questions``), the one with the newest such run first. Reads ids
+    only."""
+    question = KeyTransform(
+        "question", KeyTransform("instant_eval", "customevalconfig__config")
+    )
+    asked = (
+        EvalTask.evals.through.objects.filter(
+            evaltask_id=OuterRef("pk"), customevalconfig__deleted=False
+        )
+        .alias(
+            question_type=Func(
+                question, function="jsonb_typeof", output_field=CharField()
+            )
+        )
+        # Text with something besides spaces in it.
+        .filter(
+            question_type="string",
+            customevalconfig__config__instant_eval__question__regex=r"\S",
+        )
     )
     newest = (
         _recent_tasks(project_ids)
@@ -529,8 +585,10 @@ def _recent_projects(project_ids: list) -> list:
 
 def _recent_entries(project_ids: list, per_project: int) -> dict:
     """For each of these projects, the latest run of each of its newest
-    ``per_project`` questions, newest first. A run counts under the question
-    it asked first, the one its line shows and opens.
+    ``per_project`` questions, newest first, as History lists the run. A run
+    counts under the first question Recent shows of it, the one its line
+    shows and opens; saved questions with the same wording but other
+    answers, inputs or unit are told apart (``_question_key``).
 
     Reads a few runs of each project, then twice as many again while a
     project has repeated its questions, up to as many as History reads.
@@ -555,20 +613,15 @@ def _recent_entries(project_ids: list, per_project: int) -> dict:
         )
         read = Counter(task.project_id for task in batch)
         for task, unit, metas in _history_entries(batch):
-            # A question saved as anything but text is passed over.
-            texts = [
-                (cid, m)
-                for cid, m in metas
-                if isinstance(m["question"], str) and m["question"].strip()
-            ]
+            shown = _shown_questions(metas)
             runs = found[task.project_id]
-            if not texts or len(runs) >= per_project:
+            if not shown or len(runs) >= per_project:
                 continue
-            question = texts[0][1]["question"]
-            if question in asked[task.project_id]:
+            key = _question_key(shown[0][1])
+            if key in asked[task.project_id]:
                 continue
-            asked[task.project_id].add(question)
-            runs.append((task, unit, texts))
+            asked[task.project_id].add(key)
+            runs.append((task, unit, metas))
         for pid in list(unfilled):
             if len(found[pid]) >= per_project or read[pid] < high - low:
                 unfilled.discard(pid)
@@ -599,9 +652,10 @@ class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
         }
         if not projects:
             return self._gm.success_response({"runs": []})
-        # Projects in the order of their newest run, each with the latest run
-        # of each of its newest questions. Runs are read only for the projects
-        # listed; one whose runs turn out to list nothing gives way to the next.
+        # Projects in the order of their newest run with a question to show,
+        # each with the latest run of each of its newest questions. Runs are
+        # read only for the projects listed; one whose runs turn out to list
+        # nothing gives way to the next.
         listed: list = []
         candidates = _recent_projects(list(projects))
         while candidates and len(listed) < params["projects"]:
@@ -610,8 +664,16 @@ class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
             found = _recent_entries(chunk, params["per_project"])
             listed += [found[pid] for pid in chunk if found[pid]]
         page = [entry for entries in listed for entry in entries]
-        rows = _history_rows(page, _billed())
-        for (task, _, metas), row in zip(page, rows, strict=True):
+        # A line shows the questions written as text, but its totals are
+        # counted over every question History counts the run by, so both
+        # show (and keep) the same totals for it.
+        shown = [(task, unit, _shown_questions(metas)) for task, unit, metas in page]
+        rows = _history_rows(
+            shown,
+            _billed(),
+            tallied={str(task.id): [cid for cid, _ in m] for task, _, m in page},
+        )
+        for (task, _, metas), row in zip(shown, rows, strict=True):
             row["project_id"] = str(task.project_id)
             row["project_name"] = projects[task.project_id].name or ""
             row["answer_type"], row["labels"] = _answer_shape(metas[0][1])

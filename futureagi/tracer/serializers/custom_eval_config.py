@@ -9,6 +9,7 @@ from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
+from tracer.services.insights_hub import gate as insights_hub_gate
 
 
 class CustomEvalConfigSerializer(serializers.ModelSerializer):
@@ -113,11 +114,16 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         if isinstance(saved, dict) and saved.get("instant_eval") == meta:
             return value
         question = meta.get("question") if isinstance(meta, dict) else None
-        if not isinstance(question, str) or not question.strip():
-            raise serializers.ValidationError(
-                "Instant eval settings need a question written as text."
-            )
-        return value
+        if isinstance(question, str) and question.strip():
+            return value
+        # Refused only while the Insights hub is on for the caller's
+        # organization; otherwise the settings are saved as they always were.
+        request = self.context.get("request")
+        if request is None or not insights_hub_gate.insights_hub_enabled(request):
+            return value
+        raise serializers.ValidationError(
+            "Instant eval settings need a question written as text."
+        )
 
     def validate(self, attrs):
         eval_template = attrs.get("eval_template") or getattr(
