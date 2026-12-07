@@ -49,7 +49,8 @@ const MAY_HAVE_STARTED =
  *   started an ask: read the results again
  * @returns `unanswered` stays true, through edits, a new composer on the run
  *   and a reload, until a launch on the run is answered or the ask it started
- *   is listed; `notice` is the last launch's failure, cleared by an edit
+ *   is listed; `notice` is the last launch's failure, cleared by an edit, and
+ *   a "may have started" notice also once the run's launch is settled
  */
 export default function useAskCheck({
   executionId,
@@ -74,6 +75,12 @@ export default function useAskCheck({
   const unanswered = useSyncExternalStore(subscribe, () =>
     unansweredOn(executionId),
   );
+  // Settled (answered, or its ask listed), the run's keys may be gone: a press
+  // would no longer send the same one again, so the notice can't say it does.
+  useEffect(() => {
+    if (!unanswered)
+      setNotice((shown) => (shown === MAY_HAVE_STARTED ? null : shown));
+  }, [unanswered]);
   // Only the latest check may land; a launch is never sent twice at once.
   const requestRef = useRef(0);
   const launchingRef = useRef(false);

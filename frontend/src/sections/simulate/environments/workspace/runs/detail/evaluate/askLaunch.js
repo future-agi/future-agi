@@ -99,20 +99,26 @@ export function noteListed(executionId, askIds) {
 }
 
 /**
- * Once the run lists an ask it didn't list when the launch was lost, that
- * launch started it: its keys and the doubt are dropped. True when settled.
+ * Once the run lists, newest first, an ask ahead of those it listed when the
+ * launch was lost, that launch started it: its keys and the doubt are dropped.
+ * Asks behind them are older (a page loaded with Show older) and settle
+ * nothing. Returns the settled ask's id, or null.
  */
 export function settleListed(executionId, askIds) {
   const store = read();
   const seen = store.unanswered[executionId];
-  if (!Array.isArray(seen) || askIds.every((id) => seen.includes(id)))
-    return false;
+  if (!Array.isArray(seen)) return null;
+  const firstSeen = askIds.findIndex((id) => seen.includes(id));
+  // None of the noted asks listed: nothing says which ask is newer.
+  const newer = !seen.length ? askIds : askIds.slice(0, Math.max(firstSeen, 0));
+  if (!newer.length) return null;
   delete store.unanswered[executionId];
   Object.keys(store.keys)
     .filter((slot) => slot.startsWith(`${executionId}\n`))
     .forEach((slot) => delete store.keys[slot]);
   write(store, { notify: true });
-  return true;
+  // The oldest of them came closest after the launch.
+  return newer[newer.length - 1];
 }
 
 /** For useSyncExternalStore: told when a run's doubt changes. */

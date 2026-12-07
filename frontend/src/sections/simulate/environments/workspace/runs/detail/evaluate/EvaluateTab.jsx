@@ -88,15 +88,23 @@ export default function EvaluateTab({
     openAsk(id);
   };
   // A launch got no answer: it may have started, so the results are read
-  // again. An ask listed then that isn't listed now is the one it started.
+  // again. An ask listed ahead of those listed then is the one it started, and
+  // it opens as an answered launch would: its key is dropped, so the composer
+  // can't stay open saying a press sends the same one again.
   const listedIds = asks.map((ask) => ask.id).join(" ");
   const maybeLaunched = () => {
-    noteListed(executionId, listedIds ? listedIds.split(" ") : []);
+    // A list that failed to load says nothing about what was there.
+    if (!error) noteListed(executionId, listedIds ? listedIds.split(" ") : []);
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
   };
   useEffect(() => {
-    if (executionId && listedIds)
-      settleListed(executionId, listedIds.split(" "));
+    if (!executionId || !listedIds) return;
+    const settled = settleListed(executionId, listedIds.split(" "));
+    if (settled) {
+      setSeed(null);
+      setPicked(settled);
+      setComposing(false);
+    }
   }, [executionId, listedIds]);
   const stop = async () => {
     if (!openId || stopping) return;
