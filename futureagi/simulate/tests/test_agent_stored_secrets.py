@@ -1,5 +1,8 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+import json
+import socket
+from unittest.mock import patch
 
+import jwt
 import pytest
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
@@ -11,6 +14,11 @@ from simulate.services.agent_definition import (
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.views.livekit_api import (
+    LIVEKIT_URL_ADDRESS_ERROR,
+    LIVEKIT_URL_SECURE_ERROR,
+)
+from tfc.utils.ssrf_guard import SsrfResponse
 
 pytestmark = pytest.mark.django_db
 
@@ -19,6 +27,8 @@ VALIDATE = "/simulate/api/livekit/validate-credentials/"
 HEADERS = {"Authorization": "Bearer ws-secret-token", "X-Team": "support"}
 SOCKET_URL = "https://agent.example.com/socket?token=url-secret&region=us"
 STORED_LIVEKIT_URL = "wss://stored.livekit.example"
+LIVEKIT_VIEW = "simulate.views.livekit_api"
+PUBLIC_ADDRESS = "93.184.216.34"
 
 
 @pytest.fixture
@@ -116,17 +126,23 @@ def test_saving_the_masked_values_back_keeps_the_stored_ones(
     assert socket_agent.websocket_headers == {**HEADERS, "X-New": "new-value"}
 
 
-def _fake_livekit_api():
-    fake_api = MagicMock()
-    fake_api.room.create_room = AsyncMock()
-    fake_api.room.delete_room = AsyncMock()
-    fake_api.aclose = AsyncMock()
-    return MagicMock(return_value=fake_api)
+def _livekit_answer(url, **kwargs):
+    """A LiveKit server's 200 answer; CreateRoom answers with the room asked for."""
+    content = b"{}"
+    if url.endswith("/CreateRoom"):
+        content = json.dumps({"name": json.loads(kwargs["body"])["name"]}).encode()
+    return SsrfResponse(200, {}, content, url)
 
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
-    livekit_api = _fake_livekit_api()
-    with patch("livekit.api.LiveKitAPI", livekit_api):
+    """Check the agent's masked LiveKit credentials against ``url``. Every host
+    resolves to one public address and every LiveKit call answers 200."""
+    resolved = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_ADDRESS, 0))]
+    with (
+        patch(f"{LIVEKIT_VIEW}.private_provider_urls_allowed", return_value=False),
+        patch(f"{LIVEKIT_VIEW}._lookup", return_value=resolved),
+        patch(f"{LIVEKIT_VIEW}.safe_fetch", side_effect=_livekit_answer) as fetch,
+    ):
         response = _member_client(organization, workspace).post(
             VALIDATE,
             {
@@ -137,32 +153,93 @@ def _check_masked_credentials(organization, workspace, livekit_agent, url):
             },
             format="json",
         )
-    return response, livekit_api
+    return response, fetch
+
+
+def _sent_claims(fetch, secret):
+    """The JWT claims every LiveKit call carried, verified with ``secret``."""
+    return [
+        jwt.decode(
+            call.kwargs["headers"]["Authorization"].removeprefix("Bearer "),
+            secret,
+            algorithms=["HS256"],
+        )
+        for call in fetch.call_args_list
+    ]
+
+
+def _store_livekit_url(livekit_agent, url):
+    creds = livekit_agent.active_version.credentials
+    type(creds).objects.filter(pk=creds.pk).update(server_url=url)
+    return creds
 
 
 def test_stored_livekit_credentials_go_only_to_the_stored_server(
     organization, workspace, livekit_agent
 ):
-    response, livekit_api = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, STORED_LIVEKIT_URL
     )
 
     assert response.status_code == 200, response.content
-    sent = livekit_api.call_args.kwargs
-    assert sent["url"] == STORED_LIVEKIT_URL.replace("wss://", "https://")
-    assert sent["api_key"] == "APIstoredkey123"
+    assert response.json()["result"] == {"valid": True}
+    assert [call.args[0] for call in fetch.call_args_list] == [
+        "https://stored.livekit.example/twirp/livekit.RoomService/CreateRoom",
+        "https://stored.livekit.example/twirp/livekit.RoomService/DeleteRoom",
+    ]
+    claims = _sent_claims(fetch, "stored-secret-value-32-characters")
+    assert [claim["iss"] for claim in claims] == ["APIstoredkey123"] * 2
 
 
 def test_a_check_against_a_new_server_needs_the_key_and_secret_again(
     organization, workspace, livekit_agent
 ):
-    response, livekit_api = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
     assert response.status_code == 400, response.content
     assert "API key and secret again" in str(response.data)
-    livekit_api.assert_not_called()
+    fetch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "stored_url",
+    [
+        "wss://127.0.0.1:7880",
+        "wss://169.254.169.254",
+        "wss://[::1]:7880",
+    ],
+)
+def test_a_stored_loopback_or_metadata_url_is_refused(
+    organization, workspace, livekit_agent, stored_url
+):
+    _store_livekit_url(livekit_agent, stored_url)
+
+    response, fetch = _check_masked_credentials(
+        organization, workspace, livekit_agent, stored_url
+    )
+
+    assert response.status_code == 400, response.content
+    assert LIVEKIT_URL_ADDRESS_ERROR in str(response.data)
+    fetch.assert_not_called()
+
+
+def test_a_stored_plain_ws_url_is_refused_with_the_re_save_message_and_kept(
+    organization, workspace, livekit_agent
+):
+    stored_url = "ws://stored.livekit.example"
+    creds = _store_livekit_url(livekit_agent, stored_url)
+
+    response, fetch = _check_masked_credentials(
+        organization, workspace, livekit_agent, stored_url
+    )
+
+    assert response.status_code == 400, response.content
+    assert LIVEKIT_URL_SECURE_ERROR in str(response.data)
+    fetch.assert_not_called()
+    creds.refresh_from_db()
+    assert creds.server_url == stored_url
 
 
 def _edit(client, agent, **fields):
@@ -383,13 +460,19 @@ def test_another_organizations_agent_lends_no_credentials(
         organization=stranger_org
     )
 
-    _, livekit_api = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
-    sent = livekit_api.call_args.kwargs
-    assert sent["api_key"] == MASKED_VALUE
-    assert sent["api_secret"] == MASKED_VALUE
+    # The masked values are sent as they are, to the server the request names.
+    assert response.status_code == 200, response.content
+    assert all(
+        call.args[0].startswith("https://someone-else.example/twirp/")
+        for call in fetch.call_args_list
+    )
+    claims = _sent_claims(fetch, MASKED_VALUE)
+    assert claims
+    assert all(claim["iss"] == MASKED_VALUE for claim in claims)
 
 
 def test_a_new_version_on_a_new_server_needs_the_key_and_secret_again(
