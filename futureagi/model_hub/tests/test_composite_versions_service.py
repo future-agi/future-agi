@@ -976,15 +976,16 @@ def test_pin_set_composite_default_preserves_dataset_column_and_binding_pins(
     assert child_binding.pinned_version_id == data["child_a_v1"].id
 
 
+@pytest.mark.parametrize("action,max_queries", [("set_default", 13), ("restore", 15)])
 def test_set_composite_default_uses_constant_query_count_across_child_counts(
-    organization, workspace, user
+    organization, workspace, user, action, max_queries
 ):
-    def _run_with_pinned_children(count: int) -> int:
+    def _run_with_pinned_children(count: int) -> tuple[int, list[str]]:
         children = []
         child_specs = []
         for idx in range(count):
             child = _make_child(
-                organization, workspace, name=f"qcount-{count}-child-{idx}"
+                organization, workspace, name=f"qcount-{action}-{count}-child-{idx}"
             )
             ver = EvalTemplateVersion.objects.create_version(
                 eval_template=child,
@@ -1010,7 +1011,7 @@ def test_set_composite_default_uses_constant_query_count_across_child_counts(
                 }
             )
         parent = EvalTemplate.no_workspace_objects.create(
-            name=f"qcount-comp-{count}",
+            name=f"qcount-{action}-comp-{count}",
             organization=organization,
             workspace=workspace,
             owner=OwnerChoices.USER.value,
@@ -1043,11 +1044,13 @@ def test_set_composite_default_uses_constant_query_count_across_child_counts(
         )
 
         with CaptureQueriesContext(connection) as ctx:
-            set_composite_default(
+            _call_action(
+                action,
                 parent,
                 v1,
                 organization=organization,
-                user_child_scope=Q(workspace=workspace),
+                scope=Q(workspace=workspace),
+                user=user,
             )
         non_savepoint = [
             q["sql"]
@@ -1057,12 +1060,24 @@ def test_set_composite_default_uses_constant_query_count_across_child_counts(
             .upper()
             .startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
         ]
-        return len(non_savepoint)
+        lazy_fk_selects = [
+            sql
+            for sql in non_savepoint
+            if (
+                'FROM "accounts_organization"' in sql
+                or 'FROM "accounts_workspace"' in sql
+            )
+            and "SELECT 1 " not in sql
+            and "SELECT (1)" not in sql
+        ]
+        return len(non_savepoint), lazy_fk_selects
 
-    queries_2 = _run_with_pinned_children(2)
-    queries_4 = _run_with_pinned_children(4)
+    queries_2, lazy_2 = _run_with_pinned_children(2)
+    queries_4, lazy_4 = _run_with_pinned_children(4)
     assert queries_2 == queries_4
-    assert queries_2 <= 15
+    assert queries_2 <= max_queries
+    assert lazy_2 == []
+    assert lazy_4 == []
 
 
 @pytest.mark.parametrize("action", ["set_default", "restore"])
@@ -1857,3 +1872,96 @@ def test_whitespace_only_child_name_falls_back_to_child_id_in_refusal(
     msg = str(exc_info.value)
     assert "''" not in msg
     assert str(child_b.id) in msg
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+@pytest.mark.parametrize("bad_axis", [False, 0, [], {}, 123])
+def test_refuses_non_string_composite_child_axis_including_falsy_values(
+    organization, workspace, user, action, bad_axis
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    snapshot = dict(v1.config_snapshot)
+    snapshot["composite_child_axis"] = bad_axis
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+@pytest.mark.parametrize("bad_pin", [False, 0, [], {}, 123])
+def test_refuses_non_string_pinned_version_id_including_falsy_values(
+    organization, workspace, user, action, bad_pin
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {**snapshot["children"][0], "pinned_version_id": bad_pin},
+        dict(snapshot["children"][1]),
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_actions_succeed_when_parent_has_null_workspace(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    EvalTemplate.no_workspace_objects.filter(pk=parent.pk).update(workspace=None)
+    parent.refresh_from_db()
+    assert parent.workspace_id is None
+
+    _call_action(
+        action,
+        parent,
+        v1,
+        organization=organization,
+        scope=Q(workspace=workspace),
+        user=user,
+    )
+
+    parent.refresh_from_db()
+    default_ver = EvalTemplateVersion.objects.get_default(parent)
+    assert default_ver is not None
+    if action == "set_default":
+        assert default_ver.id == v1.id
+    else:
+        assert default_ver.version_number == 3
