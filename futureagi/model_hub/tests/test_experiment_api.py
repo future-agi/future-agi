@@ -3250,6 +3250,525 @@ class TestExperimentReferencedObjectsOrganizationScope:
 
 
 @pytest.mark.django_db
+class TestExperimentDetailV2TemplateDetails:
+    """Template criteria/config appear only for visible templates."""
+
+    METRIC_CONFIG = {"mapping": {"output": "col-a"}, "config": {"k": "v"}}
+
+    @pytest.fixture
+    def other_org(self, db):
+        return Organization.objects.create(name="Other Organization")
+
+    @pytest.fixture
+    def sibling_workspace(self, db, organization, user):
+        return Workspace.objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            created_by=user,
+        )
+
+    def _attach(self, experiment, organization, workspace, dataset, /, **stored):
+        """Attach a metric on a new template, then store ``stored`` on the
+        template row directly (bypasses the save() defaults).
+
+        Positional-only, so ``stored`` may name organization or workspace.
+        """
+        template = EvalTemplate.objects.create(
+            name=f"template-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            criteria="Template criteria",
+            config={"key": "template"},
+        )
+        metric = UserEvalMetric.objects.create(
+            name=f"metric-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=template,
+            config=self.METRIC_CONFIG,
+            status=StatusType.NOT_STARTED.value,
+        )
+        experiment.user_eval_template_ids.add(metric)
+        if stored:
+            EvalTemplate.no_workspace_objects.filter(id=template.id).update(**stored)
+        return template, metric
+
+    def _metrics_for(self, experiment, context):
+        from model_hub.serializers.experiments import ExperimentDetailV2Serializer
+
+        data = ExperimentDetailV2Serializer(experiment, context=context).data
+        return {item["id"]: item for item in data["user_eval_metrics"]}
+
+    def _context(self, organization, workspace):
+        return {"organization_id": str(organization.id), "workspace": workspace}
+
+    def _assert_shown(self, item, template):
+        assert item["template_details"]["id"] == str(template.id)
+        assert item["template_details"]["criteria"] == "Template criteria"
+        assert item["template_details"]["config"] == {"key": "template"}
+        assert item["config"] == self.METRIC_CONFIG
+
+    def _assert_hidden(self, item, template):
+        assert item["template_details"]["id"] == str(template.id)
+        assert item["template_details"]["criteria"] is None
+        assert item["template_details"]["config"] is None
+        assert item["config"] is None
+
+    def test_own_workspace_template_is_shown(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(experiment, organization, workspace, dataset)
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_shown(items[str(metric.id)], template)
+
+    def test_org_level_template_is_shown_in_default_workspace(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(
+            experiment, organization, workspace, dataset, workspace=None
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_shown(items[str(metric.id)], template)
+
+    def test_built_in_template_is_shown(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(
+            experiment,
+            organization,
+            workspace,
+            dataset,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=None,
+            workspace=None,
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_shown(items[str(metric.id)], template)
+
+    def test_other_org_template_is_hidden(
+        self, experiment, organization, workspace, dataset, other_org
+    ):
+        template, metric = self._attach(
+            experiment,
+            organization,
+            workspace,
+            dataset,
+            organization=other_org,
+            workspace=None,
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_other_org_system_owner_template_is_hidden(
+        self, experiment, organization, workspace, dataset, other_org
+    ):
+        template, metric = self._attach(
+            experiment,
+            organization,
+            workspace,
+            dataset,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=other_org,
+            workspace=None,
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_sibling_workspace_template_is_hidden(
+        self, experiment, organization, workspace, dataset, sibling_workspace
+    ):
+        template, metric = self._attach(
+            experiment, organization, workspace, dataset, workspace=sibling_workspace
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_deleted_template_is_hidden(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(
+            experiment, organization, workspace, dataset, deleted=True
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_deleted_built_in_template_is_hidden(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(
+            experiment,
+            organization,
+            workspace,
+            dataset,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=None,
+            workspace=None,
+            deleted=True,
+        )
+        items = self._metrics_for(experiment, self._context(organization, workspace))
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_missing_organization_id_hides_own_template(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(experiment, organization, workspace, dataset)
+        items = self._metrics_for(experiment, {"workspace": workspace})
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_missing_workspace_hides_own_template(
+        self, experiment, organization, workspace, dataset
+    ):
+        template, metric = self._attach(experiment, organization, workspace, dataset)
+        items = self._metrics_for(experiment, {"organization_id": str(organization.id)})
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_workspace_of_another_org_hides_own_template(
+        self, experiment, organization, workspace, dataset, other_org, user
+    ):
+        template, metric = self._attach(experiment, organization, workspace, dataset)
+        other_workspace = Workspace.objects.create(
+            name="Other Org Workspace",
+            organization=other_org,
+            created_by=user,
+        )
+        items = self._metrics_for(
+            experiment, self._context(organization, other_workspace)
+        )
+        self._assert_hidden(items[str(metric.id)], template)
+
+    def test_detail_endpoint_shows_only_readable_templates(
+        self,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        sibling_workspace,
+        other_org,
+    ):
+        own, own_metric = self._attach(experiment, organization, workspace, dataset)
+        built_in, built_in_metric = self._attach(
+            experiment,
+            organization,
+            workspace,
+            dataset,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=None,
+            workspace=None,
+        )
+        sibling, sibling_metric = self._attach(
+            experiment, organization, workspace, dataset, workspace=sibling_workspace
+        )
+        other, other_metric = self._attach(
+            experiment,
+            organization,
+            workspace,
+            dataset,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=other_org,
+            workspace=None,
+        )
+        deleted, deleted_metric = self._attach(
+            experiment, organization, workspace, dataset, deleted=True
+        )
+
+        response = auth_client.get(f"/model-hub/experiments/v2/{experiment.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        items = {
+            item["id"]: item for item in response.data["result"]["user_eval_metrics"]
+        }
+        self._assert_shown(items[str(own_metric.id)], own)
+        self._assert_shown(items[str(built_in_metric.id)], built_in)
+        self._assert_hidden(items[str(sibling_metric.id)], sibling)
+        self._assert_hidden(items[str(other_metric.id)], other)
+        self._assert_hidden(items[str(deleted_metric.id)], deleted)
+
+    def test_prompt_only_edit_keeps_hidden_metric_config(
+        self,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        user,
+        sibling_workspace,
+    ):
+        """The edit form sends back config null for a metric whose template
+        the caller cannot see. A prompt-only edit saves and leaves that
+        metric's stored config as it was; a null config on a visible
+        template is still refused."""
+        import json
+
+        experiment.snapshot_dataset = dataset
+        experiment.save(update_fields=["snapshot_dataset"])
+        prompt = PromptTemplate.objects.create(
+            name="Own Prompt",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        version = PromptVersion.objects.create(
+            original_template=prompt, template_version="v1"
+        )
+        prompt_entry = {
+            "prompt_id": str(prompt.id),
+            "prompt_version": str(version.id),
+            "model": "gpt-4o",
+        }
+        path = f"/model-hub/experiments/v2/{experiment.id}/"
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
+            response = auth_client.put(
+                path, {"prompt_config": [prompt_entry]}, format="json"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            epc = ExperimentPromptConfig.objects.get(
+                experiment_dataset__experiment=experiment,
+                experiment_dataset__deleted=False,
+            )
+            assert epc.model == "gpt-4o"
+
+            hidden, hidden_metric = self._attach(
+                experiment,
+                organization,
+                workspace,
+                dataset,
+                workspace=sibling_workspace,
+            )
+            shown, shown_metric = self._attach(
+                experiment, organization, workspace, dataset
+            )
+            stored = UserEvalMetric.no_workspace_objects.values_list(
+                "config", flat=True
+            )
+            hidden_before = json.dumps(stored.get(id=hidden_metric.id))
+
+            # The edit form sends back each metric as GET returned it.
+            detail = auth_client.get(path)
+            assert detail.status_code == status.HTTP_200_OK
+            metrics = [
+                {
+                    "id": item["id"],
+                    "template_id": item["template_id"],
+                    "name": item["name"],
+                    "config": item["config"],
+                    "model": item["model"],
+                    "error_localizer": item["error_localizer"],
+                    "kb_id": item["kb_id"],
+                }
+                for item in detail.data["result"]["user_eval_metrics"]
+            ]
+            by_id = {metric["id"]: metric for metric in metrics}
+            assert by_id[str(hidden_metric.id)]["config"] is None
+            assert by_id[str(shown_metric.id)]["config"] == self.METRIC_CONFIG
+
+            changed_prompt = {**prompt_entry, "id": str(epc.id), "model": "gpt-4o-mini"}
+
+            # A null config on the visible template is still refused.
+            visible_null = [
+                {**metric, "config": None}
+                if metric["id"] == str(shown_metric.id)
+                else metric
+                for metric in metrics
+            ]
+            response = auth_client.put(
+                path,
+                {"prompt_config": [changed_prompt], "user_eval_metrics": visible_null},
+                format="json",
+            )
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "may not be null" in str(response.data)
+            epc.refresh_from_db()
+            assert epc.model == "gpt-4o"
+
+            response = auth_client.put(
+                path,
+                {"prompt_config": [changed_prompt], "user_eval_metrics": metrics},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        epc.refresh_from_db()
+        assert epc.model == "gpt-4o-mini"
+        assert json.dumps(stored.get(id=hidden_metric.id)) == hidden_before
+        assert stored.get(id=hidden_metric.id) == self.METRIC_CONFIG
+        assert stored.get(id=shown_metric.id) == self.METRIC_CONFIG
+        items = {
+            item["id"]: item for item in response.data["result"]["user_eval_metrics"]
+        }
+        self._assert_hidden(items[str(hidden_metric.id)], hidden)
+        self._assert_shown(items[str(shown_metric.id)], shown)
+
+
+@pytest.mark.django_db
+class TestExperimentEvalColumnConfig:
+    """Column config for eval columns follows the same rule."""
+
+    METRIC_CONFIG = {"mapping": {"output": "col-a"}, "config": {"k": "v"}}
+
+    def _metric(self, organization, workspace, dataset, /, **stored):
+        # Positional-only, so ``stored`` may name organization or workspace.
+        template = EvalTemplate.objects.create(
+            name=f"template-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            description="Template description",
+            criteria="Template criteria",
+            config={"key": "template"},
+        )
+        metric = UserEvalMetric.objects.create(
+            name=f"metric-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=template,
+            config=self.METRIC_CONFIG,
+            status=StatusType.NOT_STARTED.value,
+        )
+        if stored:
+            EvalTemplate.no_workspace_objects.filter(id=template.id).update(**stored)
+        return template, metric
+
+    def _eval_column(
+        self, organization, workspace, dataset, experiment_dataset, /, **stored
+    ):
+        template, metric = self._metric(organization, workspace, dataset, **stored)
+        ExperimentPromptConfig.objects.create(
+            experiment_dataset=experiment_dataset,
+            name="Prompt Config",
+            model="model-a",
+        )
+        column = Column.objects.create(
+            name="Eval Column",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{experiment_dataset.id}-sourceid-{metric.id}",
+        )
+        return template, column
+
+    def _config(self, column, organization, workspace):
+        from model_hub.views.develop_dataset import ColumnConfigView
+
+        return ColumnConfigView().get_experiment_evaluation_config(
+            column, organization_id=organization.id, workspace=workspace
+        )
+
+    def test_own_workspace_template_is_shown(
+        self, organization, workspace, dataset, experiment_dataset
+    ):
+        template, column = self._eval_column(
+            organization, workspace, dataset, experiment_dataset
+        )
+        config = self._config(column, organization, workspace)
+        assert config["template"] == template.id
+        assert config["template_config"] == {"key": "template"}
+        assert config["description"] == "Template description"
+        assert config["config"] == self.METRIC_CONFIG
+
+    def test_built_in_template_is_shown(
+        self, organization, workspace, dataset, experiment_dataset
+    ):
+        _, column = self._eval_column(
+            organization,
+            workspace,
+            dataset,
+            experiment_dataset,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=None,
+            workspace=None,
+        )
+        config = self._config(column, organization, workspace)
+        assert config["template_config"] == {"key": "template"}
+        assert config["description"] == "Template description"
+        assert config["config"] == self.METRIC_CONFIG
+
+    @pytest.mark.parametrize(
+        "case", ["other_org_system_owner", "sibling_workspace", "deleted"]
+    )
+    def test_unreadable_template_is_hidden(
+        self, case, organization, workspace, dataset, experiment_dataset, user
+    ):
+        if case == "other_org_system_owner":
+            stored = {
+                "owner": OwnerChoices.SYSTEM.value,
+                "organization": Organization.objects.create(name="Other Org"),
+                "workspace": None,
+            }
+        elif case == "sibling_workspace":
+            sibling = Workspace.objects.create(
+                name="Sibling Workspace",
+                organization=organization,
+                created_by=user,
+            )
+            stored = {"workspace": sibling}
+        else:
+            stored = {"deleted": True}
+        template, column = self._eval_column(
+            organization, workspace, dataset, experiment_dataset, **stored
+        )
+        config = self._config(column, organization, workspace)
+        assert config["template"] == template.id
+        assert "template_config" not in config
+        assert "config" not in config
+        assert config["description"] is None
+        assert config["name"] == "Eval Column"
+
+    def _get_eval_column_config(self, auth_client, dataset, metric):
+        # Experiment base eval columns: source evaluation, source_id = metric id.
+        column = Column.objects.create(
+            name="Base Eval Column",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        response = auth_client.get(f"/model-hub/column-config/{column.id}/")
+        assert response.status_code == status.HTTP_200_OK
+        return response.data["result"]
+
+    def test_endpoint_shows_own_workspace_template(
+        self, auth_client, organization, workspace, dataset
+    ):
+        template, metric = self._metric(organization, workspace, dataset)
+        config = self._get_eval_column_config(auth_client, dataset, metric)
+        assert config["template"] == template.id
+        assert config["template_config"] == {"key": "template"}
+        assert config["description"] == "Template description"
+        assert config["config"] == self.METRIC_CONFIG
+
+    @pytest.mark.parametrize("case", ["other_org", "sibling_workspace"])
+    def test_endpoint_hides_unreadable_template(
+        self, case, auth_client, organization, workspace, dataset, user
+    ):
+        if case == "other_org":
+            stored = {
+                "organization": Organization.objects.create(name="Other Org"),
+                "workspace": None,
+            }
+        else:
+            sibling = Workspace.objects.create(
+                name="Sibling Workspace",
+                organization=organization,
+                created_by=user,
+            )
+            stored = {"workspace": sibling}
+        template, metric = self._metric(organization, workspace, dataset, **stored)
+        config = self._get_eval_column_config(auth_client, dataset, metric)
+        assert config["template"] == template.id
+        assert "template_config" not in config
+        assert "config" not in config
+        assert config["description"] is None
+        assert config["name"] == "Base Eval Column"
+
+
+@pytest.mark.django_db
 class TestExperimentDatasetStatusCascade:
     """Freeze sibling workers between column completion and their final writes."""
 

@@ -29,6 +29,7 @@ from evaluations.engine.refusals import (
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
+from model_hub.utils.eval_template_visibility import eval_template_workspace_q
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -158,15 +159,8 @@ class GetEvalStructureEvalIdView(APIView):
             ):
                 raise EvalTemplate.DoesNotExist
 
-            in_workspace = Q(
-                organization_id=workspace.organization_id, workspace=workspace
-            )
-            if workspace.is_default:
-                # Older org-level rows (no workspace) belong to the default one.
-                in_workspace |= Q(
-                    organization_id=workspace.organization_id,
-                    workspace__isnull=True,
-                )
+            # Older org-level rows (no workspace) belong to the default one.
+            in_workspace = eval_template_workspace_q(workspace)
             # Built-in system templates have neither organization nor workspace.
             builtin = Q(
                 owner="system", organization__isnull=True, workspace__isnull=True
