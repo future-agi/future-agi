@@ -1466,6 +1466,55 @@ def _eval_task_list_orm_queryset(
     return candidate
 
 
+def _locked_matching_live_task(validated_data):
+    """The live task that already answers this create request, if any.
+
+    Called inside the create transaction. The project row is locked first, so
+    two identical requests at once take turns: the second sees the first's
+    committed task and gets it back instead of saving (and billing) another.
+    A match has the same row type, evaluators, filters and sampling.
+    """
+
+    if validated_data.get("run_type") != RunType.CONTINUOUS:
+        return None
+    if validated_data.get("sampling_policy"):
+        return None
+    project_id = validated_data["project"].id
+    # The base manager adds no workspace filter, so no outer join: Postgres
+    # refuses to lock the nullable side of one. create has already scoped the
+    # project to the caller.
+    locked = list(
+        Project._base_manager.using("default")
+        .select_for_update(no_key=True)
+        .filter(id=project_id, deleted=False)
+        .values_list("id", flat=True)
+    )
+    if not locked:
+        raise ValidationError("Project not found")
+    eval_ids = {str(config.id) for config in validated_data["evals"]}
+    filters = validated_data.get("filters") or {}
+    candidates = (
+        EvalTask.objects.using("default")
+        .filter(
+            project_id=project_id,
+            run_type=RunType.CONTINUOUS,
+            row_type=validated_data.get("row_type", RowType.SPANS),
+        )
+        .exclude(status__in=[EvalTaskStatus.DELETED, EvalTaskStatus.FAILED])
+        .prefetch_related("evals")
+        .order_by("created_at", "id")
+    )
+    for task in candidates:
+        if (
+            not task.sampling_policy
+            and task.sampling_rate == validated_data.get("sampling_rate")
+            and (task.filters or {}) == filters
+            and {str(config.id) for config in task.evals.all()} == eval_ids
+        ):
+            return task
+    return None
+
+
 def _serialize_eval_task_list_page(tasks, *, include_project_name):
     datetime_field = DateTimeField()
     result = []
@@ -1980,6 +2029,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 serializer = self.get_serializer(data=data)
                 serializer.is_valid(raise_exception=True)
+                reuse_existing = serializer.validated_data.pop("reuse_existing", False)
                 invalid_eval_ids = self._invalid_eval_ids_for_project(
                     [
                         eval_config.id
@@ -1995,6 +2045,15 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 # DRF saves the row before assigning its M2M relations. Both must
                 # roll back together if any part of persistence fails.
                 with transaction.atomic(using="default"):
+                    # Opt-in: a matching live task is handed back, not saved
+                    # again, and its workflow is not started a second time.
+                    existing = (
+                        _locked_matching_live_task(serializer.validated_data)
+                        if reuse_existing
+                        else None
+                    )
+                    if existing is not None:
+                        return self._gm.success_response({"id": existing.id})
                     eval_task = serializer.save()
 
         except ValidationError as exc:

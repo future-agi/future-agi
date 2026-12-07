@@ -775,6 +775,120 @@ describe("Keep answering", () => {
     ).rejects.toBeInstanceOf(LiveTaskUnchecked);
   });
 
+  it("doesn't take a task restricted beyond its filters for the whole view", async () => {
+    const SESSION_A = "0b6a5c1e-9a4e-4a3f-8f2a-1c2d3e4f5a6b";
+    // As the task editor saves them: one session as a top-level restriction,
+    // and a filter kept among the span attribute filters.
+    serveTasks([
+      [
+        taskRow("one-session", {
+          row_type: "sessions",
+          filters_applied: { project_id: "p1", session_id: [SESSION_A] },
+        }),
+        taskRow("attribute-filtered", {
+          row_type: "sessions",
+          filters_applied: {
+            project_id: "p1",
+            filters: [],
+            span_attributes_filters: [STATUS_ITEM],
+          },
+        }),
+      ],
+    ]);
+    expect(
+      await find({ unit: "sessions", scopeFilters: [DATE_ITEM] }),
+    ).toBeUndefined();
+
+    // Empty restrictions are no restriction.
+    serveTasks([
+      [
+        taskRow("whole-view", {
+          row_type: "sessions",
+          filters_applied: {
+            project_id: "p1",
+            session_id: [],
+            span_attributes_filters: [],
+          },
+        }),
+      ],
+    ]);
+    expect(
+      (await find({ unit: "sessions", scopeFilters: [DATE_ITEM] })).id,
+    ).toBe("whole-view");
+  });
+
+  describe("a run read back with My annotations", () => {
+    // As the server keeps a run's filters: bound to the user who ran it.
+    const bound = (userId) => ({
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+        user_id: userId,
+      },
+    });
+    const UNBOUND = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+      },
+    };
+
+    it("saves the live task without the stored user, for the server to bind", async () => {
+      http.post.mockResolvedValue(ok({ id: "live-6" }));
+      expect(
+        await createContinuousTask({
+          projectId: "p1",
+          items: QUESTIONS,
+          scopeFilters: [bound("u1"), DATE_ITEM],
+          unit: "sessions",
+          userId: "u1",
+        }),
+      ).toBe("live-6");
+      expect(postBody("/task").filters).toEqual({ filters: [UNBOUND] });
+    });
+
+    it("still finds this user's task over it", async () => {
+      serveTasks([
+        [
+          taskRow("mine", {
+            row_type: "sessions",
+            filters_applied: { project_id: "p1", filters: [bound("u1")] },
+          }),
+        ],
+      ]);
+      expect(
+        (
+          await find({
+            unit: "sessions",
+            scopeFilters: [bound("u1"), DATE_ITEM],
+            userId: "u1",
+          })
+        ).id,
+      ).toBe("mine");
+    });
+
+    it("refuses another person's annotations instead of swapping in this user's", async () => {
+      serveTasks([[]]);
+      const theirs = { scopeFilters: [bound("u2"), DATE_ITEM], userId: "u1" };
+      await expect(find({ unit: "sessions", ...theirs })).rejects.toThrow(
+        /another person's annotations/,
+      );
+      await expect(
+        createContinuousTask({
+          projectId: "p1",
+          items: QUESTIONS,
+          unit: "sessions",
+          ...theirs,
+        }),
+      ).rejects.toBeInstanceOf(LiveTaskUnchecked);
+      expect(http.post).not.toHaveBeenCalled();
+    });
+  });
+
   it("starts a live task over the view's filters, without its window", async () => {
     http.post.mockResolvedValue(ok({ id: "live-3" }));
     expect(
@@ -814,6 +928,9 @@ describe("Keep answering", () => {
       run_type: "continuous",
       row_type: "sessions",
       sampling_rate: 100,
+      // Two starts at once are settled on the server: it hands back the
+      // matching live task rather than saving a second.
+      reuse_existing: true,
     });
   });
 

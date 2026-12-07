@@ -408,6 +408,9 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+    # Create only, never stored: hand back a live task with the same row type,
+    # evaluators, filters and sampling instead of saving a second one.
+    reuse_existing = serializers.BooleanField(required=False, write_only=True)
 
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
@@ -440,6 +443,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "evals",
             "failed_spans",
             "progress",
+            "reuse_existing",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -450,9 +454,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # until a future time.
         validated_data.pop("start_time", None)
         validated_data.pop("end_time", None)
+        validated_data.pop("reuse_existing", None)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
 
     def get_progress(self, obj):

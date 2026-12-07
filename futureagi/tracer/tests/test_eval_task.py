@@ -6,9 +6,13 @@ Tests for /tracer/eval-task/ endpoints.
 
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Lock
 
 import pytest
+from django.db import close_old_connections, connection, connections
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -1379,6 +1383,141 @@ class TestEvalTaskRowTypePersistence:
 
         eval_task.refresh_from_db()
         assert eval_task.row_type == original_row_type
+
+
+def _live_session_body(project, config, **extra):
+    """The body Keep answering posts for a session question."""
+    return {
+        "name": "Instant eval (live) · Did the user get help?",
+        "project": str(project.id),
+        "evals": [str(config.id)],
+        "filters": {},
+        "run_type": "continuous",
+        "row_type": "sessions",
+        "sampling_rate": 100,
+        **extra,
+    }
+
+
+def _live_session_tasks(project):
+    return EvalTask.objects.filter(
+        project=project, run_type="continuous", row_type="sessions"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_is_reused_only_when_asked(
+    auth_client, project, custom_eval_config
+):
+    """A start that asks for reuse gets the matching live task back; the task
+    editor, which doesn't ask, still saves the task it was told to."""
+    body = _live_session_body(project, custom_eval_config, reuse_existing=True)
+    first = auth_client.post("/tracer/eval-task/", body, format="json")
+    again = auth_client.post("/tracer/eval-task/", body, format="json")
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert get_result(again)["id"] == get_result(first)["id"]
+    assert _live_session_tasks(project).count() == 1
+
+    editor = auth_client.post(
+        "/tracer/eval-task/",
+        _live_session_body(project, custom_eval_config),
+        format="json",
+    )
+    assert editor.status_code == status.HTTP_200_OK
+    assert get_result(editor)["id"] != get_result(first)["id"]
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_is_not_handed_another_views_task(
+    auth_client, project, custom_eval_config
+):
+    """Reuse matches the view's filters too: once the saved task's view
+    filters differ from the start's, the start saves its own task."""
+    body = _live_session_body(project, custom_eval_config, reuse_existing=True)
+    first = auth_client.post("/tracer/eval-task/", body, format="json")
+    again = auth_client.post("/tracer/eval-task/", body, format="json")
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert get_result(again)["id"] == get_result(first)["id"]
+
+    saved = EvalTask.objects.get(id=get_result(first)["id"])
+    user_filter = {
+        "column_id": "user_id",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "alice@example.com",
+        },
+    }
+    EvalTask.objects.filter(id=saved.id).update(
+        filters={**(saved.filters or {}), "filters": [user_filter]}
+    )
+
+    other = auth_client.post("/tracer/eval-task/", body, format="json")
+    assert other.status_code == status.HTTP_200_OK
+    assert get_result(other)["id"] != get_result(first)["id"]
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_live_session_starts_save_and_start_one_task(
+    user, organization, workspace, project, custom_eval_config, monkeypatch
+):
+    """Two Keep answering starts at once, both past validation before either
+    saves, save one task, start its workflow once and return its id to both."""
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent row-lock behavior requires PostgreSQL")
+    login = APIClient().post(
+        "/accounts/token/",
+        {"email": user.email, "password": "testpassword123", "remember_me": True},
+        format="json",
+    )
+    assert login.status_code == 200
+    token = login.data["access"]
+    body = _live_session_body(project, custom_eval_config, reuse_existing=True)
+    barrier = Barrier(2)
+    guard = Lock()
+    starts = []
+    check_evals = EvalTaskView._invalid_eval_ids_for_project
+
+    def both_validated(self, eval_ids, project_id):
+        # Runs before the create transaction: neither request saves until both
+        # have got this far.
+        barrier.wait(timeout=15)
+        return check_evals(self, eval_ids, project_id)
+
+    def start(task):
+        with guard:
+            starts.append(str(task.id))
+
+    monkeypatch.setattr(EvalTaskView, "_invalid_eval_ids_for_project", both_validated)
+    monkeypatch.setattr(eval_task_views, "start_eval_task_workflow_sync", start)
+
+    def request():
+        close_old_connections()
+        try:
+            client = APIClient()
+            client.credentials(
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+                HTTP_X_ORGANIZATION_ID=str(organization.id),
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+            response = client.post("/tracer/eval-task/", body, format="json")
+            return response.status_code, get_result(response)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: request(), range(2)))
+    assert [code for code, _ in responses] == [200, 200], responses
+    task = _live_session_tasks(project).get()
+    assert {str(result["id"]) for _, result in responses} == {str(task.id)}
+    assert starts == [str(task.id)]
 
 
 @pytest.mark.integration

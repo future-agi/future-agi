@@ -807,6 +807,39 @@ def _filter_classifier_read_settings(builder: Any) -> dict[str, Any]:
     return settings
 
 
+def _resolve_session_user_filters(
+    project_id: str, ui_filters: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A session task's native User ID filter, read as the Sessions view and
+    Ask read it: each user label resolved to that project's user ids on every
+    pass, so a user first seen after the task was saved is still matched.
+
+    The session builder can't read the label itself. A read failure raises
+    rather than matching no one, so the cursor never moves past sessions the
+    filter could not be checked against. A timeout or brief ClickHouse outage
+    in the lookup is retried later, as one in discovery is, rather than
+    failing the task.
+    """
+
+    from tracer.services.instant_eval_rows import (
+        PopulationUnavailable,
+        _session_user_filters,
+    )
+
+    try:
+        return _session_user_filters(project_id, ui_filters)
+    except PopulationUnavailable:
+        raise EvalTaskSelectionRejected(_SAFE_UNSUPPORTED_FILTER_MESSAGE) from None
+    except Exception as exc:
+        if (
+            not isinstance(exc, TimeoutError)
+            and not is_read_budget_error(exc)
+            and not is_clickhouse_query_error(exc)
+        ):
+            raise
+        raise EvalTaskReadBudgetExceeded(_SAFE_READ_BUDGET_MESSAGE) from None
+
+
 def _resolve_continuous_rows(
     task: EvalTask,
     *,
@@ -848,6 +881,8 @@ def _resolve_continuous_rows(
         # Mark it FULL so reconciliation can remove every pending stale row
         # without issuing any ClickHouse query.
         return ResolvedRowSet((), (), True)
+    if task.row_type == RowType.SESSIONS:
+        ui_filters = _resolve_session_user_filters(str(task.project_id), ui_filters)
     analytics = V2AnalyticsQueryService()
     try:
         discover = partial(

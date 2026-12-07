@@ -257,18 +257,25 @@ describe("Keep answering", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Keep answering new sessions" }),
     );
-    expect(
-      screen.getByText(/Jev will answer this question/).textContent,
-    ).toMatch(
-      /for every new session that matches this view's filters\. Each session is answered once, soon after it starts\./,
+    // An existing session qualifies once it has new activity, so the confirm
+    // doesn't promise new sessions only.
+    const confirm = screen.getByText(/Jev will answer this question/).textContent;
+    expect(confirm).toMatch(
+      /for each session that matches this view's filters the next time it has activity, including sessions that started earlier\. Each session is answered once; later turns don't change its answer\./,
     );
+    expect(confirm).not.toMatch(/every new session/);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Start" }));
     });
     expect(http.post).toHaveBeenCalledTimes(1);
+    // The server, not this page's lookup, settles two starts at once.
     expect(http.post).toHaveBeenCalledWith(
       "/task",
-      expect.objectContaining({ row_type: "sessions", run_type: "continuous" }),
+      expect.objectContaining({
+        row_type: "sessions",
+        run_type: "continuous",
+        reuse_existing: true,
+      }),
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Task saved. Check its status on the task page.",

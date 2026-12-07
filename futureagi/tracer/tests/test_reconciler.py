@@ -12,6 +12,7 @@ import tracer.services.eval_tasks.run_entry as run_entry_module
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.models.observation_span import (
+    EndUser,
     EvalEntryStatus,
     EvalLogger,
     ObservationSpan,
@@ -30,7 +31,7 @@ from tracer.services.eval_tasks.reconciler import (
     _task_revision,
     reconcile,
 )
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._ch_seed import seed_ch_spans, seed_ch_trace_sessions
 
 
 def _config(project, eval_template, name):
@@ -119,6 +120,7 @@ def _make_span_with_gap(
     created_at,
     observation_type="llm",
     session=None,
+    end_user=None,
     prefix="gap",
 ):
     """Seed ONE root span with an explicit ``start_time`` != ``created_at`` gap
@@ -133,6 +135,7 @@ def _make_span_with_gap(
         observation_type=observation_type,
         parent_span_id=None,
         start_time=start_time,
+        end_user=end_user,
     )
     ObservationSpan.objects.filter(id=span.id).update(created_at=created_at)
     span.refresh_from_db()
@@ -972,14 +975,27 @@ class TestLifecycleFlows:
         assert str(hit_session.id) in materialized
         assert str(miss_session.id) not in materialized
 
-    def test_continuous_session_is_evaluated_once_as_it_grows(
-        self, monkeypatch, project, eval_template, custom_eval_config
+    def test_continuous_session_is_answered_and_billed_once_as_it_grows(
+        self,
+        monkeypatch,
+        project,
+        eval_template,
+        custom_eval_config,
+        stub_run_eval,
+        stub_cost_log,
     ):
-        # A live sessions task holds one entry per (session, eval), and the
-        # eval (which is what bills) runs once for each. A session that gains
-        # a turn after it was answered is a candidate again, but its completed
-        # entries under the same eval configs are kept, not re-run or re-billed.
-        t = timezone.now()
+        # A live sessions task answers a session once per eval. The dispatch,
+        # the answer it persists and its charge are real; only the evaluator
+        # is stubbed. A turn that reaches the session after its answers landed
+        # and after the cursor moved past them makes the session a candidate
+        # again, and its answers are kept, not re-run or charged again.
+        base = timezone.now() - timedelta(minutes=20)
+        clock = [base]
+        # Every timezone.now() reads this clock: the reconcile ceilings, the
+        # claim and the answer stamps. It stays behind the real time, so no
+        # ClickHouse read sees a row from its own future.
+        monkeypatch.setattr(timezone, "now", lambda: clock[0])
+
         second = _config(project, eval_template, "eval-2")
         task = _task(
             project,
@@ -988,52 +1004,82 @@ class TestLifecycleFlows:
             row_type=RowType.SESSIONS,
         )
         EvalTask.objects.filter(id=task.id).update(
-            start_time=t - timedelta(minutes=60),
-            continuous_cursor=t - timedelta(minutes=10),
+            start_time=base - timedelta(minutes=60),
+            continuous_cursor=base - timedelta(minutes=10),
         )
         task.refresh_from_db()
         session = TraceSession.objects.create(project=project, name="sess-grows")
-        # Arrives behind the overlap the next pass re-reads, so only the later
-        # turn can make the session a candidate again.
         _make_span_with_gap(
             project,
-            start_time=t - timedelta(minutes=10),
-            created_at=t - timedelta(minutes=9),
+            start_time=base - timedelta(minutes=10),
+            created_at=base - timedelta(minutes=9),
             session=session,
             prefix="grow-turn-1",
         )
-        pairs = sorted(
-            [(str(session.id), custom_eval_config.id), (str(session.id), second.id)],
-            key=str,
-        )
+        # The session dispatcher reads the curated session.
+        seed_ch_trace_sessions([session])
 
-        evaluated = []
+        # The evaluator's inputs are fixed: this test counts how often it runs.
         monkeypatch.setattr(
-            run_entry_module,
-            "_run_for_target",
-            lambda entry, config, **_kwargs: evaluated.append(
-                (str(entry.trace_session_id), config.id)
-            ),
+            "tracer.utils.eval.resolve_session_mapping_lean_first",
+            lambda *_args, **_kwargs: {"input": "hello", "output": "world"},
         )
+        charges = []
+
+        def charge(**kwargs):
+            config = kwargs["config"]
+            charges.append((config["session_id"], config["custom_eval_config_id"]))
+            return stub_cost_log(**kwargs)
+
+        monkeypatch.setattr(
+            "tracer.utils.eval.log_and_deduct_cost_for_api_request", charge
+        )
+        usage = []
+
+        def record_usage(**kwargs):
+            usage.append((kwargs["target_type"], str(kwargs["custom_eval_config"].id)))
+
+        monkeypatch.setattr("tracer.utils.eval._emit_eval_billing", record_usage)
         monkeypatch.setattr(
             run_entry_module, "_reseed_eval_clustering", lambda *_args: None
         )
+        configs = (custom_eval_config, second)
+        pairs = sorted((str(session.id), str(config.id)) for config in configs)
+        usage_pairs = sorted([("session", config_id) for _, config_id in pairs])
 
+        # First turn: one entry, one answer and one charge per eval.
         assert reconcile(task).created == 2
         targets = _live(task).values_list("trace_session_id", flat=True)
         assert {str(x) for x in targets} == {str(session.id)}
+        answered_at = base + timedelta(minutes=1)
+        clock[0] = answered_at
         for claimed in claim_pending_batch(task, 10):
             assert run_entry_module.run_entry(claimed) == EvalEntryStatus.COMPLETED
-        assert sorted(evaluated, key=str) == pairs
+        assert len(stub_run_eval.requests) == 2
+        assert sorted(charges) == pairs
+        assert sorted(usage) == usage_pairs
+        answers = _live(task, status=EvalEntryStatus.COMPLETED, error=False)
+        assert answers.count() == 2
+        explanations = set(answers.values_list("eval_explanation", flat=True))
+        assert explanations == {"stubbed pass"}
+        assert set(answers.values_list("updated_at", flat=True)) == {answered_at}
 
-        # The session gains a turn after its answer landed.
-        _make_span_with_gap(
+        # A quiet pass moves the cursor past the answers.
+        clock[0] = base + timedelta(minutes=8)
+        result = reconcile(task)
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        task.refresh_from_db()
+        assert task.continuous_cursor > answered_at
+
+        # The session gains a turn that arrives after both.
+        turn_2 = _make_span_with_gap(
             project,
-            start_time=timezone.now() - timedelta(seconds=40),
-            created_at=timezone.now() - timedelta(seconds=30),
+            start_time=base + timedelta(minutes=8),
+            created_at=base + timedelta(minutes=9),
             session=session,
             prefix="grow-turn-2",
         )
+        assert answered_at < task.continuous_cursor < turn_2.created_at
         resolved_sets = []
         resolve = reconciler_module.resolve_desired_rows
 
@@ -1043,7 +1089,7 @@ class TestLifecycleFlows:
             return resolved
 
         monkeypatch.setattr(reconciler_module, "resolve_desired_rows", watched_resolve)
-        task.refresh_from_db()
+        clock[0] = base + timedelta(minutes=12)
 
         result = reconcile(task)
 
@@ -1052,9 +1098,142 @@ class TestLifecycleFlows:
         assert str(session.id) in {str(x) for x in resolved_sets[-1].matched_ids}
         assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
         assert claim_pending_batch(task, 10) == []
-        assert sorted(evaluated, key=str) == pairs
+        assert len(stub_run_eval.requests) == 2
+        assert sorted(charges) == pairs
+        assert sorted(usage) == usage_pairs
         assert _live(task).count() == 2
-        assert _live(task, status=EvalEntryStatus.COMPLETED).count() == 2
+        assert answers.count() == 2
+        assert set(answers.values_list("updated_at", flat=True)) == {answered_at}
+
+    def test_continuous_session_user_filter_answers_that_users_sessions(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        # A live sessions task saved from the Sessions view's User ID filter
+        # keeps the user's label. Each pass resolves it to that project's user
+        # ids, as Ask does, so a new session of that user is answered and one
+        # of another user is not.
+        from tracer.services.clickhouse.v2 import end_user_dict_reader
+
+        t = timezone.now()
+        users = {
+            label: EndUser.objects.create(
+                organization=project.organization,
+                workspace=project.workspace,
+                project=project,
+                user_id=label,
+                user_id_type="email",
+            )
+            for label in ("alice@example.com", "bob@example.com")
+        }
+        lookups = []
+
+        def resolve_label(label, *, project_id, **_kwargs):
+            lookups.append((label, project_id))
+            user = users.get(label)
+            return [str(user.id)] if user else []
+
+        monkeypatch.setattr(
+            end_user_dict_reader, "resolve_end_user_ids_by_user_id", resolve_label
+        )
+        task = _task(
+            project,
+            evals=[custom_eval_config],
+            run_type=RunType.CONTINUOUS,
+            row_type=RowType.SESSIONS,
+            filters={
+                "filters": [
+                    {
+                        "column_id": "user_id",
+                        "filter_config": {
+                            "col_type": "SYSTEM_METRIC",
+                            "filter_type": "text",
+                            "filter_op": "equals",
+                            "filter_value": "alice@example.com",
+                        },
+                    }
+                ]
+            },
+        )
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=t - timedelta(minutes=60),
+            continuous_cursor=t - timedelta(minutes=10),
+        )
+        task.refresh_from_db()
+        hers = TraceSession.objects.create(project=project, name="sess-alice")
+        his = TraceSession.objects.create(project=project, name="sess-bob")
+        for session, label in ((hers, "alice@example.com"), (his, "bob@example.com")):
+            _make_span_with_gap(
+                project,
+                start_time=t - timedelta(minutes=9),
+                created_at=t - timedelta(minutes=8),
+                session=session,
+                end_user=users[label],
+                prefix=f"user-{session.name}",
+            )
+
+        reconcile(task)
+
+        materialized = {
+            str(x) for x in _live(task).values_list("trace_session_id", flat=True)
+        }
+        assert materialized == {str(hers.id)}
+        assert lookups == [("alice@example.com", str(project.id))]
+
+    def test_continuous_session_user_lookup_outage_is_retried_not_failed(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        # A brief ClickHouse outage while a User ID label is looked up is the
+        # same transient read failure as one during discovery: the pass is
+        # retried later from the same cursor, and the task is not failed.
+        from clickhouse_driver.errors import NetworkError
+
+        from tracer.selectors.eval_tasks.row_resolver import (
+            EvalTaskReadBudgetExceeded,
+            EvalTaskSelectionRejected,
+        )
+        from tracer.services.clickhouse.v2 import end_user_dict_reader
+
+        def unreachable(label, *, project_id, **_kwargs):
+            raise NetworkError("Connection refused")
+
+        monkeypatch.setattr(
+            end_user_dict_reader, "resolve_end_user_ids_by_user_id", unreachable
+        )
+        t = timezone.now()
+        task = _task(
+            project,
+            evals=[custom_eval_config],
+            run_type=RunType.CONTINUOUS,
+            row_type=RowType.SESSIONS,
+            filters={
+                "filters": [
+                    {
+                        "column_id": "user_id",
+                        "filter_config": {
+                            "col_type": "SYSTEM_METRIC",
+                            "filter_type": "text",
+                            "filter_op": "equals",
+                            "filter_value": "alice@example.com",
+                        },
+                    }
+                ]
+            },
+        )
+        cursor = t - timedelta(minutes=10)
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=t - timedelta(minutes=60),
+            continuous_cursor=cursor,
+        )
+        task.refresh_from_db()
+
+        with pytest.raises(EvalTaskReadBudgetExceeded) as raised:
+            reconcile(task)
+
+        # Only a rejection is final; this one is retried.
+        assert not isinstance(raised.value, EvalTaskSelectionRejected)
+        task.refresh_from_db()
+        assert task.continuous_cursor == cursor
+        assert not _live(task).exists()
 
     def test_continuous_evaluates_late_arrival_started_long_ago(
         self, project, custom_eval_config

@@ -426,23 +426,49 @@ const LIVE_TASK_MAX_PAGES = 20;
 const liveRowType = (unit) =>
   unit === "spans" || unit === "sessions" ? unit : "traces";
 
+// A view's filters for a live task, without its window. "My annotations" is
+// bound on the server to whoever saves the task, so a run read back from the
+// server is sent without its binding; one bound to someone else is refused
+// rather than quietly turned into this user's annotations.
+function liveViewFilters(scopeFilters, userId) {
+  const { filters } = splitScopeFilters(scopeFilters || []);
+  return filters.map((item) => {
+    if (item?.column_id !== "my_annotations") return item;
+    // "My annotations" means this user's: without knowing who that is, a task
+    // over it can't be matched or saved.
+    if (userId == null) throw new LiveTaskUnchecked();
+    if (!isPlainObject(item.filter_config)) return item;
+    const { user_id: boundTo, ...config } = item.filter_config;
+    if (boundTo != null && String(boundTo) !== String(userId))
+      throw new LiveTaskUnchecked(
+        "This view filters on another person's annotations, so it can't be answered live for you.",
+      );
+    return { ...item, filter_config: config };
+  });
+}
+
 // Same evaluators, same view filters, no date window: answers every new trace
-// (or span, or session) that matches this view as it arrives.
+// (or span, or session) that matches this view as it arrives. A session task
+// asks the server to hand back a matching live task instead of saving a
+// second one, so two starts at once still save one.
 export async function createContinuousTask({
   projectId,
   items,
   scopeFilters,
   unit = "traces",
+  userId,
 }) {
-  const { filters } = splitScopeFilters(scopeFilters);
+  const filters = liveViewFilters(scopeFilters, userId);
+  const rowType = liveRowType(unit);
   const response = await axios.post(endpoints.project.createEvalTask(), {
     name: `${LIVE_TASK_PREFIX} · ${items[0].question}`.slice(0, 255),
     project: projectId,
     evals: items.map((item) => item.configId),
     filters: filters.length ? { filters } : {},
     run_type: "continuous",
-    row_type: liveRowType(unit),
+    row_type: rowType,
     sampling_rate: 100,
+    ...(rowType === "sessions" ? { reuse_existing: true } : {}),
   });
   // A task id is an acknowledgement of saving, not of workflow startup.
   return response?.data?.status === true ? result(response)?.id : undefined;
@@ -544,6 +570,22 @@ function filtersKey(filters = [], userId) {
   );
 }
 
+// Whether a saved task is scoped by its project and view filters alone. A
+// task restricted any other way (to some sessions or traces, a date range,
+// span attribute filters) answers less than the view, so it isn't this view's
+// live task; a restriction this page doesn't know is treated the same way.
+function scopedByFiltersOnly(applied) {
+  if (applied == null) return true;
+  if (!isPlainObject(applied)) return false;
+  return Object.entries(applied).every(
+    ([key, value]) =>
+      key === "project_id" ||
+      key === "filters" ||
+      value == null ||
+      (Array.isArray(value) && value.length === 0),
+  );
+}
+
 // One live task per set of questions and view: re-creating it would answer
 // every new trace twice and bill twice. The same questions over another
 // view's filters are another task.
@@ -557,15 +599,8 @@ export async function findContinuousTask({
   unit = "traces",
   userId,
 }) {
+  const filters = liveViewFilters(scopeFilters, userId);
   const wanted = await liveTaskNames(projectId, items);
-  const { filters } = splitScopeFilters(scopeFilters || []);
-  // "My annotations" means this user's: without knowing who that is, a task
-  // over it can't be matched.
-  if (
-    userId == null &&
-    filters.some((item) => item?.column_id === "my_annotations")
-  )
-    throw new LiveTaskUnchecked();
   const view = filtersKey(filters, userId ?? null);
   const rowType = liveRowType(unit);
   const matches = (task) =>
@@ -574,6 +609,7 @@ export async function findContinuousTask({
     !["deleted", "failed"].includes(task.status) &&
     (task.evals_applied || []).length === wanted.size &&
     (task.evals_applied || []).every((name) => wanted.has(name)) &&
+    scopedByFiltersOnly(task.filters_applied) &&
     filtersKey(task.filters_applied?.filters) === view;
   for (let page = 0; page < LIVE_TASK_MAX_PAGES; page += 1) {
     // eslint-disable-next-line no-await-in-loop

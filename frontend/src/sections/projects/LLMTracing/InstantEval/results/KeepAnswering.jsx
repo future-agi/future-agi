@@ -49,6 +49,7 @@ export default function KeepAnswering({
         items: run.items,
         scopeFilters: run.scopeFilters || [],
         unit,
+        userId: user?.id,
       });
       if (typeof taskId !== "string" || !isUUID(taskId)) {
         setState({ step: "error", error: creationUnconfirmed });
@@ -119,10 +120,9 @@ export default function KeepAnswering({
         {run.items.length > 1
           ? `these ${run.items.length} questions`
           : "this question"}{" "}
-        for every new {noun.noun} that matches this view&apos;s filters.
         {unit === "sessions"
-          ? " Each session is answered once, soon after it starts."
-          : ""}
+          ? "for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer."
+          : `for every new ${noun.noun} that matches this view's filters.`}
         {billed ? " Every answer is billed as one eval run;" : ""} TypeSafe
         bills its tokens to your own key.
       </Alert>
