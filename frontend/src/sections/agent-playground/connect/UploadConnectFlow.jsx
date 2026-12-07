@@ -447,7 +447,10 @@ export default function UploadConnectFlow({
           error={check.error}
         />
         {!check.ready && check.keysUnchecked && (
-          <KeysNotChecked names={check.keysUnchecked} />
+          <KeysNotChecked
+            names={check.keysUnchecked}
+            rejected={check.keysRejected}
+          />
         )}
       </>
     );

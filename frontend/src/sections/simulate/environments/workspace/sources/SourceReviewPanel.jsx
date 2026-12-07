@@ -294,7 +294,7 @@ function SourceReviewEditor({
   const canRepair = fixCount > 0;
   const hasRepairButton =
     (state === "needs_repair" &&
-      (hasRepairControls || textSources.length > 0)) ||
+      (canRepair || (tables.length > 0 && hasRepairControls))) ||
     (state === "ready" && changingTable) ||
     rereading;
   const repairLabel = rereading
@@ -918,7 +918,7 @@ function SourceReviewEditor({
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
-                variant="contained"
+                variant={changingTable ? "outlined" : "contained"}
                 size="small"
                 disabled={!editable || !canAccept}
                 onClick={doAccept}

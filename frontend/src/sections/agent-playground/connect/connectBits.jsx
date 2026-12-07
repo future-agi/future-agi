@@ -72,16 +72,18 @@ TextLink.propTypes = {
   sx: PropTypes.object,
 };
 
-export function KeysNotChecked({ names }) {
+export function KeysNotChecked({ names, rejected = false }) {
   const listed = names.length ? `: ${names.join(", ")}` : "";
+  const heading = rejected ? "Keys missing or rejected" : "Keys not checked";
   return (
     <Alert severity="warning" data-testid="keys-not-checked">
-      {`Keys not checked${listed}. You can connect now and add working keys before building.`}
+      {`${heading}${listed}. You can connect now and add working keys before building.`}
     </Alert>
   );
 }
 KeysNotChecked.propTypes = {
   names: PropTypes.arrayOf(PropTypes.string).isRequired,
+  rejected: PropTypes.bool,
 };
 
 export function OptionCard({ icon, label, short, selected, onSelect }) {

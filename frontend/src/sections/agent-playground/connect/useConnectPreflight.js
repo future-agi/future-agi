@@ -31,6 +31,15 @@ export const uncheckedKeys = (result) => {
   ];
 };
 
+export const hasRejectedKeys = (result) =>
+  Boolean(
+    result &&
+      result.ready_to_submit !== true &&
+      (result.credentials?.probe || []).some(
+        (probe) => !probe.ok && isKeyProbe(probe) && probe.retryable === false,
+      ),
+  );
+
 export default function useConnectPreflight() {
   const preflight = useRuntimePreflight();
   const { mutate, reset: resetPreflight } = preflight;
@@ -79,6 +88,8 @@ export default function useConnectPreflight() {
   const ready = preflight.data?.ready_to_submit === true;
   const keysUnchecked =
     status === "done" ? uncheckedKeys(preflight.data) : null;
+  const keysRejected =
+    status === "done" && Boolean(keysUnchecked) && hasRejectedKeys(preflight.data);
 
   return {
     status,
@@ -86,6 +97,7 @@ export default function useConnectPreflight() {
     error: preflight.error,
     ready,
     keysUnchecked,
+    keysRejected,
     run,
     reset,
   };
