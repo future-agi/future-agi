@@ -140,6 +140,9 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def perform_destroy(self, instance):
+        auth_bridge.delete_key(instance)
+
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
         try:

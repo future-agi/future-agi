@@ -2,6 +2,7 @@ import hashlib
 from typing import TYPE_CHECKING
 
 import structlog
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -246,12 +247,81 @@ def revoke_key(api_key):
     return api_key, gateway_failed
 
 
+def delete_key(api_key: AgentccAPIKey) -> AgentccAPIKey:
+    """Revoke and soft-delete a key, then tell the gateway once that commits.
+
+    The row is the authority: it stays revoked and deleted even when the
+    gateway cannot be told. A gateway that missed the revoke and took the key
+    from the control plane drops it on its next successful pull of the
+    loadable keys, or when Sync revokes it.
+    """
+    with transaction.atomic():
+        api_key.status = AgentccAPIKey.REVOKED
+        api_key.deleted = True
+        api_key.deleted_at = timezone.now()
+        api_key.save(update_fields=["status", "deleted", "deleted_at", "updated_at"])
+        key_id = api_key.id
+        gateway_key_id = api_key.gateway_key_id
+        transaction.on_commit(
+            lambda: _revoke_deleted_key_on_gateway(key_id, gateway_key_id)
+        )
+    return api_key
+
+
+def _revoke_deleted_key_on_gateway(key_id, gateway_key_id):
+    # Best effort: the delete has committed and stands. The error text is not
+    # logged because a gateway error carries the gateway's response body.
+    try:
+        get_gateway_client().revoke_key(gateway_key_id)
+    except Exception:
+        logger.warning(
+            "api_key_delete_gateway_revoke_failed",
+            key_id=str(key_id),
+            gateway_key_id=gateway_key_id,
+        )
+
+
+def _withdrawn_rows(rows, org_id):
+    """The deleted, revoked rows of ``org_id`` among ``rows``."""
+    return [
+        row
+        for row in rows
+        if row.deleted
+        and row.status == AgentccAPIKey.REVOKED
+        and str(row.organization_id) == org_id
+    ]
+
+
+def _revoke_on_gateway_despite_deleted_row(gk, local_key, withdrawn):
+    """Whether Sync still revokes an active gateway key whose ID has a
+    deleted row.
+
+    A live revoked row's missed revoke is sent as for any revoked key. The
+    deleted key itself is revoked only when the gateway took it from the
+    control plane, never from its own config file, and only while no active
+    key holds the ID.
+    """
+    if gk.get("status", "active") != "active":
+        return False
+    key_prefix = gk.get("key_prefix", "")
+    if local_key is not None:
+        if local_key.status != AgentccAPIKey.REVOKED:
+            return False
+        if _is_same_key(local_key, key_prefix=key_prefix):
+            return True
+    return gk.get("source") == "sync" and any(
+        _is_same_key(row, key_prefix=key_prefix) for row in withdrawn
+    )
+
+
 def sync_keys(org=None):
     """
     Bidirectional sync between Go gateway and Django DB.
     - Keys on gateway but not in Django → create local record
     - Keys in Django but not on gateway → push them to the gateway (by hash)
     - Keys revoked in Django but active on gateway → revoke on the gateway
+    - Keys this org deleted are never stored again
+    - Keys stored for another org are left alone
     Django is the source of truth; the gateway is ephemeral.
 
     Only syncs keys belonging to the given org (matched via metadata.org_id).
@@ -277,21 +347,43 @@ def sync_keys(org=None):
             continue
         org_gateway_keys.append(gk)
 
-    # Bulk-fetch all local keys in one query instead of N+1
+    # Bulk-fetch every stored row for these IDs in one query instead of N+1.
+    # The base manager is unfiltered: deleted rows and rows of any org or
+    # workspace are seen, so neither can be mistaken for an unknown key.
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
-    existing_keys = {
-        k.gateway_key_id: k
-        for k in AgentccAPIKey.no_workspace_objects.filter(
-            gateway_key_id__in=all_gw_ids,
-        )
-    }
+    rows_by_id = {}
+    for row in AgentccAPIKey._base_manager.filter(gateway_key_id__in=all_gw_ids):
+        rows_by_id.setdefault(row.gateway_key_id, []).append(row)
 
     for gk in org_gateway_keys:
         gateway_key_id = gk.get("id", "")
         gateway_key_ids.add(gateway_key_id)
         org_key_count += 1
 
-        local_key = existing_keys.get(gateway_key_id)
+        rows = rows_by_id.get(gateway_key_id, [])
+        local_key = next((row for row in rows if not row.deleted), None)
+
+        if org and local_key and local_key.organization_id != org.id:
+            # The ID is another org's key. Sync never moves it to this org,
+            # changes it, or revokes it on the gateway.
+            logger.warning(
+                "sync_keys_skip_other_org_key",
+                gateway_key_id=gateway_key_id,
+            )
+            continue
+
+        gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
+        withdrawn = _withdrawn_rows(rows, str(org.id) if org else gk_org_id)
+        if withdrawn:
+            # This org deleted a key under this ID. Sync never stores it again
+            # or changes another row under the ID.
+            if _revoke_on_gateway_despite_deleted_row(gk, local_key, withdrawn):
+                client.revoke_key(gateway_key_id)
+            logger.warning(
+                "sync_keys_skip_deleted_key",
+                gateway_key_id=gateway_key_id,
+            )
+            continue
 
         if local_key and not _is_same_key(
             local_key, key_prefix=gk.get("key_prefix", "")
@@ -318,15 +410,11 @@ def sync_keys(org=None):
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 client.revoke_key(gateway_key_id)
-            if org and local_key.organization_id != org.id:
-                local_key.organization = org
-                update_fields.append("organization")
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
         else:
             gw_org = org
-            gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
             if not gw_org and gk_org_id:
                 from accounts.models import Organization
 
