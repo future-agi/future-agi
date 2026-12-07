@@ -1377,3 +1377,10 @@ class DashboardFilterValuesResultSerializer(serializers.Serializer):
 class DashboardFilterValuesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = DashboardFilterValuesResultSerializer()
+
+
+class DashboardResolveWorkspaceSerializer(serializers.Serializer):
+    """The workspace that owns a dashboard, used by cross-workspace links."""
+
+    workspace_id = serializers.UUIDField()
+    workspace_name = serializers.CharField(allow_blank=True)

@@ -49008,6 +49008,11 @@ export interface DashboardDetailApi {
   readonly widgets?: string;
 }
 
+export interface DashboardResolveWorkspaceApi {
+  workspace_id: string;
+  workspace_name: string;
+}
+
 export type ObserveDatasetApiModelType =
   (typeof ObserveDatasetApiModelType)[keyof typeof ObserveDatasetApiModelType];
 

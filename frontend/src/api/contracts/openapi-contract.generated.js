@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1462,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -50079,6 +50079,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/dashboard/{id}/resolve-workspace/": {
+      get: {
+        operationId: "tracer_dashboard_resolve_workspace",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DashboardResolveWorkspace",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/dataset/": {
       get: {
         operationId: "tracer_dataset_list",
@@ -77825,6 +77842,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DashboardQueryResult",
+        },
+      },
+    },
+    DashboardResolveWorkspace: {
+      required: ["workspace_id", "workspace_name"],
+      type: "object",
+      properties: {
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_name: {
+          title: "Workspace name",
+          type: "string",
         },
       },
     },

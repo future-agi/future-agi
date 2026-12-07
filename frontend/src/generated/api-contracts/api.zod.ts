@@ -117004,6 +117004,21 @@ export const TracerDashboardDeleteParams = zod.object({
   id: zod.string(),
 });
 
+/**
+ * Used by the frontend when a dashboard 404s in the current workspace
+so it can auto-switch to the correct workspace instead of showing
+"Dashboard not found".
+ * @summary Return the workspace that owns this dashboard, if the user has access.
+ */
+export const TracerDashboardResolveWorkspaceParams = zod.object({
+  id: zod.string(),
+});
+
+export const TracerDashboardResolveWorkspaceResponse = zod.object({
+  workspace_id: zod.string().uuid(),
+  workspace_name: zod.string(),
+});
+
 export const TracerDatasetListQueryParams = zod.object({
   page: zod
     .number()
