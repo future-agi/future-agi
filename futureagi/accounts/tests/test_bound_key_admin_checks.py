@@ -217,18 +217,23 @@ def test_invite_naming_another_workspace_is_refused(own_too):
     assert not OrganizationInvite.objects.filter(organization=organization).exists()
 
 
-def test_role_update_naming_another_workspace_is_refused():
+@pytest.mark.parametrize(
+    "named_by", ["body workspace_id", "query workspace_id", "query workspaceId"]
+)
+def test_role_update_naming_another_workspace_is_refused(named_by):
     _, key, member, other, client = _owner_setup()
+    body = {
+        "user_id": str(member.id),
+        "new_role": OrganizationRoles.WORKSPACE_ADMIN,
+        "workspace_id": str(key.workspace_id),
+    }
+    query = ""
+    if named_by == "body workspace_id":
+        body["workspace_id"] = str(other.id)
+    else:
+        query = f"?{named_by.split()[1]}={other.id}"
 
-    response = client.post(
-        f"/accounts/user/role/update/?workspace_id={other.id}",
-        {
-            "user_id": str(member.id),
-            "new_role": OrganizationRoles.WORKSPACE_ADMIN,
-            "workspace_id": str(key.workspace_id),
-        },
-        format="json",
-    )
+    response = client.post(f"/accounts/user/role/update/{query}", body, format="json")
 
     _refused(response)
     assert not WorkspaceMembership.no_workspace_objects.filter(
@@ -249,3 +254,60 @@ def test_team_read_and_removal_naming_another_workspace_are_refused():
     assert WorkspaceMembership.no_workspace_objects.filter(
         user=member, workspace=other, is_active=True
     ).exists()
+
+
+def _not_refused(response):
+    assert response.status_code != status.HTTP_403_FORBIDDEN, response.data
+    assert BOUND_KEY_OTHER_WORKSPACE not in str(response.data)
+
+
+def test_admin_endpoints_naming_the_keys_own_workspace_are_not_refused(monkeypatch):
+    monkeypatch.setattr(
+        "accounts.views.rbac_views.send_invite_email", lambda *args, **kwargs: None
+    )
+    _, key, member, _, client = _owner_setup()
+    own = str(key.workspace_id)
+    _grant(member, key.workspace, Level.WORKSPACE_MEMBER)
+
+    invited = client.post(
+        "/accounts/organization/invite/",
+        {
+            "emails": ["own-invitee@example.invalid"],
+            "org_level": Level.MEMBER,
+            "workspace_access": [
+                {"workspace_id": own, "level": Level.WORKSPACE_MEMBER},
+            ],
+        },
+        format="json",
+    )
+    updated = client.post(
+        "/accounts/user/role/update/",
+        {
+            "user_id": str(member.id),
+            "new_role": OrganizationRoles.WORKSPACE_ADMIN,
+            "workspace_id": own,
+        },
+        format="json",
+    )
+    listed = client.get(f"/accounts/team/users/?workspace_id={own}")
+    removed = client.delete(f"/accounts/team/users/{member.id}/?workspace_id={own}")
+
+    for response in (invited, updated, listed, removed):
+        _not_refused(response)
+
+
+def test_system_key_may_name_another_workspace_for_the_admin_check():
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    key = make_key(organization, owner, key_type="system")
+    other = Workspace.no_workspace_objects.create(
+        name="Second workspace",
+        organization=organization,
+        created_by=owner,
+        is_active=True,
+        is_default=False,
+    )
+
+    request = _authenticated(key, header=str(other.id))
+
+    assert _allowed(request)[0] is True
