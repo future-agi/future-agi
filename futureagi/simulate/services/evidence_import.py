@@ -1295,7 +1295,10 @@ def reject_cases(
             case_ids,
             (EvidenceImportCase.Status.DRAFTED, EvidenceImportCase.Status.BLOCKED),
         )
-        EvidenceImportCase.objects.filter(id__in=[case.id for case in cases]).update(
+        rejected = [case.id for case in cases]
+        # As a discard does: "Already imported" never points at a rejected case.
+        _promote_duplicates(evidence_import, rejected)
+        EvidenceImportCase.objects.filter(id__in=rejected).update(
             status=EvidenceImportCase.Status.REJECTED,
             reason=reason,
             reason_code="",
@@ -1312,10 +1315,15 @@ def merge_cases(
         cases = _locked_cases(
             evidence_import, case_ids, (EvidenceImportCase.Status.DRAFTED,)
         )
-        EvidenceImportCase.objects.filter(
-            id__in=[case.id for case in cases if str(case.id) != keep]
-        ).update(
+        merged = [case.id for case in cases if str(case.id) != keep]
+        now = timezone.now()
+        # A repeat of a merged case repeats the kept one, and counts as one more
+        # source of it once it is added.
+        EvidenceImportCase.objects.filter(duplicate_of_id__in=merged).update(
+            duplicate_of_id=keep, updated_at=now
+        )
+        EvidenceImportCase.objects.filter(id__in=merged).update(
             status=EvidenceImportCase.Status.MERGED,
             merged_into_id=keep,
-            updated_at=timezone.now(),
+            updated_at=now,
         )
