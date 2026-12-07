@@ -5,7 +5,7 @@ Run with: pytest tfc/temporal/background_tasks/tests/test_activities.py -v
 """
 
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import call, patch
 
 import pytest
 

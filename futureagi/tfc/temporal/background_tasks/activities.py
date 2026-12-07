@@ -5,6 +5,8 @@ These activities replace the IMPROVED_EXECUTOR ThreadPoolExecutor pattern
 with Temporal workflows for better reliability and observability.
 """
 
+from typing import Any
+
 from tfc.temporal.drop_in import temporal_activity
 
 
@@ -40,7 +42,7 @@ def run_post_registration_activity(
 
     send_link = bool(_legacy_arg)
     del _legacy_arg  # only its truthiness is used
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if organization_id is not None:
         kwargs["organization_id"] = organization_id
     if send_link:
