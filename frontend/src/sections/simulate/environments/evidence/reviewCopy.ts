@@ -26,6 +26,11 @@ export const HANDOFF_COPY = {
   loadError: "Couldn't load this project's environments.",
   retry: "Retry",
   addTo: (name: string) => `Add to ${name}`,
+  testsLine: (agentName: string | null, versionLabel: string | null) =>
+    [agentName ? `Tests ${agentName}` : null, versionLabel]
+      .filter(Boolean)
+      .join(" · "),
+  multipleAgentsNote: "Linked to multiple agents — check which agent you pick.",
   // A1-L, [ours]
   linkTitle: "Add to an environment's scenarios",
   linkBody:
@@ -45,8 +50,10 @@ export const HANDOFF_COPY = {
 export const OBSERVE_COPY = {
   title: "From production",
   // [bundle, reworded]
-  subtitle: (project: string) =>
-    `Observe project ${project} · pick the exact sessions — personal data is replaced before anything is saved`,
+  subtitle: (project: string, kind?: ObserveKind) => {
+    const noun = kind ? `${KIND_NOUN[kind]}s` : "sessions, traces or calls";
+    return `Observe project ${project} · pick the exact ${noun} — personal data is replaced before anything is saved`;
+  },
   kinds: { session: "Sessions", trace: "Traces", call: "Calls" } as Record<
     ObserveKind,
     string
@@ -63,6 +70,9 @@ export const OBSERVE_COPY = {
   preselected: (k: number) => `${k.toLocaleString("en-US")} picked in Observe`,
   traces: (n: number) => plural(n, "trace"),
   failed: "Failed",
+  alreadyAdded: "Already added",
+  alreadyDrafted: "Drafted",
+  missingState: "Missing: starting state",
   peek: "Peek",
   hidePeek: "Hide",
   caller: "Caller",
@@ -72,7 +82,7 @@ export const OBSERVE_COPY = {
   startingRecorded: "Starting state: recorded",
   startingMissing: "Starting state: not recorded",
   openInObserve: "Open in Observe ↗",
-  peekError: "Couldn't read this session from Observe.",
+  peekError: "Couldn't read this record from Observe.",
   continueWith: (k: number, kind: ObserveKind) =>
     `Continue with ${plural(k, KIND_NOUN[kind])}`,
   pickFirst: (kind: ObserveKind) => `Pick ${KIND_NOUN[kind]}s`,
@@ -173,6 +183,10 @@ export const REVIEW_COPY = {
       return `${plural(n, "row")} from ${dataset || "a dataset"} · imported ${when}`;
     if (kind === "transcript")
       return `${plural(n, "transcript")} · imported ${when}`;
+    if (kind === "error_feed")
+      return `${plural(n, "situation")} from Error Feed · imported ${when}`;
+    if (kind === "failing_case")
+      return `${plural(n, "variation")} from ${dataset || "failing cases"} · imported ${when}`;
     return `${plural(n, KIND_NOUN[kind as ObserveKind] ?? "case")} · imported ${when}`;
   },
   // [canvas]
@@ -218,12 +232,36 @@ export const REVIEW_COPY = {
   pickOne: "Pick a draft to see it.",
   // Right pane
   openInObserve: "Open in Observe ↗",
+  openInErrorFeed: "Open in Error Feed ↗",
+  openInRun: "Open run ↗",
   openInDataset: "Open in dataset ↗",
+  updateEnvironment: "Update environment",
   row: (n: number | string, dataset: string) => `Row ${n} · ${dataset}`,
   remove: "Remove",
+  undoRemove: "Undo remove",
+  restored: "Draft restored",
   rejectPlaceholder: "Why reject it (kept in the import's history)",
   rejectDraft: "Reject draft",
   cancel: "Cancel",
+  reproducingBanner: (done: number, total: number, trials: number) =>
+    `Checking ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} drafted scenarios on today's agent (${trials} ${trials === 1 ? "trial" : "trials"} each)…`,
+  reproductionHeading: "Check on today's agent",
+  reproLabel: (
+    status: string,
+    failed: number,
+    trials: number,
+    isFailing: boolean,
+  ) => {
+    if (status === "running" || status === "pending") return "Checking…";
+    if (status === "reproduced")
+      return isFailing
+        ? `Still fails ${failed}/${trials}`
+        : `Reproduced ${failed}/${trials}`;
+    if (status === "not_reproduced")
+      return isFailing ? "Already fixed" : `Not reproduced 0/${trials}`;
+    if (status === "inconclusive") return "Inconclusive";
+    return "Check failed";
+  },
   recordShows: "What the record shows",
   shows: {
     failure: "Failure",
@@ -260,8 +298,11 @@ export const REVIEW_COPY = {
   person: "Person",
   tool: "Tool",
   seeded: (what: string) => `${what} → seeded`,
-  actor: (name: string) => `→ ${name}`,
-  inWorld: (tool: string) => `→ ${tool} · the world answers it`,
+  actor: (name: string) =>
+    name === "caller"
+      ? "Caller · simulated person"
+      : `${name} · simulated person`,
+  inWorld: (tool: string) => `${tool} · answered by the world`,
   notInWorld: "Only exists in production — no world tool",
   personal: "Personal data — what replaces it",
   entities: {
@@ -273,6 +314,7 @@ export const REVIEW_COPY = {
     other: "Other",
   } as Record<string, string>,
   fakeValue: "Fake value",
+  redacted: "Redacted",
   example: (value: string) => `e.g. ${value}`,
   noPersonal: "No personal data found.",
   happened: "What happened — from the trace",
@@ -292,6 +334,8 @@ export const REVIEW_COPY = {
   addBeside: (k: number) =>
     `Add ${k.toLocaleString("en-US")} to unsaved changes`,
   addAndRun: (k: number) => `Add ${k.toLocaleString("en-US")} and run Epoch`,
+  epochMinCases: (missing: number) =>
+    `An Epoch needs at least 3 failing cases. Add ${missing} more to run one.`,
   tickOne: "Tick at least one draft.",
   waitDrafting: "Wait for drafting to finish, or stop it, then Run Epoch.",
   noEpoch: "Your plan doesn't include Epoch.",
@@ -315,4 +359,50 @@ export const REVIEW_COPY = {
   viewBaseline: "View baseline run ↗",
   rejected: "Draft rejected",
   merged: (k: number) => `${k} drafts merged into one`,
+};
+
+export const ERROR_FEED_COPY = {
+  title: "From an Error Feed issue",
+  subtitle: (project: string) =>
+    `Observe project ${project} · pick issues or situations — personal data is replaced before anything is saved`,
+  search: "Search issues by id or title…",
+  anySeverity: "Any severity",
+  unavailableTitle: "Error Feed is not enabled on this plan",
+  unavailableBody:
+    "Upgrade your plan to turn Error Feed issues into scenarios, or add scenarios from production traffic, failing cases, or a dataset.",
+  emptyTitle: "No open issues from this agent",
+  emptyBody: (project: string) =>
+    `Nothing open in ${project} right now. New issues from this project show up here.`,
+  noMatch: "No issues match your filters.",
+  loadError: "Couldn't load Error Feed issues.",
+  situationsError: "Couldn't load this issue's situations.",
+  reproduceNote:
+    "Picked situations are drafted as regression scenarios and can be checked 3 times on today's agent before you add them. Names, numbers, emails and addresses are redacted before anything is saved.",
+  continueWith: (n: number) =>
+    n ? `Continue with ${plural(n, "situation")}` : "Pick situations",
+  openInFeed: (clusterId: string) => `Open ${clusterId} in Error Feed ↗`,
+  selectAll: "Select all",
+  clear: "Clear",
+};
+
+export const FAILING_CASES_COPY = {
+  title: "From failing cases",
+  subtitle:
+    "Pick failed or flaky scenarios from a completed run to generate targeted variations.",
+  search: "Search by scenario or failed check…",
+  noRunsTitle: "No completed runs yet",
+  noRunsBody:
+    "Failing cases come from this environment's runs. Run the suite first — anything that fails or comes out flaky shows up here.",
+  noFailuresTitle: "Nothing failed in this run",
+  noFailuresBody:
+    "Every evaluated scenario passed in this run. Pick an earlier run or add scenarios from another source.",
+  noMatch: "No failing cases match your search.",
+  loadError: "Couldn't load failing cases.",
+  variationNote:
+    "Each failing case becomes targeted variations with a different caller, wording and starting records, keeping the same goal and checks. You can check each variation on today's agent (1 trial each) before adding.",
+  continueWith: (n: number) =>
+    n ? `Continue with ${plural(n, "failing case")}` : "Pick failing cases",
+  openRun: (runNumber: number) => `Open Run #${runNumber} ↗`,
+  selectAll: "Select all",
+  clear: "Clear",
 };

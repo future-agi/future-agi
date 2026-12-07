@@ -25,7 +25,12 @@ from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
-from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .evidence_import import (
+    EvidenceImport,
+    EvidenceImportCase,
+    EvidenceReproduceRun,
+    HarnessScenarioLabel,
+)
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
@@ -111,6 +116,7 @@ __all__ = [
     "AgentFixRun",
     "EvidenceImport",
     "EvidenceImportCase",
+    "EvidenceReproduceRun",
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",

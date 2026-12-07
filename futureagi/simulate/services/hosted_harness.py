@@ -451,6 +451,9 @@ def create_selected_harness_run(
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
     split: str | None = None,
+    reproduce_import: Any = None,
+    reproduce_chunk_index: int = 0,
+    reproduce_case_ids: list[str] | None = None,
     extra_metadata: Mapping[str, Any] | None = None,
     max_credits: int | None = None,
     apply_policy: bool = False,
@@ -508,6 +511,8 @@ def create_selected_harness_run(
         "verify": verify,
         "for_agent_fix": for_agent_fix,
     }
+    if reproduce_import is not None:
+        request["reproduce_import"] = str(reproduce_import.id)
     if split is not None:
         request["split"] = split
     if max_credits is not None:
@@ -540,7 +545,11 @@ def create_selected_harness_run(
         selection = select_split(
             environment,
             resolve_run_pins(
-                environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+                environment,
+                rerun_of=rerun_of,
+                picks=picks,
+                fix_run=fix_run,
+                reproduce_import=reproduce_import,
             ),
             split,
             requested_keys,
@@ -592,9 +601,10 @@ def create_selected_harness_run(
             rerun_of=rerun_of,
             picks=picks,
             fix_run=fix_run,
+            reproduce_import=reproduce_import,
             scenario_keys=scenario_keys,
             trials=trials,
-            for_agent_fix=for_agent_fix,
+            for_agent_fix=for_agent_fix or reproduce_import is not None,
         )
     except HostedHarnessError as exc:
         if exc.code != "readiness_unavailable":
@@ -609,7 +619,11 @@ def create_selected_harness_run(
     generated: set[str] | None = None
     if existing is None:
         early = resolve_run_pins(
-            environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            environment,
+            rerun_of=rerun_of,
+            picks=picks,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
         )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
@@ -661,7 +675,11 @@ def create_selected_harness_run(
             return existing, False
         idempotency_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         resolved = resolve_run_pins(
-            environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            environment,
+            rerun_of=rerun_of,
+            picks=picks,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
         )
         locked_version = None
         if split is not None:
@@ -1023,6 +1041,17 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        if reproduce_import is not None:
+            from simulate.models import EvidenceReproduceRun
+
+            EvidenceReproduceRun.objects.get_or_create(
+                run=child,
+                defaults={
+                    "evidence_import": reproduce_import,
+                    "chunk_index": reproduce_chunk_index,
+                    "case_ids": list(reproduce_case_ids or []),
+                },
+            )
         return child, True
 
 
@@ -1207,6 +1236,7 @@ def _readiness_plan(
     rerun_of: HostedHarnessJob | None,
     picks: VersionPicks | None,
     fix_run: Any = None,
+    reproduce_import: Any = None,
     scenario_keys: list[str],
     trials: int,
     for_agent_fix: bool = False,
@@ -1221,9 +1251,14 @@ def _readiness_plan(
     """
     from simulate.services.harness_readiness import Pairing, select_for_run
 
-    # The pins the run itself resolves: a fix's check run may pick the suite version private to it.
+    # The pins the run itself resolves: a fix's or evidence reproduce's check run
+    # may pick the private version built for it.
     resolved = resolve_run_pins(
-        environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
     )
     if resolved is None:
         return None
@@ -1560,6 +1595,7 @@ def resolve_run_pins(
     rerun_of: HostedHarnessJob | None = None,
     picks: VersionPicks | None = None,
     fix_run: Any = None,
+    reproduce_import: Any = None,
     credential_blob: bool = True,
     documents: bool = True,
 ) -> ResolvedPins | None:
@@ -1628,7 +1664,13 @@ def resolve_run_pins(
             )
     ids = pin_ids(source)
     if chosen:
-        _check_picks(environment, picks, defaults, fix_run=fix_run)
+        _check_picks(
+            environment,
+            picks,
+            defaults,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
+        )
         picked = tuple(
             pick or kept for pick, kept in zip(picks.ids(), ids, strict=True)
         )
@@ -1868,22 +1910,39 @@ def require_active_pick(
     *,
     run: bool = False,
     fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse an environment or suite version pick that is not one of this environment's active versions. The
-    default is always pickable; for a ``run``, a suite version private to a fix only by that fix's check runs."""
+    default is always pickable; for a ``run``, a suite or environment version private to a fix or reproduce
+    import is pickable only by that owner's check runs."""
     from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
     from simulate.models.harness_versioning import VersionStatus
 
     if not pick or str(pick) == str(default):
         return
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
-    versions = model.no_workspace_objects.filter(
-        job=environment, id=pick, status=VersionStatus.ACTIVE
+    allowed_repro = reproduce_import is not None and (
+        (
+            piece == "suite"
+            and str(pick)
+            == str(getattr(reproduce_import, "check_suite_version_id", ""))
+        )
+        or (
+            piece == "environment"
+            and str(pick)
+            == str(getattr(reproduce_import, "check_environment_version_id", ""))
+        )
     )
+    filters: dict[str, Any] = {
+        "job": environment,
+        "id": pick,
+        "status": VersionStatus.ACTIVE,
+    }
+    if not (run and allowed_repro):
+        filters["evidence_import__isnull"] = True
     if run and piece == "suite" and pick != getattr(fix_run, "suite_version_id", None):
-        # The model is HarnessSuiteVersion here; mypy checks both models.
-        versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
-    if not versions.exists():
+        filters["fix_run__isnull"] = True
+    if not model.no_workspace_objects.filter(**filters).exists():
         raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
@@ -1893,20 +1952,32 @@ def _check_picks(
     defaults: tuple[Any, Any, Any],
     *,
     fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a pick that is not one of this environment's runnable versions.
 
     A pick of the default is the default, so a dialog that sends it back always runs. A
-    suite version private to a fix is the pick of that fix's check runs alone.
+    suite version private to a fix or reproduce import is pickable by its own check runs alone.
     """
     from simulate.services.harness_agent_versions import require_agent_pick
 
     agent_id, environment_id, suite_id = picks.ids()
     require_active_pick(
-        environment, "environment", environment_id, defaults[1], run=True
+        environment,
+        "environment",
+        environment_id,
+        defaults[1],
+        run=True,
+        reproduce_import=reproduce_import,
     )
     require_active_pick(
-        environment, "suite", suite_id, defaults[2], run=True, fix_run=fix_run
+        environment,
+        "suite",
+        suite_id,
+        defaults[2],
+        run=True,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
     )
     if not agent_id or agent_id == defaults[0]:
         return

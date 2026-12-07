@@ -22,10 +22,12 @@ import { paths } from "src/routes/paths";
 import {
   useEvidenceCase,
   useRejectCases,
+  useUnrejectCases,
   type EvidenceCaseDetail,
   type EvidenceReview,
   type ReviewCase,
 } from "src/api/simulate-environments/evidenceReview";
+import { reproBadgeOf, shortSourceId } from "./draftGroups";
 import { OBSERVE_KINDS, errorText, observeHref } from "./evidence.constants";
 import { REVIEW_COPY, reasonText } from "./reviewCopy";
 
@@ -34,7 +36,8 @@ interface DraftDetailProps {
   review: EvidenceReview;
   row: ReviewCase;
   canEdit: boolean;
-  onRejected?: () => void;
+  onRejected?: (row: ReviewCase) => void;
+  onRestored?: () => void;
 }
 
 type Held = "present" | "partial" | "missing";
@@ -83,8 +86,80 @@ function Rows({ rows }: { rows: [ReactNode, ReactNode][] }) {
 
 // Where the draft came from, with a way to open it: always a new tab, so the
 // review stays.
-function Origin({ review, row }: { review: EvidenceReview; row: ReviewCase }) {
+function Origin({
+  envId,
+  review,
+  row,
+}: {
+  envId: string;
+  review: EvidenceReview;
+  row: ReviewCase;
+}) {
   const kind = review.source_kind;
+  if (kind === "error_feed") {
+    const unit = row.source_unit || "trace";
+    const obsHref = observeHref(review.project_id, unit, {
+      source_id: row.source_id,
+    });
+    const issueId = row.source_issue?.cluster_id;
+    return (
+      <>
+        {issueId ? (
+          <>
+            {issueId}
+            {" · "}
+            <Link
+              href={paths.dashboard.errorFeed.detail(issueId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              underline="always"
+            >
+              {REVIEW_COPY.openInErrorFeed}
+            </Link>
+            {" · "}
+          </>
+        ) : null}
+        {REVIEW_COPY.source(unit, row.source_id)}
+        {obsHref ? (
+          <>
+            {" · "}
+            <Link
+              href={obsHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              underline="always"
+            >
+              {REVIEW_COPY.openInObserve}
+            </Link>
+          </>
+        ) : null}
+      </>
+    );
+  }
+  if (kind === "failing_case") {
+    return (
+      <>
+        {[
+          review.source_name || "Failing case",
+          row.source_scenario_key || row.source_ref,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        {" · "}
+        <Link
+          href={paths.dashboard.simulate.environments.workspaceTab(
+            envId,
+            "runs",
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="always"
+        >
+          {REVIEW_COPY.openInRun}
+        </Link>
+      </>
+    );
+  }
   if (OBSERVE_KINDS.has(kind)) {
     const href = observeHref(review.project_id, kind, {
       source_id: row.source_id,
@@ -99,7 +174,7 @@ function Origin({ review, row }: { review: EvidenceReview; row: ReviewCase }) {
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              underline="hover"
+              underline="always"
             >
               {REVIEW_COPY.openInObserve}
             </Link>
@@ -130,7 +205,7 @@ function Origin({ review, row }: { review: EvidenceReview; row: ReviewCase }) {
         ) : null}
       </>
     );
-  return <>{row.source_ref || row.name}</>;
+  return <>{row.source_ref || row.name || shortSourceId(row.source_id)}</>;
 }
 
 function Sections({
@@ -164,8 +239,28 @@ function Sections({
       ? Object.keys(draft.fixture)
       : [];
   const checks = draft?.sub_goals ?? [];
+  const repro = row.reproduction;
+  const reproBadge = reproBadgeOf(row, review.source_kind);
   return (
     <>
+      {repro && reproBadge ? (
+        <Block title={REVIEW_COPY.reproductionHeading}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <StatusBadge
+              role={reproBadge.role}
+              label={reproBadge.label}
+              size="sm"
+            />
+            {repro.trials > 0 &&
+            repro.status !== "running" &&
+            repro.status !== "pending" ? (
+              <Typography sx={BODY}>
+                {`${repro.failed} failed, ${repro.passed} passed${repro.errored ? `, ${repro.errored} errored` : ""} out of ${repro.trials} ${repro.trials === 1 ? "trial" : "trials"}.`}
+              </Typography>
+            ) : null}
+          </Stack>
+        </Block>
+      ) : null}
       {row.shows ? (
         <Block title={REVIEW_COPY.recordShows}>
           {/* A value set before drafting, so a badge, not a control. */}
@@ -255,7 +350,9 @@ function Sections({
           <Rows
             rows={detail.redaction_counts.map((one): [ReactNode, ReactNode] => [
               `${REVIEW_COPY.entities[one.entity] ?? REVIEW_COPY.entities.other} · ${one.count}`,
-              `${REVIEW_COPY.fakeValue} · ${REVIEW_COPY.example(one.replacement)}`,
+              /^<[A-Z0-9_]+>$/.test(one.replacement)
+                ? `${REVIEW_COPY.redacted} · ${one.replacement}`
+                : `${REVIEW_COPY.fakeValue} · ${REVIEW_COPY.example(one.replacement)}`,
             ])}
           />
         ) : (
@@ -337,13 +434,16 @@ export default function DraftDetail({
   row,
   canEdit,
   onRejected,
+  onRestored,
 }: DraftDetailProps) {
   const detail = useEvidenceCase(envId, review.id, row.id);
   const reject = useRejectCases(envId, review.id);
+  const unreject = useUnrejectCases(envId, review.id);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const removable =
     canEdit && (row.status === "drafted" || row.status === "blocked");
+  const restorable = canEdit && row.status === "rejected";
 
   const onReject = () =>
     reject.mutate(
@@ -352,8 +452,16 @@ export default function DraftDetail({
         onSuccess: () => {
           setRejecting(false);
           setReason("");
-          onRejected?.();
+          onRejected?.(row);
         },
+      },
+    );
+
+  const onRestore = () =>
+    unreject.mutate(
+      { case_ids: [row.id] },
+      {
+        onSuccess: () => onRestored?.(),
       },
     );
 
@@ -362,13 +470,16 @@ export default function DraftDetail({
       <Stack direction="row" alignItems="flex-start" spacing={1}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography sx={{ typography: "m3", fontWeight: "fontWeightMedium" }}>
-            {row.scenario_name || detail.data?.draft?.name || row.name}
+            {row.scenario_name ||
+              detail.data?.draft?.name ||
+              row.name ||
+              shortSourceId(row.source_id)}
           </Typography>
           <Typography
             component="div"
             sx={{ typography: "s3", color: "text.tertiary" }}
           >
-            <Origin review={review} row={row} />
+            <Origin envId={envId} review={review} row={row} />
           </Typography>
         </Box>
         {removable && !rejecting ? (
@@ -379,6 +490,16 @@ export default function DraftDetail({
           >
             {REVIEW_COPY.remove}
           </Button>
+        ) : null}
+        {restorable ? (
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            loading={unreject.isPending}
+            onClick={onRestore}
+          >
+            {REVIEW_COPY.undoRemove}
+          </LoadingButton>
         ) : null}
       </Stack>
 
@@ -420,13 +541,36 @@ export default function DraftDetail({
       ) : null}
 
       {row.status === "blocked" ? (
-        <Alert severity="warning" sx={{ mt: 1.5 }}>
+        <Alert
+          severity="warning"
+          sx={{ mt: 1.5 }}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              component="a"
+              href={paths.dashboard.simulate.environments.workspaceTab(
+                envId,
+                "world",
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {REVIEW_COPY.updateEnvironment}
+            </Button>
+          }
+        >
           {reasonText(row.reason_code)}
         </Alert>
       ) : null}
       {row.status === "rejected" && row.reason ? (
         <Alert severity="info" sx={{ mt: 1.5 }}>
           {row.reason}
+        </Alert>
+      ) : null}
+      {unreject.error ? (
+        <Alert severity="error" sx={{ mt: 1.5 }}>
+          {errorText(unreject.error)}
         </Alert>
       ) : null}
 

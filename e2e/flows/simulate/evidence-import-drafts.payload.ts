@@ -41,6 +41,8 @@ export const draftedReview = (importId: string, projectId: string, cases: StubCa
   production: true,
   simulated: false,
   drafting: false,
+  reproducing: false,
+  reproduce_trials: 0,
   project_id: projectId,
   dataset_id: null,
   goal: 'reproduce',

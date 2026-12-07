@@ -982,6 +982,7 @@ export interface WorkspaceSummaryApi {
   display_name: string;
   description?: string;
   is_default?: boolean;
+  allow_production_scenarios?: boolean;
 }
 
 export interface AdditionalOrganizationCreateResultApi {
@@ -1742,6 +1743,7 @@ export interface WorkspaceManagementItemApi {
   display_name: string;
   description: string;
   is_default: boolean;
+  allow_production_scenarios: boolean;
   member_count: number;
   /** @minLength 1 */
   created_at: string;
@@ -1797,6 +1799,7 @@ export interface WorkspaceUpdateRequestApi {
   name?: string;
   display_name?: string;
   description?: string;
+  allow_production_scenarios?: boolean;
 }
 
 export interface WorkspaceUpdateResultApi {
@@ -25502,6 +25505,8 @@ export const HarnessRunSummaryApiKind = {
 export type AgentVersionRefApi = {
   id: string;
   version_number: number;
+  ref?: string | null;
+  commit_sha?: string | null;
 } | null;
 
 export interface EnvironmentVersionRefApi {
@@ -27765,6 +27770,8 @@ export const EvidenceImportApiSourceKind = {
   trace: "trace",
   transcript: "transcript",
   dataset: "dataset",
+  error_feed: "error_feed",
+  failing_case: "failing_case",
 } as const;
 
 export type EvidenceImportCaseApiStatus =
@@ -32331,6 +32338,8 @@ export interface HarnessEnvironmentSettingsApi {
    */
   seed: string;
   enable_tool_evaluation: boolean;
+  allow_production_scenarios?: boolean;
+  workspace_id?: string;
 }
 
 export interface HarnessCompositionReleaseApi {
@@ -36680,6 +36689,8 @@ export const EvidenceImportListItemApiSourceKind = {
   trace: "trace",
   transcript: "transcript",
   dataset: "dataset",
+  error_feed: "error_feed",
+  failing_case: "failing_case",
 } as const;
 
 /**
@@ -36735,6 +36746,8 @@ export const EvidenceImportCreateApiSourceKind = {
   trace: "trace",
   transcript: "transcript",
   dataset: "dataset",
+  error_feed: "error_feed",
+  failing_case: "failing_case",
 } as const;
 
 /**
@@ -36898,6 +36911,29 @@ export interface EvidenceTranscriptInputApi {
   text: string;
 }
 
+export type EvidenceErrorFeedPickApiUnit =
+  (typeof EvidenceErrorFeedPickApiUnit)[keyof typeof EvidenceErrorFeedPickApiUnit];
+
+export const EvidenceErrorFeedPickApiUnit = {
+  session: "session",
+  call: "call",
+  trace: "trace",
+} as const;
+
+export interface EvidenceErrorFeedPickApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cluster_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 320
+   */
+  source_id: string;
+  unit?: EvidenceErrorFeedPickApiUnit;
+}
+
 export interface EvidenceImportCreateApi {
   source_kind: EvidenceImportCreateApiSourceKind;
   /** Session, call and trace imports: the Observe project. */
@@ -36921,6 +36957,19 @@ export interface EvidenceImportCreateApi {
   transcripts?: EvidenceTranscriptInputApi[];
   /** Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence. */
   production?: boolean;
+  picks?: EvidenceErrorFeedPickApi[];
+  run_id?: string;
+  /**
+   * @minItems 1
+   * @maxItems 2000
+   */
+  scenario_keys?: string[];
+  /**
+   * @minimum 1
+   * @maximum 5
+   */
+  variations_per_case?: number;
+  reproduce?: boolean;
   /** What the drafts become. variants drafts two generated variants of each source. Dataset rows are requests, not recordings: each becomes one scenario, so a dataset import takes no goal. */
   goal?: EvidenceImportCreateApiGoal;
   /** For a case whose record holds no starting state: synthetic makes it up and labels it; conversation drafts a conversation-only test; blocked keeps the case blocked, with no builder turn. */
@@ -37019,6 +37068,39 @@ export const EvidenceImportCaseDetailApiEvidenceClass = {
   synthetic: "synthetic",
   conversation: "conversation",
 } as const;
+
+export interface EvidenceSourceIssueApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  project_id: string;
+  title: string;
+}
+
+export type CaseReproductionApiStatus =
+  (typeof CaseReproductionApiStatus)[keyof typeof CaseReproductionApiStatus];
+
+export const CaseReproductionApiStatus = {
+  pending: "pending",
+  running: "running",
+  reproduced: "reproduced",
+  not_reproduced: "not_reproduced",
+  inconclusive: "inconclusive",
+  failed: "failed",
+} as const;
+
+export interface CaseReproductionApi {
+  status: CaseReproductionApiStatus;
+  /** @minimum 0 */
+  trials: number;
+  /** @minimum 0 */
+  passed: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  errored: number;
+  run_id?: string;
+  completed_at?: string;
+}
 
 export interface EvidenceDraftCheckApi {
   /** @minLength 1 */
@@ -37134,6 +37216,11 @@ export interface EvidenceImportCaseDetailApi {
   labels: EvidenceLabelsApi;
   expected_outcome: EvidenceExpectedOutcomeApi;
   source_ref: string;
+  source_unit?: string;
+  source_issue?: EvidenceSourceIssueApi;
+  source_run_id?: string | null;
+  source_scenario_key?: string;
+  reproduction?: CaseReproductionApi;
   reason_code: EvidenceImportCaseDetailApiReasonCode;
   shows: EvidenceImportCaseDetailApiShows;
   draft: EvidenceDraftApi | null;
@@ -37172,6 +37259,8 @@ export const EvidenceImportReviewApiSourceKind = {
   trace: "trace",
   transcript: "transcript",
   dataset: "dataset",
+  error_feed: "error_feed",
+  failing_case: "failing_case",
 } as const;
 
 export type EvidenceImportReviewApiGoal =
@@ -37191,6 +37280,21 @@ export const EvidenceImportReviewApiStartingData = {
   conversation: "conversation",
   blocked: "blocked",
 } as const;
+
+export interface EvidenceReproduceProgressApi {
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  done: number;
+  /** @minimum 0 */
+  reproduced: number;
+  /** @minimum 0 */
+  not_reproduced: number;
+  /** @minimum 0 */
+  inconclusive: number;
+  /** @minimum 0 */
+  failed: number;
+}
 
 export interface EvidenceProgressApi {
   /** @minimum 0 */
@@ -37297,9 +37401,6 @@ export const EvidenceReviewCaseApiShows = {
   partial: "partial",
 } as const;
 
-/**
- * Its own source, then the sources merged into it.
- */
 export interface EvidenceSourceRefApi {
   case_id: string;
   /** @minLength 1 */
@@ -37313,23 +37414,23 @@ export interface EvidenceReviewCaseApi {
   source_id: string;
   /** What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id. */
   source_ref: string;
+  source_unit?: string;
+  source_issue?: EvidenceSourceIssueApi;
+  source_run_id?: string | null;
+  source_scenario_key?: string;
+  reproduction?: CaseReproductionApi;
   /** A transcript's name, or a dataset row's dataset; blank for an Observe source. */
   name: string;
   status: EvidenceReviewCaseApiStatus;
   /** Why a case is blocked, as a code; the builder's own text is never sent. */
   reason_code: EvidenceReviewCaseApiReasonCode;
-  /** A rejected case's reason, as the person gave it. */
   reason: string;
   scenario_name: string;
   shows: EvidenceReviewCaseApiShows;
-  /**
-   * 0 for the source; 1 and 2 for generated variants.
-   * @minimum 0
-   */
+  /** @minimum 0 */
   variant: number;
   variant_of: string | null;
   merged_into: string | null;
-  /** Its own source, then the sources merged into it. */
   sources: EvidenceSourceRefApi[];
 }
 
@@ -37344,6 +37445,10 @@ export interface EvidenceImportReviewApi {
   simulated: boolean;
   /** True while a batch drafts or more wait for theirs. */
   drafting: boolean;
+  reproducing?: boolean;
+  /** @minimum 0 */
+  reproduce_trials?: number;
+  reproduce_progress?: EvidenceReproduceProgressApi;
   goal: EvidenceImportReviewApiGoal;
   starting_data: EvidenceImportReviewApiStartingData;
   suite: string;
@@ -37424,6 +37529,189 @@ export interface EvidenceImportRunEpochApi {
    */
   case_ids: string[];
   diagnosis_override?: string | null;
+}
+
+export interface EvidenceCaseIdsApi {
+  /**
+   * @minItems 1
+   * @maxItems 6000
+   */
+  case_ids: string[];
+}
+
+export interface ErrorFeedProjectRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface ErrorFeedIssueItemApi {
+  id: string;
+  /** @minLength 1 */
+  cluster_id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  /** @minLength 1 */
+  severity: string;
+  /** @minLength 1 */
+  status: string;
+  error_count: number;
+  unique_traces: number;
+  sessions: number;
+  first_seen: string;
+  last_seen: string;
+  /** @minLength 1 */
+  modality: string;
+  /** @minimum 0 */
+  situations_count: number;
+  /** @minimum 0 */
+  added_count: number;
+  /** @minimum 0 */
+  drafted_count: number;
+  /** @minimum 0 */
+  reproduced_count: number;
+}
+
+export interface ErrorFeedIssuesResponseApi {
+  linked: boolean;
+  project: ErrorFeedProjectRefApi;
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 1 */
+  limit: number;
+  /** @minimum 0 */
+  offset: number;
+  items: ErrorFeedIssueItemApi[];
+}
+
+export type ErrorFeedSituationApiUnit =
+  (typeof ErrorFeedSituationApiUnit)[keyof typeof ErrorFeedSituationApiUnit];
+
+export const ErrorFeedSituationApiUnit = {
+  session: "session",
+  call: "call",
+  trace: "trace",
+} as const;
+
+export interface ErrorFeedSituationApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  source_id: string;
+  unit: ErrorFeedSituationApiUnit;
+  /** @minLength 1 */
+  trace_id: string;
+  summary: string;
+  /** @minLength 1 */
+  reason: string;
+  started_at: string;
+  already_added: boolean;
+  already_drafted: boolean;
+}
+
+export interface ErrorFeedSituationsResponseApi {
+  issue_id: string;
+  /** @minLength 1 */
+  cluster_id: string;
+  title: string;
+  description: string;
+  /** @minLength 1 */
+  severity: string;
+  error_count: number;
+  unique_traces: number;
+  situations: ErrorFeedSituationApi[];
+}
+
+export interface FailingCaseRunAgentVersionApi {
+  id: string;
+  version_number: number;
+}
+
+export interface FailingCaseRunApi {
+  test_execution_id: string;
+  run_test_id: string;
+  run_number: number;
+  /** @minLength 1 */
+  status: string;
+  agent_version: FailingCaseRunAgentVersionApi;
+  /** @minimum 1 */
+  trials: number;
+  /** @minimum 0 */
+  total_scenarios: number;
+  /** @minimum 0 */
+  outcome_passed: number;
+  /** @minimum 0 */
+  outcome_failed: number;
+  pass_rate: number;
+  started_at: string;
+  completed_at: string;
+}
+
+export type FailingCaseRowApiVerdict =
+  (typeof FailingCaseRowApiVerdict)[keyof typeof FailingCaseRowApiVerdict];
+
+export const FailingCaseRowApiVerdict = {
+  passed: "passed",
+  failed: "failed",
+  flaky: "flaky",
+  not_evaluated: "not_evaluated",
+} as const;
+
+export type FailingCaseCheckApiKind =
+  (typeof FailingCaseCheckApiKind)[keyof typeof FailingCaseCheckApiKind];
+
+export const FailingCaseCheckApiKind = {
+  sub_goal: "sub_goal",
+  evaluation: "evaluation",
+} as const;
+
+export interface FailingCaseCheckApi {
+  /** @minLength 1 */
+  name: string;
+  kind: FailingCaseCheckApiKind;
+  reason: string;
+}
+
+export interface FailingCaseContextApi {
+  failed_checks: FailingCaseCheckApi[];
+  primary_failure_name: string;
+  primary_failure_reason: string;
+  quote: string;
+  quote_role: string;
+  quote_turn: number;
+  sample_call_id: string;
+}
+
+export interface FailingCaseRowApi {
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  scenario_key: string;
+  runs: number;
+  evaluated: number;
+  passed: number;
+  failed: number;
+  pass_rate: number;
+  verdict: FailingCaseRowApiVerdict;
+  call_ids: string[];
+  failure_context: FailingCaseContextApi;
+  already_added: boolean;
+  already_drafted: boolean;
+}
+
+export interface FailingCasesResponseApi {
+  runs: FailingCaseRunApi[];
+  selected_run_id: string;
+  cases: FailingCaseRowApi[];
+}
+
+export type ImportedSourcesResponseApiStatuses = {
+  [key: string]: "added" | "drafted";
+};
+
+export interface ImportedSourcesResponseApi {
+  statuses: ImportedSourcesResponseApiStatuses;
 }
 
 export type EvidencePeekApiStartingState =
@@ -38994,6 +39282,22 @@ export interface HarnessLockVersionApi {
   suite_version_id: string;
 }
 
+export interface HarnessScenarioEvidenceOriginApi {
+  /** @minLength 1 */
+  source_kind: string;
+  import_id: string;
+  /** @minLength 1 */
+  issue_cluster_id?: string;
+  issue_project_id?: string;
+  /** @minLength 1 */
+  issue_title?: string;
+  run_id?: string;
+  run_number?: number;
+  /** @minLength 1 */
+  parent_scenario_key?: string;
+  source_ids: string[];
+}
+
 export interface HarnessSuiteMemberApi {
   /** @minLength 1 */
   scenario_key: string;
@@ -39002,6 +39306,7 @@ export interface HarnessSuiteMemberApi {
   use_case: string;
   issue_cluster_id: string | null;
   issue_project_id: string | null;
+  evidence_origin?: HarnessScenarioEvidenceOriginApi;
 }
 
 export interface HarnessSuiteMemberPageApi {
@@ -39920,6 +40225,7 @@ export interface HarnessScenarioNamedSuiteRefApi {
 
 export interface HarnessScenarioRowApi {
   source_citations?: HarnessScenarioSourceCitationApi[];
+  evidence_origin?: HarnessScenarioEvidenceOriginApi;
   id: string;
   scenario_id: string;
   /** @minLength 1 */
@@ -46655,6 +46961,31 @@ export interface SimulateRunV3TrialApi {
   call_execution_id: string;
 }
 
+export type ReliabilityFailureCheckApiKind =
+  (typeof ReliabilityFailureCheckApiKind)[keyof typeof ReliabilityFailureCheckApiKind];
+
+export const ReliabilityFailureCheckApiKind = {
+  sub_goal: "sub_goal",
+  evaluation: "evaluation",
+} as const;
+
+export interface ReliabilityFailureCheckApi {
+  /** @minLength 1 */
+  name: string;
+  kind: ReliabilityFailureCheckApiKind;
+  reason: string;
+}
+
+export interface ReliabilityFailureContextApi {
+  failed_checks: ReliabilityFailureCheckApi[];
+  primary_failure_name: string;
+  primary_failure_reason: string;
+  quote: string;
+  quote_role: string;
+  quote_turn: number;
+  sample_call_id: string;
+}
+
 export interface ReliabilityRowApi {
   queued: number;
   in_progress: number;
@@ -46675,6 +47006,9 @@ export interface ReliabilityRowApi {
   verdict: ReliabilityRowApiVerdict;
   /** Every trial, in trial order. */
   trials: SimulateRunV3TrialApi[];
+  failure_context?: ReliabilityFailureContextApi;
+  already_added?: boolean;
+  already_drafted?: boolean;
 }
 
 export interface ReliabilityApi {
@@ -65671,6 +66005,69 @@ export const SimulateApiHarnessEnvironmentsDesignReviewImpactKind = {
   tool: "tool",
 } as const;
 
+export type SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesParams = {
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+  severity?: SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesSeverity;
+  status?: SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesStatus;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+};
+
+export type SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesSeverity =
+  (typeof SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesSeverity)[keyof typeof SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesSeverity];
+
+export const SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesSeverity = {
+  urgent: "urgent",
+  high: "high",
+  medium: "medium",
+  low: "low",
+} as const;
+
+export type SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesStatus =
+  (typeof SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesStatus)[keyof typeof SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesStatus];
+
+export const SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesStatus = {
+  open: "open",
+  resolved: "resolved",
+  ignored: "ignored",
+  all: "all",
+} as const;
+
+export type SimulateApiHarnessEnvironmentsErrorFeedIssueSituationsParams = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cluster_id: string;
+};
+
+export type SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesParams = {
+  run_id?: string;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+};
+
+export type SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams = {
+  project_id: string;
+  /**
+   * Comma-separated Observe session, call, or trace IDs (max 100).
+   */
+  ids?: string;
+};
+
 export type SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams = {
   project_id: string;
   kind: SimulateApiHarnessEnvironmentsPeekEvidenceSourceKind;
@@ -66639,6 +67036,19 @@ export const SimulateV3TestExecutionCallsGroupBy = {
   task: "task",
   status: "status",
   actor: "actor",
+} as const;
+
+export type SimulateV3TestExecutionReliabilityParams = {
+  failing_only?: boolean;
+  include?: SimulateV3TestExecutionReliabilityInclude;
+};
+
+export type SimulateV3TestExecutionReliabilityInclude =
+  (typeof SimulateV3TestExecutionReliabilityInclude)[keyof typeof SimulateV3TestExecutionReliabilityInclude];
+
+export const SimulateV3TestExecutionReliabilityInclude = {
+  "": "",
+  failure_context: "failure_context",
 } as const;
 
 export type SimulateV3TestExecutionSandboxLogsParams = {
