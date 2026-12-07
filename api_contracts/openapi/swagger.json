@@ -6891,6 +6891,12 @@
                             "$ref": "#/definitions/AgentPlaygroundErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -121096,6 +121102,11 @@
                     "title": "Trace id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -193430,6 +193441,7 @@
                 "linked_agent",
                 "agent_editable",
                 "diagnosis",
+                "rca_fix",
                 "fit_warnings"
             ],
             "type": "object",
@@ -193474,6 +193486,12 @@
                 },
                 "diagnosis": {
                     "$ref": "#/definitions/AgentFixIssueDiagnosis"
+                },
+                "rca_fix": {
+                    "title": "Rca fix",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "fit_warnings": {
                     "type": "array",
