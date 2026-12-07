@@ -331,6 +331,30 @@ describe("GitHubConnectFlow", () => {
     expect(connectBody()).toMatchObject({ entry: "x.py", name: "x agent" });
   });
 
+  it("says keys are missing or rejected when a key probe was rejected", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keysUnchecked = ["X_KEY"];
+    checkState.keysRejected = true;
+    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
+      target: { value: "x agent" },
+    });
+
+    expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
+      "Keys missing or rejected: X_KEY. You can connect now and add working keys before building.",
+    );
+  });
+
   it("connects with no tracing project when None is chosen", () => {
     scanState.data = TWO_AGENTS;
     startAt({

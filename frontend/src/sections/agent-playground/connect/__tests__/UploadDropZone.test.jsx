@@ -235,7 +235,9 @@ describe("UploadDropZone", () => {
     );
     const onScanned = vi.fn();
     const { container } = render(<UploadDropZone onScanned={onScanned} />);
-    const zipInput = container.querySelector('input[type="file"][accept*=".zip"]');
+    const zipInput = container.querySelector(
+      'input[type="file"][accept*=".zip"]',
+    );
     const zipFile = new File(["PK"], "rides-platform.zip", {
       type: "application/zip",
     });
@@ -289,5 +291,23 @@ describe("UploadDropZone", () => {
       },
       scanId: "scan-zip-2",
     });
+  });
+
+  it("says why a ZIP upload failed and keeps the drop zone", async () => {
+    mockUpload.mockRejectedValue(new Error("bad archive"));
+    const onScanned = vi.fn();
+    const { container } = render(<UploadDropZone onScanned={onScanned} />);
+    const zipInput = container.querySelector(
+      'input[type="file"][accept*=".zip"]',
+    );
+    const zipFile = new File(["PK"], "broken.zip", { type: "application/zip" });
+
+    fireEvent.change(zipInput, { target: { files: [zipFile] } });
+
+    expect(await screen.findByText("bad archive")).toBeInTheDocument();
+    expect(
+      screen.getByText("Choose a folder or drag & drop it here"),
+    ).toBeInTheDocument();
+    expect(onScanned).not.toHaveBeenCalled();
   });
 });

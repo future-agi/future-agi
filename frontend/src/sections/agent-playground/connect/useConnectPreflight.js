@@ -89,7 +89,9 @@ export default function useConnectPreflight() {
   const keysUnchecked =
     status === "done" ? uncheckedKeys(preflight.data) : null;
   const keysRejected =
-    status === "done" && Boolean(keysUnchecked) && hasRejectedKeys(preflight.data);
+    status === "done" &&
+    Boolean(keysUnchecked) &&
+    hasRejectedKeys(preflight.data);
 
   return {
     status,

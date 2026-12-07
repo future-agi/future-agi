@@ -961,7 +961,6 @@ describe("Prebuild source review", () => {
                 mapping: {
                   source_field: "email",
                   target_field: "email",
-                  personal_data: true,
                 },
               },
             ],
@@ -1051,5 +1050,86 @@ describe("Prebuild source review", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Responses must include “X”" }),
     ).toBeNull();
+  });
+
+  it("keeps a personal data Keep choice across remounts in sessionStorage", async () => {
+    serverReview = {
+      ...repair,
+      state: "ready",
+      preview: {
+        ...preview,
+        sources: [
+          {
+            ...preview.sources[0],
+            fields: [
+              { source_field: "order_id" },
+              { source_field: "email", personal_data_suspected: true },
+            ],
+          },
+        ],
+        proposals: {
+          field_mappings: [
+            {
+              source_id: "orders",
+              mapping: {
+                source_field: "order_id",
+                target_field: "order_id",
+                is_stable_id: true,
+              },
+            },
+            {
+              source_id: "orders",
+              mapping: {
+                source_field: "email",
+                target_field: "email",
+              },
+            },
+          ],
+        },
+      },
+    };
+    const first = mount(undefined, undefined, false, "none");
+    fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
+    expect(screen.getByRole("radio", { name: "Keep" })).toBeChecked();
+
+    first.unmount();
+    mount(undefined, undefined, false, "none");
+
+    expect(await screen.findByRole("radio", { name: "Keep" })).toBeChecked();
+  });
+
+  it("hides the repair button when no fixes are chosen and uses an outlined approve button while changing tables", async () => {
+    serverReview = {
+      ...repair,
+      state: "ready",
+      scope: {
+        ...repair.scope,
+        kind: "environment",
+        target_table: "customers",
+      },
+      preview: {
+        ...preview,
+        destination_tables: ["customers", "orders"],
+        suggested_target_table: "orders",
+      },
+    };
+    mount();
+    const approve = await screen.findByRole("button", {
+      name: /Add \d+ changes?/,
+    });
+    expect(approve).toHaveClass("MuiButton-contained");
+    expect(
+      screen.queryByRole("button", { name: /Prepare again|Apply/ }),
+    ).toBeNull();
+
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "Scenario data table" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "orders" }));
+
+    expect(
+      screen.getByRole("button", { name: "Prepare for this table" }),
+    ).toHaveClass("MuiButton-contained");
+    expect(approve).toHaveClass("MuiButton-outlined");
   });
 });

@@ -1080,6 +1080,11 @@ describe("EnvironmentWorkspace route shell", () => {
       draft_digest: `sha256:${"b".repeat(64)}`,
       preview: { sources: [], diagnostics: [] },
     },
+    accepted: {
+      state: "accepted",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
     addFailed: {
       state: "ready",
       draft_digest: `sha256:${"b".repeat(64)}`,
@@ -1114,7 +1119,7 @@ describe("EnvironmentWorkspace route shell", () => {
   const mockSourcedBuild = (
     agentReading,
     sourceState,
-    { pending, approved } = {},
+    { pending, approved, reviewError } = {},
   ) => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
@@ -1150,17 +1155,22 @@ describe("EnvironmentWorkspace route shell", () => {
     });
     const fallback = axios.get.getMockImplementation();
     axios.get.mockImplementation((url) => {
-      if (url === "/simulate/api/harness-source-reviews/review-1/")
-        return pending
-          ? new Promise(() => {})
-          : Promise.resolve({
-              data: {
-                id: "review-1",
-                scope: { id: "job-build", kind: "build_job" },
-                revision: 2,
-                ...SOURCED_REVIEWS[sourceState],
-              },
-            });
+      if (url === "/simulate/api/harness-source-reviews/review-1/") {
+        if (pending) return new Promise(() => {});
+        if (reviewError) {
+          return Promise.reject(
+            Object.assign(new Error("Server error"), { statusCode: 500 }),
+          );
+        }
+        return Promise.resolve({
+          data: {
+            id: "review-1",
+            scope: { id: "job-build", kind: "build_job" },
+            revision: 2,
+            ...SOURCED_REVIEWS[sourceState],
+          },
+        });
+      }
       if (url.endsWith("/design-review/"))
         return pending
           ? new Promise(() => {})
@@ -1247,6 +1257,20 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(
       await screen.findByRole("button", { name: "Approve and build" }),
     ).toBeInTheDocument();
+  });
+
+  it("stays on the build view while an accepted source review hands off to the build", async () => {
+    mockSourcedBuild(false, "accepted", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Added")).toBeInTheDocument();
+    expect(screen.queryByText("Review the design")).toBeNull();
+  });
+
+  it("falls back to the review page instead of sticking on adding when the source review lookup fails", async () => {
+    mockSourcedBuild(false, "adding", { approved: true, reviewError: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(screen.queryByText("Adding the sources")).toBeNull();
   });
 
   it("shows the same loading as a build without sources while the review loads", async () => {

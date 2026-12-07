@@ -232,7 +232,10 @@ function SourceReviewEditor({
     draftKey("visible"),
     true,
   );
-  const [personalDataModes, setPersonalDataModes] = useState({});
+  const [personalDataModes, setPersonalDataModes] = useSessionState(
+    draftKey("personal"),
+    {},
+  );
   const defaultPersonalMode = defaultPersonalDataMode || "synthetic_replace";
   const suspectedPersonalBySource = new Map(
     sources
@@ -636,7 +639,8 @@ function SourceReviewEditor({
       item.kind !== "personal" ||
       (privateText.has(item.sourceId)
         ? state === "needs_repair"
-        : state === "ready" && Boolean(resolvedPersonalDataModes[item.sourceId])),
+        : state === "ready" &&
+          Boolean(resolvedPersonalDataModes[item.sourceId])),
   );
   // Records files take the records group's place; their column controls carry the decision.
   const groups = groupProposals([

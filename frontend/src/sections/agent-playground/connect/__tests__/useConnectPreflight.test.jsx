@@ -5,7 +5,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { preflightHarnessJob } from "src/api/harness/harness";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
-import useConnectPreflight, { uncheckedKeys } from "../useConnectPreflight";
+import useConnectPreflight, {
+  hasRejectedKeys,
+  uncheckedKeys,
+} from "../useConnectPreflight";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/pages/dashboard/harness/harnessShared", () => ({
@@ -131,5 +134,81 @@ describe("uncheckedKeys", () => {
       uncheckedKeys({ ready_to_submit: false, checks: [passed("source")] }),
     ).toBeNull();
     expect(uncheckedKeys(undefined)).toBeNull();
+  });
+});
+
+describe("hasRejectedKeys", () => {
+  it("is true when a key probe failed and is not retryable", () => {
+    expect(
+      hasRejectedKeys({
+        ready_to_submit: false,
+        credentials: {
+          probe: [
+            {
+              provider: "anthropic",
+              ok: false,
+              retryable: false,
+              aliases: ["ANTHROPIC_API_KEY"],
+            },
+          ],
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("is false for retryable probes, target probes, or ready results", () => {
+    expect(
+      hasRejectedKeys({
+        ready_to_submit: false,
+        credentials: {
+          probe: [
+            {
+              provider: "anthropic",
+              ok: false,
+              retryable: true,
+              aliases: ["ANTHROPIC_API_KEY"],
+            },
+            {
+              provider: "vapi_target",
+              ok: false,
+              retryable: false,
+              aliases: ["VAPI_AGENT"],
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      hasRejectedKeys({
+        ready_to_submit: true,
+        credentials: {
+          probe: [{ provider: "anthropic", ok: false, retryable: false }],
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("sets keysRejected on the hook when only a rejected key failed preflight", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: false,
+      checks: [failed("credentials_valid", ["ANTHROPIC_API_KEY"])],
+      credentials: {
+        probe: [
+          {
+            provider: "anthropic",
+            ok: false,
+            retryable: false,
+            aliases: ["ANTHROPIC_API_KEY"],
+          },
+        ],
+      },
+    });
+    const { result } = renderHook(() => useConnectPreflight(), { wrapper });
+
+    await act(() => result.current.run({}));
+
+    await waitFor(() => expect(result.current.status).toBe("done"));
+    expect(result.current.keysUnchecked).toEqual(["ANTHROPIC_API_KEY"]);
+    expect(result.current.keysRejected).toBe(true);
   });
 });

@@ -130,7 +130,9 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
       return;
     }
     if (!accepted.some((file) => relativePathOf(file).includes("/"))) {
-      setError("Drop the folder itself or a ZIP file, not files from inside it.");
+      setError(
+        "Drop the folder itself or a ZIP file, not files from inside it.",
+      );
       return;
     }
     upload(accepted);

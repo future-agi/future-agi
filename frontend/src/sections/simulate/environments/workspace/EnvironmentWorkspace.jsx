@@ -237,15 +237,19 @@ export default function EnvironmentWorkspace() {
       (designReviewStatus === "approved" &&
         SOURCE_REVIEW_STAGES.includes(jobStage)));
   const approvedSources = sourcedReview && designReviewStatus === "approved";
-  const { data: approvedSourceReview, isError: approvedSourceError } =
-    useEnvironmentSourceReview(approvedSources ? reviewId : null);
+  const {
+    data: approvedSourceReview,
+    isError: approvedSourceError,
+    errorUpdateCount: approvedSourceErrorCount,
+  } = useEnvironmentSourceReview(approvedSources ? reviewId : null);
   const addingSources =
     approvedSources &&
     !approvedSourceError &&
-    (!approvedSourceReview ||
-      approvedSourceReview.state === "accepting" ||
-      (approvedSourceReview.state === "ready" &&
-        !approvedSourceReview.acceptance_error));
+    (approvedSourceReview
+      ? ["accepting", "accepted"].includes(approvedSourceReview.state) ||
+        (approvedSourceReview.state === "ready" &&
+          !approvedSourceReview.acceptance_error)
+      : approvedSourceErrorCount === 0);
   const sourcedReady =
     sourcedReview && designReviewStatus !== "reading" && !addingSources;
   const reviewStage =
