@@ -993,6 +993,4 @@ def test_module_constants_bound_the_schedule():
     assert consequences.LOOKBACK > timedelta(hours=CONSEQUENCE_WINDOW_HOURS)
     assert consequences.MAX_BACKOFF < consequences.LOOKBACK
     # One tick stays inside the activity's 120 s limit.
-    assert (
-        consequences.TICK_BUDGET_SECONDS + consequences.BATCH_RESERVE_SECONDS < 120
-    )
+    assert consequences.TICK_BUDGET_SECONDS + consequences.BATCH_RESERVE_SECONDS < 120

@@ -33002,6 +33002,7 @@ export const ModelHubSkillsRuntimeComparisonListResponse = zod.object({
     next_cursor: zod.string().min(1).nullable(),
     truncated: zod.boolean(),
     totals_note: zod.string().min(1),
+    consequence: zod.record(zod.string(), zod.string().nullable()).nullish(),
   }),
 });
 
@@ -50792,6 +50793,31 @@ export const ModelHubSkillsLabelsHistoryListResponse = zod.object({
           .optional(),
         note: zod.string(),
         created_at: zod.string().datetime({ offset: true }),
+        consequence: zod
+          .union([
+            zod.object({
+              outcome: zod.enum(["regressed", "held", "insufficient_evidence"]),
+              verdict: zod.string().min(1),
+              window_hours: zod.number(),
+              window_complete: zod.boolean(),
+              trigger: zod.union([
+                zod.object({
+                  metric: zod.string().min(1),
+                  agents: zod.number(),
+                }),
+                zod.null(),
+              ]),
+              evidence: zod.object({
+                before_traces: zod.number(),
+                after_traces: zod.number(),
+                agents: zod.number(),
+                truncated: zod.boolean(),
+              }),
+              evaluated_at: zod.string().datetime({ offset: true }),
+            }),
+            zod.null(),
+          ])
+          .optional(),
       }),
     ),
   }),
@@ -50944,6 +50970,1041 @@ export const ModelHubSkillsLabelsDeleteBody = zod.object({
     .min(modelHubSkillsLabelsDeleteBodyExpectedReleaseRevisionMin)
     .optional(),
   expected_version: zod.number().min(1).nullish(),
+});
+
+export const ModelHubSkillsLabelsRollbackListParams = zod.object({
+  skill_id: zod.string().uuid(),
+  label: zod.string(),
+});
+
+export const ModelHubSkillsLabelsRollbackListQueryParams = zod.object({
+  event_id: zod.string().uuid(),
+});
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketSchemaMax = 1;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketCandidateDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionExpectedReleaseRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionExpectedSecurityRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionExpectedImpactFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionLabelRegExp =
+  new RegExp("^[a-z0-9][a-z0-9-]{0,39}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTargetOneEnvironmentIdMax = 200;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTargetOneRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTargetOneConfigurationDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemSchemaMax = 1;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemCandidateDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemExecutionFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationSchemaMax = 1;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneCodeCommitRegExp =
+  new RegExp("^[a-f0-9]{40,64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneCodeDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneEntrypointMax = 255;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneImageDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneRuntimeVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackagesItemNameMax = 200;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackagesItemVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackagesItemSha256RegExp =
+  new RegExp("^[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackageLockDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneModelModelIdMax = 255;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneModelMaxOutputTokensMax = 8192;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneConnectionRevisionMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneToolsDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneRetrievalFixtureDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneStateSchemaMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneCheckpointDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneResetEntrypointMax = 255;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneObservableBoundariesMax = 7;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextModelModelIdMax = 255;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextModelMaxOutputTokensMax = 8192;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextJudgeModelIdMax = 255;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextJudgeMaxOutputTokensMax = 8192;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextHarnessVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextAdapterVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextEvaluatorVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemAnnotationRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketExternalPipelineOneUrlMax = 2000;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketExternalPipelineOneConfigurationIdentityMax = 255;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketExternalPipelineOneDecisionMax = 2000;
+
+export const modelHubSkillsLabelsRollbackListResponseResultReleaseOneFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const ModelHubSkillsLabelsRollbackListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    event_id: zod.string().uuid(),
+    label: zod.string().min(1),
+    is_protected: zod.boolean(),
+    path: zod.enum(["label_move", "release_request"]),
+    expected_version: zod.number(),
+    release_revision: zod.number(),
+    consequence: zod.union([
+      zod.object({
+        outcome: zod.enum(["regressed", "held", "insufficient_evidence"]),
+        verdict: zod.string().min(1),
+        window_hours: zod.number(),
+        window_complete: zod.boolean(),
+        trigger: zod.union([
+          zod.object({
+            metric: zod.string().min(1),
+            agents: zod.number(),
+          }),
+          zod.null(),
+        ]),
+        evidence: zod.object({
+          before_traces: zod.number(),
+          after_traces: zod.number(),
+          agents: zod.number(),
+          truncated: zod.boolean(),
+        }),
+        evaluated_at: zod.string().datetime({ offset: true }),
+      }),
+      zod.null(),
+    ]),
+    can_rollback: zod.boolean(),
+    reason: zod.string().min(1).nullable(),
+    release: zod.union([
+      zod.object({
+        packet: zod.object({
+          schema: zod
+            .number()
+            .min(1)
+            .max(
+              modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketSchemaMax,
+            ),
+          subject_kind: zod.enum(["skill", "agent_context"]),
+          subject_id: zod.string().uuid(),
+          candidate_version_id: zod.string().uuid(),
+          candidate_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketCandidateDigestRegExp,
+            ),
+          transition: zod.object({
+            expected_version: zod.number().min(1).nullable(),
+            version: zod.number().min(1),
+            expected_release_revision: zod
+              .number()
+              .min(
+                modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionExpectedReleaseRevisionMin,
+              ),
+            expected_security_revision: zod
+              .number()
+              .min(
+                modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionExpectedSecurityRevisionMin,
+              ),
+            expected_impact_fingerprint: zod
+              .string()
+              .min(1)
+              .regex(
+                modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionExpectedImpactFingerprintRegExp,
+              ),
+            label: zod
+              .string()
+              .min(1)
+              .regex(
+                modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTransitionLabelRegExp,
+              ),
+          }),
+          target: zod.union([
+            zod.object({
+              binding_id: zod.string().uuid().nullable(),
+              environment_id: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTargetOneEnvironmentIdMax,
+                )
+                .nullable(),
+              revision: zod
+                .number()
+                .min(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTargetOneRevisionMin,
+                ),
+              configuration_digest: zod
+                .string()
+                .min(1)
+                .regex(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketTargetOneConfigurationDigestRegExp,
+                ),
+            }),
+            zod.null(),
+          ]),
+          evidence: zod.array(
+            zod.object({
+              schema: zod
+                .number()
+                .min(1)
+                .max(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemSchemaMax,
+                ),
+              source_id: zod.string().uuid(),
+              subject_kind: zod.enum(["skill", "agent_context"]),
+              subject_id: zod.string().uuid(),
+              candidate_digest: zod
+                .string()
+                .min(1)
+                .regex(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemCandidateDigestRegExp,
+                ),
+              execution_fingerprint: zod
+                .string()
+                .min(1)
+                .regex(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemExecutionFingerprintRegExp,
+                ),
+              status: zod.enum([
+                "completed",
+                "failed",
+                "cancelled",
+                "timed_out",
+                "interrupted",
+              ]),
+              visibility: zod.enum(["private", "workspace"]),
+              payload_expires_at: zod.string().datetime({ offset: true }),
+              configuration: zod.object({
+                schema: zod
+                  .number()
+                  .min(1)
+                  .max(
+                    modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationSchemaMax,
+                  ),
+                digest: zod
+                  .string()
+                  .min(1)
+                  .regex(
+                    modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationDigestRegExp,
+                  ),
+                native: zod
+                  .union([
+                    zod.object({
+                      code_commit: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneCodeCommitRegExp,
+                        ),
+                      code_digest: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneCodeDigestRegExp,
+                        ),
+                      entrypoint: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneEntrypointMax,
+                        ),
+                      image_digest: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneImageDigestRegExp,
+                        ),
+                      runtime_version: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneRuntimeVersionMax,
+                        ),
+                      packages: zod.array(
+                        zod.object({
+                          name: zod
+                            .string()
+                            .min(1)
+                            .max(
+                              modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackagesItemNameMax,
+                            ),
+                          version: zod
+                            .string()
+                            .min(1)
+                            .max(
+                              modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackagesItemVersionMax,
+                            ),
+                          sha256: zod
+                            .string()
+                            .min(1)
+                            .regex(
+                              modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackagesItemSha256RegExp,
+                            ),
+                        }),
+                      ),
+                      package_lock_digest: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOnePackageLockDigestRegExp,
+                        ),
+                      model: zod.object({
+                        model_id: zod
+                          .string()
+                          .min(1)
+                          .max(
+                            modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneModelModelIdMax,
+                          ),
+                        temperature: zod.number(),
+                        max_output_tokens: zod
+                          .number()
+                          .min(1)
+                          .max(
+                            modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneModelMaxOutputTokensMax,
+                          ),
+                      }),
+                      connection_id: zod.string().uuid(),
+                      connection_revision: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneConnectionRevisionMax,
+                        ),
+                      tools_digest: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneToolsDigestRegExp,
+                        ),
+                      retrieval_fixture_digest: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneRetrievalFixtureDigestRegExp,
+                        ),
+                      state_schema: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneStateSchemaMax,
+                        ),
+                      checkpoint_digest: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneCheckpointDigestRegExp,
+                        ),
+                      side_effect_policy: zod.enum([
+                        "read_only",
+                        "fixture_only",
+                        "idempotent_approved",
+                      ]),
+                      reset_entrypoint: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneResetEntrypointMax,
+                        ),
+                      context_mount: zod.enum(["/fi_context/"]),
+                      observable_boundaries: zod
+                        .array(
+                          zod.enum([
+                            "catalog",
+                            "child_selection",
+                            "root_delivery",
+                            "file_delivery",
+                            "model_request",
+                            "tool_result",
+                            "checkpoint",
+                          ]),
+                        )
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationNativeOneObservableBoundariesMax,
+                        ),
+                    }),
+                    zod.null(),
+                  ])
+                  .optional(),
+                text: zod
+                  .object({
+                    model: zod.object({
+                      model_id: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextModelModelIdMax,
+                        ),
+                      temperature: zod.number(),
+                      max_output_tokens: zod
+                        .number()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextModelMaxOutputTokensMax,
+                        ),
+                    }),
+                    judge: zod.object({
+                      model_id: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextJudgeModelIdMax,
+                        ),
+                      temperature: zod.number(),
+                      max_output_tokens: zod
+                        .number()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextJudgeMaxOutputTokensMax,
+                        ),
+                    }),
+                    harness_version: zod
+                      .string()
+                      .min(1)
+                      .max(
+                        modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextHarnessVersionMax,
+                      ),
+                    adapter_version: zod
+                      .string()
+                      .min(1)
+                      .max(
+                        modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextAdapterVersionMax,
+                      ),
+                    evaluator_version: zod
+                      .string()
+                      .min(1)
+                      .max(
+                        modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemConfigurationTextEvaluatorVersionMax,
+                      ),
+                  })
+                  .optional(),
+              }),
+              annotation_revision: zod
+                .number()
+                .min(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketEvidenceItemAnnotationRevisionMin,
+                ),
+              source: zod.enum(["skills_text", "simulation_native"]),
+            }),
+          ),
+          external_pipeline: zod.union([
+            zod.object({
+              url: zod
+                .string()
+                .url()
+                .min(1)
+                .max(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketExternalPipelineOneUrlMax,
+                ),
+              configuration_identity: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketExternalPipelineOneConfigurationIdentityMax,
+                ),
+              decision: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubSkillsLabelsRollbackListResponseResultReleaseOnePacketExternalPipelineOneDecisionMax,
+                ),
+              trust: zod.enum(["operator_recorded_unimported"]),
+              recorded_by: zod.string().uuid(),
+            }),
+            zod.null(),
+          ]),
+        }),
+        fingerprint: zod
+          .string()
+          .min(1)
+          .regex(
+            modelHubSkillsLabelsRollbackListResponseResultReleaseOneFingerprintRegExp,
+          ),
+      }),
+      zod.null(),
+    ]),
+    from: zod.object({
+      version: zod.number(),
+      version_id: zod.string().uuid(),
+      digest: zod.string().min(1),
+    }),
+    to: zod.object({
+      version: zod.number(),
+      version_id: zod.string().uuid(),
+      digest: zod.string().min(1),
+    }),
+  }),
+});
+
+export const ModelHubSkillsLabelsRollbackCreateParams = zod.object({
+  skill_id: zod.string().uuid(),
+  label: zod.string(),
+});
+
+export const modelHubSkillsLabelsRollbackCreateBodyExpectedReleaseRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackCreateBodyExpectedDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyNoteDefault = ``;
+export const modelHubSkillsLabelsRollbackCreateBodyNoteMax = 500;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketSchemaMax = 1;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketCandidateDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTransitionExpectedReleaseRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTransitionExpectedSecurityRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTransitionExpectedImpactFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTransitionLabelRegExp =
+  new RegExp("^[a-z0-9][a-z0-9-]{0,39}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTargetOneEnvironmentIdMax = 200;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTargetOneRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketTargetOneConfigurationDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemSchemaMax = 1;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemCandidateDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemExecutionFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationSchemaMax = 1;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneCodeCommitRegExp =
+  new RegExp("^[a-f0-9]{40,64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneCodeDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneEntrypointMax = 255;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneImageDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneRuntimeVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackagesItemNameMax = 200;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackagesItemVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackagesItemSha256RegExp =
+  new RegExp("^[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackageLockDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneModelModelIdMax = 255;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneModelMaxOutputTokensMax = 8192;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneConnectionRevisionMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneToolsDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneRetrievalFixtureDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneStateSchemaMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneCheckpointDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneResetEntrypointMax = 255;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneObservableBoundariesMax = 7;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextModelModelIdMax = 255;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextModelMaxOutputTokensMax = 8192;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextJudgeModelIdMax = 255;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextJudgeMaxOutputTokensMax = 8192;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextHarnessVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextAdapterVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextEvaluatorVersionMax = 100;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemAnnotationRevisionMin = 0;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketExternalPipelineOneUrlMax = 2000;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketExternalPipelineOneConfigurationIdentityMax = 255;
+
+export const modelHubSkillsLabelsRollbackCreateBodyPacketExternalPipelineOneDecisionMax = 2000;
+
+export const modelHubSkillsLabelsRollbackCreateBodyExpectedFingerprintRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+export const modelHubSkillsLabelsRollbackCreateBodyRecipientIdsMax = 20;
+
+export const ModelHubSkillsLabelsRollbackCreateBody = zod.object({
+  event_id: zod.string().uuid(),
+  expected_version: zod.number().min(1),
+  expected_release_revision: zod
+    .number()
+    .min(modelHubSkillsLabelsRollbackCreateBodyExpectedReleaseRevisionMin),
+  expected_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsLabelsRollbackCreateBodyExpectedDigestRegExp),
+  note: zod
+    .string()
+    .max(modelHubSkillsLabelsRollbackCreateBodyNoteMax)
+    .default(modelHubSkillsLabelsRollbackCreateBodyNoteDefault),
+  packet: zod
+    .object({
+      schema: zod
+        .number()
+        .min(1)
+        .max(modelHubSkillsLabelsRollbackCreateBodyPacketSchemaMax),
+      subject_kind: zod.enum(["skill", "agent_context"]),
+      subject_id: zod.string().uuid(),
+      candidate_version_id: zod.string().uuid(),
+      candidate_digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsLabelsRollbackCreateBodyPacketCandidateDigestRegExp,
+        ),
+      transition: zod.object({
+        expected_version: zod.number().min(1).nullable(),
+        version: zod.number().min(1),
+        expected_release_revision: zod
+          .number()
+          .min(
+            modelHubSkillsLabelsRollbackCreateBodyPacketTransitionExpectedReleaseRevisionMin,
+          ),
+        expected_security_revision: zod
+          .number()
+          .min(
+            modelHubSkillsLabelsRollbackCreateBodyPacketTransitionExpectedSecurityRevisionMin,
+          ),
+        expected_impact_fingerprint: zod
+          .string()
+          .min(1)
+          .regex(
+            modelHubSkillsLabelsRollbackCreateBodyPacketTransitionExpectedImpactFingerprintRegExp,
+          ),
+        label: zod
+          .string()
+          .min(1)
+          .regex(
+            modelHubSkillsLabelsRollbackCreateBodyPacketTransitionLabelRegExp,
+          ),
+      }),
+      target: zod.union([
+        zod.object({
+          binding_id: zod.string().uuid().nullable(),
+          environment_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubSkillsLabelsRollbackCreateBodyPacketTargetOneEnvironmentIdMax,
+            )
+            .nullable(),
+          revision: zod
+            .number()
+            .min(
+              modelHubSkillsLabelsRollbackCreateBodyPacketTargetOneRevisionMin,
+            ),
+          configuration_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsLabelsRollbackCreateBodyPacketTargetOneConfigurationDigestRegExp,
+            ),
+        }),
+        zod.null(),
+      ]),
+      evidence: zod.array(
+        zod.object({
+          schema: zod
+            .number()
+            .min(1)
+            .max(
+              modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemSchemaMax,
+            ),
+          source_id: zod.string().uuid(),
+          subject_kind: zod.enum(["skill", "agent_context"]),
+          subject_id: zod.string().uuid(),
+          candidate_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemCandidateDigestRegExp,
+            ),
+          execution_fingerprint: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemExecutionFingerprintRegExp,
+            ),
+          status: zod.enum([
+            "completed",
+            "failed",
+            "cancelled",
+            "timed_out",
+            "interrupted",
+          ]),
+          visibility: zod.enum(["private", "workspace"]),
+          payload_expires_at: zod.string().datetime({ offset: true }),
+          configuration: zod.object({
+            schema: zod
+              .number()
+              .min(1)
+              .max(
+                modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationSchemaMax,
+              ),
+            digest: zod
+              .string()
+              .min(1)
+              .regex(
+                modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationDigestRegExp,
+              ),
+            native: zod
+              .union([
+                zod.object({
+                  code_commit: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneCodeCommitRegExp,
+                    ),
+                  code_digest: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneCodeDigestRegExp,
+                    ),
+                  entrypoint: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneEntrypointMax,
+                    ),
+                  image_digest: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneImageDigestRegExp,
+                    ),
+                  runtime_version: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneRuntimeVersionMax,
+                    ),
+                  packages: zod.array(
+                    zod.object({
+                      name: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackagesItemNameMax,
+                        ),
+                      version: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackagesItemVersionMax,
+                        ),
+                      sha256: zod
+                        .string()
+                        .min(1)
+                        .regex(
+                          modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackagesItemSha256RegExp,
+                        ),
+                    }),
+                  ),
+                  package_lock_digest: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOnePackageLockDigestRegExp,
+                    ),
+                  model: zod.object({
+                    model_id: zod
+                      .string()
+                      .min(1)
+                      .max(
+                        modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneModelModelIdMax,
+                      ),
+                    temperature: zod.number(),
+                    max_output_tokens: zod
+                      .number()
+                      .min(1)
+                      .max(
+                        modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneModelMaxOutputTokensMax,
+                      ),
+                  }),
+                  connection_id: zod.string().uuid(),
+                  connection_revision: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneConnectionRevisionMax,
+                    ),
+                  tools_digest: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneToolsDigestRegExp,
+                    ),
+                  retrieval_fixture_digest: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneRetrievalFixtureDigestRegExp,
+                    ),
+                  state_schema: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneStateSchemaMax,
+                    ),
+                  checkpoint_digest: zod
+                    .string()
+                    .min(1)
+                    .regex(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneCheckpointDigestRegExp,
+                    ),
+                  side_effect_policy: zod.enum([
+                    "read_only",
+                    "fixture_only",
+                    "idempotent_approved",
+                  ]),
+                  reset_entrypoint: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneResetEntrypointMax,
+                    ),
+                  context_mount: zod.enum(["/fi_context/"]),
+                  observable_boundaries: zod
+                    .array(
+                      zod.enum([
+                        "catalog",
+                        "child_selection",
+                        "root_delivery",
+                        "file_delivery",
+                        "model_request",
+                        "tool_result",
+                        "checkpoint",
+                      ]),
+                    )
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationNativeOneObservableBoundariesMax,
+                    ),
+                }),
+                zod.null(),
+              ])
+              .optional(),
+            text: zod
+              .object({
+                model: zod.object({
+                  model_id: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextModelModelIdMax,
+                    ),
+                  temperature: zod.number(),
+                  max_output_tokens: zod
+                    .number()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextModelMaxOutputTokensMax,
+                    ),
+                }),
+                judge: zod.object({
+                  model_id: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextJudgeModelIdMax,
+                    ),
+                  temperature: zod.number(),
+                  max_output_tokens: zod
+                    .number()
+                    .min(1)
+                    .max(
+                      modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextJudgeMaxOutputTokensMax,
+                    ),
+                }),
+                harness_version: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextHarnessVersionMax,
+                  ),
+                adapter_version: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextAdapterVersionMax,
+                  ),
+                evaluator_version: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemConfigurationTextEvaluatorVersionMax,
+                  ),
+              })
+              .optional(),
+          }),
+          annotation_revision: zod
+            .number()
+            .min(
+              modelHubSkillsLabelsRollbackCreateBodyPacketEvidenceItemAnnotationRevisionMin,
+            ),
+          source: zod.enum(["skills_text", "simulation_native"]),
+        }),
+      ),
+      external_pipeline: zod.union([
+        zod.object({
+          url: zod
+            .string()
+            .url()
+            .min(1)
+            .max(
+              modelHubSkillsLabelsRollbackCreateBodyPacketExternalPipelineOneUrlMax,
+            ),
+          configuration_identity: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubSkillsLabelsRollbackCreateBodyPacketExternalPipelineOneConfigurationIdentityMax,
+            ),
+          decision: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubSkillsLabelsRollbackCreateBodyPacketExternalPipelineOneDecisionMax,
+            ),
+          trust: zod.enum(["operator_recorded_unimported"]),
+          recorded_by: zod.string().uuid(),
+        }),
+        zod.null(),
+      ]),
+    })
+    .optional(),
+  expected_fingerprint: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsLabelsRollbackCreateBodyExpectedFingerprintRegExp)
+    .optional(),
+  recipient_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(modelHubSkillsLabelsRollbackCreateBodyRecipientIdsMax)
+    .optional(),
+});
+
+export const ModelHubSkillsLabelsRollbackCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    path: zod.enum(["label_move", "release_request"]),
+    label: zod
+      .object({
+        name: zod.string().min(1),
+        version: zod.number(),
+        version_id: zod.string().uuid(),
+        updated_at: zod.string().datetime({ offset: true }),
+        updated_by: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        is_protected: zod.boolean().optional(),
+        can_move: zod.boolean().optional(),
+        can_remove: zod.boolean().optional(),
+        release_revision: zod.number(),
+      })
+      .optional(),
+    event_id: zod.string().uuid().optional(),
+    request: zod
+      .object({
+        revision: zod.number().min(1),
+        id: zod.string().uuid(),
+        status: zod.string().min(1),
+      })
+      .optional(),
+  }),
+});
+
+/**
+ * Read-only reconciliation of one keyed rollback send by its sender.
+ */
+export const ModelHubSkillsLabelsRollbackReceiptsReadParams = zod.object({
+  skill_id: zod.string().uuid(),
+  label: zod.string(),
+  operation_key: zod.string().uuid(),
+});
+
+export const ModelHubSkillsLabelsRollbackReceiptsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    path: zod.enum(["label_move", "release_request"]),
+    operation_key: zod.string().uuid(),
+    rolled_back_event_id: zod.string().uuid(),
+    event_id: zod.string().uuid().optional(),
+    request: zod
+      .object({
+        revision: zod.number().min(1),
+        id: zod.string().uuid(),
+        status: zod.string().min(1),
+      })
+      .optional(),
+    recipient_ids: zod.array(zod.string().uuid()).optional(),
+  }),
 });
 
 export const ModelHubSkillsSourceListParams = zod.object({
