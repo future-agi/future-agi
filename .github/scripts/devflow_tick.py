@@ -135,13 +135,17 @@ NOT_BASE_SIGNALS = frozenset({
     "backend / Extended overlay cloud tests",
     "Base-health breaker",
 })
-# The terminal inventory qualification checks every shard's receipt, so it also
-# fails ("unsuccessful producer") whenever one of its shards failed, and that
-# shard is counted itself. Counted only when no shard of its run failed: then
-# its failure is its own (shards disagree, or a receipt is missing). A shard's
-# hosted rerun (a preempted GCE shard run again) is a shard too.
+# Two checks read every shard's records: the terminal inventory qualification
+# (each shard's receipt, "unsuccessful producer") and the collection comparison
+# (each shard's collection record, "found 41 records for 42 shards"). Each also
+# fails whenever a shard of its run failed or never finished, and a failed shard
+# is counted itself. Counted only when every shard of the run finished green:
+# then the failure is the check's own (shards disagree, or a record is missing).
+# A shard's hosted rerun (a preempted GCE shard run again) is a shard too.
 INVENTORY_JOB = "Backend terminal inventory qualification"
+SHARD_CHECKS = frozenset({INVENTORY_JOB, "Every shard collected the same tests"})
 SHARD_JOB = re.compile(r" shard \d+(?: \(hosted rerun\))?$")
+SHARD_UNFINISHED = frozenset({"failure", "cancelled", "timed_out"})
 BREAKER_LABEL = "base-red"
 BREAKER_TITLE = "Base looks red: "
 VARIABLE_NAME = "APPROVAL_MODE_TIGHT"
@@ -233,13 +237,13 @@ def queue_failures(
     out = []
     for r in runs:
         jobs = jobs_by_run.get(r["id"], [])
-        shard_failed = any(j.get("conclusion") == "failure" and SHARD_JOB.search(j["name"]) for j in jobs)
+        shard_failed = any(j.get("conclusion") in SHARD_UNFINISHED and SHARD_JOB.search(j["name"]) for j in jobs)
         for j in jobs:
             if (
                 j.get("status", "completed") == "completed"
                 and j.get("conclusion") == "failure"
                 and j["name"] not in NOT_BASE_SIGNALS
-                and not (shard_failed and j["name"].removeprefix(GCE_SHARD_PREFIX) == INVENTORY_JOB)
+                and not (shard_failed and j["name"].removeprefix(GCE_SHARD_PREFIX) in SHARD_CHECKS)
             ):
                 out.append({
                     "job": prefix + j["name"], "pr": None if dev else pr_number(r), "workflow": r.get("path"),

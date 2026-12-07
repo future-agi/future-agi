@@ -648,17 +648,42 @@ class RollupRuns(unittest.TestCase):
         fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
         self.assertEqual({f["job"] for f in fails}, {"backend / pytest shard 4 (hosted rerun)"})
 
+    def test_the_collection_check_red_with_its_shards_is_not_a_base_signal(self):
+        # The non-green jobs of queue runs 47792691539 (#6602), 47733721267 (#6527) and
+        # 47792684836 (#6594): a shard failed or was cancelled before uploading its
+        # collection record, and "Every shard collected the same tests" failed with it.
+        def jobs(*shards):
+            return [{"name": "backend / " + name, "status": "completed", "conclusion": conclusion,
+                     "completed_at": "2026-11-26T11:30:00Z"}
+                    for name, conclusion in [*shards, ("Backend terminal inventory qualification", "failure"),
+                                             ("Every shard collected the same tests", "failure"),
+                                             ("Backend Tests Pass", "failure")]]
+        queue = [group(n, pr, f"{n:040x}") for n, pr in ((1, 6602), (2, 6527), (3, 6594))]
+        by_run = {
+            1: jobs(("pytest shard 10", "failure"), ("pytest shard 11", "cancelled")),
+            2: jobs(("metrics shard 18", "failure")),
+            3: jobs(("pytest shard 4", "cancelled"), ("pytest shard 5", "failure"), ("pytest shard 10", "failure")),
+        }
+        named = {f["job"] for f in t.queue_failures(queue, by_run)}
+        self.assertNotIn("backend / Every shard collected the same tests", named)
+        self.assertEqual(t.detect_breaker(t.queue_failures(queue, by_run), NOW), [])
+        # A shard that never finished (cancelled) is enough on its own.
+        cancelled = {n: [j for j in by_run[1] if not j["name"].endswith("shard 10")] for n in (1, 2, 3)}
+        self.assertEqual(t.queue_failures(queue, cancelled), [])
+
     def test_the_inventory_job_red_on_its_own_still_counts(self):
         # No shard failed, so its failure is its own (shards disagree, a receipt is missing).
-        jobs = [{"name": t.INVENTORY_JOB, "status": "completed", "conclusion": "failure",
-                 "completed_at": "2026-11-26T11:30:00Z"},
+        jobs = [{"name": name, "status": "completed", "conclusion": "failure",
+                 "completed_at": "2026-11-26T11:30:00Z"}
+                for name in (t.INVENTORY_JOB, "Every shard collected the same tests")] + [
                 {"name": "pytest shard 3", "status": "completed", "conclusion": "success",
                  "completed_at": "2026-11-26T11:30:00Z"}]
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
         fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
         self.assertEqual(t.detect_breaker(fails, NOW),
-                         [{"job": "backend / " + t.INVENTORY_JOB, "prs": [80, 81, 82]}])
+                         [{"job": "backend / " + t.INVENTORY_JOB, "prs": [80, 81, 82]},
+                          {"job": "backend / Every shard collected the same tests", "prs": [80, 81, 82]}])
 
     def test_a_red_dev_push_run_and_one_rollup_red_trip(self):
         dev = Cascade().dev_failures()
