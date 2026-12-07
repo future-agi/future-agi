@@ -258,7 +258,9 @@ class GatewayProvidersResponseSerializer(serializers.Serializer):
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
-    enabled = serializers.BooleanField()
+    enabled = serializers.BooleanField(
+        help_text="The organization MCP configuration flag, not connection health."
+    )
     sessions = serializers.IntegerField()
     tools = serializers.IntegerField()
     resources = serializers.IntegerField()
@@ -266,9 +268,8 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
     servers = serializers.ListField(
         child=serializers.JSONField(),
         help_text=(
-            "Gateway MCP server statuses are adapter-specific objects; the "
-            "Django fallback normalizes configured servers to objects with id "
-            "and status."
+            "Organization server configurations, each with an id and status. "
+            "A configured server has not been connected by saving it."
         ),
     )
 
@@ -334,6 +335,18 @@ class GatewayMutationResultSerializer(serializers.Serializer):
 class GatewayMutationResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = GatewayMutationResultSerializer()
+
+
+class GatewayMCPServerUpdateResultSerializer(GatewayMutationResultSerializer):
+    config_saved = serializers.BooleanField()
+    gateway_synced = serializers.BooleanField(
+        help_text="Configuration sync only; this does not confirm an MCP connection."
+    )
+    connection_state = serializers.ChoiceField(choices=("not_attempted",))
+
+
+class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer):
+    result = GatewayMCPServerUpdateResultSerializer()
 
 
 class GatewayConfigPatchRequestSerializer(serializers.Serializer):
