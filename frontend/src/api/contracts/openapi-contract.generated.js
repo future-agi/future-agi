@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1462,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -1296,6 +1296,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/InviteCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/organization/invite/accept/": {
+      post: {
+        operationId: "accounts_organization_invite_accept_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InviteAcceptWithToken",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RBACMessageResponse",
           },
           400: {
             $ref: "#/definitions/AccountsErrorResponse",
@@ -97219,6 +97253,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InviteAcceptWithToken: {
+      required: ["token"],
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
     InviteCancel: {
       required: ["invite_id"],
       type: "object",
@@ -98387,6 +98433,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         recaptcha_response: {
           title: "Recaptcha response",
+          type: "string",
+        },
+        invite_token: {
+          title: "Invite token",
           type: "string",
         },
       },

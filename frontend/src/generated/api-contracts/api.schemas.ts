@@ -755,8 +755,12 @@ export interface InviteCreateResponseApi {
   result: InviteCreateResultApi;
 }
 
-export interface InviteCancelApi {
-  invite_id: string;
+export interface InviteAcceptWithTokenApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  token: string;
 }
 
 export interface RBACMessageResultApi {
@@ -767,6 +771,10 @@ export interface RBACMessageResultApi {
 export interface RBACMessageResponseApi {
   status: boolean;
   result: RBACMessageResultApi;
+}
+
+export interface InviteCancelApi {
+  invite_id: string;
 }
 
 export type InviteResendApiOrgLevel =
@@ -1347,6 +1355,7 @@ export interface LoginRequestApi {
   password: string;
   remember_me?: boolean;
   recaptcha_response?: string;
+  invite_token?: string;
 }
 
 export interface TokenRefreshRequestApi {

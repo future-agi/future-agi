@@ -908,6 +908,7 @@ import type {
   IntegrationsConnectionsSlackChannelsListParams,
   IntegrationsSyncLogsListParams,
   InvestigationControlErrorApi,
+  InviteAcceptWithTokenApi,
   InviteCancelApi,
   InviteCreateApi,
   InviteCreateResponseApi,
@@ -3046,6 +3047,11 @@ export const getAccountsAcceptInvitationReadUrl = (
        frontend can render a "Set Password" page.
 POST — set the user's password, activate the account, accept the invite,
        and return JWT tokens for auto-login.
+
+An account that is active already has a password, and may have a second
+sign-in step: for it the link records nothing. GET and POST both answer
+403 ``sign_in_required`` and leave the link usable; after a normal sign-in
+the client sends the link's token to ``InviteAcceptWithTokenAPIView``.
  * @summary Accept an invitation link.
  */
 export const accountsAcceptInvitationRead = async (
@@ -3128,6 +3134,11 @@ export const getAccountsAcceptInvitationCreateUrl = (
        frontend can render a "Set Password" page.
 POST — set the user's password, activate the account, accept the invite,
        and return JWT tokens for auto-login.
+
+An account that is active already has a password, and may have a second
+sign-in step: for it the link records nothing. GET and POST both answer
+403 ``sign_in_required`` and leave the link usable; after a normal sign-in
+the client sends the link's token to ``InviteAcceptWithTokenAPIView``.
  * @summary Accept an invitation link.
  */
 export const accountsAcceptInvitationCreate = async (
@@ -5350,6 +5361,88 @@ export const accountsOrganizationInviteCreate = async (
   );
 };
 
+export type accountsOrganizationInviteAcceptCreateResponse200 = {
+  data: RBACMessageResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponseSuccess =
+  accountsOrganizationInviteAcceptCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteAcceptCreateResponseError = (
+  | accountsOrganizationInviteAcceptCreateResponse400
+  | accountsOrganizationInviteAcceptCreateResponse401
+  | accountsOrganizationInviteAcceptCreateResponse403
+  | accountsOrganizationInviteAcceptCreateResponse404
+  | accountsOrganizationInviteAcceptCreateResponse500
+  | accountsOrganizationInviteAcceptCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse =
+  | accountsOrganizationInviteAcceptCreateResponseSuccess
+  | accountsOrganizationInviteAcceptCreateResponseError;
+
+export const getAccountsOrganizationInviteAcceptCreateUrl = () => {
+  return `/accounts/organization/invite/accept/`;
+};
+
+/**
+ * Accept an invite for an account that is active already: the token of the
+invite link emailed to the address, under a full sign-in of the account
+by any way it signs in (``accept_invite_with_token``). An invite list
+shown in the product carries no token, so it cannot accept on its own.
+
+Every refusal gets the same answer.
+ * @summary POST /accounts/organization/invite/accept/
+ */
+export const accountsOrganizationInviteAcceptCreate = async (
+  inviteAcceptWithTokenApi: InviteAcceptWithTokenApi,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteAcceptCreateResponse> => {
+  return apiMutator<accountsOrganizationInviteAcceptCreateResponse>(
+    getAccountsOrganizationInviteAcceptCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(inviteAcceptWithTokenApi),
+    },
+  );
+};
+
 export type accountsOrganizationInviteCancelDeleteResponse200 = {
   data: RBACMessageResponseApi;
   status: 200;
@@ -5667,8 +5760,14 @@ organization turned it off (``User.deactivation_source``). With
 turned back on when this organization holds its only membership. One
 turned off by staff never is. Any other such account gets the
 no-deactivated-membership answer, and the only change is that an invite
-still pending for it here is cancelled, along with the membership that
-was waiting on it.
+still pending for it here is cancelled; its membership stays as it is.
+
+Turning an organization membership back on takes an organization Admin
+or Owner of this organization (``is_org_admin_here``): it is the one way
+a membership comes back on without the person's own accept. A Workspace
+Admin below org Admin only turns back on workspace rows, in workspaces
+they administer, of a member whose organization membership is active
+(``_restore_in_managed_workspaces``).
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const accountsOrganizationMembersReactivateCreate = async (

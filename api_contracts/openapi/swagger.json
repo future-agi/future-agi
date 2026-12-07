@@ -695,7 +695,7 @@
             "get": {
                 "operationId": "accounts_accept-invitation_read",
                 "summary": "Accept an invitation link.",
-                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
+                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.\n\nAn account that is active already has a password, and may have a second\nsign-in step: for it the link records nothing. GET and POST both answer\n403 ``sign_in_required`` and leave the link usable; after a normal sign-in\nthe client sends the link's token to ``InviteAcceptWithTokenAPIView``.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -748,7 +748,7 @@
             "post": {
                 "operationId": "accounts_accept-invitation_create",
                 "summary": "Accept an invitation link.",
-                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
+                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.\n\nAn account that is active already has a password, and may have a second\nsign-in step: for it the link records nothing. GET and POST both answer\n403 ``sign_in_required`` and leave the link usable; after a normal sign-in\nthe client sends the link's token to ``InviteAcceptWithTokenAPIView``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -2557,6 +2557,73 @@
             },
             "parameters": []
         },
+        "/accounts/organization/invite/accept/": {
+            "post": {
+                "operationId": "accounts_organization_invite_accept_create",
+                "summary": "POST /accounts/organization/invite/accept/",
+                "description": "Accept an invite for an account that is active already: the token of the\ninvite link emailed to the address, under a full sign-in of the account\nby any way it signs in (``accept_invite_with_token``). An invite list\nshown in the product carries no token, so it cannot accept on its own.\n\nEvery refusal gets the same answer.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InviteAcceptWithToken"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RBACMessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/organization/invite/cancel/": {
             "delete": {
                 "operationId": "accounts_organization_invite_cancel_delete",
@@ -2826,7 +2893,7 @@
             "post": {
                 "operationId": "accounts_organization_members_reactivate_create",
                 "summary": "POST /accounts/organization/members/reactivate/",
-                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled, along with the membership that\nwas waiting on it.",
+                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled; its membership stays as it is.\n\nTurning an organization membership back on takes an organization Admin\nor Owner of this organization (``is_org_admin_here``): it is the one way\na membership comes back on without the person's own accept. A Workspace\nAdmin below org Admin only turns back on workspace rows, in workspaces\nthey administer, of a member whose organization membership is active\n(``_restore_in_managed_workspaces``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -117386,16 +117453,17 @@
                 }
             }
         },
-        "InviteCancel": {
+        "InviteAcceptWithToken": {
             "required": [
-                "invite_id"
+                "token"
             ],
             "type": "object",
             "properties": {
-                "invite_id": {
-                    "title": "Invite id",
+                "token": {
+                    "title": "Token",
                     "type": "string",
-                    "format": "uuid"
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
@@ -117425,6 +117493,19 @@
                 },
                 "result": {
                     "$ref": "#/definitions/RBACMessageResult"
+                }
+            }
+        },
+        "InviteCancel": {
+            "required": [
+                "invite_id"
+            ],
+            "type": "object",
+            "properties": {
+                "invite_id": {
+                    "title": "Invite id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -119063,6 +119144,10 @@
                 },
                 "recaptcha_response": {
                     "title": "Recaptcha response",
+                    "type": "string"
+                },
+                "invite_token": {
+                    "title": "Invite token",
                     "type": "string"
                 }
             }
