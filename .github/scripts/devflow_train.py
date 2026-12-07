@@ -71,10 +71,14 @@ One tick reads GitHub, plans, and (live mode only) acts:
    enqueued alone that would ride if it were not queued fills the batches
    after the others: QUEUED, not jumped or solo, at least one build round
    behind every entry GitHub builds, back of the queue first, at most
-   DEVFLOW_TRAIN_MAX_ADOPT_PER_TICK, once per head. The train dequeues it
-   only when a batch takes it, and comments where it went. A refused
-   dequeue pauses adoption for ADOPT_PAUSE_SECONDS and changes nothing
-   else; a dequeued one that no rollup took is enqueued again.
+   DEVFLOW_TRAIN_MAX_ADOPT_PER_TICK, once per head. Its mergeability may
+   be UNKNOWN (GitHub stops working it out for a queued pull request once
+   dev moves); only CONFLICTING holds it. The train builds the rollup from
+   its head first and dequeues it after, then comments where it went, so a
+   kill leaves it queued or in a rollup. A merge conflict leaves it queued
+   with no label. A failed dequeue pauses adoption for ADOPT_PAUSE_SECONDS,
+   gives back the batch's dequeued ones and closes the rollup (it stays
+   open if one cannot be enqueued again).
 
 Dark mode (the default) only prints the plan. Live mode needs the train App
 (TRAIN_APP_ID, TRAIN_APP_PRIVATE_KEY: branch, merges, pull request, labels,
@@ -249,6 +253,9 @@ RETRY_WAIT_SECONDS = 3 * 3600
 ASK_AGAIN_SECONDS = 30 * 60
 # After GitHub refuses a dequeue, the loop adopts nothing for this long.
 ADOPT_PAUSE_SECONDS = 30 * 60
+# What a GitHub call raises: an error answer, a network failure or timeout
+# (OSError), or a broken HTTP answer.
+WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
 
 
 def env_int(name: str, default: int) -> int:
@@ -693,10 +700,15 @@ class Alone(str):
 UNKNOWN_MERGE = "mergeability not known yet"
 
 
-def exclusion(m: dict, cfg: Config, reserved: dict, dev_sha: str | None = None) -> str | None:
+def exclusion(
+    m: dict, cfg: Config, reserved: dict, dev_sha: str | None = None, adopt: bool = False
+) -> str | None:
     """Why this candidate cannot ride a batch now, or None. An Alone reason
     sends it to the queue by itself; any other reason holds it. `dev_sha` is
-    dev's tip, for train:conflict."""
+    dev's tip, for train:conflict. `adopt`: judged for adoption out of the
+    merge queue. GitHub stops working out mergeability for a queued pull
+    request once dev moves, so UNKNOWN passes and only CONFLICTING holds;
+    the merges API finds a real conflict when the rollup is built."""
     if m["number"] in reserved:
         return f"in rollup #{reserved[m['number']]}"
     if m["draft"]:
@@ -710,7 +722,7 @@ def exclusion(m: dict, cfg: Config, reserved: dict, dev_sha: str | None = None) 
         return "red alone on this head"
     if CONFLICT_LABEL in m["labels"] and m["conflict"] == (m["head_sha"], dev_sha):
         return "conflicted in a rollup on this head and this dev: waits for either to move"
-    if m["in_queue"]:
+    if m["in_queue"] and not adopt:
         return "already in the merge queue"
     if m["auto_merge"]:
         return "auto-merge is on: GitHub lands it alone"
@@ -730,7 +742,7 @@ def exclusion(m: dict, cfg: Config, reserved: dict, dev_sha: str | None = None) 
         )
     if m["mergeable"] == "CONFLICTING":
         return "conflicts with dev"
-    if m["mergeable"] != "MERGEABLE":
+    if m["mergeable"] != "MERGEABLE" and not (adopt and m["mergeable"] == "UNKNOWN"):
         return f"{UNKNOWN_MERGE} ({m['mergeable']})"
     # The only rules that cost API calls (see needs_checks).
     bad = {name: state for name, state in m["checks"].items() if state != "success"}
@@ -814,12 +826,17 @@ def needs_checks(node: dict, required: list, cfg: Config, adopt: bool = False) -
         return False
     m = member_view(node, required, cfg.train_login)
     m["checks"] = {r["context"]: "success" for r in required}
-    if adopt:
-        if m["adopted_sha"] == m["head_sha"]:
-            return False
-        m["in_queue"] = False
-    reason = exclusion(m, cfg, {})
+    if adopt and m["adopted_sha"] == m["head_sha"]:
+        return False
+    reason = exclusion(m, cfg, {}, adopt=adopt)
     return reason is None or (not adopt and isinstance(reason, Alone))
+
+
+def adopt_conflicted(data: dict, number: int, head: str | None, dev_sha: str | None) -> bool:
+    """A queued pull request whose merge into a rollup conflicted in this
+    loop on this head and this dev. It stays in the queue with no label
+    (Live.open_rollup) and is not tried again until either moves."""
+    return (data.get("adopt_conflicts") or {}).get(number) == (head, dev_sha)
 
 
 def adoptable(repo: dict) -> list:
@@ -1448,7 +1465,8 @@ def plan(
     no_queue = repo.get("mergeQueue") is None
     # Members show as merged only when the rollup lands with a merge commit:
     # under squash or rebase they stay open and ride again. Any other method,
-    # or none read, pauses the train like no queue.
+    # or none read, pauses the train like no queue. GitHub.gather fills
+    # `configuration` from the branch rules API.
     method = ((repo.get("mergeQueue") or {}).get("configuration") or {}).get("mergeMethod")
     wrong_method = not no_queue and method != "MERGE"
     queue = [
@@ -1542,7 +1560,9 @@ def plan(
             break
         if m is None or m["adopted_sha"] == m["head_sha"] or number in held:
             continue
-        if exclusion({**m, "in_queue": False}, cfg, reserved, dev_sha) is None and not migration_clash(m, claims):
+        if adopt_conflicted(data, number, m["head_sha"], dev_sha):
+            continue
+        if exclusion(m, cfg, reserved, dev_sha, adopt=True) is None and not migration_clash(m, claims):
             adopted.append(m)
             positions[number] = position
     batches = [] if stopped else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch)
@@ -1647,12 +1667,12 @@ PAGE = "{{ pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}"
 
 
 def queue_query() -> str:
-    """Dev's tip, the queue's merge method and build size, and one page of
-    its entries: place, state, and the files each adds."""
+    """Dev's tip and one page of its queue's entries: place, state, and the
+    files each adds. The queue's settings come from GitHub.queue_settings."""
     return REPO_VARS.format(
         ", $after: String",
         f'dev: ref(qualifiedName: "refs/heads/{BASE}") {{ target {{ oid }} }} '
-        f'mergeQueue(branch: "{BASE}") {{ configuration {{ mergeMethod maximumEntriesToBuild }} '
+        f'mergeQueue(branch: "{BASE}") {{ '
         "entries(first: 100, after: $after) "
         + PAGE.format(
             "position state jump solo"
@@ -1707,6 +1727,8 @@ class GitHub:
         self.check_cache: dict = {}  # head sha -> (monotonic time, runs)
         self.chains: dict = {}  # rollup head sha -> [(pr, member head)] or None
         self.listings: dict = {}  # (dev sha, app) -> migration file names
+        # Paths the last graphql() call could not read (its `optional`).
+        self.unreadable: list = []
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
         """Returns (status, parsed JSON or text). Raises on any 4xx/5xx it is not told to expect."""
@@ -1762,11 +1784,44 @@ class GitHub:
             raise RuntimeError(f"{method} {path}: {status} {str(out)[:500]}")
         return out
 
-    def graphql(self, query: str, **variables):
+    def graphql(self, query: str, optional: tuple = (), **variables):
+        """The data of one query; any error raises, except a FORBIDDEN under
+        an `optional` path prefix: that field reads as null, its path goes
+        to self.unreadable, and the caller decides."""
         out = self.call("POST", "graphql", {"query": query, "variables": variables})
-        if out.get("errors"):
-            raise RuntimeError(f"GraphQL errors: {out['errors']}")
+        self.unreadable, errors = [], []
+        for err in out.get("errors") or []:
+            path = tuple(err.get("path") or ())
+            if err.get("type") == "FORBIDDEN" and any(path[: len(o)] == o for o in optional):
+                self.unreadable.append(path)
+                print(f"::warning title=train read::{'.'.join(map(str, path))} is not readable: {err.get('message')}", flush=True)
+            else:
+                errors.append(err)
+        if errors or out.get("data") is None:
+            raise RuntimeError(f"GraphQL errors: {errors or out.get('errors')}")
         return out["data"]
+
+    def queue_settings(self) -> dict:
+        """Dev's merge queue settings in the names plan() reads, from the
+        branch rules API: GITHUB_TOKEN cannot read GraphQL's
+        mergeQueue.configuration (FORBIDDEN). An unreadable answer or no
+        merge_queue rule gives {}: no merge method, so the train pauses."""
+        try:
+            rules = self.call("GET", f"repos/{self.repo}/rules/branches/{BASE}?per_page=100")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train paused::dev's merge queue rule not read: {err}", flush=True)
+            return {}
+        rule = next(
+            (r for r in rules if isinstance(r, dict) and r.get("type") == "merge_queue"), None
+        ) if isinstance(rules, list) else None
+        if rule is None:
+            print("::warning title=train paused::dev's rules have no merge_queue rule", flush=True)
+            return {}
+        params = rule.get("parameters") or {}
+        return {
+            "mergeMethod": params.get("merge_method"),
+            "maximumEntriesToBuild": params.get("max_entries_to_build"),
+        }
 
     def required_checks(self) -> list:
         """Required checks on dev, readable with a read-only token."""
@@ -1814,9 +1869,14 @@ class GitHub:
     def gather(self) -> dict:
         """Dev's tip, the queue, the open rollups and the candidates."""
         owner, name = self.repo.split("/")
-        repo = self.graphql(queue_query(), owner=owner, name=name, after=None)["repository"]
+        repo = self.graphql(
+            queue_query(), optional=(("repository", "mergeQueue"),), owner=owner, name=name, after=None
+        )["repository"]
+        if self.unreadable:  # read as no queue: the train pauses
+            repo["mergeQueue"] = None
         queue = repo.get("mergeQueue")
         if queue is not None:
+            queue["configuration"] = self.queue_settings()
             # A backed-up queue holds more than one page of entries.
             first = queue["entries"]
             queue["entries"] = {"nodes": first["nodes"]}
@@ -2052,11 +2112,15 @@ class GitHub:
         if not cfg.adopt_queued or data.get("adopt_paused") or building >= cfg.max_rollups:
             return set()
         nodes = {n["number"]: n for n in repo["admitted"]["nodes"]}
+        dev_sha = ((repo.get("dev") or {}).get("target") or {}).get("oid")
         window: set = set()
         for number, _ in adoptable(repo):
             if len(window) >= cfg.max_adopt:
                 break
-            if number in nodes and needs_checks(nodes[number], required, cfg, adopt=True):
+            node = nodes.get(number)
+            if node and adopt_conflicted(data, number, node.get("headRefOid"), dev_sha):
+                continue
+            if node and needs_checks(node, required, cfg, adopt=True):
                 window.add(number)
         return window
 
@@ -2228,6 +2292,9 @@ class Live:
         # (monotonic time, why) of the last dequeue GitHub refused: the loop
         # adopts nothing for ADOPT_PAUSE_SECONDS after it.
         self.adopt_refused: tuple | None = None
+        # pr -> (head, dev commit) of an adopted pull request whose merge
+        # into a rollup conflicted (adopt_conflicted).
+        self.adopt_conflicts: dict = {}
 
     def adoption_paused(self) -> str | None:
         if self.adopt_refused and time.monotonic() - self.adopt_refused[0] < ADOPT_PAUSE_SECONDS:
@@ -2254,15 +2321,101 @@ class Live:
 
     def dequeue(self, entry: dict) -> bool:
         """Take one queued pull request out of the merge queue for a rollup.
-        A refusal (the App may lack the permission) pauses adoption and
-        logs once; nothing else changes."""
+        A refusal (the App may lack the permission) or a network failure
+        pauses adoption and logs once; take_adopted decides the rest."""
         try:
             self.app.graphql(DEQUEUE, id=entry["id"])
             return True
-        except RuntimeError as err:
-            self.adopt_refused = (time.monotonic(), f"dequeue of #{entry['pr']} refused: {str(err)[:300]}")
+        except WRITE_ERRORS as err:
+            how = "refused" if isinstance(err, RuntimeError) else "failed"
+            self.adopt_refused = (time.monotonic(), f"dequeue of #{entry['pr']} {how}: {str(err)[:300]}")
             print(f"::warning title=train adoption paused::{self.adopt_refused[1]}", flush=True)
             return False
+
+    def take_adopted(self, out: dict, entries: list):
+        """Take a batch's adopted pull requests out of the merge queue after
+        open_rollup built the rollup from their heads (`out`). A kill at any
+        point leaves each one in the queue or in the open rollup, and the next
+        tick rebuilds a rollup with a queued member without it
+        (stale_members). If one cannot be taken, the ones already taken go
+        back to the queue first, then the rollup closes. If its state cannot
+        be read, or one cannot be enqueued again, the rollup stays open for
+        that rule."""
+        number = out.get("opened")
+        inside = [e for e in entries if number and e["pr"] in out.get("included", ())]
+        for e in entries:
+            if e not in inside:
+                e["done"] = "left in the queue: " + (
+                    "it conflicts with dev or its batch"
+                    if e["pr"] in out.get("conflicts", ())
+                    else "the rollup did not open"
+                )
+        if not inside:
+            return
+        try:  # the queue may have moved while the rollup was built
+            fresh = self.still_queued(inside)
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train adoption::queue not read again: {err}", flush=True)
+            fresh = set()
+        # One that left the queue or moved while the rollup was built: take
+        # none, so no other loses its place in the queue.
+        stuck = next((e for e in inside if e["pr"] not in fresh), None)
+        taken, tried = [], False
+        if stuck is None:
+            for e in inside:
+                if not self.dequeue(e):
+                    stuck, tried = e, True
+                    break
+                taken.append(e)
+        if stuck is not None:
+            out_now: bool | None = False
+            if tried:  # a timeout may have dequeued it after all
+                try:
+                    out_now = stuck["pr"] not in self.still_queued([stuck])
+                except WRITE_ERRORS as err:
+                    print(f"::warning title=train adoption::#{stuck['pr']} not read again: {err}", flush=True)
+                    out_now = None
+            if out_now is None:
+                stuck["done"] = f"dequeue not confirmed: rollup #{number} stays open, rebuilt next tick if it is queued"
+                for e in inside[len(taken) + 1:]:
+                    e["done"] = f"left in the queue: rollup #{number} is rebuilt without it next tick"
+            else:
+                back = taken + ([stuck] if out_now else [])
+                why = f"#{stuck['pr']} of its batch could not be taken out of the queue"
+                # Back in the queue while the rollup still holds them, then
+                # close: a kill in between leaves them queued.
+                returned = True
+                for e in back:
+                    if self.give_back(e, why):
+                        e["done"] = f"given back: {why}"
+                    else:
+                        returned = False
+                        e["done"] = f"rollup #{number}: could not enqueue it again"
+                for e in inside[len(back):]:
+                    e["done"] = (
+                        "left in the queue"
+                        if e["pr"] in fresh
+                        else "not taken: it left the queue or moved while the rollup was built"
+                    )
+                if not returned:
+                    # Closing would leave it in neither place. The rollup
+                    # stays open; a queued member makes the next tick rebuild it.
+                    print(f"::warning title=train adoption::rollup #{number} stays open: a give-back failed", flush=True)
+                    return
+                try:
+                    self.close(
+                        {"number": number, "id": out.get("id"), "in_queue": False, "branch": out.get("branch")},
+                        f"Closed by the batch train: {why}. Its members ride a later rollup.",
+                    )
+                except WRITE_ERRORS as err:  # a queued member: the next tick rebuilds it
+                    print(f"::warning title=train close #{number}::{err}", flush=True)
+                return
+        for e in taken:
+            e["done"] = f"rollup #{number}"
+            try:
+                self.adopted(e, number)
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train adopted #{e['pr']}::{err}", flush=True)
 
     def adopted(self, entry: dict, rollup: int):
         self.comment(
@@ -2276,15 +2429,17 @@ class Live:
             f" once.\n\n<!-- devflow-train:adopted pr={entry['pr']} sha={entry['head_sha']} -->",
         )
 
-    def give_back(self, entry: dict, why: str):
-        """Enqueue again an adopted pull request no rollup took. Never raises:
-        it runs while another error may be on its way up."""
+    def give_back(self, entry: dict, why: str) -> bool:
+        """Enqueue again an adopted pull request whose rollup is about to
+        close; whether the enqueue worked. Never raises."""
+        returned = True
         try:
             self.enqueue({"id": entry["id"], "head_sha": entry["head_sha"]})
             how = f"enqueued it again at `{entry['head_sha'][:12]}`, at the back of the queue"
-        except RuntimeError as err:
+        except WRITE_ERRORS as err:
             print(f"::warning title=train give back #{entry['pr']}::{err}", flush=True)
-            how = "could not enqueue it again: please enqueue it"
+            returned = False
+            how = "could not enqueue it again, so it stays in its rollup and rides the train"
         try:
             self.comment(
                 entry["pr"],
@@ -2292,8 +2447,9 @@ class Live:
                 f" {why}. It {how}. The train takes a head out of the queue only once.\n\n"
                 f"<!-- devflow-train:adopted pr={entry['pr']} sha={entry['head_sha']} -->",
             )
-        except RuntimeError as err:
+        except WRITE_ERRORS as err:
             print(f"::warning title=train give back #{entry['pr']}::{err}", flush=True)
+        return returned
 
     def open_rollup(self, members: list, parent: str | None = None) -> dict:
         """Branch from the dev tip, merge each member head server-side, open
@@ -2340,7 +2496,12 @@ class Live:
                 )
         views = {m["number"]: m for m in members}
         for pr in conflicts:
-            self.conflict(views[pr], base_sha)
+            if views[pr]["in_queue"]:
+                # An adoptee is still queued: no train:conflict. It stays in
+                # the queue and is not tried again on this head and dev.
+                self.adopt_conflicts[pr] = (views[pr]["head_sha"], base_sha)
+            else:
+                self.conflict(views[pr], base_sha)
         least = 1 if parent else max(1, min(self.cfg.min_batch, self.cfg.max_batch))
         if len(included) < least:
             # Too few to pay for a rollup's run: they re-batch next tick.
@@ -2380,6 +2541,8 @@ class Live:
                 self.unlabel(member["pr"], label)
         return {
             "opened": pr["number"],
+            "id": pr["node_id"],
+            "branch": branch,
             "conflicts": conflicts,
             "included": [m["pr"] for m in included],
         }
@@ -2614,7 +2777,9 @@ def execute(result: dict, live: Live, red_runs: dict):
             live.requeue(rollup)
         elif kind == "rebuild":
             for pr in act["drop"]:
-                if pr in members:
+                # No train:stale on a member still in the merge queue: an
+                # adoptee the train never took out, or one a person enqueued.
+                if pr in members and not members[pr]["in_queue"]:
                     live.label(pr, STALE_LABEL)
             live.close(
                 rollup,
@@ -2688,42 +2853,23 @@ def execute(result: dict, live: Live, red_runs: dict):
     if adopt and not live.adoption_paused():
         try:
             fresh = live.still_queued(list(adopt.values()))
-        except RuntimeError as err:
+        except WRITE_ERRORS as err:
             print(f"::warning title=train adoption::queue not read again, nothing adopted: {err}", flush=True)
     for batch in result["batches"]:
-        chosen, taken = [], []
+        # Build the rollup from the adoptees' heads first, take them out of
+        # the queue after (take_adopted): no order of failure leaves one
+        # outside both the queue and a rollup.
+        chosen, entries = [], []
         for pr in batch:
             if pr in adopt:
-                # Out of the queue first; a refusal leaves it queued and
-                # the batch goes on without it (open_rollup keeps the minimum).
-                if pr not in fresh or live.adoption_paused() or not live.dequeue(adopt[pr]):
+                if pr not in fresh or live.adoption_paused():
                     adopt[pr]["done"] = "left in the queue"
                     continue
-                taken.append(pr)
+                entries.append(adopt[pr])
             chosen.append(members[pr])
-        out: dict = {}
-        try:
-            if chosen:
-                out = live.open_rollup(chosen)
-        finally:
-            # A dequeued pull request is never left outside both the queue
-            # and a rollup.
-            for pr in taken:
-                if out.get("opened") and pr in out.get("included", ()):
-                    adopt[pr]["done"] = f"rollup #{out['opened']}"
-                    try:
-                        live.adopted(adopt[pr], out["opened"])
-                    except RuntimeError as err:
-                        print(f"::warning title=train adopted #{pr}::{err}", flush=True)
-                    continue
-                if not out:
-                    why = "building the rollup failed"
-                elif pr in out.get("conflicts", ()):
-                    why = "it conflicts with another pull request of the batch"
-                else:
-                    why = "the rollup did not open (too few members merged cleanly)"
-                adopt[pr]["done"] = f"given back: {why}"
-                live.give_back(adopt[pr], why)
+        out = live.open_rollup(chosen) if chosen else {}
+        if entries:
+            live.take_adopted(out, entries)
 
 
 def summary(result: dict) -> str:
@@ -2861,6 +3007,7 @@ def tick(
     before = reader.calls, live.app.calls if live else 0
     data = reader.gather()
     data["adopt_paused"] = live.adoption_paused() if live else None
+    data["adopt_conflicts"] = dict(live.adopt_conflicts) if live else {}
     if cfg.adopt_queued and data["adopt_paused"]:
         print(f"::warning title=train adoption paused::{data['adopt_paused']}", flush=True)
     filed = run_breaker(breaker, file_trips) if breaker else set()
