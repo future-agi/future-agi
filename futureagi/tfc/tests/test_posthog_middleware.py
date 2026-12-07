@@ -29,6 +29,13 @@ def test_api_request_distinct_id_is_the_user_id_not_the_email(monkeypatch):
     from analytics.posthog_util import PostHogTracker
 
     monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    # Analytics on, whatever off switch the shell or CI exports.
+    for name in (
+        "DO_NOT_TRACK",
+        "FUTURE_AGI_ANALYTICS",
+        "FUTURE_AGI_TELEMETRY_DISABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
     user = _authenticated_user()
     request = RequestFactory().get("/model-hub/datasets/")
     request.user = user
