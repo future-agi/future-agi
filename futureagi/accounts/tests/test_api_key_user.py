@@ -10,6 +10,7 @@ from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentic
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
     add_user,
@@ -106,6 +107,16 @@ def test_system_key_authenticates_as_its_user(authenticate, case):
         with pytest.raises(AuthenticationFailed, match=REFUSED):
             authenticate(key)
         return
+    # The key is bound to its workspace and acts only there (a user who cannot
+    # use it is refused: test_bound_key_workspace), so open it to the user.
+    if not expected.can_access_workspace(key.workspace):
+        create_workspace_membership(
+            workspace=key.workspace,
+            user=expected,
+            role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
     first, _ = authenticate(key)
     clear_workspace_context()
     # The first request may add a workspace membership; the user must not move.

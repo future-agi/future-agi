@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
+from accounts.models.workspace import Workspace
 
 # One answer for every refusal, so a caller cannot tell a wrong key pair from a
 # key whose user can no longer act.
 INVALID_API_KEY_MESSAGE = "Invalid API key or secret key"
+# One answer for every reason a key's own workspace cannot be used.
+BOUND_KEY_WORKSPACE_UNAVAILABLE = "This API key's workspace is not available"
 # Key types whose user is null: the user who minted the key acts for it.
 MINTER_ACTS_KEY_TYPES = frozenset({"coding_agent", "rl_trainer"})
 
@@ -57,3 +60,24 @@ def api_key_user(org_api_key: OrgApiKey, *, minter_acts: bool = False) -> User |
     if user is None or not user.is_active:
         return None
     return user
+
+
+def bound_key_workspace(org_api_key: OrgApiKey, user: User) -> Workspace | None:
+    """The workspace a workspace-bound key acts in, or ``None`` to refuse the key.
+
+    It is the key's own workspace while that workspace is active, not deleted,
+    in the key's organization and open to ``user``. A key bound to a workspace
+    acts only there, so callers refuse the request on ``None``.
+    """
+    workspace: Workspace | None = (
+        Workspace.objects.select_related("organization")
+        .filter(
+            id=org_api_key.workspace_id,
+            organization_id=org_api_key.organization_id,
+            is_active=True,
+        )
+        .first()
+    )
+    if workspace is None or not user.can_access_workspace(workspace):
+        return None
+    return workspace

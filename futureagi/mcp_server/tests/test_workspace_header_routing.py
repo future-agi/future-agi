@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, join, make_key, make_organization
 from mcp_server import mcp_app
@@ -136,6 +136,56 @@ def test_bound_key_ignores_the_workspace_header():
     assert context.workspace.id == default.id
 
 
+def _bound_member_tenant():
+    """A Member's key bound to a workspace they belong to, and a second workspace
+    they also belong to."""
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    member = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, owner, key_type="mcp", user=member)
+    _grant(member, key.workspace)
+    other = _workspace(organization, owner, name="Second workspace")
+    _grant(member, other)
+    return member, key, other
+
+
+def _make_bound_workspace_unusable(how, member, key):
+    workspaces = Workspace.no_workspace_objects.filter(pk=key.workspace_id)
+    if how == "deactivated":
+        workspaces.update(is_active=False)
+    elif how == "soft-deleted":
+        workspaces.update(deleted=True, deleted_at=timezone.now())
+    else:
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace_id=key.workspace_id
+        ).update(is_active=False)
+
+
+BOUND_WORKSPACE_UNUSABLE = ["deactivated", "soft-deleted", "membership removed"]
+
+
+def test_bound_member_key_acts_in_its_own_workspace():
+    member, key, other = _bound_member_tenant()
+
+    context = _authenticate(key, str(other.id))
+
+    assert context is not None
+    assert context.user.id == member.id
+    assert context.workspace.id == key.workspace_id
+
+
+@pytest.mark.parametrize("how", BOUND_WORKSPACE_UNUSABLE)
+@pytest.mark.parametrize("with_header", [True, False], ids=["header", "no-header"])
+def test_bound_key_is_refused_when_its_workspace_cannot_be_used(how, with_header):
+    member, key, other = _bound_member_tenant()
+    _make_bound_workspace_unusable(how, member, key)
+    # The member can still use ``other``; the key must still be refused.
+    assert member.can_access_workspace(other)
+
+    with pytest.raises(mcp_app.WorkspaceDenied):
+        _authenticate(key, str(other.id) if with_header else None)
+
+
 def _unusable_targets(organization, owner):
     foreign_org = Organization.objects.create(name="Other org")
     foreign = _workspace(foreign_org, owner, name="Foreign")
@@ -203,6 +253,8 @@ def _refusals():
     joined_foreign = _joined_foreign_workspace(owner)
     deleted = _soft_deleted_workspace(organization, owner)
     _, _, member_key, member_target = _member_tenant()
+    bound_member, bound_key, bound_other = _bound_member_tenant()
+    _make_bound_workspace_unusable("deactivated", bound_member, bound_key)
     return [
         ("foreign organization", key, foreign),
         ("inactive", key, inactive),
@@ -211,6 +263,7 @@ def _refusals():
         ("soft-deleted", key, str(deleted.id)),
         ("nonexistent", key, str(uuid4())),
         ("member without workspace membership", member_key, str(member_target.id)),
+        ("bound workspace deactivated", bound_key, str(bound_other.id)),
     ]
 
 

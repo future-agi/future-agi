@@ -37,7 +37,12 @@ from accounts.models.auth_token import (
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
-from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.api_key_user import (
+    BOUND_KEY_WORKSPACE_UNAVAILABLE,
+    INVALID_API_KEY_MESSAGE,
+    api_key_user,
+    bound_key_workspace,
+)
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
@@ -721,12 +726,15 @@ class APIKeyAuthentication(BaseAuthentication):
                 )
             return workspace
 
-        # First, check if this is an API key request and get workspace from API key
-        if hasattr(request, "org_api_key") and request.org_api_key:
-            org_api_key = request.org_api_key
-            if org_api_key.workspace and org_api_key.workspace.is_active:
-                if self._user_has_workspace_access(user, org_api_key.workspace):
-                    return org_api_key.workspace
+        # A key bound to a workspace acts only in that workspace, which must be
+        # active, in the key's organization and open to the acting user; otherwise
+        # the request is refused.
+        org_api_key = getattr(request, "org_api_key", None)
+        if org_api_key is not None and org_api_key.workspace_id is not None:
+            workspace = bound_key_workspace(org_api_key, user)
+            if workspace is None:
+                raise PermissionDenied(BOUND_KEY_WORKSPACE_UNAVAILABLE)
+            return workspace
 
         # Check for workspace ID in header
         workspace_id = request.headers.get("X-Workspace-Id")
