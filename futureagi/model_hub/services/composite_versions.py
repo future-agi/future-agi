@@ -144,7 +144,7 @@ def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
             f"child_template_ids: {', '.join(unknown_child_ids)}"
         )
 
-    parsed_pairs: list[tuple[str, str, uuid.UUID, uuid.UUID]] = []
+    parsed_uuids: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
     for child_id, version_id in normalized.items():
         if not version_id:
             continue
@@ -155,24 +155,24 @@ def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
             raise ValueError(
                 f"Pinned version {version_id} is invalid for child template {child_id}."
             ) from exc
-        parsed_pairs.append((child_id, version_id, child_uuid, version_uuid))
+        parsed_uuids[child_id] = (child_uuid, version_uuid)
 
-    versions_by_key: dict[tuple[str, str], EvalTemplateVersion] = {}
-    if parsed_pairs:
+    versions_by_key: dict[tuple[uuid.UUID, uuid.UUID], EvalTemplateVersion] = {}
+    if parsed_uuids:
         versions = EvalTemplateVersion.objects.filter(
-            id__in=[v_uuid for _, _, _, v_uuid in parsed_pairs],
-            eval_template_id__in=[c_uuid for _, _, c_uuid, _ in parsed_pairs],
+            id__in=[v_uuid for _, v_uuid in parsed_uuids.values()],
+            eval_template_id__in=[c_uuid for c_uuid, _ in parsed_uuids.values()],
             deleted=False,
         )
         for version in versions:
-            versions_by_key[(str(version.eval_template_id), str(version.id))] = version
+            versions_by_key[(version.eval_template_id, version.id)] = version
 
     resolved: dict[str, EvalTemplateVersion | None] = {}
     for child_id, version_id in normalized.items():
         if not version_id:
             resolved[child_id] = None
             continue
-        matched_version = versions_by_key.get((child_id, version_id))
+        matched_version = versions_by_key.get(parsed_uuids[child_id])
         if matched_version is None:
             raise ValueError(
                 f"Pinned version {version_id} is invalid for child template {child_id}."
@@ -209,25 +209,25 @@ def find_composite_children(
     for raw_id in child_ids:
         try:
             valid_ids.append(uuid.UUID(str(raw_id)))
-        except (ValueError, TypeError, AttributeError):
+        except ValueError:
             continue
     if not valid_ids:
         return {}
-    children = EvalTemplate.no_workspace_objects.filter(
-        id__in=valid_ids, deleted=False
-    ).filter(
-        Q(owner=OwnerChoices.SYSTEM.value)
-        | (
+    owner_q = Q(owner=OwnerChoices.SYSTEM.value)
+    if organization is not None:
+        owner_q |= (
             Q(owner=OwnerChoices.USER.value, organization=organization)
             & user_child_scope
         )
-    )
+    children = EvalTemplate.no_workspace_objects.filter(
+        id__in=valid_ids, deleted=False
+    ).filter(owner_q)
     return {str(child.id): child for child in children}
 
 
 def _name_for_failed_pin(error_text: str, recorded_names: dict[str, str]) -> str:
     for child_id, child_name in recorded_names.items():
-        if child_id in error_text:
+        if f"child template {child_id}" in error_text:
             return child_name
     return next(iter(recorded_names.values()), "unknown")
 
@@ -325,6 +325,13 @@ def _validate_and_apply_restore(
                 "version that no longer exists."
             ) from exc
 
+    if "aggregation_enabled" in snapshot and not isinstance(
+        snapshot["aggregation_enabled"], bool
+    ):
+        raise CompositeVersionNotRestorable(
+            "Aggregation enabled setting in this version is invalid."
+        )
+
     if "aggregation_function" in snapshot:
         agg_fn = snapshot["aggregation_function"]
         if agg_fn not in AGGREGATION_FUNCTIONS:
@@ -350,7 +357,7 @@ def _validate_and_apply_restore(
         ]
     )
 
-    update_fields: list[str] = []
+    update_fields: list[str] = ["updated_at"]
     if "aggregation_enabled" in snapshot:
         locked_parent.aggregation_enabled = snapshot["aggregation_enabled"]
         update_fields.append("aggregation_enabled")
@@ -358,7 +365,7 @@ def _validate_and_apply_restore(
         locked_parent.aggregation_function = snapshot["aggregation_function"]
         update_fields.append("aggregation_function")
     if "composite_child_axis" in snapshot:
-        locked_parent.composite_child_axis = snapshot["composite_child_axis"]
+        locked_parent.composite_child_axis = snapshot["composite_child_axis"] or ""
         update_fields.append("composite_child_axis")
     if version.pass_threshold is not None:
         locked_parent.pass_threshold = version.pass_threshold
@@ -377,6 +384,10 @@ def _validate_and_apply_restore(
 
 
 def set_composite_default(parent, version, *, organization, user_child_scope) -> None:
+    if organization is None:
+        raise CompositeVersionNotRestorable(
+            "Organization is required to restore a composite version."
+        )
     with transaction.atomic():
         locked_parent = EvalTemplate.no_workspace_objects.select_for_update().get(
             pk=parent.pk
@@ -397,6 +408,10 @@ def set_composite_default(parent, version, *, organization, user_child_scope) ->
 def restore_composite_as_new_version(
     parent, source_version, *, organization, user_child_scope, user
 ) -> EvalTemplateVersion:
+    if organization is None:
+        raise CompositeVersionNotRestorable(
+            "Organization is required to restore a composite version."
+        )
     with transaction.atomic():
         locked_parent = EvalTemplate.no_workspace_objects.select_for_update().get(
             pk=parent.pk
