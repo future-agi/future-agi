@@ -47,6 +47,7 @@ import TraceTable from "./TraceTable";
 import RerunSelectionBar from "./RerunSelectionBar";
 import { TraceGroupByPicker, TraceColumnsPicker } from "./TracePickers";
 import StatusFilterChips from "./StatusFilterChips";
+import TraceTableSkeleton from "./TraceTableSkeleton";
 import {
   buildTraceFilterFields,
   countFilterValues,
@@ -261,7 +262,7 @@ SkeletonCell.propTypes = {
 
 // While the list loads: the real head rows over scenario rows drawn as bars,
 // in the columns the table shows.
-function TraceTableSkeleton({
+function TraceRowsSkeleton({
   columns,
   scored,
   firstColumnLabel,
@@ -386,7 +387,7 @@ function TraceTableSkeleton({
     </Box>
   );
 }
-TraceTableSkeleton.propTypes = {
+TraceRowsSkeleton.propTypes = {
   columns: PropTypes.instanceOf(Set).isRequired,
   // The sub-goal and eval columns, each with the band `group` it sits under.
   scored: PropTypes.array.isRequired,
@@ -414,8 +415,10 @@ export default function RunTraceTable({
   onRerunScenarios = null,
   onRerunInRun = null,
   runTrials = 1,
+  trialsInPlan = false,
   rerunDisabledReason = null,
   onTickableChange,
+  onLoadErrorChange,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -580,6 +583,12 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
+  // The header reads the run from this table's response on this tab, so a
+  // failed calls request is its failed load too.
+  useEffect(() => {
+    onLoadErrorChange?.(error ?? null);
+  }, [error, onLoadErrorChange]);
+  useEffect(() => () => onLoadErrorChange?.(null), [onLoadErrorChange]);
   const [runTickable, setRunTickable] = useState(null);
   useEffect(() => {
     if (tickable === null) return;
@@ -946,39 +955,42 @@ export default function RunTraceTable({
       useFlexGap
       sx={{ ml: "auto" }}
     >
-      <StatusFilterChips
-        value={statusChip}
-        counts={statusCounts}
-        firstLoad={isFirstLoad}
-        chips={
-          isFirstLoad
-            ? // Before the first counts, Running only if it's the filter.
-              SCENARIO_CHIPS.filter(
-                (chip) => chip.id !== "running" || statusChip === "running",
-              )
-            : scenarioChips
-              ? SCENARIO_CHIPS
-              : undefined
-        }
-        onChange={(value) => {
-          setFilters((current) => withStatusChip(current, value, chipKey));
-          setPage(1);
-        }}
-      />
-      <TraceColumnsPicker
-        value={visibleColumns}
-        onChange={setVisibleColumns}
-        hidden={chatRun ? VOICE_ONLY_COLUMNS : undefined}
-        evals={pickerEvals}
-        hiddenEvals={hiddenEvals}
-        onHiddenEvalsChange={setHiddenEvals}
-      />
+      {/* Before the first response there are no counts and no eval columns:
+          every status at 0 and the base column count would swap for the
+          run's own a moment later, so both hold a placeholder. */}
+      {isFirstLoad ? (
+        <>
+          <Skeleton variant="rounded" width={140} height={28} />
+          <Skeleton variant="rounded" width={120} height={28} />
+        </>
+      ) : (
+        <>
+          <StatusFilterChips
+            value={statusChip}
+            counts={statusCounts}
+            chips={scenarioChips ? SCENARIO_CHIPS : undefined}
+            onChange={(value) => {
+              setFilters((current) => withStatusChip(current, value, chipKey));
+              setPage(1);
+            }}
+          />
+          <TraceColumnsPicker
+            value={visibleColumns}
+            onChange={setVisibleColumns}
+            hidden={chatRun ? VOICE_ONLY_COLUMNS : undefined}
+            evals={pickerEvals}
+            hiddenEvals={hiddenEvals}
+            onHiddenEvalsChange={setHiddenEvals}
+          />
+        </>
+      )}
       {hasSelection && (
         <RerunSelectionBar
           selectedCalls={selection.count}
           scenarioCount={tickedKeys ? tickedKeys.length : null}
           allMatching={allMatching}
           runTrials={runTrials}
+          trialsInPlan={trialsInPlan}
           disabledReason={rerunDisabledReason}
           resolveSelection={resolveSelection}
           // A new simulation keeps the selection until the new run opens (the
@@ -1053,8 +1065,10 @@ export default function RunTraceTable({
               overflowY: "auto",
             }}
           >
-            {isLoading ? (
-              <TraceTableSkeleton
+            {isFirstLoad ? (
+              <TraceTableSkeleton />
+            ) : isLoading ? (
+              <TraceRowsSkeleton
                 columns={shownColumns}
                 scored={[
                   ...(shownColumns.has("subGoalEvals")
@@ -1239,7 +1253,11 @@ RunTraceTable.propTypes = {
   // call ids and `{ onSuccess }`.
   onRerunInRun: PropTypes.func,
   runTrials: PropTypes.number,
+  // A new simulation opens the run plan, which sets its trials.
+  trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
+  // Told the calls request's error, or null once it loads or the table unmounts.
+  onLoadErrorChange: PropTypes.func,
 };

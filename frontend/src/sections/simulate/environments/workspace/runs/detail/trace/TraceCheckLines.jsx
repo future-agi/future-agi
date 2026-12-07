@@ -76,7 +76,7 @@ function evalItem(result) {
       ? "passed"
       : result.passed === false
         ? "failed"
-        : ["failed", "timed_out", "skipped"].includes(result.status)
+        : ["failed", "error", "timed_out", "skipped"].includes(result.status)
           ? "not_scored"
           : "waiting";
   return {
@@ -100,16 +100,24 @@ function countLine(kind, items, notEvaluated) {
   const failed = count("failed");
   const passed = count("passed");
   const notScored = count("not_scored");
-  const unscored = notScored ? ` · ${C.notScored(notScored)}` : "";
+  const unmeasured = count("unmeasured");
+  const extras = [
+    notScored ? C.notScored(notScored) : null,
+    unmeasured ? C.notMeasured(unmeasured) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const suffix = extras ? ` · ${extras}` : "";
   if (notEvaluated && !failed && !passed) return C.notEvaluated;
   if (!applicable.length) return C.noneApply(items.length);
+  if (unmeasured === applicable.length) return C.notMeasured(unmeasured);
   if (failed)
-    return `${C.failedOf(failed, applicable.length, someApply)}${unscored}`;
+    return `${C.failedOf(failed, applicable.length, someApply)}${suffix}`;
   if (count("waiting") === applicable.length)
     return C.waitingAll(applicable.length);
   if (passed === applicable.length)
     return C.allPassed(kind, applicable.length, someApply);
-  return `${C.passedOf(kind, passed, applicable.length, someApply)}${unscored}`;
+  return `${C.passedOf(kind, passed, applicable.length, someApply)}${suffix}`;
 }
 
 function Row({ item }) {

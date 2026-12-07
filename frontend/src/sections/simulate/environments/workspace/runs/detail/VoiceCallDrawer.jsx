@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Box,
   IconButton,
@@ -17,12 +17,16 @@ import {
 } from "src/api/simulate-environments/runDetail";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2";
 import useVoiceAudioStore from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
+import { useTrialSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import { errorTurnsOf } from "src/sections/simulate/components/logs";
+import AgentLogsPane from "./AgentLogsPane";
 import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
 import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
+import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
 import {
   CALL_TRACES_COPY,
   CALL_WORKERS_COPY,
@@ -129,6 +133,7 @@ export default function VoiceCallDrawer({
   const [chosenTab, setChosenTab] = useState(openingTab);
   const seekTo = useVoiceAudioStore((state) => state.seekTo);
   const [openStep, setOpenStep] = useState(null);
+  const [logFocus, setLogFocus] = useState(null);
   // Forgotten on another call, so stepping to it and back does not reopen the trace.
   const [traceCallId, setTraceCallId] = useState(task.id);
   // An earlier attempt's id, or null for the call itself; forgotten on another call.
@@ -137,7 +142,34 @@ export default function VoiceCallDrawer({
     setTraceCallId(task.id);
     setOpenStep(null);
     setAttempt(null);
+    setLogFocus(null);
   }
+  const isTrialLive =
+    LIVE_CALL_STATUSES.has(task.executionStatus) ||
+    TRIAL_UNDER_WAY.has(task.status);
+  const trialFailed = task.status === "error" || task.status === "failed";
+  const isLogsTab = chosenTab === "logs";
+  const trialLogQuery = useTrialSandboxLogs(task?.id, {
+    enabled: Boolean(task?.id && (isLogsTab || trialFailed)),
+    live: Boolean(isTrialLive && isLogsTab),
+  });
+  const trialLog = trialLogQuery?.log ?? trialLogQuery?.data ?? null;
+  const trialLogLoading = Boolean(trialLogQuery?.isLoading);
+  const trialLogError = trialLogQuery?.error ?? null;
+  const downloadTrialLog = trialLogQuery?.download;
+  const loadMoreTrialLog = trialLogQuery?.hasMore
+    ? trialLogQuery.loadMore
+    : undefined;
+  const trialLogLoadingMore = Boolean(trialLogQuery?.loadingMore);
+  const errorTurns = useMemo(
+    () => (trialLog ? errorTurnsOf(trialLog) : {}),
+    [trialLog],
+  );
+  const showLogsTab = Boolean(task?.id);
+  const openLogLine = useCallback((lineId) => {
+    setLogFocus(lineId || null);
+    setChosenTab("logs");
+  }, []);
   // Only an attempt of the call shown: a choice made on the previous call is never read against this one's detail.
   const chosen =
     traceCallId === task.id
@@ -180,6 +212,27 @@ export default function VoiceCallDrawer({
           />
         ),
       },
+      ...(showLogsTab
+        ? [
+            {
+              label: "Agent logs",
+              value: "logs",
+              icon: "solar:document-text-linear",
+              content: (
+                <AgentLogsPane
+                  trialLog={trialLog}
+                  focusLineId={logFocus}
+                  padded={false}
+                  loading={trialLogLoading}
+                  error={trialLogError}
+                  onDownload={trialLog ? downloadTrialLog : undefined}
+                  onLoadMore={loadMoreTrialLog}
+                  loadingMore={trialLogLoadingMore}
+                />
+              ),
+            },
+          ]
+        : []),
       ...(showWorkers
         ? [
             {
@@ -255,6 +308,14 @@ export default function VoiceCallDrawer({
     executionId,
     onTracePanelMountedChange,
     openStep,
+    showLogsTab,
+    trialLog,
+    logFocus,
+    trialLogLoading,
+    trialLogError,
+    downloadTrialLog,
+    loadMoreTrialLog,
+    trialLogLoadingMore,
   ]);
 
   if (isError) {
@@ -316,6 +377,8 @@ export default function VoiceCallDrawer({
             setOpenStep(null);
             setChosenTab(value);
           }}
+          errorTurns={errorTurns}
+          onOpenLogLine={openLogLine}
           // The product header defaults both arrows to enabled, so always pass
           // real values.
           onPrev={onPrev}
@@ -338,6 +401,7 @@ VoiceCallDrawer.propTypes = {
   task: PropTypes.shape({
     id: PropTypes.string,
     status: PropTypes.string,
+    executionStatus: PropTypes.string,
     outcomeReason: PropTypes.string,
     persona: PropTypes.string,
     sourceScenarioKey: PropTypes.string,

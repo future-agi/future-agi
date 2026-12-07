@@ -12,10 +12,22 @@ const RUN_STATE = {
   cancelled: "cancelled",
 };
 
-export const runStateFor = (status, stop) => {
+export const runStateFor = (status, stop, outcomes) => {
   const state = RUN_STATE[status?.toLowerCase()];
-  if (state !== "cancelled" && state !== "cancelling") return state;
-  return stopChipOf(stop) || state;
+  if (state === "cancelled" || state === "cancelling") {
+    return stopChipOf(stop) || state;
+  }
+  if (
+    state === "finished" &&
+    outcomes &&
+    (outcomes.errored ?? 0) > 0 &&
+    (outcomes.passed ?? 0) === 0 &&
+    (outcomes.failed ?? 0) === 0 &&
+    (outcomes.connectedCalls ?? 0) === 0
+  ) {
+    return "error";
+  }
+  return state;
 };
 
 // An eval's or CSAT's scoring state, as the v3 calls API sends it. `error` is
@@ -64,6 +76,7 @@ export const STATUS_META = {
   inconclusive: { role: "neutral", label: "Inconclusive" },
   no_score: { role: "neutral", label: "No score" },
   not_applicable: { role: "neutral", label: "Not applicable" },
+  not_started: { role: "neutral", label: "Not started" },
   queued: { role: "neutral", label: "Queued" },
   booting: { role: "info", label: "Provisioning" },
   running: { role: "info", label: "Running" },

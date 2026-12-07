@@ -27,8 +27,7 @@ describe("SelectionBar", () => {
     const props = base();
     render(<SelectionBar {...props} />);
 
-    expect(screen.getByText("3")).toBeInTheDocument();
-    expect(screen.getByText("scenarios selected")).toBeInTheDocument();
+    expect(screen.getByText("3 scenarios selected")).toBeInTheDocument();
 
     // MUI applies the ✕'s aria-label as its accessible name.
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
@@ -43,7 +42,7 @@ describe("SelectionBar", () => {
     // carries no Edit button.
     expect(screen.queryByText("Edit")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Delete"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete selected scenarios" }));
     expect(props.onDelete).toHaveBeenCalledTimes(1);
   });
 
@@ -51,7 +50,7 @@ describe("SelectionBar", () => {
     const props = { ...base(), trials: 1 };
     render(<SelectionBar {...props} />);
 
-    fireEvent.click(screen.getByText(/Run simulation \(3\)/));
+    fireEvent.click(screen.getByText("Run selected"));
     expect(props.onRun).toHaveBeenCalledWith(1);
   });
 
@@ -124,12 +123,10 @@ describe("SelectionBar", () => {
   it("hides Repeats / Run when their handlers are absent", () => {
     render(<SelectionBar count={2} onClear={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.queryByText(/Repeats:/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Run simulation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Run selected/)).not.toBeInTheDocument();
     // Delete + Clear are always available.
-    expect(screen.getByText("Delete")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Clear selection" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete selected scenarios" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear selection" })).toBeInTheDocument();
   });
 });
 
@@ -141,7 +138,7 @@ describe("SelectionBar — Run while the environment can't run", () => {
       runBlockedReason: "Add scenarios on the Scenarios tab",
     };
     render(<SelectionBar {...props} />);
-    const run = screen.getByRole("button", { name: /Run simulation/ });
+    const run = screen.getByRole("button", { name: /Run selected/ });
     expect(run).toBeDisabled();
     fireEvent.mouseOver(run.parentElement);
     expect(
@@ -151,6 +148,6 @@ describe("SelectionBar — Run while the environment can't run", () => {
 
   it("shows no Run at all when nothing says why", () => {
     render(<SelectionBar {...base()} onRun={undefined} />);
-    expect(screen.queryByRole("button", { name: /Run simulation/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Run selected/ })).toBeNull();
   });
 });

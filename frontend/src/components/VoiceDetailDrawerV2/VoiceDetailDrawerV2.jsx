@@ -83,6 +83,8 @@ const VoiceDetailDrawerV2 = ({
   leftPanelTabs,
   leftPanelTab,
   onLeftPanelTabChange,
+  errorTurns,
+  onOpenLogLine,
   hideAnnotationTab = false,
   showFixWithFalcon = true,
 }) => {
@@ -479,6 +481,8 @@ const VoiceDetailDrawerV2 = ({
                 extraTabs={leftPanelTabs}
                 tab={leftPanelTab}
                 onTabChange={onLeftPanelTabChange}
+                errorTurns={errorTurns}
+                onOpenLogLine={onOpenLogLine}
               />
             </Box>
 
@@ -656,6 +660,8 @@ VoiceDetailDrawerV2.propTypes = {
   leftPanelTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
   leftPanelTab: PropTypes.string,
   onLeftPanelTabChange: PropTypes.func,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
   hideAnnotationTab: PropTypes.bool,
   showFixWithFalcon: PropTypes.bool,
 };

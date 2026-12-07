@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { screen, fireEvent } from "@testing-library/react";
+import { screen, fireEvent, within } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 import { scenarioFromApi } from "src/api/simulate-environments/scenarios";
 import ScenarioDrawer from "../ScenarioDrawer";
@@ -68,13 +68,23 @@ describe("ScenarioDrawer", () => {
     expect(screen.getByText(API_ROW.tests)).toBeInTheDocument();
   });
 
-  it("shows every table column, in the table's order, as the API sends it", () => {
+  it("shows grouped prototype sections inside scenario-sheet without the # row", () => {
     open();
     expect(screen.getByText("pricing_objection_handled")).toBeInTheDocument();
-    expect(screen.getByText("Scenario")).toBeInTheDocument();
-    const labels = ["#", "Persona", "Brief", "Sub-goals", "Passes when"].map(
-      (l) => screen.getByText(l),
-    );
+    const sheet = screen.getByTestId("scenario-sheet");
+    expect(
+      within(sheet).getByText("Hidden · the simulated customer's instruction"),
+    ).toBeInTheDocument();
+    expect(
+      within(sheet).getByText("Hidden · how it's marked"),
+    ).toBeInTheDocument();
+    expect(within(sheet).queryByText("#")).toBeNull();
+    const labels = [
+      "Caller",
+      "Brief",
+      "Passes when",
+      "Sub-goals",
+    ].map((l) => within(sheet).getByText(l));
     labels
       .slice(1)
       .forEach((el, i) =>
@@ -83,20 +93,18 @@ describe("ScenarioDrawer", () => {
             Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy(),
       );
-    expect(screen.getByText("3")).toBeInTheDocument();
     // Ideal outcome = `tests`, word for word (no sentence rewriting).
     expect(
       screen.getByText(
         "the agent explains the price and offers the cheaper plan",
       ),
     ).toBeInTheDocument();
-    // Persona = name · gender · age group, one line, as the table writes it.
+    // Caller = 20px initials circle + name · gender · age group.
+    expect(screen.getByText("MC")).toBeInTheDocument();
     expect(screen.getByText("Marcus Chen")).toBeInTheDocument();
     expect(screen.getByText(/· Male · 40-50/)).toBeInTheDocument();
     // Same caller line as the table: no personality.
     expect(screen.queryByText(/Cautious/)).toBeNull();
-    // The name is shown in full, so no initials badge.
-    expect(screen.queryByText("MC")).toBeNull();
     // Situation = `instruction`, unsplit.
     expect(
       screen.getByText(
@@ -127,7 +135,7 @@ describe("ScenarioDrawer", () => {
     open({ id: "s2", name: "bare", persona: {}, sub_goals: [] });
     expect(screen.queryByText("#")).toBeNull();
     expect(screen.queryByText("Passes when")).toBeNull();
-    expect(screen.queryByText("Persona")).toBeNull();
+    expect(screen.queryByText("Caller")).toBeNull();
     expect(screen.queryByText("Brief")).toBeNull();
     expect(screen.queryByText("Sub-goals")).toBeNull();
     // Without test conditions taken, a scenario that sets none shows no row for them.
@@ -146,11 +154,11 @@ describe("ScenarioDrawer", () => {
   it("hands off to the editor from Edit, and hides Edit when locked", () => {
     const onEdit = vi.fn();
     const { unmount } = open(API_ROW, { onEdit });
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit scenario" }));
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }));
     unmount();
     open(API_ROW, { locked: true });
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit scenario" })).toBeNull();
   });
 });
 
@@ -307,7 +315,7 @@ describe("ScenarioDrawer actors", () => {
   });
 
   it.each([
-    ["fault_unreachable", "Hidden · test conditions"],
+    ["fault_unreachable", "Tool behaviour"],
     ["actor_no_door", "Actors"],
   ])(
     "says why the scenario cannot work as set, in the server's words, where its %s problem is",

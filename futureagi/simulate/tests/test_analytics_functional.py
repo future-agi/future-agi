@@ -4673,20 +4673,26 @@ def test_row_charts_total_the_rows_they_count(
     from simulate.services import run_dashboard_v3
 
     # The omitted third call has its own CSAT and turns, so averaging it shows.
+    calls = []
     for index, (csat, turns) in enumerate([(9, 2), (None, 5), (3, 11)]):
-        CallExecution.objects.create(
-            test_execution=test_execution,
-            scenario=scenario,
-            status="completed",
-            simulation_call_type="voice",
-            phone_number=f"+940000000{index}",
-            conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+        calls.append(
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                simulation_call_type="voice",
+                phone_number=f"+940000000{index}",
+                conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+            )
         )
+    omitted_id = calls[2].id
     read_rows = run_dashboard_v3.dashboard_call_rows
     monkeypatch.setattr(
         run_dashboard_v3,
         "dashboard_call_rows",
-        lambda **kwargs: read_rows(**kwargs)[:2],
+        lambda **kwargs: [
+            row for row in read_rows(**kwargs) if row["id"] != omitted_id
+        ],
     )
 
     response = auth_client.get(

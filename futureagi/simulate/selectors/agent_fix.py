@@ -59,9 +59,10 @@ from simulate.models.harness_versioning import TaskSplit
 from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
+    DEFAULT_AGENT_BUDGET_CREDITS,
+    DEFAULT_AGENT_SURFACES,
     HELD_BACK_SHARE,
     HELD_BACK_VERIFIED_MIN,
-    MARGIN_PCT_DEFAULT,
     MAX_MINUTES_MAX,
     SCENARIOS_MAX,
     VARIATIONS_PER_CASE,
@@ -92,6 +93,10 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTier,
     VerdictTierPart,
 )
+from simulate.pydantic_schemas.agent_fix import (
+    model_key as model_key,
+)
+from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.selectors.runs import user_executions, user_runs
 from simulate.services.agent_fix_agents import (
@@ -616,12 +621,6 @@ def source_run_usage(source_run: HostedHarnessJob) -> dict[str, CallUsage]:
         ) from exc
 
 
-def model_key(name: str) -> str:
-    """A model's name as the lock compares it, without its provider: the engine counts
-    "vertex_ai/gemini-3.8-flash" as the allowed "gemini-3.8-flash"."""
-    return name.lower().rsplit("/", 1)[-1]
-
-
 def models_called(usage: Mapping[str, CallUsage]) -> list[str]:
     return sorted({model for one in usage.values() for model in one.models})
 
@@ -1144,6 +1143,7 @@ def agent_identity(version: AgentVersion) -> AgentIdentity:
         commit = str(source.get("commit_sha") or "")[:7]
         ref = f"{branch} @ {commit}" if commit else branch
     return AgentIdentity(
+        id=str(version.agent_definition_id),
         name=version.agent_definition.agent_name,
         kind=kind,
         version_id=str(version.id),
@@ -2009,11 +2009,17 @@ def listed_epochs(
     *,
     states: list[str] | None = None,
     search: str | None = None,
+    agent_definition_id: UUID | None = None,
 ) -> QuerySet[AgentFixRun]:
     """The epochs of ``environments`` a list shows. With ``states``, only those in them;
-    with ``search``, only those whose environment's name, as the Environments list
-    searches it, or whose agent's name holds it."""
+    with ``agent_definition_id``, only epochs for that agent; with ``search``, only those
+    whose environment's name, as the Environments list searches it, or whose agent's name
+    holds it."""
     fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
+    if agent_definition_id is not None:
+        fixes = fixes.filter(
+            base_agent_version__agent_definition_id=agent_definition_id
+        )
     if states:
         fixes = fixes.filter(state__in=states)
     term = (search or "").strip()
@@ -2027,12 +2033,20 @@ def listed_epochs(
 
 def epoch_environments(
     environments: QuerySet[HostedHarnessJob],
+    *,
+    agent_definition_id: UUID | None = None,
 ) -> list[dict[str, Any]]:
     """The ``environments`` that have an epoch, newest first, as a list's Environment filter
-    offers them: all of them, whichever page, state or search the list is on."""
-    with_epochs = Exists(
-        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    offers them: all of them, whichever page, state or search the list is on. With
+    ``agent_definition_id``, only the environments that have an epoch for that agent."""
+    epoch_filter = AgentFixRun.no_workspace_objects.filter(
+        environment_id=OuterRef("pk")
     )
+    if agent_definition_id is not None:
+        epoch_filter = epoch_filter.filter(
+            base_agent_version__agent_definition_id=agent_definition_id
+        )
+    with_epochs = Exists(epoch_filter)
     return [
         environment_ref(job)
         for job in with_version_contract(environments.filter(with_epochs))
@@ -2071,10 +2085,10 @@ SURFACE_LABELS = {
     Surface.SETTINGS: "Settings",
     Surface.CODE: "Code",
 }
-# What the launch form starts from: the instructions only, within 1,500 credits and the time
-# default_max_minutes gives the run's suite.
-DEFAULT_SURFACES = [Surface.PROMPT]
-DEFAULT_BUDGET_CREDITS = 1500
+# What the launch form starts from: Prompt and Tools only, within 1,500 credits and
+# the time default_max_minutes gives the run's suite.
+DEFAULT_SURFACES = list(DEFAULT_AGENT_SURFACES)
+DEFAULT_BUDGET_CREDITS = DEFAULT_AGENT_BUDGET_CREDITS
 DEFAULT_MAX_MINUTES = 180
 
 
@@ -2693,21 +2707,42 @@ def variations_source_moved(
     )
 
 
-def launch_surfaces(offered: Iterable[Surface]) -> list[LaunchSurface]:
+def launch_surfaces(
+    offered: Iterable[Surface],
+    *,
+    agent_surfaces: Collection[Surface] | None = None,
+) -> list[LaunchSurface]:
     """Each part of an agent the launch form names, and whether an epoch may change it
-    on this kind of agent."""
-    allowed = set(offered)
-    return [
-        LaunchSurface(
-            id=surface,
-            label=label,
-            allowed=surface in allowed,
-            reason=None
-            if surface in allowed
-            else f"Epoch can't change the {label.lower()} of this kind of agent.",
-        )
-        for surface, label in SURFACE_LABELS.items()
-    ]
+    on this kind of agent under the agent's Constraints."""
+    offered_set = set(offered)
+    agent_set = set(agent_surfaces) if agent_surfaces is not None else offered_set
+    rows: list[LaunchSurface] = []
+    for surface, label in SURFACE_LABELS.items():
+        if surface not in offered_set:
+            rows.append(
+                LaunchSurface(
+                    id=surface,
+                    label=label,
+                    allowed=False,
+                    reason=(
+                        f"Epoch can't change the {label.lower()} of this kind of agent."
+                    ),
+                )
+            )
+        elif surface not in agent_set:
+            rows.append(
+                LaunchSurface(
+                    id=surface,
+                    label=label,
+                    allowed=False,
+                    reason="Off in this agent's Constraints.",
+                )
+            )
+        else:
+            rows.append(
+                LaunchSurface(id=surface, label=label, allowed=True, reason=None)
+            )
+    return rows
 
 
 def _kind_or_none(environment: HostedHarnessJob) -> AgentKind | None:
@@ -2735,7 +2770,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     # None with no agent version on the run or its environment: launch_blocker says so.
     version = (
         AgentVersion.no_workspace_objects.select_related(
-            "agent_definition", "harness_runtime"
+            "agent_definition__epoch_constraints_record", "harness_runtime"
         )
         .filter(id=version_id)
         .first()
@@ -2785,7 +2820,12 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         if failing < settings.AGENT_FIX_MIN_FAILING_CASES
         else 0
     )
+    constraints = read_epoch_constraints(
+        version.agent_definition if version is not None else None
+    )
     offered = kind.surfaces if kind else frozenset()
+    agent_surfaces = set(constraints.surfaces)
+    effective_surfaces = [one for one in constraints.surfaces if one in offered]
     number = (
         HostedHarnessJob.no_workspace_objects.filter(id=source_run.id)
         .annotate(number=run_number())
@@ -2804,6 +2844,11 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         # the agent untraced.
         usage = {}
         blocked = blocked or exc
+    default_minutes = (
+        constraints.max_minutes
+        if constraints.max_minutes is not None
+        else default_max_minutes(len(scenarios) + variations)
+    )
     return LaunchOptions(
         source_run=LaunchSourceRun(
             id=str(source_run.test_execution_id),
@@ -2834,17 +2879,18 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
                 and one.key not in history.carried
             ],
         ),
-        surfaces=launch_surfaces(offered),
+        surfaces=launch_surfaces(offered, agent_surfaces=agent_surfaces),
         defaults=LaunchDefaults(
-            surfaces=[one for one in DEFAULT_SURFACES if one in offered],
-            budget_credits=DEFAULT_BUDGET_CREDITS,
-            max_minutes=default_max_minutes(len(scenarios) + variations),
+            surfaces=effective_surfaces,
+            locked_paths=list(constraints.locked_paths),
+            budget_credits=constraints.budget_credits,
+            max_minutes=default_minutes,
             allowed_models=models_called(usage),
             agent_cost_metered=bool(usage),
             agent_calls_unmeasured=bool(usage)
             and all(one.partial for one in usage.values()),
-            reply_latency_margin_pct=MARGIN_PCT_DEFAULT,
-            cost_margin_pct=MARGIN_PCT_DEFAULT,
+            reply_latency_margin_pct=constraints.reply_latency_margin_pct,
+            cost_margin_pct=constraints.cost_margin_pct,
         ),
         limits=LaunchLimits(
             budget_credits_max=BUDGET_CREDITS_MAX,
@@ -2883,4 +2929,5 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         held_back_from="locked_version" if locked_version else "sample",
         locked_version_label=locked_version.label if locked_version else None,
         ship=ship_readiness(version_id, source_run),
+        agent_constraints=constraints if version is not None else None,
     )

@@ -14,6 +14,7 @@ import {
   getScenarioValidation,
   getRunningScenarioValidation,
   archiveScenario,
+  bulkArchiveScenarios,
   restoreScenario,
   getSourceChanges,
   getScenarioRuns,
@@ -67,6 +68,8 @@ const toPage = (data) => ({
   // Proved, kept as written and not proved over the whole suite; the lifecycle counts carry the
   // same three keys plus the four states and replace the proof counts when present.
   proofCounts: data?.lifecycle_counts ?? data?.proof_counts ?? null,
+  mustPassSummary: data?.must_pass_summary ?? null,
+  qualityReviewCounts: data?.quality_review_counts ?? null,
   // The scenario fields only the grader reads, decided by the environment's rules.
   privateFields: Array.isArray(data?.private_fields) ? data.private_fields : [],
 });
@@ -261,6 +264,21 @@ export function useArchiveScenario(envId) {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
       // A restore that isn't live lands in the unsaved changes.
       if (data?.live === false) refreshDrafts(queryClient, envId);
+    },
+  });
+}
+
+export function useBulkArchiveScenarios(envId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ scenarioKeys, reason }) =>
+      bulkArchiveScenarios(envId, { scenarioKeys, reason }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: harnessScenariosListKey(envId),
+      });
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
     },
   });
 }

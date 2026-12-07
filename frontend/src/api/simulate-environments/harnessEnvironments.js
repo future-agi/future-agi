@@ -75,15 +75,20 @@ export const runHarnessEnvironment = async (
   picks,
   seed,
   split,
-  rerun,
+  excludeIds = null,
+  maxCredits = null,
+  rerun = null,
 ) =>
   (
     await axios.post(
       environmentRunPath(id),
       {
-        // None for a run of them all: the server runs the whole suite, or the split.
+        // None for a run of them all: the server runs the whole suite (less excludeIds), or the split.
         // A failed/flaky re-run names the run and lets the server pick, since ids sent would win over its pick.
         ...(scenarioIds && !rerun ? { scenario_ids: scenarioIds } : {}),
+        ...(!scenarioIds && !rerun && excludeIds?.length
+          ? { exclude_scenario_ids: excludeIds }
+          : {}),
         trials,
         ...(split ? { split } : {}),
         ...versionPickFields(picks),
@@ -92,6 +97,8 @@ export const runHarnessEnvironment = async (
         ...(rerun
           ? { source_run_id: rerun.sourceRunId, only: rerun.only }
           : {}),
+        // Omitted so the server applies the workspace policy ceiling if configured.
+        ...(maxCredits != null ? { max_credits: maxCredits } : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )

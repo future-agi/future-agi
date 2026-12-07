@@ -263,6 +263,28 @@ describe("executionToRun", () => {
     expect(state("Cancelled")).toBe("cancelled");
   });
 
+  it("maps an all-errored completed run with zero connected calls to error, matching runDetail", () => {
+    const erroredRun = executionToRun({
+      id: "ex-err",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 0,
+    });
+    expect(erroredRun.runState).toBe("error");
+
+    const connectedErroredRun = executionToRun({
+      id: "ex-err-connected",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 2,
+    });
+    expect(connectedErroredRun.runState).toBe("finished");
+  });
+
   it("marks only a pending or running run as stoppable", () => {
     const stoppable = (status) =>
       executionToRun({ id: "x", status, total_chats: 1 }).stoppable;
@@ -365,6 +387,27 @@ describe("executionToRun", () => {
       failed: 2,
       skipped: 1,
     });
+  });
+
+  it("carries unfinished call summaries and maps absent fields to null", () => {
+    const unfinished = {
+      count: 2,
+      total: 5,
+      reasons: [
+        { reason: "stopped", count: 1 },
+        { reason: "platform_error", count: 1 },
+      ],
+      resumable: true,
+    };
+    const flagged = executionToRun({
+      id: "ex-unfinished",
+      status: "Cancelled",
+      unfinished,
+    });
+    expect(flagged.unfinished).toEqual(unfinished);
+
+    const absent = executionToRun({ id: "ex-clean", status: "Completed" });
+    expect(absent.unfinished).toBeNull();
   });
 });
 

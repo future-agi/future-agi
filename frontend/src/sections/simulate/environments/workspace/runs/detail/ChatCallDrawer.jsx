@@ -19,9 +19,20 @@ import {
   useCallTraces,
   useHasWorkers,
 } from "src/api/simulate-environments/runDetail";
+import { useTrialSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import {
+  LogExcerpt,
+  errorTurnsOf,
+  firstErrorOf,
+} from "src/sections/simulate/components/logs";
 
 import { SCORING_STATUS } from "../runs.constants";
-import { REQUIRED_EVAL_COPY, runOutcome } from "./trace/traceTable.constants";
+import {
+  LIVE_CALL_STATUSES,
+  REQUIRED_EVAL_COPY,
+  runOutcome,
+} from "./trace/traceTable.constants";
+import AgentLogsPane from "./AgentLogsPane";
 import ChatTranscriptPane from "./ChatTranscriptPane";
 import TrialPicker from "./TrialPicker";
 import CallHeadline from "./CallHeadline";
@@ -127,6 +138,7 @@ export default function ChatCallDrawer({
   const [chosenArtifact, setChosenArtifact] = useState(openingTab);
   const [focusTurn, setFocusTurn] = useState(null);
   const [openStep, setOpenStep] = useState(null);
+  const [logFocus, setLogFocus] = useState(null);
   // Forgotten on another call, as in the voice drawer.
   const [traceCallId, setTraceCallId] = useState(task.id);
   // An earlier attempt's id, or null for the call itself; forgotten on another call.
@@ -136,7 +148,28 @@ export default function ChatCallDrawer({
     setOpenStep(null);
     setAttempt(null);
     setFocusTurn(null);
+    setLogFocus(null);
   }
+  const isTrialLive =
+    LIVE_CALL_STATUSES.has(task.executionStatus) ||
+    TRIAL_UNDER_WAY.has(task.status);
+  const infraFailed = task.status === "error";
+  const trialFailed = task.status === "error" || task.status === "failed";
+  const isLogsTab = chosenArtifact === "logs";
+  const trialLogQuery = useTrialSandboxLogs(task?.id, {
+    enabled: Boolean(task?.id && (isLogsTab || trialFailed)),
+    live: Boolean(isTrialLive && isLogsTab),
+  });
+  const trialLog = trialLogQuery?.log ?? trialLogQuery?.data ?? null;
+  const errorTurns = useMemo(
+    () => (trialLog ? errorTurnsOf(trialLog) : {}),
+    [trialLog],
+  );
+  const showLogsTab = Boolean(task?.id);
+  const openLogLine = (lineId) => {
+    setLogFocus(lineId || null);
+    setChosenArtifact("logs");
+  };
   const { callDetail, isLoading, error: detailError } = useCallDetail(task.id);
   // A trial opened by id shows as loading until it replaces this call.
   const switching = Boolean(openingId) && openingId !== task.id;
@@ -168,6 +201,7 @@ export default function ChatCallDrawer({
   );
   const showTraces = artifact === "traces";
   const showChanges = artifact === "world_changes";
+  const showLogs = artifact === "logs";
   const trialState = chosen
     ? chosen.trial_state
     : callDetail?.trial_state ?? null;
@@ -328,6 +362,7 @@ export default function ChatCallDrawer({
           >
             <Tab value="transcript" label="Transcript" />
             <Tab value="traces" label={CALL_TRACES_COPY.tab} />
+            {showLogsTab && <Tab value="logs" label="Agent logs" />}
             {showWorkers ? (
               <Tab value="workers" label={CALL_WORKERS_COPY.tab} />
             ) : null}
@@ -343,6 +378,19 @@ export default function ChatCallDrawer({
             {...ownsArrowKeys}
             sx={{ flex: 1, minHeight: 0, overflow: "auto", outline: "none" }}
           >
+            {infraFailed && trialLog && !showLogs && (
+              <Box sx={{ p: 2, pb: 0 }}>
+                <LogExcerpt
+                  log={trialLog}
+                  onViewAll={() =>
+                    openLogLine(
+                      firstErrorOf(trialLog)?.line?.id ||
+                        Object.values(errorTurns)[0],
+                    )
+                  }
+                />
+              </Box>
+            )}
             {/* Hidden, not unmounted, on another tab, so its picked step survives a visit to Traces. */}
             {showWorkers ? (
               <Box sx={{ display: artifact === "workers" ? "block" : "none" }}>
@@ -373,8 +421,19 @@ export default function ChatCallDrawer({
                 {ATTEMPT_COPY.latestOnly}
               </Typography>
             ) : null}
-            {artifact === "workers" ? null : showChanges &&
-              (isLoading || switching) ? (
+            {artifact === "workers" ? null : showLogs ? (
+              <AgentLogsPane
+                trialLog={trialLog}
+                focusLineId={logFocus}
+                loading={Boolean(trialLogQuery?.isLoading)}
+                error={trialLogQuery?.error ?? null}
+                onDownload={trialLog ? trialLogQuery?.download : undefined}
+                onLoadMore={
+                  trialLogQuery?.hasMore ? trialLogQuery.loadMore : undefined
+                }
+                loadingMore={Boolean(trialLogQuery?.loadingMore)}
+              />
+            ) : showChanges && (isLoading || switching) ? (
               // Loading, not "not recorded".
               <TrialChangesSkeleton />
             ) : showChanges && detailError && !callDetail ? (
@@ -413,6 +472,7 @@ export default function ChatCallDrawer({
               </Box>
             ) : null}
             {artifact === "workers" ||
+            showLogs ||
             showChanges ||
             showTraces ? null : (isLoading && turns.length === 0) ||
               switching ? (
@@ -425,6 +485,8 @@ export default function ChatCallDrawer({
                 hasCustomer={callDetail?.hasCustomer}
                 focusTurn={focusTurn}
                 notice={callDetail?.processingSkipReason}
+                errorTurns={errorTurns}
+                onOpenLogLine={openLogLine}
               />
             )}
           </Box>
@@ -671,6 +733,7 @@ ChatCallDrawer.propTypes = {
     sourceScenarioKey: PropTypes.string,
     persona: PropTypes.string,
     status: PropTypes.string,
+    executionStatus: PropTypes.string,
     outcomeReason: PropTypes.string,
     requiredEvalsFailed: PropTypes.arrayOf(PropTypes.string),
     turns: PropTypes.number,

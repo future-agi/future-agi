@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor } from "../runs.constants";
 import StatusChip from "../StatusChip";
+import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -322,6 +323,7 @@ function SummaryRow({
           ) : (
             DASH
           )}
+          <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
           <StopRunControl
             executionId={row.executionId}
             stoppable={row.stoppable}

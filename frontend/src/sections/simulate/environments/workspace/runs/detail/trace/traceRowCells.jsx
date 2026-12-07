@@ -14,9 +14,10 @@ import {
   REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
+  callRowOutcome,
   isCallLive,
+  isCallNotStarted,
   numCellSx,
-  runOutcome,
   subGoalLabel,
   subGoalOutcome,
 } from "./traceTable.constants";
@@ -145,10 +146,10 @@ SubGoalVerdicts.propTypes = {
 // a call row's own outcome otherwise.
 function OutcomeLine({ task: t }) {
   if (!t.scenarioResult) {
-    const outcome = runOutcome(t.status);
+    const outcome = callRowOutcome(t);
     return (
       <StatusBadge
-        status={t.status}
+        status={outcome.status}
         label={outcome.label}
         role={outcome.role}
         variant="dot"
@@ -171,8 +172,15 @@ function OutcomeLine({ task: t }) {
 OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
 
 function CallDetailsBody({ task: t, durationAdornment }) {
+  const notStarted = !t.scenarioResult && isCallNotStarted(t);
   // A scenario row's cause stands where a call shows its outcome reason.
-  const reason = t.scenarioResult ? t.cause : t.outcomeReason;
+  const reasonLine = t.scenarioResult
+    ? t.cause
+    : notStarted
+      ? "Not charged"
+      : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
+        ? t.outcomeReason
+        : null;
   return (
     <Box minWidth={0}>
       <Stack
@@ -210,7 +218,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
       </Stack>
       <Stack direction="row" alignItems="center" spacing={0.75}>
         <OutcomeLine task={t} />
-        {t.durationMs != null && (
+        {!notStarted && t.durationMs != null && (
           <>
             <Box
               sx={{
@@ -227,7 +235,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           </>
         )}
       </Stack>
-      {reason && (
+      {reasonLine && (
         <Typography
           sx={{
             typography: "s3",
@@ -235,7 +243,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             wordBreak: "break-word",
           }}
         >
-          {reason}
+          {reasonLine}
         </Typography>
       )}
       {t.requiredEvalsFailed?.length > 0 && (

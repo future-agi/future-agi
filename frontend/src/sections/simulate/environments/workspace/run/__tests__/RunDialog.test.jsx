@@ -29,6 +29,8 @@ const PLAN_OK = {
 };
 const planCalls = [];
 const refetchPlan = vi.fn();
+const refetchMembers = vi.fn();
+const membersCalls = [];
 const refetchVersions = vi.fn();
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
@@ -36,10 +38,18 @@ vi.mock("src/api/simulate-environments/versions", async () => {
   );
   return {
     ...actual,
+    // A suite version's count is its members', as the server counts them.
     useEnvironmentVersions: vi.fn((envId, { enabled } = {}) => ({
       data:
         enabled && state.versions
-          ? actual.toVersions(state.versions)
+          ? actual.toVersions({
+              ...state.versions,
+              suite: (state.versions.suite || []).map((one) =>
+                Array.isArray(state.members[one.id])
+                  ? { ...one, scenario_count: state.members[one.id].length }
+                  : one,
+              ),
+            })
           : undefined,
       isLoading: enabled && !state.versions && !state.versionsError,
       isError: Boolean(state.versionsError),
@@ -47,26 +57,28 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       refetch: refetchVersions,
     })),
     // A plan is its data, `{ loading: true }` or `{ error }`.
-    useRunPlan: vi.fn((envId, picks, { enabled, scenarioKeys, split } = {}) => {
-      planCalls.push({ picks, enabled, scenarioKeys, split });
-      // A split's plan is `state.plans["split:<split>"]` over the picks' own.
-      const plan = {
-        ...PLAN_OK,
-        ...state.plans[JSON.stringify(picks)],
-        ...(split ? state.plans[`split:${split}`] : {}),
-      };
-      if (!enabled) return { isLoading: false, isError: false };
-      if (plan.loading) return { isLoading: true, isError: false };
-      if (plan.error) {
-        return {
-          isLoading: false,
-          isError: true,
-          error: plan.error,
-          refetch: refetchPlan,
+    useRunPlan: vi.fn(
+      (envId, picks, { enabled, scenarioKeys, excludeKeys, split } = {}) => {
+        planCalls.push({ picks, enabled, scenarioKeys, excludeKeys, split });
+        // A split's plan is `state.plans["split:<split>"]` over the picks' own.
+        const plan = {
+          ...PLAN_OK,
+          ...state.plans[JSON.stringify(picks)],
+          ...(split ? state.plans[`split:${split}`] : {}),
         };
-      }
-      return { data: plan, isLoading: false, isError: false };
-    }),
+        if (!enabled) return { isLoading: false, isError: false };
+        if (plan.loading) return { isLoading: true, isError: false };
+        if (plan.error) {
+          return {
+            isLoading: false,
+            isError: true,
+            error: plan.error,
+            refetch: refetchPlan,
+          };
+        }
+        return { data: plan, isLoading: false, isError: false };
+      },
+    ),
     useDrafts: vi.fn((envId, { enabled } = {}) => ({
       data: enabled && state.drafts ? actual.toDrafts(state.drafts) : undefined,
     })),
@@ -75,23 +87,48 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       reset,
       isPending: false,
     })),
-    useSuiteMembers: vi.fn((envId, id) => ({
-      data: state.members[id],
-      isLoading: !state.members[id],
-      isError: false,
-    })),
+    // One page of `state.members[id]`, searched and narrowed to a split's plan keys as the server does;
+    // `state.members[id] === "error"` fails that version's read.
+    useSuiteMembersPage: vi.fn((envId, id, { search = "", split } = {}) => {
+      membersCalls.push({ id, search, split });
+      if (state.members[id] === "error")
+        return { isLoading: false, isError: true, refetch: refetchMembers };
+      if (!state.members[id]) return { isLoading: true, isError: false };
+      const splitKeys = split && state.plans[`split:${split}`]?.scenario_keys;
+      const items = state.members[id].filter(
+        (one) =>
+          (!splitKeys || splitKeys.includes(one.scenario_key)) &&
+          (!search ||
+            [one.scenario_key, one.name].some((text) =>
+              String(text || "").includes(search),
+            )),
+      );
+      return {
+        data: { pages: [{ items, total: items.length, next: null }] },
+        isLoading: false,
+        isError: false,
+        hasNextPage: false,
+        fetchNextPage: vi.fn(),
+        isFetchingNextPage: false,
+      };
+    }),
   };
 });
 
 // The readiness report is `state.report`, else a report holding only `state.selection`.
 vi.mock("src/api/simulate-environments/readiness", () => ({
-  useReadiness: vi.fn(() => ({
-    data:
-      state.report ??
-      (state.selection ? { selection: state.selection } : undefined),
-    isLoading: false,
-    isError: false,
-  })),
+  // `state.readinessError` is the server's refusal of the selection.
+  useReadiness: vi.fn(() =>
+    state.readinessError
+      ? { isLoading: false, isError: true, error: state.readinessError }
+      : {
+          data:
+            state.report ??
+            (state.selection ? { selection: state.selection } : undefined),
+          isLoading: false,
+          isError: false,
+        },
+  ),
   useReadinessCases: vi.fn((envId, { enabled } = {}) => ({
     data: enabled ? state.cases : undefined,
   })),
@@ -166,7 +203,15 @@ const pickOption = async (user, picker, option) => {
   await user.click(screen.getByRole("combobox", { name: picker }));
   await user.click(screen.getByRole("option", { name: option }));
 };
-const runButton = () => screen.getByRole("button", { name: /^Run/ });
+// The plan's scenario list says how many of the picked it runs.
+const checklistCount = (n) => {
+  const count = screen.getByTestId("run-scenarios-count");
+  expect(count).toHaveTextContent(new RegExp(`^${n} of `));
+  return count;
+};
+// Run waits until a changed pick of scenarios has been asked about.
+const waitForRun = () => waitFor(() => expect(runButton()).toBeEnabled());
+const runButton = () => screen.getByTestId("run-submit");
 // The field a picker sits in, helper text included.
 const field = (name) =>
   screen.getByRole("combobox", { name }).closest(".MuiFormControl-root");
@@ -180,6 +225,7 @@ describe("RunDialog", () => {
     state.drafts = null;
     state.versionsError = undefined;
     state.selection = undefined;
+    state.readinessError = undefined;
     state.fixRun = null;
     state.capabilities = { run_limits: { max_executions_per_run: 1000 } };
   });
@@ -291,11 +337,18 @@ describe("RunDialog", () => {
 
     await user.click(agent);
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    // A version still being checked (draft), discarded or older than
-    // versioning can't run.
+    // A draft or a version older than versioning can't run: listed greyed with why; a discarded one isn't listed.
     expect(options.map((one) => one.textContent)).toEqual([
       "v4 (default)",
       "v3",
+      "v5 · Can't be run yet",
+      "v1 · Can't be run yet",
+    ]);
+    expect(options.map((one) => one.getAttribute("aria-disabled"))).toEqual([
+      null,
+      null,
+      "true",
+      "true",
     ]);
   });
 
@@ -312,6 +365,7 @@ describe("RunDialog", () => {
       resolved({ agent: "a3" }),
       null,
       null,
+      undefined,
     );
 
     await pickOption(user, "Agent", "v4 (default)");
@@ -322,6 +376,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -354,6 +409,7 @@ describe("RunDialog", () => {
       resolved({ agent: "a3" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -378,6 +434,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -394,17 +451,21 @@ describe("RunDialog", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
 
     await pickOption(user, "Scenarios", "v2");
     await pickOption(user, "Environment", "v2 (default)");
+    await waitForRun();
     await user.click(screen.getByRole("button", { name: "Run" }));
+    // The picks go as they are: the server names any the picked suite lacks.
     expect(onSubmit).toHaveBeenLastCalledWith(
       { suite: "s2" },
-      ["k1"],
+      ["k1", "k2"],
       resolved({ suite: "s2" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -442,6 +503,7 @@ describe("RunDialog", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -456,6 +518,7 @@ describe("RunDialog", () => {
       }),
     ).toBeInTheDocument();
     expect(runButton()).toBeDisabled();
+    expect(runButton()).toHaveTextContent("Checking…");
   });
 
   it("explains a refused plan inline and keeps Run off", async () => {
@@ -474,6 +537,8 @@ describe("RunDialog", () => {
     );
     expect(screen.queryByTestId("run-plan-failed")).toBeNull();
     expect(runButton()).toBeDisabled();
+    // A refusal is an answer: Run doesn't read as still checking.
+    expect(runButton()).not.toHaveTextContent("Checking…");
 
     // Back at the defaults the plan resolves again.
     await pickOption(user, "Environment", "v2 (default)");
@@ -546,6 +611,7 @@ describe("RunDialog", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
     expect(screen.queryByTestId("rerun-fallback")).toBeNull();
   });
@@ -624,10 +690,11 @@ describe("RunDialog", () => {
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
       kept,
-      ["k1"],
+      ["k1", "k2"],
       resolved(kept),
       null,
       null,
+      undefined,
     );
   });
 
@@ -653,10 +720,11 @@ describe("RunDialog", () => {
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
       kept,
-      ["k1"],
+      ["k1", "k2"],
       resolved(kept),
       null,
       null,
+      undefined,
     );
   });
 
@@ -691,10 +759,11 @@ describe("RunDialog", () => {
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
       kept,
-      ["k1"],
+      ["k1", "k2"],
       resolved(kept),
       null,
       null,
+      undefined,
     );
   });
 
@@ -717,6 +786,7 @@ describe("RunDialog", () => {
     await user.click(
       screen.getByRole("button", { name: "Use these versions" }),
     );
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenCalledWith(
       {},
@@ -724,6 +794,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -745,6 +816,7 @@ describe("RunDialog", () => {
     await user.click(
       screen.getByRole("button", { name: "Use these versions" }),
     );
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenCalledWith(
       {},
@@ -752,6 +824,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
 
     // Picking again drops the note.
@@ -810,10 +883,10 @@ describe("RunDialog", () => {
   it("runs all of another suite's scenarios when that suite is picked", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
-    expect(screen.getByText("Runs all 3 scenarios in v3.")).toBeInTheDocument();
+    expect(checklistCount(3)).toBeInTheDocument();
 
     await pickOption(user, "Scenarios", "v2");
-    expect(screen.getByText("Runs all 2 scenarios in v2.")).toBeInTheDocument();
+    expect(checklistCount(2)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith(
       { suite: "s2" },
@@ -821,6 +894,7 @@ describe("RunDialog", () => {
       resolved({ suite: "s2" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -833,15 +907,92 @@ describe("RunDialog", () => {
     // The default suite runs the server's current list, so no count is promised.
     expect(screen.getByText("Runs all scenarios in v3.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      null,
+      undefined,
+    );
   });
 
   it("runs the default suite's own scenarios with versioning on, even before the drafts are known", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
-    expect(screen.getByText("Runs all 3 scenarios in v3.")).toBeInTheDocument();
+    expect(checklistCount(3)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      null,
+      undefined,
+    );
+  });
+
+  it("runs only the scenarios left ticked in the plan's list", async () => {
+    const user = userEvent.setup();
+    const onScenarioIdsChange = vi.fn();
+    const { onSubmit } = renderDialog({
+      scenarioIds: undefined,
+      onScenarioIdsChange,
+    });
+    await user.click(screen.getByRole("checkbox", { name: /k2/ }));
+    expect(checklistCount(2)).toBeInTheDocument();
+    // The whole suite but the unticked one: the scenarios table follows, and the run names only the one left out.
+    expect(onScenarioIdsChange).toHaveBeenCalledWith(undefined, ["k2"]);
+    await waitForRun();
+    expect(planCalls.at(-1).excludeKeys).toEqual(["k2"]);
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null, [
+      "k2",
+    ]);
+
+    // Every one ticked again is the whole suite: no list goes out, so its size has no cap.
+    await user.click(screen.getByRole("checkbox", { name: /k2/ }));
+    await waitForRun();
+    expect(planCalls.at(-1).scenarioKeys).toBeNull();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      null,
+      undefined,
+    );
+  });
+
+  it("asks the plan once about quick ticks, not about each one", async () => {
+    const user = userEvent.setup();
+    renderDialog({ scenarioIds: undefined });
+    await user.click(screen.getByRole("checkbox", { name: /k1/ }));
+    await user.click(screen.getByRole("checkbox", { name: /k2/ }));
+    await waitForRun();
+    // Two of three left out: the one left to run is the shorter list, so it goes by name.
+    const asked = planCalls.map((call) =>
+      JSON.stringify([call.scenarioKeys, call.excludeKeys]),
+    );
+    expect(asked).toContain(JSON.stringify([["k3"], null]));
+    // The pick between the two ticks was never sent.
+    expect(asked).not.toContain(JSON.stringify([null, ["k1"]]));
+  });
+
+  it("keeps Run off once every scenario is unticked", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    // Some ticked: the header ticks every one first, then none.
+    const every = screen.getByRole("checkbox", {
+      name: "Select every scenario that can run",
+    });
+    await user.click(every);
+    await user.click(every);
+    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
+      "Pick at least one scenario to run.",
+    );
+    expect(runButton()).toBeDisabled();
   });
 
   it("says unsaved changes aren't part of the run", () => {
@@ -875,6 +1026,25 @@ describe("RunDialog", () => {
       "Up to 1000 runs at once: 51 × 20 is 1020",
     );
     expect(runButton()).toBeDisabled();
+  });
+
+  it("lets the trials be typed over, showing the error and keeping Run off until it is a whole number", async () => {
+    const user = userEvent.setup();
+    const onTrialsChange = vi.fn();
+    renderDialog({ trials: 12, onTrialsChange });
+    const field = screen.getByRole("spinbutton", {
+      name: "Trials per scenario",
+    });
+    await user.clear(field);
+    expect(field).toHaveValue(null);
+    expect(
+      screen.getByText("Use a whole number from 1 to 20"),
+    ).toBeInTheDocument();
+    expect(runButton()).toBeDisabled();
+    await user.type(field, "7");
+    expect(field).toHaveValue(7);
+    expect(onTrialsChange).toHaveBeenLastCalledWith(7);
+    expect(screen.queryByText("Use a whole number from 1 to 20")).toBeNull();
   });
 
   it("lets a run of exactly the server's limit start", () => {
@@ -1026,45 +1196,25 @@ describe("RunDialog", () => {
     expect(runButton()).toBeDisabled();
   });
 
-  it("waits for another suite's scenarios before running all of them", async () => {
+  it("shows the server's word on picks the picked suite lacks, keeps Run off and runs none, and starts again from all", async () => {
     const user = userEvent.setup();
-    delete state.members.s2;
-    renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Scenarios", "v2");
-    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
-  });
-
-  it("warns when selected scenarios are not in the picked suite", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-    expect(screen.queryByText(/isn't in|aren't in/)).toBeNull();
-
-    await pickOption(user, "Scenarios", "v2");
-    expect(
-      screen.getByText(
-        "1 selected scenario isn't in v2 and will be skipped: k2",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Runs 1 selected scenario.")).toBeInTheDocument();
-  });
-
-  it("keeps Run off when none of the selected scenarios are in the picked suite", async () => {
-    const user = userEvent.setup();
-    renderDialog({ scenarioIds: ["k2", "k3"] });
-    await pickOption(user, "Scenarios", "v2");
-    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
-      "None of the selected scenarios are in v2.",
+    const onScenarioIdsChange = vi.fn();
+    state.readinessError = {
+      error: "scenario_selection_unknown",
+      message: "k2 is not in this scenario version",
+    };
+    renderDialog({ onScenarioIdsChange });
+    const note = screen.getByTestId("run-unknown-picks");
+    expect(note).toHaveTextContent("k2 is not in this scenario version");
+    expect(runButton()).toBeDisabled();
+    expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+      /^0 of/,
     );
-    expect(runButton()).toBeDisabled();
-    expect(planCalls.at(-1)).toMatchObject({ enabled: false });
+    await user.click(
+      within(note).getByRole("button", { name: "Select all scenarios" }),
+    );
+    expect(onScenarioIdsChange).toHaveBeenLastCalledWith(undefined, []);
   });
-
-  it("waits for the picked suite's scenarios before running a selection", () => {
-    delete state.members.s3;
-    renderDialog();
-    expect(runButton()).toBeDisabled();
-  });
-
   it("explains a refused run inline", () => {
     renderDialog({
       error: {
@@ -1192,28 +1342,17 @@ describe("RunDialog", () => {
     expect(screen.queryByTestId("run-error")).toBeNull();
   });
 
-  it("folds the seed to one line, New seed until one is typed, and opens it with Edit", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-    expect(screen.getByTestId("run-seed-line")).toHaveTextContent("New seed");
-    expect(screen.getByTestId("run-seed")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByTestId("run-seed")).toBeVisible();
-    await user.type(screen.getByTestId("run-seed"), "42");
-    expect(screen.getByTestId("run-seed-line")).toHaveTextContent("42");
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
-  });
-
   it("sends the seed as typed, with no check of its own", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("textbox", { name: "Seed" })).toBeVisible();
     expect(
-      screen.getByText(
+      screen.getByLabelText(
         "The same seed draws the same personas and variations again",
       ),
     ).toBeInTheDocument();
+    await user.type(screen.getByTestId("run-seed"), "abc");
+    expect(screen.getByTestId("run-seed")).toHaveValue("");
     await user.type(screen.getByTestId("run-seed"), " 9223372036854775808 ");
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
@@ -1222,6 +1361,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       "9223372036854775808",
       null,
+      undefined,
     );
   });
 
@@ -1266,15 +1406,13 @@ describe("RunDialog", () => {
       DEFAULTS,
       "42",
       null,
+      undefined,
     );
   });
 
   it("starts a re-run from its run's seed, exactly, past what a JavaScript number holds", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ initialSeed: "7902065059689103066" });
-    expect(screen.getByTestId("run-seed-line")).toHaveTextContent(
-      "7902065059689103066",
-    );
     expect(screen.getByTestId("run-seed")).toHaveValue("7902065059689103066");
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
@@ -1283,6 +1421,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       "7902065059689103066",
       null,
+      undefined,
     );
   });
 });
@@ -1311,10 +1450,15 @@ describe("RunDialog split of a locked version", () => {
     }),
   ];
   const splitPicker = () => screen.queryByRole("combobox", { name: "Split" });
+  const SPLIT_PLANS = {
+    "split:train": { scenario_keys: ["k1", "k2", "k3"] },
+    "split:test": { scenario_keys: ["k1", "k2"] },
+  };
 
   beforeEach(() => {
     state.versions = { ...VERSIONS, locked_versions: LOCKED_VERSIONS };
-    state.plans = {};
+    // Each split's plan names its scenarios; the list shows only those.
+    state.plans = SPLIT_PLANS;
     state.members = { s3: members("k1", "k2", "k3"), s2: members("k1", "k9") };
     planCalls.length = 0;
     state.drafts = null;
@@ -1360,9 +1504,7 @@ describe("RunDialog split of a locked version", () => {
       split: "test",
     });
     expect(
-      screen.getByText(
-        "Runs the test split of lock 2026.11.1: 2 scenarios. 3 repeats each.",
-      ),
+      screen.getByText("Runs the test split of lock 2026.11.1: 2 scenarios."),
     ).toBeInTheDocument();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
@@ -1371,6 +1513,7 @@ describe("RunDialog split of a locked version", () => {
       DEFAULTS,
       null,
       "test",
+      undefined,
     );
   });
 
@@ -1456,25 +1599,65 @@ describe("RunDialog split of a locked version", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
   });
 
-  it("sends the selected scenarios with the split", async () => {
+  it("runs a split whole, its list locked, and sets aside the picks until All scenarios", async () => {
     const user = userEvent.setup();
-    const { onSubmit } = renderDialog();
-    await pickOption(user, "Split", "Train split · 3 scenarios");
+    const { onSubmit } = renderDialog({ scenarioIds: ["k1", "k3"] });
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+    expect(screen.queryByRole("checkbox", { name: /k3/ })).toBeNull();
+    for (const key of ["k1", "k2"]) {
+      const row = screen.getByRole("checkbox", { name: key });
+      expect(row).toBeChecked();
+      expect(row).toBeDisabled();
+    }
+    expect(screen.getByTestId("run-split-picks")).toHaveTextContent(
+      "Only the test split's scenarios run, so this list is locked and your 2 picked scenarios aren't used. Pick All scenarios to choose them again.",
+    );
     expect(planCalls.at(-1)).toMatchObject({
-      scenarioKeys: ["k1", "k2"],
-      split: "train",
+      scenarioKeys: null,
+      split: "test",
     });
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
       {},
-      ["k1", "k2"],
+      undefined,
       DEFAULTS,
       null,
-      "train",
+      "test",
+      undefined,
     );
+
+    await pickOption(user, "Split", "All scenarios");
+    expect(screen.getByRole("checkbox", { name: "k3" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "k2" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "k2" })).toBeEnabled();
+  });
+
+  it("offers a retry when the scenarios or the split's scenarios can't be read", async () => {
+    const user = userEvent.setup();
+    state.plans = { ...SPLIT_PLANS, "split:test": { error: new Error("500") } };
+    renderDialog({ scenarioIds: undefined });
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+    expect(screen.queryByTestId("run-scenarios")).toBeNull();
+    const failed = screen.getByTestId("run-split-failed");
+    expect(failed).toHaveTextContent(
+      "Couldn't load the scenarios in the test split.",
+    );
+    await user.click(within(failed).getByRole("button", { name: "Try again" }));
+    expect(refetchPlan).toHaveBeenCalled();
+
+    state.members = { s3: "error" };
+    await pickOption(user, "Split", "All scenarios");
+    await user.click(
+      within(screen.getByTestId("run-members-failed")).getByRole("button", {
+        name: "Try again",
+      }),
+    );
+    expect(refetchMembers).toHaveBeenCalled();
   });
 
   it("pre-selects a re-run's split", async () => {
@@ -1484,13 +1667,15 @@ describe("RunDialog split of a locked version", () => {
     });
     expect(splitPicker()).toHaveTextContent("Test split · 2 scenarios");
     expect(screen.queryByTestId("rerun-split-fallback")).toBeNull();
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
       {},
-      ["k1", "k2"],
+      undefined,
       DEFAULTS,
       null,
       "test",
+      undefined,
     );
   });
 
@@ -1510,6 +1695,7 @@ describe("RunDialog split of a locked version", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -1582,20 +1768,114 @@ describe("RunDialog split of a locked version", () => {
       state.cases = undefined;
     });
 
-    it("says how many run, why the rest are held back, and runs that many", () => {
+    it("says how many run, groups the held ones by reason, and runs that many", async () => {
+      const user = userEvent.setup();
       state.selection = selection();
       renderDialog();
-      expect(screen.getByText("1 of 2 will run")).toBeInTheDocument();
-      expect(screen.getByText("Held back · 1")).toBeInTheDocument();
+      expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+        "1 of 2 will run",
+      );
       const held = within(screen.getByTestId("run-held-back"));
+      expect(held.getByText("1 scenario")).toBeInTheDocument();
+      await user.click(
+        held.getByRole("button", { name: /Not validated on these versions/ }),
+      );
       expect(held.getByText("Refund twice")).toBeInTheDocument();
       expect(
         held.getByText("Not proved on these versions yet"),
       ).toBeInTheDocument();
+      // Held ones fold out of the list, never ticked.
+      expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+        "1 of 2 will run · 1 held back",
+      );
       expect(runButton()).toHaveTextContent("Run 1 scenario");
     });
 
-    it("gives each held scenario its own reason, not the ones joined for its row", () => {
+    it("narrows the held-back group to a search's matches, and says when every match is held", async () => {
+      const user = userEvent.setup();
+      state.selection = selection();
+      renderDialog();
+      const list = within(screen.getByTestId("run-scenarios"));
+      await user.type(list.getByRole("textbox", { name: /search/i }), "k2");
+      await waitFor(() =>
+        expect(
+          list.getByText(
+            "Every match is held back or can't run here. See below.",
+          ),
+        ).toBeInTheDocument(),
+      );
+      expect(list.getByTestId("run-scenarios-held")).toHaveTextContent(
+        "Held back · 1",
+      );
+      // The header still counts every pick.
+      expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+        "1 of 2 will run · 1 held back",
+      );
+
+      await user.clear(list.getByRole("textbox", { name: /search/i }));
+      await user.type(list.getByRole("textbox", { name: /search/i }), "k1");
+      await waitFor(() =>
+        expect(list.queryByTestId("run-scenarios-held")).toBeNull(),
+      );
+      expect(list.getByRole("checkbox", { name: "k1" })).toBeInTheDocument();
+    });
+
+    it("keeps a scenario whose tool reaches production in the run, saying its calls are blocked", () => {
+      state.plans[JSON.stringify({})] = {
+        blocked_tools: [
+          { tool: "issue_refund", scenarios: [{ key: "k2", name: "k2" }] },
+        ],
+        runnable: true,
+      };
+      renderDialog({ scenarioIds: undefined });
+      const list = within(screen.getByTestId("run-scenarios"));
+      expect(list.getByRole("checkbox", { name: "k2" })).toBeChecked();
+      expect(
+        list.getByText("Calls to issue_refund are blocked"),
+      ).toBeInTheDocument();
+      expect(list.queryByTestId("run-scenarios-cant-run")).toBeNull();
+    });
+
+    it("lists them as can't run only when the backend refuses the run", () => {
+      state.plans[JSON.stringify({})] = {
+        blocked_tools: [
+          { tool: "issue_refund", scenarios: [{ key: "k2", name: "k2" }] },
+        ],
+        runnable: false,
+      };
+      renderDialog({ scenarioIds: ["k2"] });
+      const list = within(screen.getByTestId("run-scenarios"));
+      expect(list.getByTestId("run-scenarios-cant-run")).toHaveTextContent(
+        "Can't run",
+      );
+      expect(list.queryByText("Calls to issue_refund are blocked")).toBeNull();
+      expect(runButton()).toBeDisabled();
+    });
+
+    it("counts nothing from the last answer once every scenario is unticked", async () => {
+      const user = userEvent.setup();
+      state.selection = selection({
+        requested: 3,
+        running: 3,
+        held_back: { count: 0, keys: [] },
+      });
+      renderDialog();
+      expect(runButton()).toHaveTextContent("Run 3 scenarios");
+      const every = screen.getByRole("checkbox", {
+        name: "Select every scenario that can run",
+      });
+      await user.click(every);
+      await user.click(every);
+      expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+        "0 of 3 will run",
+      );
+      await waitFor(() =>
+        expect(runButton()).not.toHaveTextContent(/Run \d+ scenario/),
+      );
+    });
+
+    it("gives each held scenario its own reason, not the ones joined for its row", async () => {
+      const user = userEvent.setup();
       state.selection = selection({
         held_back: {
           count: 2,
@@ -1612,11 +1892,13 @@ describe("RunDialog split of a locked version", () => {
       });
       renderDialog();
       const held = within(screen.getByTestId("run-held-back"));
-      expect(held.getByText("Archived on 24 Nov")).toBeInTheDocument();
       expect(held.getByText("refund reaches production")).toBeInTheDocument();
+      await user.click(held.getByRole("button", { name: /^Archived/ }));
+      expect(held.getByText("Archived on 24 Nov")).toBeInTheDocument();
+      expect(held.queryByText(/20 Nov/)).toBeNull();
     });
 
-    it("never shows a lifecycle row's joined reasons for a scenario without its own", () => {
+    it("never shows a lifecycle row's joined reasons, and counts the ones the report doesn't name", () => {
       state.selection = selection({
         held_back: {
           count: 3,
@@ -1632,10 +1914,15 @@ describe("RunDialog split of a locked version", () => {
       });
       renderDialog();
       const held = within(screen.getByTestId("run-held-back"));
-      expect(held.getByText("Archived")).toBeInTheDocument();
       expect(
-        held.getByText("Not validated on these versions · 2"),
+        held.getByRole("button", { name: /^Archived 1 scenario/ }),
       ).toBeInTheDocument();
+      expect(
+        held.getByRole("button", {
+          name: /^Not validated on these versions 2 scenarios/,
+        }),
+      ).toBeInTheDocument();
+      expect(held.queryByText(/; /)).toBeNull();
     });
 
     it("words a held-back code the report sends no text for", () => {
@@ -1678,7 +1965,7 @@ describe("RunDialog split of a locked version", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("lists five held scenarios, the rest one click away, and counts what the report leaves out", async () => {
+    it("names five of a reason's scenarios, the rest one click away, and counts what the report leaves out", async () => {
       const user = userEvent.setup();
       const keys = ["a", "b", "c", "d", "e", "f"];
       state.selection = selection({
@@ -1694,15 +1981,17 @@ describe("RunDialog split of a locked version", () => {
       });
       renderDialog();
       const held = within(screen.getByTestId("run-held-back"));
-      expect(held.getAllByRole("listitem")).toHaveLength(5);
+      await user.click(held.getByRole("button", { name: /^Not validated/ }));
+      expect(held.getByText("e")).toBeInTheDocument();
+      expect(held.queryByText("f")).toBeNull();
+      await user.click(held.getByRole("button", { name: "Show all 6" }));
+      expect(held.getByText("f")).toBeInTheDocument();
       // A reason no listed scenario carries is still counted.
-      expect(held.getByText("Its proof failed · 2")).toBeInTheDocument();
+      await user.click(held.getByRole("button", { name: /^Its proof failed/ }));
       expect(held.getByText("and 2 more")).toBeInTheDocument();
-      await user.click(held.getByRole("button", { name: "Show 1 more" }));
-      expect(held.getAllByRole("listitem")).toHaveLength(6);
     });
 
-    it("puts the changed-since-proved warning in its own box with every key one click away", async () => {
+    it("puts the changed-since-proved warning under the Readiness row with every key one click away", async () => {
       const user = userEvent.setup();
       state.plans[JSON.stringify({})] = {
         warnings: [
@@ -1726,10 +2015,6 @@ describe("RunDialog split of a locked version", () => {
 
     it("asks for readiness only once the selection has settled", () => {
       const readinessAsked = () => useReadiness.mock.lastCall[2].enabled;
-      state.members = {};
-      renderDialog();
-      expect(readinessAsked()).toBe(false);
-      state.members = { s3: members("k1", "k2", "k3") };
       renderDialog({ scenarioIds: [] });
       expect(readinessAsked()).toBe(false);
       renderDialog();
@@ -1833,11 +2118,7 @@ describe("RunDialog split of a locked version", () => {
       expect(
         section.getByText("Also ready: Run can be stopped"),
       ).toBeInTheDocument();
-      await user.click(
-        section.getByRole("button", {
-          name: "Details for Tools wired to the test world",
-        }),
-      );
+      // The only blocker starts open, its fix showing.
       await user.click(
         section.getByRole("button", { name: "Open agent versions" }),
       );

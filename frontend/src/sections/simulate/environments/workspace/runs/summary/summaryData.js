@@ -34,6 +34,7 @@ export function buildSummaryRow(run, scores) {
     status: run?.status,
     runState: run?.runState ?? run?.status,
     stoppable: !!run?.stoppable,
+    unfinished: run?.unfinished ?? null,
     at: run?.finishedAt || run?.startedAt || null,
     tasks: total,
     scenarioCount: run?.scenarioCount ?? null,

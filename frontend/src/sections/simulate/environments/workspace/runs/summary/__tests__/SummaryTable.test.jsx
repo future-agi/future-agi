@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import { format } from "../../detail/analytics/DashboardCharts";
 
 vi.mock("../../StopRunControl", () => ({ default: () => null }));
@@ -173,5 +173,53 @@ describe("SummaryTable run label", () => {
     ).toBeInTheDocument();
     // A run from before versioning has neither to name.
     expect(screen.getByText("Run 1 · agent v1")).toBeInTheDocument();
+  });
+});
+
+describe("SummaryTable unfinished calls flag", () => {
+  it("shows the flag only on rows with unfinished calls and opens that run once on click", () => {
+    const onOpenRun = vi.fn();
+    const flaggedRow = buildSummaryRow({
+      id: "ex-flagged",
+      executionId: "ex-flagged",
+      label: "Run 2",
+      status: "cancelled",
+      runState: "cancelled",
+      unfinished: {
+        count: 1,
+        total: 4,
+        reasons: [{ reason: "stopped", count: 1 }],
+        resumable: true,
+      },
+    });
+    const cleanRow = buildSummaryRow({
+      id: "ex-clean",
+      executionId: "ex-clean",
+      label: "Run 1",
+      status: "passed",
+      runState: "finished",
+      unfinished: null,
+    });
+
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[flaggedRow, cleanRow]}
+        onOpenRun={onOpenRun}
+      />,
+    );
+
+    const row = (label) => screen.getByText(label).closest("tr");
+    const flagButton = within(row("Run 2")).getByRole("button", {
+      name: /1 of 4 calls did not finish/,
+    });
+    expect(flagButton).toBeInTheDocument();
+    expect(
+      within(row("Run 1")).queryByRole("button", { name: /did not finish/ }),
+    ).toBeNull();
+
+    fireEvent.click(flagButton);
+    expect(onOpenRun).toHaveBeenCalledTimes(1);
+    expect(onOpenRun).toHaveBeenCalledWith(flaggedRow);
   });
 });
