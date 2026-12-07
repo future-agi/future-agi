@@ -8,7 +8,6 @@
 
 ### Bug Fixes
 
-- **simulate:** Asking a question over a run's calls using one of the run's evaluations now grades with the same model, knowledge-base, and supported runtime settings as the run, refuses unsupported settings with distinct codes, checks size and usage against the resolved model, and includes the config ID with its applied settings in the ask summary.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
 
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
