@@ -90,10 +90,6 @@ class _Wait(Exception):
         self.after = after
 
 
-# A session refused because its sandbox image cannot run the agent away from the hidden checks.
-ISOLATION_OUTAGE = "sandbox_isolation_unavailable"
-
-
 class _PlatformFault(Exception):
     """The sandbox or the platform failed, not the checkpoint: another attempt, never a charge."""
 
@@ -418,12 +414,7 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
             logger.exception("rl_test_trial_failed", trial_id=str(trial.id))
         _close(trial)
         evaluation.refresh_from_db(fields=["stop_reason"])
-        if isinstance(exc, _PlatformFault) and exc.args[0] == ISOLATION_OUTAGE:
-            # The platform cannot isolate the agent from the hidden checks: every other trial
-            # would fail the same way, so stop now rather than boot a sandbox per attempt.
-            _settle(trial, claimed_at, reward=None, code=ISOLATION_OUTAGE)
-            _stop(evaluation.id, ISOLATION_OUTAGE)
-        elif evaluation.stop_reason:
+        if evaluation.stop_reason:
             _settle(
                 trial, claimed_at, reward=None, code=_code_for(evaluation.stop_reason)
             )
