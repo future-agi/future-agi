@@ -3126,6 +3126,11 @@ export interface GatewayPlaygroundTestResultApi {
   model: string;
   blocked: boolean;
   warned: boolean;
+  /**
+   * Guardrail checks left out because they cannot run as configured.
+   * @minimum 0
+   */
+  skipped?: number;
 }
 
 export interface GatewayPlaygroundTestResponseApi {
@@ -61738,6 +61743,10 @@ export type AgentccRequestLogsListParams = {
   cache_hit?: boolean;
   fallback_used?: boolean;
   guardrail_triggered?: boolean;
+  /**
+   * True: requests a guardrail triggered or that had a guardrail check skipped because it cannot run as configured.
+   */
+  guardrail_activity?: boolean;
   is_stream?: boolean;
   started_after?: string;
   started_before?: string;

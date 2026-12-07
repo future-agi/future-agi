@@ -55,6 +55,13 @@ type keywordR2Fixture struct {
 
 func newKeywordR2Fixture(t *testing.T) *keywordR2Fixture {
 	t.Helper()
+	return newKeywordR2FixtureWithMisconfiguredAction(t, "")
+}
+
+// newKeywordR2FixtureWithMisconfiguredAction sets the gateway's
+// misconfigured_action ("" keeps the default, warn).
+func newKeywordR2FixtureWithMisconfiguredAction(t *testing.T, misconfiguredAction string) *keywordR2Fixture {
+	t.Helper()
 	f := &keywordR2Fixture{}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -78,7 +85,7 @@ func newKeywordR2Fixture(t *testing.T) *keywordR2Fixture {
 		{Name: "other-org", Key: "sk-agentcc-keyword-other", Owner: "synthetic", KeyType: "internal", Metadata: map[string]string{"org_id": "other-org"}},
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5"}}
-	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
+	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second, MisconfiguredAction: misconfiguredAction}
 	store := tenant.NewStore()
 	registry := map[string]guardrails.Guardrail{"deployed-custom": secrets.New(nil)}
 	engine := guardrails.NewEngine(cfg.Guardrails, registry)
@@ -224,7 +231,11 @@ func TestKeywordConfigR2PushedInvalidNeverReportsSuccess(t *testing.T) {
 }
 
 func TestKeywordConfigR2ValidCorrectionDisabledAndLegacyOrgControls(t *testing.T) {
-	f := newKeywordR2Fixture(t)
+	// misconfigured_action block: the default warn leaves a check whose config
+	// is rejected out of the request (see
+	// TestKeywordConfigR2PushedInvalidNeverReportsSuccess), so only block shows
+	// the bad update below as a 503.
+	f := newKeywordR2FixtureWithMisconfiguredAction(t, "block")
 	f.push(t, map[string]interface{}{"words": []interface{}{"restricted"}}, "enforce", "block", false, true, true, "sequential")
 	for _, prompt := range []string{"RESTRICTED", "clean text"} {
 		before := f.count()
@@ -239,6 +250,7 @@ func TestKeywordConfigR2ValidCorrectionDisabledAndLegacyOrgControls(t *testing.T
 	}
 	// Updating to bad config must invalidate the prior usable checker; correcting
 	// it again must recover, rather than retain a cached unavailable wrapper.
+	// Under block the bad check is refused with guardrail_unavailable.
 	f.push(t, map[string]interface{}{"words": "restricted"}, "enforce", "block", false, true, true, "parallel")
 	status, body := f.send(t, "sk-agentcc-keyword-selected", "restricted")
 	if status != 503 {

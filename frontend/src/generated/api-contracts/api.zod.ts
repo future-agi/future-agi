@@ -5658,6 +5658,8 @@ export const AgentccGatewaysTestPlaygroundBody = zod.object({
   system_prompt: zod.string().optional(),
 });
 
+export const agentccGatewaysTestPlaygroundResponseResultSkippedMin = 0;
+
 export const AgentccGatewaysTestPlaygroundResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -5667,6 +5669,13 @@ export const AgentccGatewaysTestPlaygroundResponse = zod.object({
     model: zod.string().min(1),
     blocked: zod.boolean(),
     warned: zod.boolean(),
+    skipped: zod
+      .number()
+      .min(agentccGatewaysTestPlaygroundResponseResultSkippedMin)
+      .optional()
+      .describe(
+        "Guardrail checks left out because they cannot run as configured.",
+      ),
   }),
 });
 
@@ -7554,6 +7563,12 @@ export const AgentccRequestLogsListQueryParams = zod.object({
   cache_hit: zod.boolean().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
+  guardrail_activity: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True: requests a guardrail triggered or that had a guardrail check skipped because it cannot run as configured.",
+    ),
   is_stream: zod.boolean().optional(),
   started_after: zod.string().datetime({ offset: true }).optional(),
   started_before: zod.string().datetime({ offset: true }).optional(),

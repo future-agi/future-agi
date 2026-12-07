@@ -20381,6 +20381,10 @@
           "guardrail_triggered": {
             "type": "boolean"
           },
+          "guardrail_activity": {
+            "type": "boolean",
+            "description": "True: requests a guardrail triggered or that had a guardrail check skipped because it cannot run as configured."
+          },
           "is_stream": {
             "type": "boolean"
           },
@@ -20450,6 +20454,7 @@
             "cache_hit",
             "fallback_used",
             "guardrail_triggered",
+            "guardrail_activity",
             "is_stream",
             "started_after",
             "started_before",

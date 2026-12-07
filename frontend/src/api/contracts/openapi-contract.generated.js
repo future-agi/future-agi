@@ -7237,6 +7237,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "boolean",
             },
           },
+          guardrail_activity: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
           is_stream: {
             required: false,
             schema: {
@@ -138551,6 +138557,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         warned: {
           title: "Warned",
           type: "boolean",
+        },
+        skipped: {
+          title: "Skipped",
+          description:
+            "Guardrail checks left out because they cannot run as configured.",
+          type: "integer",
+          minimum: 0,
         },
       },
     },

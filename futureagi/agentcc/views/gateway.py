@@ -134,6 +134,7 @@ def _skipped_count(value):
     except (TypeError, ValueError):
         return 0
 
+
 # What update-provider answers when the request keeps part of the saved
 # credentials (no key sent, or only part of the AWS keys) and they cannot be
 # decrypted, so nothing can be kept or merged.
