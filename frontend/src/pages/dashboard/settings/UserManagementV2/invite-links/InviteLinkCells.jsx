@@ -5,6 +5,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/copyToClipboard";
+import { REPLAY_BLOCK_PROPS } from "src/utils/replay-block";
 
 export function InviteLinkCell({ data }) {
   const [copied, setCopied] = useState(false);
@@ -52,6 +53,8 @@ export function InviteLinkCell({ data }) {
         </IconButton>
       </CustomTooltip>
       <Typography
+        // The invite link is a credential: kept out of Session Replay.
+        {...REPLAY_BLOCK_PROPS}
         variant="s2"
         onClick={copy}
         sx={{

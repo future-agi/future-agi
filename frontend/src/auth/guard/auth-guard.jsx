@@ -8,6 +8,7 @@ import { useRouter } from "src/routes/hooks";
 import { SplashScreen } from "src/components/loading-screen";
 
 import { useAuthContext } from "../hooks";
+import { loginHrefWithReturnTo } from "./return-to";
 import { useOrganization } from "src/contexts/OrganizationContext";
 // Ad-platform signup conversions are disabled; Google Analytics loads from
 // src/utils/googleAnalytics.js. To restore them, uncomment these imports and
@@ -96,14 +97,8 @@ function Container({ children }) {
         return;
       }
 
-      const parameters = window.location.search;
-      const searchParams = new URLSearchParams({
-        returnTo: window.location.pathname + parameters,
-      }).toString();
-
-      const loginPath = loginPaths[method];
-
-      const href = `${loginPath}?${searchParams}`;
+      // returnTo is the page's path and query, encoded once (return-to.js).
+      const href = loginHrefWithReturnTo(loginPaths[method], window.location);
 
       router.replace(href);
     } else {

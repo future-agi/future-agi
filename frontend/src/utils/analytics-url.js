@@ -14,10 +14,13 @@ const TOKEN_PAGE_PATTERNS = [
 
 // Query parameters that hold sign-in codes or values tied to one sign-in or
 // authorization request, removed from every address. Compared in lower case.
-const ONE_TIME_PARAMS = new Set([
+// Also the source of the sign-in token parameters that Sentry events and
+// Session Replay treat as credentials (saml-telemetry-urls.js).
+export const ONE_TIME_PARAMS = new Set([
   "sso_token",
   "access_token",
   "refresh_token",
+  "id_token",
   "is_new_user",
   "saml_code",
   "oauth_code",
@@ -28,6 +31,19 @@ const ONE_TIME_PARAMS = new Set([
   "samlrequest",
   "relaystate",
 ]);
+// Every parameter whose name starts with one of these is one-time as well:
+// the marketplace sign-up tokens (onboarding_token, onboarding_gcp_token and
+// any later onboarding_* provider).
+export const ONE_TIME_PARAM_PREFIXES = Object.freeze(["onboarding_"]);
+
+/** True for a one-time parameter name, in any letter case. */
+export const isOneTimeParam = (name) => {
+  const lower = String(name).toLowerCase();
+  return (
+    ONE_TIME_PARAMS.has(lower) ||
+    ONE_TIME_PARAM_PREFIXES.some((prefix) => lower.startsWith(prefix))
+  );
+};
 
 const BASE = "https://analytics-url.invalid";
 
@@ -41,7 +57,7 @@ const decodedPath = (pathname) => {
 };
 
 // Path segments in lower case, without empty ones ("/SOS/" -> ["sos"]).
-const pathSegments = (pathname) =>
+export const pathSegments = (pathname) =>
   decodedPath(pathname).toLowerCase().split("/").filter(Boolean);
 
 const endsWith = (segments, ...expected) =>
@@ -55,42 +71,82 @@ const isPath = (segments, ...expected) =>
   segments.length === expected.length &&
   expected.every((segment, index) => segments[index] === segment);
 
+// The last segment of each MCP OAuth API route, after /mcp/oauth/.
+const MCP_OAUTH_ROUTES = Object.freeze([
+  "authorize",
+  "approve-info",
+  "approve",
+  "consent",
+  "token",
+]);
+
 // Parameters that are removed only on the pages that receive them, so the
 // same names elsewhere (a request_id filter on the gateway logs, an access
-// level in settings) are sent unchanged.
-const PAGE_PARAMS = [
+// level in settings) are sent unchanged. `matches` takes pathSegments(path).
+// Also the source of the route-scoped sign-in parameters in
+// saml-telemetry-urls.js, which looks entries up by `id`.
+export const PAGE_PARAMS = Object.freeze([
   {
+    id: "support-sign-in",
     // The support sign-in page reads its session values from ?access=&refresh=.
     matches: (segments) => isPath(segments, "sos"),
     params: ["access", "refresh"],
   },
   {
-    // The MCP authorization page and the endpoint that redirects to it.
+    id: "mcp-authorization",
+    // The MCP authorization page (/mcp/authorize) and the MCP OAuth API
+    // routes (mcp_server/urls.py): authorize, approve-info (which the page
+    // calls with ?request_id=), approve, consent and token. Matched by the
+    // path's last segments, so a prefix such as /api or the HOST_API base
+    // path is matched as well.
     matches: (segments) =>
-      isPath(segments, "mcp", "authorize") ||
-      isPath(segments, "mcp", "oauth", "authorize"),
+      endsWith(segments, "mcp", "authorize") ||
+      MCP_OAUTH_ROUTES.some((route) =>
+        endsWith(segments, "mcp", "oauth", route),
+      ),
     params: ["request_id", "code", "state"],
   },
   {
-    // Sign-in and connector callbacks: /saml2_auth/...,
-    // /integrations/slack/callback/ and
+    id: "sso-callback",
+    // Sign-in callbacks: /saml2_auth/....
+    matches: (segments) => segments.includes("saml2_auth"),
+    params: ["code", "state", "c", "token"],
+  },
+  {
+    id: "connector-callback",
+    // Connector callbacks: /integrations/slack/callback/ and
     // /falcon-ai/mcp-connectors/<id>/oauth/callback/.
     matches: (segments) =>
-      segments.includes("saml2_auth") ||
       endsWith(segments, "integrations", "slack", "callback") ||
       (segments.includes("mcp-connectors") &&
         endsWith(segments, "oauth", "callback")),
     params: ["code", "state", "c"],
   },
-];
+  {
+    id: "github-install-handoff",
+    // The GitHub App install returns to the integrations settings page with
+    // ?github=complete&state=&setup_action=&code=&installation_id=
+    // (integrations/views/github.py github_install_callback), which
+    // IntegrationsList.jsx reads and then removes from the address. code is
+    // GitHub's authorization code and state the signed install request;
+    // github, setup_action and installation_id are kept.
+    matches: (segments) =>
+      segments.includes("settings") && endsWith(segments, "integrations"),
+    params: ["code", "state"],
+  },
+]);
 
+// Names removed on this path: one-time names (see isOneTimeParam) and the
+// page's own names. Compared in lower case.
 const removedParams = (pathname) => {
   const segments = pathSegments(pathname);
-  const names = new Set(ONE_TIME_PARAMS);
+  const names = new Set();
   PAGE_PARAMS.forEach(({ matches, params }) => {
     if (matches(segments)) params.forEach((name) => names.add(name));
   });
-  return names;
+  return {
+    has: (lowerName) => isOneTimeParam(lowerName) || names.has(lowerName),
+  };
 };
 
 export const pageViewPath = (pathname = "") => {

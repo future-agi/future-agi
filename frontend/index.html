@@ -10,8 +10,10 @@
          address check. Decide before callback cleanup; don't retain the URL. -->
     <script id="analytics-url-policy">
       (function () {
-        var params = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth", "token", "code"];
-        var marketplaceParams = ["onboarding_token", "onboarding_gcp_token"];
+        var params = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "id_token", "auth", "token", "code"];
+        // Marketplace sign-up: onboarding_token, onboarding_gcp_token and any
+        // later onboarding_* name (ONE_TIME_PARAM_PREFIXES in analytics-url.js).
+        var marketplacePrefix = "onboarding_";
         var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;
         var consentPath = /^\/mcp\/(?:oauth\/)?authorize(?:\/|$)/i;
         function restriction(value, depth, base) {
@@ -22,6 +24,10 @@
             var url = new URL(value, base || document.baseURI);
             var fragment = new URLSearchParams(url.hash.slice(1));
             function present(key) { return url.searchParams.has(key) || fragment.has(key); }
+            function marketplace() {
+              var names = Array.from(url.searchParams.keys()).concat(Array.from(fragment.keys()));
+              return names.some(function (name) { return name.toLowerCase().indexOf(marketplacePrefix) === 0; });
+            }
             var path;
             try { path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, "/"); }
             catch (error) { /* An unclassifiable path is denied below. */ }
@@ -33,7 +39,7 @@
             var next = url.searchParams.get("returnTo");
             var forwarded = next && restriction(next, depth + 1, url.href);
             if (local && forwarded === "consent") return "consent";
-            if (forwarded || marketplaceParams.some(present)) return "document";
+            if (forwarded || marketplace()) return "document";
             return path === undefined || paths.test(path) || params.some(present) ? "auth" : null;
           } catch (error) {
             return "auth";

@@ -8,6 +8,7 @@ import "../PromptCardEditor.css";
 import { getEmbedCallbacks } from "./embedCallbacks";
 import { mediaDataAttribute, normalizeMediaValue } from "./mediaValue";
 import { getRandomId } from "src/utils/utils";
+import { REPLAY_BLOCK_ATTRIBUTE } from "src/utils/replay-block";
 
 const BlockEmbed = Quill.import("blots/block/embed");
 
@@ -26,6 +27,10 @@ export default class MediaBlockEmbed extends BlockEmbed {
     node.setAttribute("contenteditable", false);
     node.setAttribute("id", normalized.id);
     node.classList.add(MEDIA_EMBED_CLASS);
+    // The media URL (possibly signed) is kept in the data attribute below and
+    // in the card's src/href; Session Replay records the block as an empty
+    // box, without its attributes or children.
+    node.setAttribute(REPLAY_BLOCK_ATTRIBUTE, "");
     node.setAttribute(
       this.dataAttribute,
       JSON.stringify(mediaDataAttribute(this.mediaKind, normalized)),

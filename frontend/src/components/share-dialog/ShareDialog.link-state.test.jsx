@@ -4,6 +4,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnackbar } from "notistack";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { REPLAY_BLOCK_SELECTOR } from "src/utils/replay-block";
 import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
@@ -934,6 +935,17 @@ describe("ShareDialog verifier follow-ups (V2–V5)", () => {
     expect(screen.getByText(/last confirmed/i)).toBeInTheDocument();
     expect(restrictedOption()).toHaveAttribute("aria-pressed", "true");
     expect(copyButton()).toBeDisabled();
+  });
+});
+
+describe("ShareDialog in Session Replay", () => {
+  it("marks the element that shows the share link for Replay blocking", async () => {
+    render(dialog());
+    await findReadyCopy();
+    const shown = screen.getByText(sharedUrl("token-1"));
+    // The link is both the text and the title of this element.
+    expect(shown).toHaveAttribute("title", sharedUrl("token-1"));
+    expect(shown.closest(REPLAY_BLOCK_SELECTOR)).not.toBeNull();
   });
 });
 

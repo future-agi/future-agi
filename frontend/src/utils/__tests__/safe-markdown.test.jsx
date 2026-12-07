@@ -186,6 +186,170 @@ describe("SafeMarkdown", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  describe("Session Replay blocking", () => {
+    // Synthetic credential links.
+    const shareLink = "https://app.invalid/shared/c8x-shr9d8e7f6a";
+    const inviteLink =
+      "https://app.invalid/auth/jwt/invitation/accept/TVRJek5EVTI/c8x-inv5f2a1b3c";
+    const resetLink =
+      "https://app.invalid/auth/jwt/verify/TVRJek5EVTI/c8x-rst4d5e6f7a";
+    const signedImage =
+      "https://bucket-a.s3.amazonaws.com/cat.png?X-Amz-Signature=5d2f0c9a7b31";
+
+    it("marks links and image links that carry a credential, and they still work", () => {
+      const { container } = render(
+        <SafeMarkdown>
+          {[
+            `[share](${shareLink})`,
+            `[invite](${inviteLink})`,
+            `[reset](${resetLink})`,
+            `![shared image](${shareLink})`,
+            `![signed image](${signedImage})`,
+          ].join(" ")}
+        </SafeMarkdown>,
+      );
+
+      for (const [name, href] of [
+        ["share", shareLink],
+        ["invite", inviteLink],
+        ["reset", resetLink],
+        ["shared image", shareLink],
+        ["signed image", signedImage],
+      ]) {
+        const link = screen.getByRole("link", { name });
+        expect(link).toHaveAttribute("data-sentry-block");
+        expect(link).toHaveAttribute("href", href);
+        expect(link).toHaveAttribute("target", "_blank");
+      }
+      expect(
+        container.querySelectorAll("a[data-markdown-image-link]"),
+      ).toHaveLength(2);
+    });
+
+    it("marks every external link and image link, and every mailto link", () => {
+      const content =
+        "[docs](https://docs.example/guide?page=2) ![pic](https://images.example/pic.png) [mail](mailto:team@example.com) [cdn](//cdn.example/x.png)";
+      render(<SafeMarkdown>{content}</SafeMarkdown>);
+
+      for (const name of ["docs", "pic", "mail", "cdn"]) {
+        expect(screen.getByRole("link", { name })).toHaveAttribute(
+          "data-sentry-block",
+        );
+      }
+      expect(screen.getByRole("link", { name: "docs" })).toHaveAttribute(
+        "href",
+        "https://docs.example/guide?page=2",
+      );
+    });
+
+    it("does not mark a same-origin app link or an in-page anchor", () => {
+      const content = `[develop](/dashboard/develop?tab=2) [here](${window.location.origin}/dashboard) [top](#intro)`;
+      render(<SafeMarkdown>{content}</SafeMarkdown>);
+
+      for (const name of ["develop", "here", "top"]) {
+        expect(screen.getByRole("link", { name })).not.toHaveAttribute(
+          "data-sentry-block",
+        );
+      }
+    });
+
+    it("judges the resolved URL: a dot segment and a <base href>", () => {
+      const token = "c8x-dot7a1b2c3d";
+      render(<SafeMarkdown>{`[dot](/docs/../shared/${token})`}</SafeMarkdown>);
+      expect(screen.getByRole("link", { name: "dot" })).toHaveAttribute(
+        "data-sentry-block",
+      );
+
+      const base = document.createElement("base");
+      base.setAttribute("href", "https://files.example/drop/");
+      document.head.appendChild(base);
+      try {
+        render(
+          <SafeMarkdown>{"[relative](report.csv?sig=c0ffee)"}</SafeMarkdown>,
+        );
+        expect(
+          screen.getByRole("link", { name: "relative" }),
+        ).toHaveAttribute("data-sentry-block");
+      } finally {
+        base.remove();
+      }
+    });
+
+    it("writes a link without its user name and password, and no URL title on an image link", () => {
+      const { container } = render(
+        <SafeMarkdown>
+          {
+            "[file](https://reader:pw-9f8e7d@files.example/a.csv) ![shot](https://images.example/shot.png?sig=c0ffee)"
+          }
+        </SafeMarkdown>,
+      );
+      const file = screen.getByRole("link", { name: "file" });
+      expect(file).toHaveAttribute("href", "https://files.example/a.csv");
+      expect(file).toHaveAttribute("data-sentry-block");
+      const shot = screen.getByRole("link", { name: "shot" });
+      expect(shot).not.toHaveAttribute("title");
+      expect(container.innerHTML).not.toContain("pw-9f8e7d");
+    });
+
+    it("drops any title on an external link; a same-origin link keeps one that names no URL", () => {
+      // A signed URL encoded twice does not read as a URL.
+      const twice = encodeURIComponent(
+        encodeURIComponent("https://files.example/p?sig=c0ffee"),
+      );
+      const content = [
+        '[docs](https://docs.example/guide "Plain words")',
+        `[signed](https://docs.example/x "${twice}")`,
+        '[mail](mailto:team@example.com "Write to us")',
+        '[develop](/dashboard/develop "Develop page")',
+        '[here](/dashboard "see https://files.example/p")',
+      ].join(" ");
+      const { container } = render(<SafeMarkdown>{content}</SafeMarkdown>);
+      for (const name of ["docs", "signed", "mail", "here"]) {
+        expect(screen.getByRole("link", { name })).not.toHaveAttribute(
+          "title",
+        );
+      }
+      expect(screen.getByRole("link", { name: "develop" })).toHaveAttribute(
+        "title",
+        "Develop page",
+      );
+      expect(container.innerHTML).not.toContain("c0ffee");
+    });
+
+    it("marks a same-origin link whose query holds search text or an encoded URL", () => {
+      const signed = encodeURIComponent("https://files.example/p?sig=c0ffee");
+      const content = `[skills](/dashboard/skills?search=quarterly) [file](/dashboard?file=${signed}) [develop](/dashboard/develop?tab=2)`;
+      render(<SafeMarkdown>{content}</SafeMarkdown>);
+      for (const name of ["skills", "file"]) {
+        const link = screen.getByRole("link", { name });
+        expect(link).toHaveAttribute("data-sentry-block");
+        // The link still works.
+        expect(link.getAttribute("href")).toContain("?");
+      }
+      expect(screen.getByRole("link", { name: "develop" })).not.toHaveAttribute(
+        "data-sentry-block",
+      );
+    });
+
+    it("renders and marks a link whose query decodes to half a surrogate pair, or holds an encoded URL outside a name=value parameter", () => {
+      const signed = encodeURIComponent("https://files.example/p?sig=c0ffee");
+      const content = [
+        `[half](/dashboard?n=%5CuD800${signed})`,
+        `[segment](/dashboard?tab=2&${signed})`,
+        `[route](/dashboard#/viewer/${signed}?x=1)`,
+      ].join(" ");
+      expect(() =>
+        render(<SafeMarkdown>{content}</SafeMarkdown>),
+      ).not.toThrow();
+      for (const name of ["half", "segment", "route"]) {
+        const link = screen.getByRole("link", { name });
+        expect(link).toHaveAttribute("data-sentry-block");
+        // The link still works.
+        expect(link.getAttribute("href")).toContain(signed);
+      }
+    });
+  });
+
   it("still renders an allowed image inside a link", () => {
     const { container } = render(
       <SafeMarkdown>

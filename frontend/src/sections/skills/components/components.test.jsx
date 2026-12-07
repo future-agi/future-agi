@@ -124,6 +124,23 @@ describe('SkillMarkdownPreview', () => {
     expect(container.querySelector('script')).toBeNull();
     expect(container.querySelector('img')).toBeNull();
   });
+  it('marks every external link and same-origin credential link for Session Replay blocking, and they still work', () => {
+    // Synthetic shared, invitation and reset links.
+    const shared = 'https://app.invalid/shared/c8x-shr9d8e7f6a';
+    const invite = 'https://app.invalid/auth/jwt/invitation/accept/TVRJek5EVTI/c8x-inv5f2a1b3c';
+    const reset = 'https://app.invalid/auth/jwt/verify/TVRJek5EVTI/c8x-rst4d5e6f7a';
+    const docs = 'https://docs.example/guide';
+    const ownShared = `${window.location.origin}/shared/c8x-own1a2b3c4d`;
+    const own = `${window.location.origin}/dashboard/develop`;
+    render(<SkillMarkdownPreview content={`[Shared](${shared}) [Invite](${invite}) [Reset](${reset}) [Docs](${docs}) [Own shared](${ownShared}) [Own](${own}) [Signed in](https://reader:pw-1d2c3b@files.example/a.csv)`} />);
+    for (const [name, href] of [['Shared', shared], ['Invite', invite], ['Reset', reset], ['Docs', docs], ['Own shared', ownShared], ['Signed in', 'https://files.example/a.csv']]) {
+      const link = screen.getByRole('link', { name });
+      expect(link).toHaveAttribute('data-sentry-block');
+      expect(link).toHaveAttribute('href', href);
+      expect(link).toHaveAttribute('target', '_blank');
+    }
+    expect(screen.getByRole('link', { name: 'Own' })).not.toHaveAttribute('data-sentry-block');
+  });
   it('keeps malformed YAML readable rather than throwing', () => {
     render(<SkillMarkdownPreview content={'---\nname: [invalid\n---\nBody'} />);
     expect(screen.getByText('Body')).toBeInTheDocument();

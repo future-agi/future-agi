@@ -8,6 +8,7 @@ import Iconify from "./iconify";
 import SvgColor from "./svg-color";
 
 import logger from "src/utils/logger";
+import { REPLAY_BLOCK_PROPS } from "src/utils/replay-block";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -163,7 +164,10 @@ const PdfPreviewDrawer = () => {
 
         return (
           <div style={{ position: "relative", height: "100%" }}>
+            {/* The viewer address holds the document URL: not recorded by
+                Session Replay. */}
             <iframe
+              {...REPLAY_BLOCK_PROPS}
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`}
               style={{ width: "100%", height: "100%", border: "none" }}
             />

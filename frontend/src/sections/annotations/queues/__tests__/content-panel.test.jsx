@@ -388,6 +388,42 @@ describe("Annotation queue ContentPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("blocks document fields from another origin in Session Replay, and keeps same-origin ones", () => {
+    // Synthetic signed document URLs.
+    const pdf = "https://files.example.test/doc/report.pdf?sig=pdfsig4c1e9b7a";
+    const sheet = "https://files.example.test/doc/sheet.xlsx?sig=xlsig8d2a6f3c";
+    const own = "/media/docs/guide.docx";
+    render(
+      <ContentPanel
+        item={{
+          source_type: "dataset_row",
+          source_content: {
+            fields: {
+              report: pdf,
+              sheet: { url: sheet, fileName: "Sheet" },
+              guide: { url: own, fileName: "Guide" },
+            },
+            field_types: {
+              report: "document",
+              sheet: "document",
+              guide: "document",
+            },
+          },
+        }}
+      />,
+    );
+    // The PDF shows in a frame, the others as download links.
+    const frame = document.querySelector(`iframe[src="${pdf}"]`);
+    expect(frame).not.toBeNull();
+    expect(frame).toHaveAttribute("data-sentry-block");
+    const link = screen.getByRole("link", { name: "Sheet" });
+    expect(link).toHaveAttribute("href", sheet);
+    expect(link).toHaveAttribute("data-sentry-block");
+    expect(screen.getByRole("link", { name: "Guide" })).not.toHaveAttribute(
+      "data-sentry-block",
+    );
+  });
+
   it("renders session traces without the legacy trace detail drawer", async () => {
     axios.get.mockResolvedValueOnce({
       data: {
