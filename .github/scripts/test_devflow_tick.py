@@ -618,6 +618,37 @@ class RollupRuns(unittest.TestCase):
         alone = [fail(SHARD, 10), fail(SHARD, 3)]
         self.assertEqual(t.detect_breaker(alone + fails, NOW), [])
 
+    def test_the_inventory_job_red_with_its_shards_is_not_a_base_signal(self):
+        # The red jobs of rollups #7224, #7225 and #7240 (7 Dec 2026, issue #7250):
+        # each failed its own shards, and the inventory job failed with them.
+        def red(*shards):
+            return [{"name": name, "status": "completed", "conclusion": "failure",
+                     "completed_at": "2026-11-26T11:30:00Z"}
+                    for name in [f"pytest shard {n}" for n in shards]
+                    + [t.INVENTORY_JOB, "Backend Tests Pass"]]
+        issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
+        runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
+        jobs = {1: red(2), 2: red(7, 8, 11, 14, 17, 18), 3: red(10, 13)}
+        fails = t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP))
+        self.assertNotIn("backend / " + t.INVENTORY_JOB, {f["job"] for f in fails})
+        self.assertEqual(t.detect_breaker(fails, NOW), [])
+        # The same in merge-queue runs, where the jobs carry the reusable call's prefix.
+        queue = [group(n, 10 + n, f"{n:040x}") for n in (1, 2, 3)]
+        prefixed = {n: [{**j, "name": "backend / " + j["name"]} for j in js] for n, js in jobs.items()}
+        self.assertEqual(t.detect_breaker(t.queue_failures(queue, prefixed), NOW), [])
+
+    def test_the_inventory_job_red_on_its_own_still_counts(self):
+        # No shard failed, so its failure is its own (shards disagree, a receipt is missing).
+        jobs = [{"name": t.INVENTORY_JOB, "status": "completed", "conclusion": "failure",
+                 "completed_at": "2026-11-26T11:30:00Z"},
+                {"name": "pytest shard 3", "status": "completed", "conclusion": "success",
+                 "completed_at": "2026-11-26T11:30:00Z"}]
+        issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
+        runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
+        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        self.assertEqual(t.detect_breaker(fails, NOW),
+                         [{"job": "backend / " + t.INVENTORY_JOB, "prs": [80, 81, 82]}])
+
     def test_a_red_dev_push_run_and_one_rollup_red_trip(self):
         dev = Cascade().dev_failures()
         fails = self.failures([rollup_issue(81, [3])], [rollup_run(1, 81)])

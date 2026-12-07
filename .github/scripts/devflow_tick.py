@@ -135,6 +135,12 @@ NOT_BASE_SIGNALS = frozenset({
     "backend / Extended overlay cloud tests",
     "Base-health breaker",
 })
+# The terminal inventory qualification checks every shard's receipt, so it also
+# fails ("unsuccessful producer") whenever one of its shards failed, and that
+# shard is counted itself. Counted only when no shard of its run failed: then
+# its failure is its own (shards disagree, or a receipt is missing).
+INVENTORY_JOB = "Backend terminal inventory qualification"
+SHARD_JOB = re.compile(r" shard \d+$")
 BREAKER_LABEL = "base-red"
 BREAKER_TITLE = "Base looks red: "
 VARIABLE_NAME = "APPROVAL_MODE_TIGHT"
@@ -225,11 +231,14 @@ def queue_failures(
     before the newest one."""
     out = []
     for r in runs:
-        for j in jobs_by_run.get(r["id"], []):
+        jobs = jobs_by_run.get(r["id"], [])
+        shard_failed = any(j.get("conclusion") == "failure" and SHARD_JOB.search(j["name"]) for j in jobs)
+        for j in jobs:
             if (
                 j.get("status", "completed") == "completed"
                 and j.get("conclusion") == "failure"
                 and j["name"] not in NOT_BASE_SIGNALS
+                and not (shard_failed and j["name"].removeprefix(GCE_SHARD_PREFIX) == INVENTORY_JOB)
             ):
                 out.append({
                     "job": prefix + j["name"], "pr": None if dev else pr_number(r), "workflow": r.get("path"),
