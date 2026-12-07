@@ -453,12 +453,12 @@ def _list_ids(collection, container):
     counts = Counter(identities)
     mixed = set()
     if collection.match == "sink":
-        holding = {}
+        holding: dict[str, set[bool]] = {}
         for identity, entry in zip(identities, container, strict=True):
             if identity is not None and counts[identity] > 1:
                 holding.setdefault(identity, set()).add(_holds_sentinel(entry))
         mixed = {identity for identity, kinds in holding.items() if len(kinds) > 1}
-    seen = Counter()
+    seen: Counter[str] = Counter()
     ids = []
     for index, identity in enumerate(identities):
         if identity is not None and counts[identity] == 1:
@@ -532,9 +532,7 @@ def _masked_item(key, item):
         return _masked(item, secret_named=True)
     if _is_headers_name(key) and isinstance(item, dict):
         # Every header value is shown as the sentinel, whatever its name.
-        return {
-            name: _masked(value, secret_named=True) for name, value in item.items()
-        }
+        return {name: _masked(value, secret_named=True) for name, value in item.items()}
     if _is_address_name(key):
         return _masked_address(item)
     return _masked(item)
@@ -741,7 +739,7 @@ def _collect_hidden(raw, masked, path, found):
 
 def _hidden_values(collection, entry):
     """What a read of ``entry`` shows and holds where the two differ, by place."""
-    found = {}
+    found: dict[tuple[object, ...], tuple[object, object]] = {}
     _collect_hidden(entry, _masked_entry(collection, "", entry), (), found)
     return found
 

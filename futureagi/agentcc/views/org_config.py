@@ -82,14 +82,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = self.get_queryset()
             serializer = AgentccOrgConfigSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_list_error", e, READ_FAILED)
 
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
             return self._gm.success_response(AgentccOrgConfigSerializer(instance).data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "org_config_retrieve_error", e)
             return self._gm.not_found("Org config not found")
 
@@ -252,7 +252,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(data)
         except FeatureUnavailable:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed(
                 "org_config_create_error", e, worded=_SAVE_WORDED_ERRORS
             )
@@ -275,7 +275,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             instance.deleted_at = timezone.now()
             instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             return self._gm.success_response({"deleted": True})
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_delete_error", e)
 
     @action(detail=True, methods=["post"])
@@ -326,7 +326,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_activate_error", e)
 
     @action(detail=False, methods=["get"])
@@ -342,7 +342,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not config:
                 return self._gm.success_response(None)
             return self._gm.success_response(AgentccOrgConfigSerializer(config).data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_active_error", e, READ_FAILED)
 
     @action(detail=True, methods=["get"])
@@ -391,7 +391,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     section, getattr(other, section), getattr(instance, section)
                 )
             return self._gm.success_response(diff)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_diff_error", e, READ_FAILED)
 
     def _push_config_to_gateway(self, org_id, config):

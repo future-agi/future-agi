@@ -466,7 +466,7 @@ class AgentccGatewayViewSet(ViewSet):
             if org:
                 self._enrich_with_org_provider_counts(data, org)
             return self._gm.success_response([data])
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("gateway_list_error", e, READ_FAILED)
 
     @swagger_auto_schema(
@@ -493,7 +493,7 @@ class AgentccGatewayViewSet(ViewSet):
             if org:
                 self._enrich_with_org_provider_counts(data, org)
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "gateway_retrieve_error", e)
             return self._gm.not_found("Gateway not found")
 
@@ -579,7 +579,7 @@ class AgentccGatewayViewSet(ViewSet):
                         logger.info(
                             "gateway_auto_sync_dispatched", reason="first_health_check"
                         )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
                     log_failure(logger, "gateway_auto_sync_dispatch_failed", e)
 
                 data = {
@@ -603,7 +603,7 @@ class AgentccGatewayViewSet(ViewSet):
                         "error": _health_check_failure_message(e),
                     }
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "health_check_error", e)
             return self._gm.bad_request(HEALTH_CHECK_UNEXPECTED)
 
@@ -686,7 +686,7 @@ class AgentccGatewayViewSet(ViewSet):
             result["providers"] = providers_map
             result["gateway"] = {"status": gateway_status}
             return self._gm.success_response(result)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("config_error", e, READ_FAILED)
 
     @validated_request(
@@ -707,7 +707,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("reload_error", e)
 
     @validated_request(
@@ -828,7 +828,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_config_error", e)
 
     # ------------------------------------------------------------------
@@ -1267,7 +1267,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("remove_provider_error", e)
 
     # ------------------------------------------------------------------
@@ -1367,7 +1367,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("toggle_guardrail_error", e)
 
     @swagger_auto_schema(
@@ -1410,7 +1410,7 @@ class AgentccGatewayViewSet(ViewSet):
             ]
 
             return self._gm.success_response(result)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("protect_templates_error", e, READ_FAILED)
 
     @validated_request(
@@ -1494,7 +1494,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_guardrail_error", e)
 
     # ------------------------------------------------------------------
@@ -1580,7 +1580,7 @@ class AgentccGatewayViewSet(ViewSet):
                     or (triggered and not blocked and status_code < 400),
                 }
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("test_playground_error", e, GATEWAY_FAILED)
         finally:
             if playground_key_id:
@@ -1611,7 +1611,7 @@ class AgentccGatewayViewSet(ViewSet):
 
             client.get_org_config(org_id)
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "playground_config_push_failed", e, org_id=org_id)
             return False
 
@@ -1691,7 +1691,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("set_budget_error", e)
 
     @validated_request(
@@ -1728,7 +1728,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("remove_budget_error", e)
 
     # --- Batch API proxy ---
@@ -1755,7 +1755,7 @@ class AgentccGatewayViewSet(ViewSet):
                 org_id = self._current_org_id(request)
                 cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
             return self._gm.success_response(result)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("submit_batch_error", e, GATEWAY_FAILED)
 
     @swagger_auto_schema(
@@ -1776,7 +1776,7 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.not_found("Batch not found")
             result = client.get_batch(batch_id)
             return self._gm.success_response(result)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("get_batch_error", e, GATEWAY_FAILED)
 
     @validated_request(
@@ -1799,7 +1799,7 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.not_found("Batch not found")
             result = client.cancel_batch(batch_id)
             return self._gm.success_response(result)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
 
     @swagger_auto_schema(
@@ -1904,7 +1904,7 @@ class AgentccGatewayViewSet(ViewSet):
                 )
 
             return self._gm.success_response({"providers": merged})
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("providers_error", e, READ_FAILED)
 
     # --- MCP ---
@@ -1963,7 +1963,7 @@ class AgentccGatewayViewSet(ViewSet):
                         ],
                     }
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("mcp_status_error", e, READ_FAILED)
 
     @swagger_auto_schema(
@@ -2044,7 +2044,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_mcp_server_error", e)
 
     @validated_request(
@@ -2090,7 +2090,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("remove_mcp_server_error", e)
 
     @validated_request(
@@ -2129,7 +2129,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_mcp_guardrails_error", e)
 
     @validated_request(
