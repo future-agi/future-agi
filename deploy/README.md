@@ -31,7 +31,7 @@ After the initialization prerequisite below has been independently satisfied:
 `--confirm-initialized` is an operator acknowledgement, not proof of initialization.
 The existing check-only startup jobs still validate the actual schema/mirror state.
 `--non-interactive` preserves an existing file; for a new one it requires explicit
-`FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
+`BASE_URL`, `FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
 inputs. Missing required input or closed stdin fails instead of looping. Optional
 provider-key prompts disable terminal echo; supplied provider keys are preserved. Supply
 secrets through a protected environment/file, not command-line arguments or logs.
@@ -56,7 +56,7 @@ docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
-If any required value is empty, compose exits with `must be set for production` and names the missing var.
+Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, `docker compose config` names it and exits before any service starts.
 
 ## Prerequisites
 
@@ -428,7 +428,7 @@ TLS proxy (Caddy/nginx)
    └── api.example.com → backend   (port 8000)
 ```
 
-Set `FRONTEND_URL=https://app.example.com` and `VITE_HOST_API=https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
+Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
 
 ### B. Single-origin via reverse proxy route-split
 
@@ -439,7 +439,7 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
+Set `VITE_HOST_API=/api` for the browser and `BASE_URL=https://app.example.com/api` for the backend. The backend needs the full public address, not just the path. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 
@@ -656,6 +656,10 @@ initialization jobs have to run on the **new** images before those images
 start. The jobs take their images from the pins in `deploy/.env.production`,
 so the order is: check out the release, pin it, pull, initialize, start.
 
+If your `deploy/.env.production` predates the required `BASE_URL`, add it first
+(`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
+refuses to start the production overlay without it.
+
 ```bash
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
@@ -688,6 +692,8 @@ topics, volumes and obsolete workloads until their explicit retirement is approv
 [automatic-update setup](update/README.md#automatic-updates-standalone) supports
 only the qualified base Standalone layout. Production and Distributed upgrades
 remain operator-run; Helm uses its [own upgrade flow](helm/futureagi/README.md#upgrading).
+For a production install, make sure `deploy/.env.production` sets `BASE_URL` to the
+public HTTPS address of the API before you upgrade; the production overlay requires it.
 
 `./bin/update --production` does the same upgrade with a signed release, in
 two steps around your initialization jobs. `apply --stage` runs your backup
@@ -766,7 +772,7 @@ docker volume rm futureagi_property-catalog-sequencer-data
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
 - [ ] Backend/workers/frontend and collector/consumer/backfill have matching source, registry digest and architecture receipts; `FI_COLLECTOR_VERSION` is explicit (not `local`/`latest`); remaining image versions are pinned
 - [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy, and `APP_URL` is the same URL (invite and password-reset links; unset, they point at `localhost:3000`)
-- [ ] `VITE_HOST_API` matches the public backend URL (or `/api` if route-split at the proxy)
+- [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
 - [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`
