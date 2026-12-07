@@ -399,15 +399,18 @@ def test_tracer_version_lookup_error_logged_when_off_and_raised_when_on(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("pinned", [False, True])
 def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_when_on(
-    monkeypatch, enabled
+    monkeypatch, enabled, pinned
 ):
-    """process_single_evaluation logs and continues without a stamp when off, and raises when on."""
+    """process_evaluation_single_task -> process_single_evaluation -> EvaluationRunner
+    survives a version-table outage when off (logging version_tracking_failed) and raises when on."""
     from structlog.testing import capture_logs
 
     from model_hub.models.develop_dataset import Dataset
     from model_hub.models.evals_metric import UserEvalMetric
     from model_hub.tasks import user_evaluation as user_eval_task_module
+    from model_hub.views.eval_runner import EvaluationRunner
 
     org, workspace, user = _make_org_ws_user("task-db-err")
     dataset = Dataset.objects.create(
@@ -423,29 +426,40 @@ def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_whe
         criteria="ROW",
         model="turing_large",
     )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
     metric = UserEvalMetric.objects.create(
         name="task-db-err-metric",
         dataset=dataset,
         organization=org,
         workspace=workspace,
         template=template,
+        pinned_version=v1 if pinned else None,
         config={"mapping": {}},
     )
 
-    captured_source_configs = []
+    captured_runners = []
 
-    class _StubRunner:
-        def __init__(self, **kwargs):
-            captured_source_configs.append(dict(kwargs.get("source_configs") or {}))
-            self._check_cancel_callback = None
+    def _capture_run_prompt(self):
+        captured_runners.append(
+            {
+                "source_configs": dict(self.source_configs or {}),
+                "resolved_version": self._resolved_version,
+                "version_number": self.version_number,
+            }
+        )
+        return None
 
-        def _get_all_column_ids_being_used(self):
-            return []
-
-        def run_prompt(self):
-            return None
-
-    monkeypatch.setattr(user_eval_task_module, "EvaluationRunner", _StubRunner)
+    monkeypatch.setattr(EvaluationRunner, "run_prompt", _capture_run_prompt)
+    monkeypatch.setattr(user_eval_task_module, "close_old_connections", lambda: None)
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
         lambda *_a, **_k: SimpleNamespace(allowed=True),
@@ -483,27 +497,100 @@ def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_whe
         lambda *_a, **_k: False,
     )
 
+    payload = {"type": "single", "eval_id": str(metric.id)}
     if enabled:
         with (
             override_settings(**{SETTING_NAME: 1}),
             _fail_version_reads(),
             pytest.raises(OperationalError),
         ):
-            user_eval_task_module.process_single_evaluation(metric)
+            user_eval_task_module.process_evaluation_single_task._original_func(payload)
     else:
         with (
             override_settings(**{SETTING_NAME: 0}),
             _fail_version_reads(),
             capture_logs() as records,
         ):
-            user_eval_task_module.process_single_evaluation(metric)
-        assert len(captured_source_configs) == 1
-        assert "version_id" not in captured_source_configs[0]
-        assert "version_number" not in captured_source_configs[0]
-        assert any(
-            r.get("event") == "version_tracking_failed" and r.get("path")
+            user_eval_task_module.process_evaluation_single_task._original_func(payload)
+        assert len(captured_runners) == 1
+        assert "version_id" not in captured_runners[0]["source_configs"]
+        assert "version_number" not in captured_runners[0]["source_configs"]
+        assert captured_runners[0]["resolved_version"] is None
+        assert captured_runners[0]["version_number"] is None
+        logged_paths = {
+            r.get("path")
             for r in records
+            if r.get("event") == "version_tracking_failed"
+        }
+        assert "tasks.user_evaluation.process_single_evaluation" in logged_paths
+        assert (
+            "views.eval_runner.EvaluationRunner._initialize_eval_metric" in logged_paths
         )
+
+
+@pytest.mark.django_db
+def test_dataset_single_task_keeps_pinned_version_join_when_on(monkeypatch):
+    from django.test.utils import CaptureQueriesContext
+
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.tasks import user_evaluation as user_eval_task_module
+
+    org, workspace, user = _make_org_ws_user("task-pin-join")
+    dataset = Dataset.objects.create(
+        name="task-pin-join-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"task-pin-join-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="task-pin-join-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+    )
+    seen = []
+    monkeypatch.setattr(user_eval_task_module, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        user_eval_task_module,
+        "process_single_evaluation",
+        lambda obj: seen.append(obj.pinned_version),
+    )
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        user_eval_task_module.process_evaluation_single_task._original_func(
+            {"type": "single", "eval_id": str(metric.id)}
+        )
+
+    assert seen == [v1]
+    standalone_version_reads = [
+        q["sql"] for q in queries if f"FROM {version_table}" in q["sql"]
+    ]
+    assert standalone_version_reads == []
 
 
 @pytest.mark.django_db
