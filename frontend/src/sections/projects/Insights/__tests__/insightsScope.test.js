@@ -332,6 +332,13 @@ describe("sampleShareTip", () => {
     expect(
       sampleShareTip({ total: 1000, isLowerBound: true, sampleSize: 300 }),
     ).toBe("Reads at most 30% of them, picked at random");
+    // 500 of 1,080 is 46.3%: a bound never rounds below the share.
+    expect(
+      sampleShareTip({ total: 1080, isLowerBound: true, sampleSize: 500 }),
+    ).toBe("Reads at most 47% of them, picked at random");
+    expect(
+      sampleShareTip({ total: 1005, isLowerBound: true, sampleSize: 1000 }),
+    ).toBe("Reads under 100% of them, picked at random");
     expect(
       sampleShareTip({ total: 200, isLowerBound: true, sampleSize: 300 }),
     ).toBe("");

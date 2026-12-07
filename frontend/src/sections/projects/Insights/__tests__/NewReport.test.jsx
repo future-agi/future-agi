@@ -2,7 +2,14 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -80,6 +87,14 @@ const ok = (result) => Promise.resolve({ data: { status: true, result } });
 const postsTo = (url) =>
   mocks.post.mock.calls.filter(([called]) => called === url);
 
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
 const hub = { inHub: true, projectId: PROJECT, setProject: () => {} };
 
 function renderForm({ inHub = true, seed, initialLens = "failures" } = {}) {
@@ -153,6 +168,22 @@ describe("NewReport in the Insights hub", () => {
   });
 
   it("gives the scope in one line, its count first", async () => {
+    // The filtered scope holds 7 sessions, counted only when the test says.
+    const filtered = deferred();
+    const isFiltered = (body) =>
+      JSON.stringify(body?.scope || {}).includes("total_cost");
+    mocks.post.mockImplementation((url, body) => {
+      if (url !== "/tracer/insights/estimate/")
+        return ok({ run_id: "run-1", config_id: "config-1" });
+      const population = isFiltered(body) ? 7 : 108;
+      const answer = () =>
+        ok({
+          population,
+          population_is_lower_bound: false,
+          sample_size: Math.min(body.sample_size || 300, population),
+        });
+      return isFiltered(body) ? filtered.promise.then(answer) : answer();
+    });
     renderForm();
     await waitFor(() =>
       expect(screen.getByTestId("report-scope")).toHaveTextContent(
@@ -165,10 +196,32 @@ describe("NewReport in the Insights hub", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pick cost over 2" }));
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     await waitFor(() =>
+      expect(
+        postsTo("/tracer/insights/estimate/").some(([, body]) =>
+          isFiltered(body),
+        ),
+      ).toBe(true),
+    );
+    // While the filtered scope is counted, the previous count is not paired
+    // with it: no headline, and the picker keeps its size without "all".
+    expect(screen.queryByTestId("report-scope")).toBeNull();
+    expect(screen.getByText("Counting…")).toBeInTheDocument();
+    const picker = screen.getByRole("button", {
+      name: "Sample size: 300 sessions",
+    });
+    expect(picker).toBeEnabled();
+    expect(picker).not.toHaveTextContent("all");
+    await act(async () => {
+      filtered.resolve();
+    });
+    await waitFor(() =>
       expect(screen.getByTestId("report-scope")).toHaveTextContent(
-        "108 sessions · Past 7D · 1 filter",
+        "7 sessions · Past 7D · 1 filter",
       ),
     );
+    expect(
+      screen.getByRole("button", { name: "Sample size: 7 sessions" }),
+    ).toHaveTextContent("sessions · all");
   });
 
   it("reads rows from a topic as sessions in that topic", async () => {
@@ -220,15 +273,52 @@ describe("NewReport in the Insights hub", () => {
     expect(body.config.sample_size).toBe(50);
   });
 
+  it("gives the focused picker the share it reads as its description", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sample size: 108 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "50" }));
+    const picker = await screen.findByRole("button", {
+      name: "Sample size: 50 sessions",
+    });
+    // The new size is priced before the picker is reached by keyboard.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled(),
+    );
+    act(() => document.activeElement?.blur());
+    for (let step = 0; step < 40; step += 1) {
+      if (document.activeElement === picker) break;
+      await user.tab();
+    }
+    expect(picker).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Reads 46% of them, picked at random",
+      ),
+    );
+    expect(picker).toHaveAccessibleDescription(
+      "Reads 46% of them, picked at random",
+    );
+  });
+
   it("asks for a question before the report can run", async () => {
     renderForm();
-    fireEvent.change(await screen.findByLabelText(/Question/), {
-      target: { value: "" },
-    });
+    const run = screen.getByRole("button", { name: "Run report" });
+    // Runnable with the lens's question, so only clearing it disables Run.
+    await waitFor(() => expect(run).toBeEnabled());
+    const question = screen.getByLabelText(/Question/);
+    fireEvent.change(question, { target: { value: "" } });
     expect(
       await screen.findByText("Add a question to run the report"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    expect(run).toBeDisabled();
+    fireEvent.change(question, {
+      target: { value: "Where do users get stuck?" },
+    });
+    await waitFor(() => expect(run).toBeEnabled());
+    expect(screen.queryByText("Add a question to run the report")).toBeNull();
   });
 });
 

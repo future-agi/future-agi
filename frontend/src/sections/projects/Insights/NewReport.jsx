@@ -309,39 +309,39 @@ function SamplePicker({
       <Typography variant="body2" color="text.secondary">
         Sample
       </Typography>
+      {/* On the button itself, so focusing it gives the share as its
+          description; a disabled button has no tooltip. */}
       <Tooltip
         describeChild
         arrow
-        title={sampleShareTip({ total, isLowerBound, sampleSize, handedOver })}
+        title={
+          disabled
+            ? ""
+            : sampleShareTip({ total, isLowerBound, sampleSize, handedOver })
+        }
       >
-        <span>
-          <Button
-            variant="outlined"
-            color="inherit"
-            aria-label={`Sample size: ${formatCount(shown)} ${word}`}
-            aria-haspopup="menu"
-            aria-expanded={anchor ? "true" : undefined}
-            onClick={(event) => setAnchor(event.currentTarget)}
-            disabled={disabled}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-            sx={{ gap: 0.75 }}
+        <Button
+          variant="outlined"
+          color="inherit"
+          aria-label={`Sample size: ${formatCount(shown)} ${word}`}
+          aria-haspopup="menu"
+          aria-expanded={anchor ? "true" : undefined}
+          onClick={(event) => setAnchor(event.currentTarget)}
+          disabled={disabled}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          sx={{ gap: 0.75 }}
+        >
+          <Typography
+            component="span"
+            variant="l3"
+            sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
           >
-            <Typography
-              component="span"
-              variant="l3"
-              sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
-            >
-              {formatCount(shown)}
-            </Typography>
-            <Typography
-              component="span"
-              variant="body2"
-              color="text.secondary"
-            >
-              {all ? `${word} · all` : word}
-            </Typography>
-          </Button>
-        </span>
+            {formatCount(shown)}
+          </Typography>
+          <Typography component="span" variant="body2" color="text.secondary">
+            {all ? `${word} · all` : word}
+          </Typography>
+        </Button>
       </Tooltip>
       <Menu
         anchorEl={anchor}
@@ -498,6 +498,20 @@ export default function NewReport({
     fixed && (handedCost.isLoading || handedCost.isPlaceholderData);
   const stillCounting =
     !fixed && draft.unit === "users" && Boolean(count.data?.totalIsLowerBound);
+  // A count kept while a new sample size is priced still fits its scope; one
+  // kept from another scope or unit doesn't, and the hub shows none until the
+  // new one is in.
+  const countKey = JSON.stringify([draft.unit, settledScope]);
+  const countFresh = Boolean(count.data) && !count.isPlaceholderData;
+  const [countedKey, setCountedKey] = useState("");
+  useEffect(() => {
+    if (countFresh) setCountedKey(countKey);
+  }, [countFresh, countKey]);
+  const scopePending =
+    !fixed &&
+    (unitSettling ||
+      settledScope !== countScope ||
+      (!countFresh && !count.isError && countedKey !== countKey));
   const population = fixed
     ? {
         total: fixedPopulation.length,
@@ -515,6 +529,8 @@ export default function NewReport({
       : null;
   const items = population?.items || [];
   const total = population?.total;
+  // What the hub states as the scope's size: nothing while it is counted.
+  const shownTotal = inHub && scopePending ? undefined : total;
   const currentScopeText = fixed
     ? seed?.label ||
       `${formatCount(fixedPopulation.length)} ${unitWord(draft.unit, fixedPopulation.length)}`
@@ -667,13 +683,13 @@ export default function NewReport({
 
   const sentence = sampleSentence({
     unit: draft.unit,
-    total,
+    total: shownTotal,
     isLowerBound: population?.isLowerBound,
     sampleSize: draft.sampleSize,
     handedOver: fixed,
   });
-  const estimate = Number.isFinite(total)
-    ? estimateMinutes(effectiveSample(total, draft.sampleSize))
+  const estimate = Number.isFinite(shownTotal)
+    ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
   // Inside the hub the scope reads as one line, its count first.
   const headline = fixed
@@ -687,7 +703,7 @@ export default function NewReport({
     : population
       ? scopeHeadline({
           unit: draft.unit,
-          total,
+          total: shownTotal,
           isLowerBound: population.isLowerBound,
           scopeText: shownScopeLabel({
             preset: draft.scope.dateOption,
@@ -866,7 +882,7 @@ export default function NewReport({
             >
               {!fixed && (
                 <Box sx={{ minWidth: 200 }}>
-                  {counting && !population ? (
+                  {counting && !headline ? (
                     <Stack direction="row" spacing={1} alignItems="center">
                       <CircularProgress size={14} thickness={5} />
                       <Typography variant="body2" color="text.secondary">
@@ -900,7 +916,7 @@ export default function NewReport({
               <SamplePicker
                 unit={draft.unit}
                 sampleSize={draft.sampleSize}
-                total={total}
+                total={shownTotal}
                 isLowerBound={Boolean(population?.isLowerBound)}
                 handedOver={fixed}
                 onChange={(size) => update({ sampleSize: size })}
@@ -1006,7 +1022,7 @@ export default function NewReport({
               onSample={(size) => update({ sampleSize: size })}
             />
           )}
-          {Number.isFinite(total) && total > 0 && total < SMALL_POPULATION && (
+          {shownTotal > 0 && shownTotal < SMALL_POPULATION && (
             <Typography variant="caption" color="text.secondary">
               Fewer than {SMALL_POPULATION} {UNITS[draft.unit].plural} give
               rough categories and wide error bars. Widen the window if you can.

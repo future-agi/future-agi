@@ -321,12 +321,18 @@ export function sampleShareTip({
 }) {
   if (!Number.isFinite(total) || total <= 0) return "";
   if (total <= sampleSize) return isLowerBound ? "" : "Reads every one";
-  const share = (sampleSize / total) * 100;
-  // A sample short of everything never reads as 100%.
+  const share = (sampleSize * 100) / total;
+  // A sample short of everything never reads as 100%. Against a total still
+  // climbing the share is a bound, so it rounds up.
+  const bound = Math.ceil(share);
   const percent =
     share < 1
       ? "under 1%"
-      : `${isLowerBound ? "at most " : ""}${Math.min(99, Math.round(share))}%`;
+      : isLowerBound
+        ? bound >= 100
+          ? "under 100%"
+          : `at most ${bound}%`
+        : `${Math.min(99, Math.round(share))}%`;
   const how = handedOver ? "spread evenly" : "picked at random";
   return `Reads ${percent} of them, ${how}`;
 }
