@@ -1060,3 +1060,77 @@ def test_set_composite_default_uses_constant_query_count_across_child_counts(
     queries_4 = _run_with_pinned_children(4)
     assert queries_2 == queries_4
     assert queries_2 <= 14
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_restores_non_empty_description_and_eval_tags_without_touching_parent_criteria(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    v1.criteria = "v1 restored description"
+    v1.eval_tags = ["v1-tag", "safety"]
+    v1.save(update_fields=["criteria", "eval_tags"])
+
+    _call_action(
+        action,
+        parent,
+        v1,
+        organization=organization,
+        scope=Q(workspace=workspace),
+        user=user,
+    )
+
+    fresh = EvalTemplate.no_workspace_objects.get(pk=parent.pk)
+    assert fresh.description == "v1 restored description"
+    assert fresh.eval_tags == ["v1-tag", "safety"]
+    assert fresh.criteria == "sentinel parent criteria"
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_restores_empty_description_and_empty_eval_tags(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    v1.criteria = ""
+    v1.eval_tags = []
+    v1.save(update_fields=["criteria", "eval_tags"])
+
+    _call_action(
+        action,
+        parent,
+        v1,
+        organization=organization,
+        scope=Q(workspace=workspace),
+        user=user,
+    )
+
+    fresh = EvalTemplate.no_workspace_objects.get(pk=parent.pk)
+    assert fresh.description == ""
+    assert fresh.eval_tags == []
+    assert fresh.criteria == "sentinel parent criteria"
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_skips_none_criteria_and_none_eval_tags(organization, workspace, user, action):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    v1.eval_tags = None
+    v1.save(update_fields=["eval_tags"])
+    # EvalTemplateVersion.criteria is non-null in DB; simulate a None attribute in memory.
+    v1.criteria = None
+
+    _call_action(
+        action,
+        parent,
+        v1,
+        organization=organization,
+        scope=Q(workspace=workspace),
+        user=user,
+    )
+
+    fresh = EvalTemplate.no_workspace_objects.get(pk=parent.pk)
+    assert fresh.description == "v2 description"
+    assert fresh.eval_tags == ["v2-tag"]
+    assert fresh.criteria == "sentinel parent criteria"

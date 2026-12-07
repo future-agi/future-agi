@@ -363,6 +363,12 @@ def _validate_and_apply_restore(
     if version.pass_threshold is not None:
         locked_parent.pass_threshold = version.pass_threshold
         update_fields.append("pass_threshold")
+    if version.criteria is not None:
+        locked_parent.description = version.criteria
+        update_fields.append("description")
+    if version.eval_tags is not None:
+        locked_parent.eval_tags = list(version.eval_tags)
+        update_fields.append("eval_tags")
     locked_parent.eval_type = infer_composite_eval_type(
         derive_eval_type(child) for child in ordered_children
     )
