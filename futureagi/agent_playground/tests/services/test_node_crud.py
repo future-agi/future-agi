@@ -31,8 +31,10 @@ from agent_playground.services.node_crud import (
     cascade_soft_delete_node,
     cascade_soft_delete_node_connection,
     create_node,
+    create_node_with_ports,
     update_node,
 )
+from agent_playground.tests.conftest import _make_ref_port
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 # ── Helpers ────────────────────────────────────────────────────────────
@@ -50,27 +52,6 @@ def _base_prompt_data(**overrides):
     }
     data.update(overrides)
     return data
-
-
-def _make_ref_port(graph_version, direction, display_name="port"):
-    """Create a real Port in a graph version so ref_port_id FK is satisfied."""
-    ref_node = Node(
-        graph_version=graph_version,
-        type=NodeType.ATOMIC,
-        name=f"ref_{display_name}",
-        config={},
-        position={},
-    )
-    ref_node.save(skip_validation=True)
-    port = Port(
-        node=ref_node,
-        key="custom",
-        display_name=display_name,
-        direction=direction,
-        data_schema={"type": "string"},
-    )
-    port.save(skip_validation=True)
-    return port
 
 
 def _make_prompt_template_with_version(
@@ -116,7 +97,35 @@ class TestCreateNode:
         assert node.id == fe_id
         assert node.type == NodeType.ATOMIC
         assert node.node_template == node_template
+        assert node.config == {}
+        assert node.position == {}
         assert nc is None
+        assert {
+            (p.key, p.direction) for p in Port.no_workspace_objects.filter(node=node)
+        } == {
+            ("input1", PortDirection.INPUT),
+            ("output1", PortDirection.OUTPUT),
+        }
+
+    def test_create_node_with_ports_persists_config_and_position(
+        self, db, graph_version, node_template, user, organization, workspace
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "Configured Node",
+            "node_template_id": node_template.id,
+            "config": {"param": "value"},
+            "position": {"x": 100, "y": 200},
+        }
+        create_node_with_ports(graph_version, data, user, organization, workspace)
+
+        node = Node.no_workspace_objects.get(id=data["id"])
+        assert node.graph_version == graph_version
+        assert node.name == "Configured Node"
+        assert node.node_template == node_template
+        assert node.config == {"param": "value"}
+        assert node.position == {"x": 100, "y": 200}
 
     def test_create_llm_node_auto_creates_pt_pv(
         self, db, graph_version, llm_node_template, user, organization, workspace
@@ -467,6 +476,40 @@ class TestCreateNode:
         edge = edges.first()
         assert edge.source_port == source_port
         assert edge.target_port.display_name == "context"
+
+    def test_create_subgraph_input_mappings_link_exposed_ref_ports(
+        self,
+        db,
+        graph_version,
+        active_referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        exposed_input = _make_ref_port(
+            active_referenced_graph_version, PortDirection.INPUT, "context"
+        )
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.SUBGRAPH,
+            "name": "Mapped Sub",
+            "ref_graph_version_id": active_referenced_graph_version.id,
+            "input_mappings": [
+                {"key": "context", "value": None},
+                {"key": "unmatched", "value": None},
+            ],
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+
+        assert node.type == NodeType.SUBGRAPH
+        assert node.ref_graph_version == active_referenced_graph_version
+        assert node.node_template is None
+        assert {
+            p.display_name: p.ref_port_id
+            for p in Port.no_workspace_objects.filter(
+                node=node, direction=PortDirection.INPUT
+            )
+        } == {"context": exposed_input.id, "unmatched": None}
 
     def test_create_subgraph_node_without_input_mappings_backwards_compatible(
         self,
@@ -1235,6 +1278,38 @@ class TestUpdateNode:
         new_edges = Edge.no_workspace_objects.filter(target_port__node=subgraph_node)
         assert new_edges.count() == 1
         assert new_edges.first().source_port == new_port
+
+    def test_update_subgraph_input_mappings_link_exposed_ref_ports(
+        self,
+        db,
+        subgraph_node,
+        active_referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        exposed_input = _make_ref_port(
+            active_referenced_graph_version, PortDirection.INPUT, "context"
+        )
+        update_node(
+            subgraph_node,
+            {
+                "input_mappings": [
+                    {"key": "context", "value": None},
+                    {"key": "unmatched", "value": None},
+                ]
+            },
+            user,
+            organization,
+            workspace,
+        )
+
+        assert {
+            p.display_name: p.ref_port_id
+            for p in Port.no_workspace_objects.filter(
+                node=subgraph_node, direction=PortDirection.INPUT
+            )
+        } == {"context": exposed_input.id, "unmatched": None}
 
     def test_update_node_without_input_mappings_key_keeps_ports(
         self,
@@ -2209,7 +2284,7 @@ class TestCreateNodeLLMWithFePorts:
     def test_llm_node_with_fe_output_ports(
         self, db, graph_version, llm_node_template, user, organization, workspace
     ):
-        """FE-supplied ports are created in addition to auto-created input ports."""
+        """FE-supplied output ports are used and FE-supplied input ports are dropped."""
         fe_port_id = uuid.uuid4()
         data = {
             "id": uuid.uuid4(),
@@ -2232,12 +2307,20 @@ class TestCreateNodeLLMWithFePorts:
             },
             "ports": [
                 {
+                    "id": uuid.uuid4(),
+                    "key": "custom",
+                    "display_name": "stale_fe_input",
+                    "direction": PortDirection.INPUT,
+                    "data_schema": {"type": "string"},
+                },
+                {
                     "id": fe_port_id,
                     "key": "response",
                     "display_name": "llm_output",
                     "direction": PortDirection.OUTPUT,
                     "data_schema": {"type": "string"},
-                }
+                    "required": False,
+                },
             ],
         }
         node, _ = create_node(graph_version, data, user, organization, workspace)
@@ -2248,7 +2331,7 @@ class TestCreateNodeLLMWithFePorts:
         output_ports = Port.no_workspace_objects.filter(
             node=node, direction=PortDirection.OUTPUT
         )
-        # Input ports auto-created from variables
+        # Input ports auto-created from variables (stale FE input dropped)
         assert input_ports.count() == 2
         names = set(input_ports.values_list("display_name", flat=True))
         assert names == {"question", "context"}
@@ -2256,6 +2339,7 @@ class TestCreateNodeLLMWithFePorts:
         assert output_ports.count() == 1
         assert output_ports.first().id == fe_port_id
         assert output_ports.first().display_name == "llm_output"
+        assert output_ports.first().required is False
 
     def test_llm_node_without_ports_creates_default_output(
         self, db, graph_version, llm_node_template, user, organization, workspace
@@ -2497,6 +2581,7 @@ class TestCreateSubgraphNodeWithFePorts:
         assert output_ports.count() == 1
         assert output_ports.first().id == fe_output_port_id
         assert output_ports.first().display_name == "custom_output"
+        assert output_ports.first().ref_port_id == exposed_output_port.id
 
     def test_subgraph_without_fe_ports_auto_creates_outputs(
         self,

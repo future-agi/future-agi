@@ -219,6 +219,29 @@ def workspace(db, organization, user):
     )
 
 
+@pytest.fixture
+def home_org_workspace(db, user):
+    """Give the user a different home org (user.organization) than the request's.
+
+    authenticated_client keeps `organization`/`workspace` as the active
+    (request) org, so tests using this prove scoping reads request.organization.
+    Returns the default workspace of the new home org.
+    """
+    home_org = Organization.objects.create(name="Home Organization")
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user, organization=home_org, defaults={"is_active": True}
+    )
+    user.organization = home_org
+    user.save(update_fields=["organization"])
+    return Workspace.objects.create(
+        name="Home Workspace",
+        organization=home_org,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+
+
 # =============================================================================
 # Core fixtures: Graph, GraphVersion
 # =============================================================================
@@ -909,3 +932,24 @@ def draft_prompt_version(db, prompt_template):
         },
         is_draft=True,
     )
+
+
+def _make_ref_port(graph_version, direction, display_name="port"):
+    """Create a real Port in a graph version so ref_port_id FK is satisfied."""
+    ref_node = Node(
+        graph_version=graph_version,
+        type=NodeType.ATOMIC,
+        name=f"ref_{display_name}",
+        config={},
+        position={},
+    )
+    ref_node.save(skip_validation=True)
+    port = Port(
+        node=ref_node,
+        key="custom",
+        display_name=display_name,
+        direction=direction,
+        data_schema={"type": "string"},
+    )
+    port.save(skip_validation=True)
+    return port
