@@ -94,6 +94,12 @@ def test_retired_voice_id_resolves_to_its_replacement(name):
     assert _resolved_voice_id({"voice_id": retired_id}) == replacement_id
 
 
+@pytest.mark.parametrize("name", sorted(RETIRED_TO_REPLACEMENT))
+def test_retired_voice_id_in_voice_field_resolves_to_its_replacement(name):
+    retired_id, _, replacement_id = RETIRED_TO_REPLACEMENT[name]
+    assert _resolved_voice_id({"voice": retired_id}) == replacement_id
+
+
 @pytest.mark.parametrize(
     "replacement_name, replacement_id",
     sorted({(new, new_id) for _, new, new_id in RETIRED_TO_REPLACEMENT.values()}),

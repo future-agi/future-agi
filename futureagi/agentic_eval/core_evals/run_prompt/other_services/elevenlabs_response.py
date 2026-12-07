@@ -126,8 +126,11 @@ def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
     voice_id = None
 
     if voice_val:
+        # A retired Default voice ID gets its replacement
+        voice_id = RETIRED_VOICE_ID_REPLACEMENTS.get(voice_val)
         # Try exact match first, then case-insensitive
-        voice_id = VOICE_ID_MAP.get(voice_val)
+        if not voice_id:
+            voice_id = VOICE_ID_MAP.get(voice_val)
         if not voice_id:
             voice_id = VOICE_ID_MAP.get(voice_val.title())
         if not voice_id:
