@@ -139,6 +139,8 @@ const SWEEP_QUERY = `query($owner: String!, $repo: String!, $after: String) {
         isDraft
         isCrossRepository
         createdAt
+        headRefName
+        labels(first: 20) { nodes { name } }
         author { login }
         reviewRequests(first: 20) {
           nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } }
@@ -160,6 +162,8 @@ function normalise(n) {
     draft: n.isDraft,
     fork: n.isCrossRepository,
     created_at: n.createdAt,
+    head_ref: n.headRefName ?? "",
+    labels: (n.labels?.nodes ?? []).map((l) => l.name),
     author: n.author?.login,
     requested_reviewers: asked
       .filter((r) => r.__typename === "User")
@@ -357,11 +361,23 @@ async function isInternal(login) {
   return Boolean(login) && (await canPush(login));
 }
 
+// The batch train's rollups (devflow_train.py): its own checks and approval
+// job judge them, so nobody is asked to review one.
+const ROLLUP_LABEL = "devflow:rollup";
+const ROLLUP_BRANCH = "chore/devflow-train-";
+const isRollup = (pr) =>
+  pr.labels.includes(ROLLUP_LABEL) || pr.head_ref.startsWith(ROLLUP_BRANCH);
+
 // Writes only when this PR needs them: no reviewer and never assigned → assign;
 // the assigned reviewer is overdue → reassign. Anything else is read-only.
 // A fork is always external: without write access a branch cannot live here.
 async function sweepPr(pr, now) {
-  if (pr.draft || pr.fork || now - Date.parse(pr.created_at) > NEW_PR_MS)
+  if (
+    pr.draft ||
+    pr.fork ||
+    isRollup(pr) ||
+    now - Date.parse(pr.created_at) > NEW_PR_MS
+  )
     return;
   const current = findAssignment(pr.comments);
   if (!hasHumanReviewRequest(pr)) {

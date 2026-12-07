@@ -57,7 +57,7 @@ def pr_node(
     number,
     author="author-a",
     head=None,
-    labels=(train.ADMIT_LABEL,),
+    labels=(),
     files=("futureagi/x.py",),
     **over,
 ):
@@ -166,7 +166,8 @@ def verdict_review(
 def rollup_node(
     number,
     members,
-    infra_retries=0,
+    retries=0,
+    requeues=0,
     removals=0,
     removals_seen=0,
     in_queue=False,
@@ -181,7 +182,8 @@ def rollup_node(
         "base_sha": sha(9000),
         "head_sha": sha(number),
         "parent": None,
-        "infra_retries": infra_retries,
+        "retries": retries,
+        "requeues": requeues,
         "removals_seen": removals_seen,
         "members": [
             {
@@ -216,12 +218,23 @@ def rollup_node(
     return node
 
 
-def data(admitted=(), rollups=(), queue=(), base_red=()):
+DEV = sha(9000)
+
+
+def data(admitted=(), rollups=(), queue=(), base_red=(), now=None, dev_migrations=None):
     return {
         "base_red": list(base_red),
+        "now": now,
+        "dev_migrations": dev_migrations or {},
         "repository": {
+            "dev": {"target": {"oid": DEV}},
             "mergeQueue": {
-                "entries": {"nodes": [{"pullRequest": {"number": n}} for n in queue]}
+                "entries": {
+                    "nodes": [
+                        {"pullRequest": q if isinstance(q, dict) else {"number": q}}
+                        for q in queue
+                    ]
+                }
             },
             "admitted": {"nodes": list(admitted)},
             "rollups": {"nodes": list(rollups)},
@@ -234,9 +247,13 @@ def cfg(**over):
         **{
             "train_login": APP,
             "max_batch": 6,
+            # Most tests here are about one rollup's life; the minimum batch
+            # has its own tests (MinBatch).
+            "min_batch": 1,
+            "max_wait_min": 20,
             "max_rollups": 4,
-            "queue_builds": 6,
-            "require_verdict": True,
+            "approver": "",
+            "auto_approve": False,
             "tight": False,
             **over,
         }
@@ -307,7 +324,7 @@ class Globs(unittest.TestCase):
             train.exclusion(view(node), cfg(), {}), "high-risk path (.github/workflows/a.yml): goes alone"
         )
 
-    def test_migration_apps(self):
+    def test_added_migrations(self):
         files = [
             {
                 "path": "futureagi/tracer/migrations/0123_add_x.py",
@@ -322,13 +339,24 @@ class Globs(unittest.TestCase):
             {"path": "futureagi/tracer/models.py", "changeType": "ADDED"},
         ]
         self.assertEqual(
-            train.migration_apps(files), {"futureagi/tracer", "futureagi/ee/usage"}
+            train.added_migrations(files),
+            {
+                ("futureagi/tracer", "0123", "0123_add_x.py"),
+                ("futureagi/ee/usage", "0007", "0007_y.py"),
+            },
         )
 
 
 class Checks(unittest.TestCase):
+    QUERIES = (
+        train.queue_query(),
+        train.rollups_query(),
+        train.candidates_query(),
+        train.members_query([1, 2]),
+    )
+
     def test_every_declared_variable_is_used(self):
-        for query in (train.build_query(), train.build_query(train.ADMIT_LABEL)):
+        for query in self.QUERIES:
             declared = re.findall(r"\$(\w+):", query)
             for name in declared:
                 with self.subTest(query=query[:60], name=name):
@@ -350,7 +378,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(len(reads), 2)
 
     def test_query_reads_no_check_runs(self):
-        for query in (train.build_query(), train.build_query(train.ADMIT_LABEL)):
+        for query in self.QUERIES:
             self.assertNotIn("checkRuns", query)
             # The rollup state only, never its contexts (too many per head).
             self.assertNotIn("contexts", query)
@@ -360,7 +388,7 @@ class Checks(unittest.TestCase):
         answer = {"runs": green()}
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required, deferred=False):
+            def check_runs(self, sha, required):
                 reads.append(sha)
                 return answer["runs"]
 
@@ -374,9 +402,6 @@ class Checks(unittest.TestCase):
         clock[0] += train.CHECK_CACHE_SECONDS
         gh.member_check_runs(sha(1), REQUIRED, now)
         self.assertEqual(reads.count(sha(1)), 2, "the cache expires")
-        gh.forget(sha(1))
-        gh.member_check_runs(sha(1), REQUIRED, now)
-        self.assertEqual(reads.count(sha(1)), 3, "a re-run by the train drops it")
         answer["runs"] = green()[:2] + [run("Python Lint Pass", status="IN_PROGRESS")]
         gh.member_check_runs(sha(3), REQUIRED, now)
         gh.member_check_runs(sha(3), REQUIRED, now)
@@ -392,7 +417,7 @@ class Checks(unittest.TestCase):
         reads = []
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required, deferred=False):
+            def check_runs(self, sha, required):
                 reads.append(sha)
                 return green()
 
@@ -424,41 +449,79 @@ class Checks(unittest.TestCase):
         gh.note_limits({})
         self.assertEqual(gh.limits, {"graphql": {"remaining": 17, "reset": 99}})
 
-    def test_gather_reads_every_page(self):
+    def test_gather_reads_every_page_and_leaves_rollups_out(self):
+        rollup = pr_node(70, headRefName=train.BRANCH_PREFIX + "r70")
         pages = {
-            train.ADMIT_LABEL: [
-                [pr_node(n) for n in range(1, 51)],
-                [pr_node(n) for n in range(51, 121)],
+            "search": [
+                [pr_node(n) for n in range(1, 26)],
+                [pr_node(n) for n in range(26, 41)] + [rollup],
             ],
-            train.ROLLUP_LABEL: [[]],
+            "pullRequests": [[]],
+            # A backed-up queue: more than one page of entries.
+            "mergeQueue": [
+                [{"pullRequest": {"number": n}} for n in range(100, 200)],
+                [{"pullRequest": {"number": 200}}],
+            ],
         }
+        seen = []
 
         class Paged(train.GitHub):
             def graphql(self, query, **variables):
-                if "mergeQueue" in query:
-                    return {"repository": {"mergeQueue": {"entries": {"nodes": []}}}}
-                label = (
-                    train.ADMIT_LABEL
-                    if train.ADMIT_LABEL in query
-                    else train.ROLLUP_LABEL
-                )
+                seen.append(variables)
+                key = "mergeQueue" if "mergeQueue" in query else "search" if "search(" in query else "pullRequests"
                 index = int(variables["after"] or 0)
-                more = index + 1 < len(pages[label])
-                return {
-                    "repository": {
-                        "pullRequests": {
-                            "pageInfo": {
-                                "hasNextPage": more,
-                                "endCursor": str(index + 1),
-                            },
-                            "nodes": pages[label][index],
-                        }
-                    }
+                page = {
+                    "pageInfo": {"hasNextPage": index + 1 < len(pages[key]), "endCursor": str(index + 1)},
+                    "nodes": pages[key][index],
                 }
+                if key == "mergeQueue":
+                    return {"repository": {"dev": {"target": {"oid": DEV}}, "mergeQueue": {"entries": page}}}
+                return {"search": page} if key == "search" else {"repository": {"pullRequests": page}}
 
-        out = Paged("t", "o/r").gather()
-        self.assertEqual(len(out["repository"]["admitted"]["nodes"]), 120)
-        self.assertEqual(out["repository"]["rollups"]["nodes"], [])
+        out = Paged("t", "o/r").gather()["repository"]
+        self.assertEqual([n["number"] for n in out["admitted"]["nodes"]], list(range(1, 41)))
+        self.assertEqual(out["rollups"]["nodes"], [])
+        self.assertEqual(out["dev"]["target"]["oid"], DEV)
+        self.assertEqual(
+            [e["pullRequest"]["number"] for e in out["mergeQueue"]["entries"]["nodes"]], list(range(100, 201))
+        )
+        query = next(v["q"] for v in seen if "q" in v)
+        for part in ("repo:o/r", "is:open", "base:dev", "review:approved", "draft:false",
+                     "status:success", '-label:"devflow:rollup"'):
+            self.assertIn(part, query)
+
+    def test_rollup_members_the_search_missed_are_read_by_number(self):
+        asked = []
+
+        class Members(train.GitHub):
+            def graphql(self, query, **variables):
+                asked.append(re.findall(r"pullRequest\(number: (\d+)\)", query))
+                return {"repository": {"pr2": {**pr_node(2), "state": "OPEN"},
+                                       "pr3": {**pr_node(3), "state": "MERGED"}}}
+
+        payload = data([pr_node(1)], [rollup_node(70, [(1, sha(1)), (2, sha(2)), (3, sha(3))])])
+        Members("t", "o/r").attach_members(payload)
+        self.assertEqual(asked, [["2", "3"]])
+        self.assertEqual([n["number"] for n in payload["repository"]["admitted"]["nodes"]], [1, 2])
+
+    def test_dev_migration_listings_are_read_once_per_dev_tip(self):
+        reads = []
+
+        class Listing(train.GitHub):
+            def request(self, method, path, body=None, raw=False):
+                reads.append(path)
+                if "/simulate/" in path:
+                    return 404, {"message": "Not Found"}
+                return 200, [{"name": "0146_a.py", "type": "file"}, {"name": "__pycache__", "type": "dir"}]
+
+        gh = Listing("t", "o/r")
+        files = (("futureagi/tracer/migrations/0147_x.py", "ADDED"), ("futureagi/simulate/migrations/0001_y.py", "ADDED"))
+        payload = data([pr_node(1, files=files)])
+        gh.attach_dev_migrations(payload)
+        gh.attach_dev_migrations(payload)
+        self.assertEqual(payload["dev_migrations"], {"futureagi/tracer": ["0146_a.py"], "futureagi/simulate": []})
+        self.assertEqual(len(reads), 2, "one listing per app while dev stays")
+        self.assertIn(f"?ref={DEV}", reads[0])
 
     def test_excluded_old_prs_do_not_starve_newer_ones(self):
         old = [pr_node(n, isDraft=True) for n in range(1, 111)]
@@ -478,9 +541,7 @@ class Checks(unittest.TestCase):
     def test_exclusion_names_the_real_reason_before_checks(self):
         node = pr_node(1, reviewDecision="REVIEW_REQUIRED")
         node["_check_runs"] = []
-        self.assertEqual(
-            train.exclusion(view(node), cfg(), {}), "not approved on this head"
-        )
+        self.assertIn("no approval on this head", train.exclusion(view(node), cfg(), {}))
 
     def test_all_green(self):
         self.assertEqual(
@@ -524,48 +585,71 @@ class Checks(unittest.TestCase):
         )
 
 
-class Deferred(unittest.TestCase):
-    """Light-mode heads report "Backend Tests Deferred" instead of "Backend Tests Pass"."""
+APPROVER = "devflow-approver"
 
-    def deferred_runs(self, conclusion="SUCCESS"):
-        return [run("Backend Tests Deferred", conclusion)] + green()[1:]
 
-    def test_deferred_is_green_for_members_only(self):
-        states = train.check_states(self.deferred_runs(), REQUIRED, deferred=True)
-        self.assertEqual(states["Backend Tests Pass"], "deferred")
-        self.assertEqual(
-            train.check_states(self.deferred_runs(), REQUIRED)["Backend Tests Pass"],
-            "missing",
+def by_approver_app(node, head=None):
+    """Add the approver App's approval on the head."""
+    node["reviews"]["nodes"].append(
+        {
+            "state": "APPROVED",
+            "submittedAt": "2026-11-26T11:30:00Z",
+            "commit": {"oid": head or node["headRefOid"]},
+            "author": {"__typename": "Bot", "login": APPROVER},
+        }
+    )
+    return node
+
+
+def comment_by_train(body, database_id=1):
+    return {"databaseId": database_id, "body": body, "author": {"__typename": "Bot", "login": APP}}
+
+
+def signed_merge(sha_):
+    """A merges API answer: GitHub signed it as web-flow for the train App."""
+    return {
+        "sha": sha_,
+        "commit": {"verification": {"verified": True}},
+        "committer": {"login": "web-flow"},
+        "author": {"login": APP + "[bot]"},
+    }
+
+
+class Intake(unittest.TestCase):
+    """Item 13: no label; an approval that counts, on the head, admits."""
+
+    def test_the_approver_apps_approval_alone_admits_a_green_head(self):
+        node = by_approver_app(without_person(pr_node(1)))
+        # No devflow verdict at all: the admin or trusted rule approved it.
+        node["reviews"]["nodes"] = [r for r in node["reviews"]["nodes"] if "body" not in r]
+        self.assertIsNone(view(node)["verdict"])
+        self.assertIsNone(train.exclusion(view(node), cfg(approver=APPROVER), {}))
+        result = train.plan(data([node]), REQUIRED, cfg(approver=APPROVER))
+        self.assertEqual(result["eligible"], [1])
+
+    def test_github_actions_or_another_bot_never_counts(self):
+        node = without_person(pr_node(1))  # github-actions[bot] approved the head
+        self.assertIn("no approval", train.exclusion(view(node), cfg(approver=APPROVER), {}))
+        node = by_approver_app(without_person(pr_node(1)))
+        self.assertIn("no approval", train.exclusion(view(node), cfg(), {}), "approver unset: people only")
+        self.assertIn(
+            "no approval", train.exclusion(view(node), cfg(approver="other-app"), {})
         )
-        self.assertEqual(
-            train.check_states(self.deferred_runs("FAILURE"), REQUIRED, deferred=True)[
-                "Backend Tests Pass"
-            ],
-            "failure",
-        )
-        rerun = self.deferred_runs() + [
-            run("Backend Tests Pass", started="2026-11-26T12:00:00Z")
-        ]
-        self.assertEqual(
-            train.check_states(rerun, REQUIRED, deferred=True)["Backend Tests Pass"],
-            "success",
-        )
-        node = pr_node(1)
-        node["_check_runs"] = self.deferred_runs()
-        self.assertIsNone(train.exclusion(view(node), cfg(), {}))
 
-    def test_rollup_needs_a_real_pass(self):
-        node = rollup_node(70, [(1, sha(1))], checks=self.deferred_runs())
-        rollup = train.rollup_view(node, cfg(), REQUIRED)
-        self.assertEqual(rollup["checks"]["Backend Tests Pass"], "missing")
+    def test_the_approver_login_comes_from_the_variable(self):
+        import os
+        from unittest import mock
 
-    def test_auto_merge_is_admitted_only_on_a_deferred_head(self):
+        with mock.patch.dict(os.environ, {"DEVFLOW_APPROVER_BOT": "Devflow-Approver[bot]"}):
+            self.assertEqual(train.Config().approver, "devflow-approver")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(train.Config().approver, "")
+
+    def test_auto_merge_already_on_is_left_to_github(self):
         node = pr_node(1, autoMergeRequest={"enabledAt": "x"})
-        node["_check_runs"] = self.deferred_runs()
-        self.assertIsNone(train.exclusion(view(node), cfg(), {}))
-        self.assertTrue(train.needs_checks(node, REQUIRED, cfg()))
-        node["_check_runs"] = green()
         self.assertIn("GitHub lands it alone", train.exclusion(view(node), cfg(), {}))
+        out = train.plan(data([node]), REQUIRED, cfg())
+        self.assertEqual((out["batches"], out["solo"]), ([], []))
 
     def test_member_enqueued_alone_makes_its_rollup_stale(self):
         rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))])
@@ -579,99 +663,297 @@ class Deferred(unittest.TestCase):
             {"action": "rebuild", "drop": [1], "rollup": 70},
         )
 
-    def test_no_full_run_when_queued_or_not_approved(self):
-        queued = pr_node(1, title='Revert "feat: x"', isInMergeQueue=True)
-        unapproved = pr_node(2, title='Revert "feat: y"')
-        unapproved["reviews"]["nodes"] = [
-            r for r in unapproved["reviews"]["nodes"] if r["state"] != "APPROVED"
-        ]
-        for node in (queued, unapproved):
-            node["_check_runs"] = self.deferred_runs()
-        self.assertEqual(
-            train.plan(data([queued, unapproved]), REQUIRED, cfg())["full_runs"], []
+
+class Solo(unittest.TestCase):
+    """Item 14: approved, green and clean but not for the train: auto-merge."""
+
+    def test_go_alone_heads_get_auto_merge_and_held_ones_do_not(self):
+        alone = {
+            1: pr_node(1, isCrossRepository=True),
+            2: pr_node(2, title='Revert "feat: x"'),
+            3: pr_node(3, files=(".github/workflows/x.yml",)),
+            4: pr_node(4, changedFiles=500),
+        }
+        held = {
+            5: pr_node(5, isCrossRepository=True, labels=("needs-human",)),
+            6: pr_node(6, title='Revert "feat: y"', labels=(train.HOLD_LABEL,)),
+            7: pr_node(7, isCrossRepository=True, mergeable="UNKNOWN"),
+            8: pr_node(8, isCrossRepository=True, isDraft=True),
+            9: pr_node(9, isCrossRepository=True, reviewDecision="REVIEW_REQUIRED"),
+            10: pr_node(10, isCrossRepository=True, labels=(train.RED_LABEL,)),
+        }
+        held[11] = pr_node(11, isCrossRepository=True)
+        held[11]["_check_runs"] = green()[:2]
+        out = train.plan(data(list(alone.values()) + list(held.values())), REQUIRED, cfg())
+        self.assertEqual(sorted(s["pr"] for s in out["solo"]), [1, 2, 3, 4])
+        self.assertEqual(out["solo"][0]["id"], "PR_1")
+        self.assertEqual(out["batches"], [])
+
+    def test_no_auto_merge_without_a_queue_or_while_the_base_is_red(self):
+        node = pr_node(1, title='Revert "feat: x"')
+        no_queue = data([node])
+        no_queue["repository"]["mergeQueue"] = None
+        self.assertEqual(train.plan(no_queue, REQUIRED, cfg())["solo"], [])
+        self.assertEqual(train.plan(data([node], base_red=[9]), REQUIRED, cfg())["solo"], [])
+
+    def test_once_per_head(self):
+        node = pr_node(1, title='Revert "feat: x"')
+        node["comments"]["nodes"] = [comment_by_train(f"<!-- devflow-train:solo pr=1 sha={sha(1)} -->")]
+        out = train.plan(data([node]), REQUIRED, cfg())
+        self.assertEqual(out["solo"], [])
+        self.assertIn("a person takes it from here", out["excluded"][1])
+        node["comments"]["nodes"] = [comment_by_train(f"<!-- devflow-train:solo pr=1 sha={sha(9)} -->")]
+        self.assertEqual([s["pr"] for s in train.plan(data([node]), REQUIRED, cfg())["solo"]], [1])
+
+    def test_execute_turns_on_auto_merge_with_a_merge_commit_and_marks_the_head(self):
+        out = train.plan(data([pr_node(1, title='Revert "feat: x"')]), REQUIRED, cfg())
+        app = FakeGitHub({})
+        train.execute(out, train.Live("o/r", app, FakeGitHub({}), cfg()), {})
+        auto = [c for c in app.calls if c[0] == "GRAPHQL" and c[1] == "enablePullRequestAutoMerge"]
+        self.assertEqual(auto, [("GRAPHQL", "enablePullRequestAutoMerge", {"id": "PR_1", "head": sha(1)})])
+        comment = next(c[2]["body"] for c in app.calls if c[1] == "repos/o/r/issues/1/comments")
+        self.assertIn(f"<!-- devflow-train:solo pr=1 sha={sha(1)} -->", comment)
+        self.assertEqual(out["solo"][0]["done"], "auto-merge on")
+
+    def test_a_refused_auto_merge_enqueues_and_one_failure_stops_nothing(self):
+        out = train.plan(
+            data([pr_node(1, title='Revert "a"'), pr_node(2, title='Revert "b"'), pr_node(3)]),
+            REQUIRED,
+            cfg(),
         )
 
-    def test_a_failing_full_run_does_not_stop_the_batches(self):
-        alone = pr_node(1, title='Revert "feat: x"')
-        alone["_check_runs"] = self.deferred_runs()
-        result = train.plan(data([alone, pr_node(2)]), REQUIRED, cfg())
+        class Refusing(FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                if "enablePullRequestAutoMerge" in query:
+                    raise RuntimeError("Pull request is in clean status")
+                if variables.get("id") == "PR_2":
+                    raise RuntimeError("enqueue refused")
+                return {}
+
+        app = Refusing({})
         opened = []
 
         class Recorder(train.Live):
-            def full_run(self, pr, head, labelled):
-                raise RuntimeError("POST rerun: 403")
-
             def open_rollup(self, members, parent=None):
                 opened.append([m["number"] for m in members])
 
-        train.execute(result, Recorder("o/r", FakeGitHub({}), FakeGitHub({})), {})
-        self.assertEqual(opened, [[2]])
-        self.assertIn("failed", result["full_runs"][0]["done"])
+        train.execute(out, Recorder("o/r", app, FakeGitHub({}), cfg()), {})
+        done = {s["pr"]: s["done"] for s in out["solo"]}
+        self.assertEqual(done[1], "enqueued")
+        self.assertIn("failed", done[2])
+        self.assertEqual(opened, [[3]])
 
-    def test_go_alone_member_on_a_deferred_head_gets_a_full_run(self):
-        alone = pr_node(1, title='Revert "feat: x"')
-        alone["_check_runs"] = self.deferred_runs()
-        full = pr_node(2, title='Revert "feat: y"')
-        draft = pr_node(3, title='Revert "feat: z"', isDraft=True)
-        draft["_check_runs"] = self.deferred_runs()
-        self.assertTrue(train.needs_checks(alone, REQUIRED, cfg()))
-        result = train.plan(data([alone, full, draft]), REQUIRED, cfg())
+
+class MinBatch(unittest.TestCase):
+    """B3: no rollup below MIN_BATCH; a remainder waits, then goes alone."""
+
+    NOW = train.iso_seconds("2026-11-26T12:00:00Z")
+
+    def node(self, n, ready="2026-11-26T11:50:00Z"):
+        node = pr_node(n)
+        for r in node["reviews"]["nodes"]:
+            r["submittedAt"] = "2026-11-26T09:00:00Z"
+        node["_check_runs"] = [dict(r, completedAt=ready) for r in green()]
+        return node
+
+    def test_the_defaults_are_variables(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            c = train.Config()
+            self.assertEqual((c.min_batch, c.max_wait_min), (3, 20))
+        with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_MIN_BATCH": "4", "DEVFLOW_TRAIN_MAX_WAIT_MIN": "5"}):
+            c = train.Config()
+            self.assertEqual((c.min_batch, c.max_wait_min), (4, 5))
+
+    def test_two_fresh_wait_then_go_alone(self):
+        c = cfg(min_batch=3)
+        fresh = train.plan(data([self.node(1), self.node(2)], now=self.NOW), REQUIRED, c)
+        self.assertEqual((fresh["batches"], fresh["solo"], fresh["eligible"]), ([], [], [1, 2]))
+        old = train.plan(
+            data([self.node(1, ready="2026-11-26T11:39:00Z"), self.node(2)], now=self.NOW), REQUIRED, c
+        )
+        self.assertEqual([s["pr"] for s in old["solo"]], [1], "#1 waited 21 minutes")
+        self.assertIn("waited 20 min", old["solo"][0]["why"])
+
+    def test_with_every_slot_taken_a_waiter_waits_for_a_slot(self):
+        old = [self.node(n, ready="2026-11-26T10:00:00Z") for n in (1, 2, 3)]
+        busy = [rollup_node(70 + i, [(10 + i, sha(10 + i))]) for i in range(4)]
+        members = [pr_node(10 + i) for i in range(4)]
+        out = train.plan(data(old + members, busy, now=self.NOW), REQUIRED, cfg(min_batch=3))
+        self.assertEqual((out["train_slots"], out["batches"], out["solo"]), (0, [], []))
+
+    def test_three_make_a_rollup_and_the_remainder_waits(self):
+        nodes = [self.node(n, ready="2026-11-26T10:00:00Z") for n in (1, 2, 3, 4)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_rollups=4))
+        self.assertEqual(out["batches"], [[1, 2, 3, 4]], "one rollup of 4, not 3 and a straggler")
+        out = train.plan(data(nodes[:3] + [self.node(4)], now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=3))
+        self.assertEqual(out["batches"], [[1, 2, 3]])
+        self.assertEqual(out["solo"], [], "#4 is fresh: it waits for more")
+
+    def test_ready_since_is_the_later_of_the_approval_and_the_checks(self):
+        m = view(self.node(1, ready="2026-11-26T08:00:00Z"))
+        self.assertEqual(train.ready_since(m, cfg()), "2026-11-26T09:00:00Z")
+        m = view(self.node(1))
+        self.assertEqual(train.ready_since(m, cfg()), "2026-11-26T11:50:00Z")
+
+    def test_a_split_below_the_minimum_goes_alone(self):
+        manifest = {"members": [{"pr": i, "head_sha": sha(i)} for i in (1, 2, 3)], "retries": 1}
         self.assertEqual(
-            result["full_runs"], [{"pr": 1, "head_sha": sha(1), "labelled": False}]
+            train.on_red(manifest, "red", "checks", 3), {"action": "split", "halves": [], "solo": [1, 2, 3]}
         )
-        self.assertEqual(result["batches"], [])
-
-    def test_full_run_labels_then_reruns_the_whole_light_run_once(self):
-        def runs(status="completed", attempt=1):
-            return (
-                200,
-                {
-                    "workflow_runs": [
-                        {
-                            "id": 7,
-                            "status": "completed",
-                            "run_attempt": 1,
-                            "created_at": "2026-11-26T09:00:00Z",
-                        },
-                        {
-                            "id": 8,
-                            "status": status,
-                            "run_attempt": attempt,
-                            "created_at": "2026-11-26T10:00:00Z",
-                        },
-                    ]
-                },
-            )
-
-        actions = FakeGitHub(
-            {("GET", "repos/o/r/actions/workflows/backend-ci.yml/runs"): runs()}
+        manifest["members"] += [{"pr": i, "head_sha": sha(i)} for i in (4, 5, 6)]
+        self.assertEqual(
+            train.on_red(manifest, "red", "checks", 3),
+            {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]], "solo": []},
         )
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2)), (3, sha(3))], retries=1, checks=RED_CHECKS)
+        out = train.plan(data([pr_node(n) for n in (1, 2, 3)], [node]), REQUIRED, cfg(min_batch=3))
+        self.assertEqual(sorted(s["pr"] for s in out["solo"]), [1, 2, 3])
+        self.assertEqual(out["batches"], [])
+
+    def test_open_rollup_below_the_minimum_after_conflicts_opens_nothing(self):
+        def merge(body):
+            if body["head"] == sha(2):
+                return 409, {"message": "Merge conflict"}
+            return 201, signed_merge("c" + body["head"][-1])
+
+        app = FakeGitHub({
+            ("GET", "repos/o/r/branches/dev"): (200, {"commit": {"sha": DEV}}),
+            ("POST", "repos/o/r/merges"): merge,
+        })
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(min_batch=3))
+        out = live.open_rollup([view(pr_node(n)) for n in (1, 2, 3)])
+        self.assertEqual(out, {"opened": None, "conflicts": [2]})
+        self.assertFalse([c for c in app.calls if c[1] == "repos/o/r/pulls"])
+        self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
+
+
+class Conflicts(unittest.TestCase):
+    """B5: train:conflict holds until the member head or dev moves."""
+
+    def node(self, head=None, base=DEV):
+        node = pr_node(1, labels=(train.CONFLICT_LABEL,))
+        node["comments"]["nodes"] = [comment_by_train(
+            f"<!-- devflow-train:conflict pr=1 sha={head or sha(1)} base={base} -->", 41
+        )]
+        return node
+
+    def test_held_on_the_same_head_and_dev_only(self):
+        out = train.plan(data([self.node()]), REQUIRED, cfg())
+        self.assertIn("conflicted in a rollup", out["excluded"][1])
+        self.assertEqual(train.plan(data([self.node(base=sha(8000))]), REQUIRED, cfg())["batches"], [[1]])
+        self.assertEqual(train.plan(data([self.node(head=sha(7))]), REQUIRED, cfg())["batches"], [[1]])
+        unlabelled = self.node()
+        unlabelled["labels"]["nodes"] = []
+        self.assertEqual(train.plan(data([unlabelled]), REQUIRED, cfg())["batches"], [[1]])
+
+    def test_a_conflict_writes_the_head_and_dev_once_per_pull_request(self):
+        app = FakeGitHub({
+            ("GET", "repos/o/r/branches/dev"): (200, {"commit": {"sha": DEV}}),
+            ("POST", "repos/o/r/merges"): (409, {}),
+        })
+        live = train.Live("o/r", app, FakeGitHub({}), cfg())
+        live.open_rollup([view(pr_node(1))])
+        live.open_rollup([train.member_view(self.node(), REQUIRED, APP)])
+        marker = f"<!-- devflow-train:conflict pr=1 sha={sha(1)} base={DEV} -->"
+        new = [c for c in app.calls if c[1] == "repos/o/r/issues/1/comments"]
+        edited = [c for c in app.calls if c[1] == "repos/o/r/issues/comments/41"]
+        self.assertEqual((len(new), len(edited)), (1, 1), "an existing marker comment is edited")
+        self.assertTrue(all(marker in c[2]["body"] for c in new + edited))
+        self.assertIn(("POST", "repos/o/r/issues/1/labels", {"labels": [train.CONFLICT_LABEL]}), app.calls)
+
+
+class MigrationClash(unittest.TestCase):
+    """Item 15: a migration number its app already has goes nowhere."""
+
+    FILE = ("futureagi/tracer/migrations/0147_mine.py", "ADDED")
+
+    def test_against_dev_an_open_rollup_and_the_queue(self):
+        mine = pr_node(1, files=(self.FILE,))
+        cases = {
+            "dev": data([mine], dev_migrations={"futureagi/tracer": ["0146_a.py", "0147_theirs.py"]}),
+            "rollup #70": data(
+                [mine, pr_node(5, files=(("futureagi/tracer/migrations/0147_theirs.py", "ADDED"),))],
+                [rollup_node(70, [(5, sha(5))])],
+            ),
+            "the queue (#60)": data([mine], queue=[{"number": 60, "files": {"nodes": [
+                {"path": "futureagi/tracer/migrations/0147_theirs.py", "changeType": "ADDED"}]}}]),
+        }
+        for where, payload in cases.items():
+            with self.subTest(where):
+                out = train.plan(payload, REQUIRED, cfg())
+                self.assertNotIn(1, out["eligible"])
+                self.assertIn("migration number taken", out["excluded"][1])
+                self.assertEqual(
+                    out["migration_clashes"],
+                    [{"pr": 1, "head_sha": sha(1), "label": True, "comment": True,
+                      "clash": [f"futureagi/tracer/migrations/0147_mine.py vs {where}: 0147_theirs.py"]}],
+                )
+
+    def test_a_go_alone_clash_gets_no_auto_merge(self):
+        mine = pr_node(1, files=(self.FILE,), isCrossRepository=True)
+        out = train.plan(data([mine], dev_migrations={"futureagi/tracer": ["0147_x.py"]}), REQUIRED, cfg())
+        self.assertEqual(out["solo"], [])
+
+    def test_no_clash_on_another_number_and_the_label_goes(self):
+        mine = pr_node(1, files=(self.FILE,), labels=(train.CLASH_LABEL,))
+        out = train.plan(data([mine], dev_migrations={"futureagi/tracer": ["0146_a.py"]}), REQUIRED, cfg())
+        self.assertEqual(out["batches"], [[1]])
+        self.assertEqual(out["label_changes"], [{"pr": 1, "remove": train.CLASH_LABEL, "why": "no migration clash"}])
+
+    def test_one_comment_per_head_and_the_label_once(self):
+        mine = pr_node(1, files=(self.FILE,), labels=(train.CLASH_LABEL,))
+        mine["comments"]["nodes"] = [comment_by_train(f"<!-- devflow-train:migration-clash pr=1 sha={sha(1)} -->")]
+        payload = data([mine], dev_migrations={"futureagi/tracer": ["0147_x.py"]})
+        clash = train.plan(payload, REQUIRED, cfg())["migration_clashes"][0]
+        self.assertEqual((clash["label"], clash["comment"]), (False, False))
         app = FakeGitHub({})
-        live = train.Live("o/r", app, actions)
-        self.assertEqual(
-            live.full_run(1, sha(1), labelled=False), "re-ran run 8 with ci:full"
-        )
-        calls = [(c[0], c[1]) for c in actions.calls]
-        self.assertEqual([(c[0], c[1]) for c in app.calls], [("POST", "repos/o/r/issues/1/labels")])
-        self.assertIn(
-            ("POST", "repos/o/r/actions/runs/8/rerun"),
-            calls,
-            "a full re-run, not rerun-failed-jobs",
-        )
-        self.assertIn(("FORGET", sha(1)), calls)
-        for answer, why in (
-            (runs("in_progress"), "running"),
-            (runs(attempt=2), "already re-run"),
+        train.Live("o/r", app, FakeGitHub({}), cfg()).migration_clash({**clash, "label": True, "comment": True})
+        self.assertIn(("POST", "repos/o/r/issues/1/labels", {"labels": [train.CLASH_LABEL]}), app.calls)
+        body = next(c[2]["body"] for c in app.calls if c[1] == "repos/o/r/issues/1/comments")
+        self.assertIn("Renumber", body)
+        self.assertIn(f"<!-- devflow-train:migration-clash pr=1 sha={sha(1)} -->", body)
+
+
+class InQueue(unittest.TestCase):
+    """B4: in the queue, only a moved head, a lost approval or a hold dequeues."""
+
+    MEMBERS = ((1, sha(1)), (2, sha(2)))
+
+    def act(self, member):
+        rollup = rollup_node(70, self.MEMBERS, in_queue=True)
+        out = train.plan(data([member, pr_node(2)], [rollup], queue=[70]), REQUIRED, cfg())
+        return out["rollup_actions"][0]["action"]
+
+    def test_a_check_state_on_a_member_does_not_dequeue(self):
+        red = pr_node(1)
+        red["_check_runs"] = RED_CHECKS
+        self.assertEqual(self.act(red), "wait")
+        rolled = pr_node(1)
+        rolled["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
+        self.assertEqual(self.act(rolled), "wait")
+        self.assertEqual(self.act(pr_node(1, mergeable="UNKNOWN")), "wait")
+
+    def test_head_approval_or_hold_dequeues(self):
+        for name, member in (
+            ("head", pr_node(1, head=sha(111))),
+            ("approval", without_person(pr_node(1))),
+            ("train:hold", pr_node(1, labels=(train.HOLD_LABEL,))),
+            ("needs-human", pr_node(1, labels=("needs-human",))),
         ):
-            actions = FakeGitHub(
-                {("GET", "repos/o/r/actions/workflows/backend-ci.yml/runs"): answer}
-            )
-            live = train.Live("o/r", FakeGitHub({}), actions)
-            self.assertIn(why, live.full_run(1, sha(1), labelled=True))
-            self.assertFalse(
-                [c for c in actions.calls if c[0] == "POST"],
-                "labelled already, no re-run",
-            )
+            with self.subTest(name):
+                self.assertEqual(self.act(member), "rebuild")
+        out = train.plan(data([pr_node(2)], [rollup_node(70, self.MEMBERS, in_queue=True)]), REQUIRED, cfg())
+        self.assertEqual(out["rollup_actions"][0]["action"], "rebuild", "a member closed")
+
+    def test_out_of_the_queue_a_red_member_still_rebuilds(self):
+        red = pr_node(1)
+        red["_check_runs"] = RED_CHECKS
+        out = train.plan(data([red, pr_node(2)], [rollup_node(70, self.MEMBERS)]), REQUIRED, cfg())
+        self.assertEqual(out["rollup_actions"][0], {"action": "rebuild", "drop": [1], "rollup": 70})
 
 
 class Verdicts(unittest.TestCase):
@@ -729,9 +1011,9 @@ class Verdicts(unittest.TestCase):
         )
         node = pr_node(1)
         node["reviews"]["nodes"][-1] = smuggled
-        self.assertEqual(
-            train.exclusion(view(node), cfg(), {}), "no review verdict on this head"
-        )
+        self.assertIsNone(view(node)["verdict"])
+        # No verdict holds nothing: the person's approval on the head decides.
+        self.assertIsNone(train.exclusion(view(node), cfg(), {}))
 
     def test_the_json_block_must_come_after_the_marker(self):
         good = verdict_review(sha(1))["body"]
@@ -918,19 +1200,19 @@ class Exclusions(unittest.TestCase):
             "draft": pr_node(1, isDraft=True),
             "fork": pr_node(1, isCrossRepository=True),
             "base is main": pr_node(1, baseRefName="main"),
-            "label needs-human": pr_node(1, labels=(train.ADMIT_LABEL, "needs-human")),
-            "label autopilot-high": pr_node(
-                1, labels=(train.ADMIT_LABEL, "autopilot-high")
-            ),
+            "needs-human: a person decides": pr_node(1, labels=("needs-human",)),
+            "autopilot-high: a person decides": pr_node(1, labels=("autopilot-high",)),
+            "train:hold: a person decides": pr_node(1, labels=("train:hold",)),
             "revert": pr_node(1, title='Revert "feat: x"'),
             "already in the merge queue": pr_node(1, isInMergeQueue=True),
             "auto-merge is on": pr_node(1, autoMergeRequest={"enabledAt": "x"}),
             "conflicts with dev": pr_node(1, mergeable="CONFLICTING"),
+            "mergeability not known yet (UNKNOWN)": pr_node(1, mergeable="UNKNOWN"),
             "too many files": pr_node(1, changedFiles=500),
             "high-risk path (.github/workflows/x.yml": pr_node(
                 1, files=("a.py", ".github/workflows/x.yml")
             ),
-            "not approved on this head": pr_node(1, reviewDecision="REVIEW_REQUIRED"),
+            "no approval on this head": pr_node(1, reviewDecision="REVIEW_REQUIRED"),
         }
         for expected, node in cases.items():
             with self.subTest(expected):
@@ -951,7 +1233,7 @@ class Exclusions(unittest.TestCase):
         for review in node["reviews"]["nodes"]:
             if review["state"] == "APPROVED":
                 review["commit"]["oid"] = sha(99)
-        self.assertEqual(self.reason(node), "not approved on this head")
+        self.assertIn("no approval on this head", self.reason(node))
 
     def test_high_globs_from_policy(self):
         node = pr_node(1, files=("ee/billing.py",))
@@ -973,17 +1255,21 @@ class Exclusions(unittest.TestCase):
 
     def test_contract_1_medium_is_never_treated_as_low(self):
         medium = "medium tier: waits for an approval"
+        app = cfg(approver="devflow-approver")
         for review in (
             verdict_review(sha(1), tier="medium"),
             verdict_review(sha(1), tier_check="medium"),
             verdict_review(sha(1), needs_person=True),
         ):
-            node = without_person(self.with_verdict(review))
+            node = by_approver_app(without_person(self.with_verdict(review)))
             with self.subTest(review=review["body"][-160:]):
-                # The bot's approval is on the head; medium still waits for a person.
-                self.assertIn(medium, self.reason(node))
+                # The approver App's approval is on the head; medium still
+                # waits for a person.
+                self.assertIn(medium, self.reason(node, app))
         self.assertIn(
-            medium, self.reason(without_person(pr_node(1)), cfg(tight=True)), "tight: low is medium"
+            medium,
+            self.reason(by_approver_app(without_person(pr_node(1))), cfg(tight=True, approver="devflow-approver")),
+            "tight: low is medium",
         )
 
     def test_medium_needs_a_writer_who_is_not_the_author_nor_a_bot(self):
@@ -1077,30 +1363,14 @@ class Exclusions(unittest.TestCase):
         node = self.with_verdict(review)
         self.assertEqual(self.reason(node), "review tier high: goes alone")
 
-    def test_missing_or_stale_verdict(self):
+    def test_a_missing_or_stale_verdict_holds_nothing(self):
+        # Intake: an approval that counts admits the head; no verdict is needed.
         stale = self.with_verdict(verdict_review(sha(42)))
-        self.assertEqual(self.reason(stale), "no review verdict on this head")
-        self.assertEqual(
-            train.Config().require_verdict, True, "required unless set to false"
-        )
-
-    def test_verdict_off_applies_the_medium_rule(self):
-        # The operator opt-out: no verdict needs a person's approval, not the bot's.
-        node = without_person(self.with_verdict())
-        off = cfg(require_verdict=False)
-        self.assertIn("medium tier", self.reason(node, off))
-        node["reviews"]["nodes"].append(
-            {
-                "state": "APPROVED",
-                "commit": {"oid": sha(1)},
-                "author": {"__typename": "User", "login": "w"},
-            }
-        )
-        node["_permissions"].update({"w": "write"})
-        self.assertIsNone(self.reason(node, off))
+        self.assertIsNone(self.reason(stale))
+        self.assertIsNone(self.reason(self.with_verdict()))
 
     def test_red_label_holds_only_on_the_red_head(self):
-        node = pr_node(1, labels=(train.ADMIT_LABEL, train.RED_LABEL))
+        node = pr_node(1, labels=(train.RED_LABEL,))
         self.assertEqual(
             self.reason(node), "red alone on this head", "no marker: fail closed"
         )
@@ -1177,15 +1447,32 @@ class Batching(unittest.TestCase):
             "#2 waits for the next tick",
         )
         self.assertEqual(
-            self.numbers(train.plan_batches(items, 2, 6)), [[1, 3], [2, 4]]
+            self.numbers(train.plan_batches(items, 2, 6)),
+            [[1, 3], [4]],
+            "two rollups would land two tracer leaves: #2 waits for a later tick",
         )
 
-    def test_slots(self):
+    def test_slots_are_free_rollups_whatever_the_queue_depth(self):
+        # B1: the queue's depth never gates a rollup, which runs its own CI
+        # for an hour before it enqueues.
         c = cfg()
-        self.assertEqual(train.train_slots(c, open_rollups=0, queue_entries=0), 4)
-        self.assertEqual(train.train_slots(c, open_rollups=1, queue_entries=4), 2)
-        self.assertEqual(train.train_slots(c, open_rollups=4, queue_entries=4), 0)
-        self.assertEqual(train.train_slots(c, open_rollups=0, queue_entries=9), 0)
+        self.assertEqual(train.train_slots(c, open_rollups=0), 4)
+        self.assertEqual(train.train_slots(c, open_rollups=1), 3)
+        self.assertEqual(train.train_slots(c, open_rollups=5), 0)
+        out = train.plan(data([pr_node(1)], queue=range(100, 116)), REQUIRED, cfg())
+        self.assertEqual((out["queue_entries"], out["train_slots"], out["batches"]), (16, 4, [[1]]))
+
+    def test_no_batch_below_the_minimum(self):
+        items = self.ms(*range(7))
+        self.assertEqual(
+            self.numbers(train.plan_batches(items, 4, 6, 3)), [[0, 1, 2, 3], [4, 5, 6]],
+            "as many rollups as slots allow while each keeps the minimum",
+        )
+        self.assertEqual(train.plan_batches(items[:2], 4, 6, 3), [])
+        self.assertEqual(self.numbers(train.plan_batches(items[:3], 4, 6, 3)), [[0, 1, 2]])
+        self.assertEqual(self.numbers(train.plan_batches(items, 1, 6, 3)), [[0, 1, 2, 3, 4, 5]])
+        # A minimum above the maximum is the maximum.
+        self.assertEqual(self.numbers(train.plan_batches(items[:2], 4, 2, 3)), [[0, 1]])
 
 
 class Manifest(unittest.TestCase):
@@ -1228,26 +1515,29 @@ class Manifest(unittest.TestCase):
 
 
 class RedHandling(unittest.TestCase):
-    def manifest(self, n, retries=0):
+    def manifest(self, n, retries=0, requeues=0):
         return {
-            "infra_retries": retries,
+            "retries": retries,
+            "requeues": requeues,
             "members": [{"pr": i, "head_sha": sha(i)} for i in range(1, n + 1)],
         }
 
-    def test_retry_only_infra_and_only_once(self):
-        self.assertEqual(train.on_red(self.manifest(6), "infra"), {"action": "retry"})
+    def test_the_same_head_is_tried_once_then_split(self):
+        # B8: any red of its own checks, infra or not, re-runs once.
+        for failure in ("infra", "red"):
+            self.assertEqual(
+                train.on_red(self.manifest(6), failure), {"action": "retry", "failure": failure}
+            )
+        split = {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]], "solo": []}
+        self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), split)
+        # B6: a queue red is enqueued again once, never re-run.
+        self.assertEqual(train.on_red(self.manifest(6), "red", "queue"), {"action": "requeue"})
+        self.assertEqual(train.on_red(self.manifest(6, requeues=1), "red", "queue"), split)
         self.assertEqual(
-            train.on_red(self.manifest(6, retries=1), "infra"),
-            {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]},
+            train.on_red(self.manifest(3, retries=1), "red")["halves"], [[1, 2], [3]]
         )
         self.assertEqual(
-            train.on_red(self.manifest(6), "red"),
-            {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]},
-        )
-        self.assertEqual(train.on_red(self.manifest(3), "red")["halves"], [[1, 2], [3]])
-        self.assertEqual(train.on_red(self.manifest(1), "infra"), {"action": "retry"})
-        self.assertEqual(
-            train.on_red(self.manifest(1), "red"),
+            train.on_red(self.manifest(1, retries=1), "red"),
             {"action": "evict", "pr": 1, "sha": sha(1)},
         )
 
@@ -1420,21 +1710,10 @@ class Plan(unittest.TestCase):
         prs[3]["labels"]["nodes"].append({"name": "needs-human"})
         out = train.plan(data(prs, queue=[50]), REQUIRED, cfg())
         self.assertEqual(out["eligible"], [1, 3, 2])
-        self.assertEqual(
-            (out["train_slots"], out["batches"], out["busy"]),
-            (4, [[1], [3], [2]], True),
-        )
+        self.assertEqual((out["train_slots"], out["batches"]), (4, [[1], [3], [2]]))
         self.assertIn("needs-human", out["excluded"][4])
 
-    def test_eligible_work_without_a_slot_keeps_the_loop_awake(self):
-        result = train.plan(data([pr_node(1)], queue=range(100, 106)), REQUIRED, cfg())
-        self.assertEqual((result["train_slots"], result["batches"]), (0, []))
-        self.assertTrue(result["busy"])
-
-    def test_idle_is_not_busy(self):
-        self.assertFalse(train.plan(data(), REQUIRED, cfg())["busy"])
-
-    def test_a_member_waiting_only_on_running_checks_keeps_the_loop_awake(self):
+    def test_a_member_whose_checks_run_again_waits_in_its_rollup(self):
         def member(*states):
             node = pr_node(1)
             node["_check_runs"] = [
@@ -1445,16 +1724,17 @@ class Plan(unittest.TestCase):
 
         done, running = ("COMPLETED", "SUCCESS"), ("IN_PROGRESS", None)
         failed = ("COMPLETED", "FAILURE")
-        for states, busy in (
-            ((done, running, running), True),
-            ((done, done, running), True),
-            ((done, failed, running), False),
-            ((done, done), False),  # Python Lint Pass missing: no run started
+        for states, action in (
+            ((done, running, running), "enqueue"),
+            ((done, done, running), "enqueue"),
+            ((done, failed, running), "rebuild"),
+            ((done, done), "rebuild"),  # Python Lint Pass missing: no run started
         ):
             with self.subTest(states=states):
-                result = train.plan(data([member(*states)]), REQUIRED, cfg())
-                self.assertIn("checks not green", result["excluded"][1])
-                self.assertEqual(result["busy"], busy)
+                result = train.plan(
+                    data([member(*states), pr_node(2)], [rollup_node(70, self.MEMBERS)]), REQUIRED, cfg()
+                )
+                self.assertEqual(result["rollup_actions"][0]["action"], action)
 
     def test_open_rollup_reserves_and_uses_a_slot(self):
         prs = [pr_node(n) for n in (1, 2, 3)]
@@ -1490,7 +1770,7 @@ class Plan(unittest.TestCase):
             data([pr_node(2)], [rollup_node(70, self.MEMBERS)]), REQUIRED, cfg()
         )
         self.assertEqual(out["rollup_actions"][0]["drop"], [1])
-        high = pr_node(1, labels=(train.ADMIT_LABEL, "needs-human"))
+        high = pr_node(1, labels=("needs-human",))
         out = train.plan(
             data([high, pr_node(2)], [rollup_node(70, self.MEMBERS)]), REQUIRED, cfg()
         )
@@ -1525,21 +1805,27 @@ class Plan(unittest.TestCase):
         self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
         self.assertEqual(out["batches"], [[1], [2]])
 
-    def test_red_own_checks_split_without_the_queue(self):
+    def test_red_own_checks_retry_once_then_split_without_the_queue(self):
         red = green()[:2] + [run("Python Lint Pass", "FAILURE")]
-        node = rollup_node(70, self.MEMBERS, checks=red)
+        first = train.plan(
+            data([pr_node(1), pr_node(2)], [rollup_node(70, self.MEMBERS, checks=red)]),
+            REQUIRED,
+            cfg(),
+            {70: "red"},
+        )
+        self.assertEqual(
+            first["rollup_actions"][0],
+            {"action": "retry", "failure": "red", "signal": "checks", "rollup": 70},
+        )
+        node = rollup_node(70, self.MEMBERS, checks=red, retries=1)
         out = train.plan(
             data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "red"}
         )
         self.assertEqual(
             out["rollup_actions"][0],
-            {"action": "split", "halves": [[1], [2]], "signal": "checks", "rollup": 70},
+            {"action": "split", "halves": [[1], [2]], "solo": [], "signal": "checks", "rollup": 70},
         )
         self.assertEqual(out["train_slots"], 2, "two halves take two of the four slots")
-        infra = train.plan(
-            data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "infra"}
-        )
-        self.assertEqual(infra["rollup_actions"][0]["action"], "retry")
 
     def test_queue_removal_retries_once_and_is_seen_once(self):
         prs = [pr_node(1), pr_node(2)]
@@ -1551,7 +1837,7 @@ class Plan(unittest.TestCase):
         )
         self.assertEqual(
             first["rollup_actions"][0],
-            {"action": "retry", "signal": "queue", "rollup": 70},
+            {"action": "requeue", "signal": "queue", "rollup": 70},
         )
         self.assertEqual(first["excluded"], {1: "in rollup #70", 2: "in rollup #70"})
         seen = train.plan(
@@ -1559,7 +1845,7 @@ class Plan(unittest.TestCase):
                 prs,
                 [
                     rollup_node(
-                        70, self.MEMBERS, infra_retries=1, removals=1, removals_seen=1
+                        70, self.MEMBERS, requeues=1, removals=1, removals_seen=1
                     )
                 ],
             ),
@@ -1576,7 +1862,7 @@ class Plan(unittest.TestCase):
                 prs,
                 [
                     rollup_node(
-                        70, self.MEMBERS, infra_retries=1, removals=2, removals_seen=1
+                        70, self.MEMBERS, requeues=1, removals=2, removals_seen=1
                     )
                 ],
             ),
@@ -1586,13 +1872,17 @@ class Plan(unittest.TestCase):
         )
         self.assertEqual(again["rollup_actions"][0]["action"], "split")
 
-    def test_unclassified_red_is_red(self):
+    def test_execute_requeue_counts_it_and_reruns_nothing(self):
         out = train.plan(
             data([pr_node(1), pr_node(2)], [rollup_node(70, self.MEMBERS, removals=1)]),
             REQUIRED,
             cfg(),
         )
-        self.assertEqual(out["rollup_actions"][0]["action"], "split")
+        app, actions = FakeGitHub({}), FakeGitHub({})
+        train.execute(out, train.Live("o/r", app, actions, cfg()), {70: [{"id": 5}]})
+        manifest = train.parse_manifest(next(c[2]["body"] for c in app.calls if c[0] == "PATCH"))
+        self.assertEqual((manifest["requeues"], manifest["removals_seen"]), (1, 1))
+        self.assertEqual(actions.calls, [], "a queue red needs no re-run")
 
     def test_base_red_pauses_new_rollups_and_closes_red_ones(self):
         one = rollup_node(
@@ -1619,14 +1909,13 @@ class Plan(unittest.TestCase):
         self.assertEqual(
             result["eligible"], [1, 2, 3, 5], "closed members stay eligible"
         )
-        self.assertTrue(result["busy"], "waiting work keeps the loop awake")
         self.assertEqual(result["paused_by"], [900])
         resumed = train.plan(data(members, [], base_red=[]), REQUIRED, cfg())
         self.assertEqual(resumed["batches"], [[1, 2], [3, 4], [5]])
 
     def test_execute_close_red_neither_splits_nor_evicts(self):
         app, actions = FakeGitHub({}), FakeGitHub({})
-        live = train.Live("o/r", app, actions)
+        live = train.Live("o/r", app, actions, cfg())
         red = rollup_node(
             81,
             [(3, sha(3))],
@@ -1667,7 +1956,7 @@ class Plan(unittest.TestCase):
 
     def test_evicted_member_does_not_rebatch_in_the_same_tick(self):
         out = train.plan(
-            data([pr_node(1)], [rollup_node(70, [(1, sha(1))], removals=1)]),
+            data([pr_node(1)], [rollup_node(70, [(1, sha(1))], removals=1, requeues=1)]),
             REQUIRED,
             cfg(),
             {70: "red"},
@@ -1677,7 +1966,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(out["batches"], [])
 
     def test_red_label_cleared_on_new_head(self):
-        node = pr_node(1, labels=(train.ADMIT_LABEL, train.RED_LABEL))
+        node = pr_node(1, labels=(train.RED_LABEL,))
         node["comments"] = {
             "nodes": [
                 {
@@ -1738,26 +2027,12 @@ class FakeGitHub:
 
 
 class Liveness(unittest.TestCase):
-    def test_loop_runs_while_busy_and_stops_after_idle(self):
+    def test_the_loop_runs_to_its_deadline_busy_or_idle(self):
         keep = train.keep_looping
-        self.assertTrue(
-            keep(now=100, deadline=19800, last_busy=100, idle_s=600, interval=90)
-        )
-        self.assertTrue(
-            keep(now=699, deadline=19800, last_busy=100, idle_s=600, interval=90)
-        )
-        self.assertFalse(
-            keep(now=700, deadline=19800, last_busy=100, idle_s=600, interval=90),
-            "idle 10 min",
-        )
-        self.assertFalse(
-            keep(now=19750, deadline=19800, last_busy=19750, idle_s=600, interval=90),
-            "deadline",
-        )
-        self.assertFalse(
-            keep(now=0, deadline=0, last_busy=0, idle_s=600, interval=90),
-            "loop 0: one tick",
-        )
+        self.assertTrue(keep(now=100, deadline=19800, interval=90))
+        self.assertTrue(keep(now=19710, deadline=19800, interval=90), "idle is no reason to stop")
+        self.assertFalse(keep(now=19750, deadline=19800, interval=90), "deadline")
+        self.assertFalse(keep(now=0, deadline=0, interval=90), "loop 0: one tick")
 
     def test_app_token_is_minted_for_this_repo_and_again_before_it_expires(self):
         clock, signed, made = [1_800_000_000.0], [], []
@@ -1876,13 +2151,12 @@ class Liveness(unittest.TestCase):
 
     def test_workflow_loops_past_the_token_hour_from_dev_only(self):
         text = (SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text()
-        self.assertNotIn(
-            "create-github-app-token", text, "the script mints its own tokens"
-        )
-        self.assertNotIn("workflow_dispatch:", text, "it would need the file on main")
-        self.assertIn("timeout-minutes: 345", text)
-        self.assertIn("DEVFLOW_TRAIN_LOOP_MINUTES || 330", text)
-        self.assertIn("environment: devflow-train", text)
+        live = text.split("\n  live:\n", 1)[1].split("\n  approve:\n", 1)[0]
+        self.assertNotIn("create-github-app-token", live, "the script mints its own tokens")
+        self.assertIn("timeout-minutes: 345", live)
+        self.assertIn("DEVFLOW_TRAIN_LOOP_MINUTES || 330", live)
+        self.assertIn("environment: devflow-train", live)
+        self.assertNotIn("--idle-minutes", live, "the loop is the heartbeat: it never idles out")
 
 
 class LiveWrites(unittest.TestCase):
@@ -1897,7 +2171,7 @@ class LiveWrites(unittest.TestCase):
         def merge(body):
             if body["head"] == sha(2):
                 return 409, {"message": "Merge conflict"}
-            return 201, {"sha": next(heads)}
+            return 201, signed_merge(next(heads))
 
         app = FakeGitHub(
             {
@@ -1913,7 +2187,7 @@ class LiveWrites(unittest.TestCase):
             }
         )
         actions = FakeGitHub({})
-        out = train.Live(self.REPO, app, actions).open_rollup(self.members(1, 2, 3))
+        out = train.Live(self.REPO, app, actions, cfg()).open_rollup(self.members(1, 2, 3))
         self.assertEqual(out, {"opened": 80, "conflicts": [2]})
         merges = [c[2] for c in app.calls if c[1].endswith("/merges")]
         self.assertEqual([m["head"] for m in merges], [sha(1), sha(2), sha(3)])
@@ -1950,7 +2224,7 @@ class LiveWrites(unittest.TestCase):
                     200,
                     {"commit": {"sha": "base"}},
                 ),
-                ("POST", f"repos/{self.REPO}/merges"): (201, {"sha": "c1"}),
+                ("POST", f"repos/{self.REPO}/merges"): (201, signed_merge("c1")),
                 ("POST", f"repos/{self.REPO}/pulls"): (
                     201,
                     {"number": 80, "node_id": "PR_80", "head": {"sha": "evil"}},
@@ -1959,7 +2233,7 @@ class LiveWrites(unittest.TestCase):
         )
         actions = FakeGitHub({})
         with self.assertRaises(RuntimeError):
-            train.Live(self.REPO, app, actions).open_rollup(self.members(1))
+            train.Live(self.REPO, app, actions, cfg()).open_rollup(self.members(1))
         self.assertFalse([c for c in actions.calls if c[1].endswith("/reviews")])
         self.assertIn(
             ("PATCH", f"repos/{self.REPO}/pulls/80", {"state": "closed"}), app.calls
@@ -1975,7 +2249,7 @@ class LiveWrites(unittest.TestCase):
                 ("POST", f"repos/{self.REPO}/merges"): (409, {}),
             }
         )
-        out = train.Live(self.REPO, app, FakeGitHub({})).open_rollup(self.members(1))
+        out = train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1))
         self.assertEqual(out, {"opened": None, "conflicts": [1]})
         self.assertTrue(
             any(
@@ -1985,11 +2259,24 @@ class LiveWrites(unittest.TestCase):
         )
         self.assertFalse([c for c in app.calls if c[1] == f"repos/{self.REPO}/pulls"])
 
+    def test_open_rollup_refuses_a_merge_github_did_not_sign_for_the_train(self):
+        # B9: without it merge_chain reads the rollup as pushed to, and it
+        # would be closed and rebuilt every tick, each after a full CI run.
+        for bad in ({"sha": "c1"}, {**signed_merge("c1"), "author": {"login": "someone"}}):
+            app = FakeGitHub({
+                ("GET", f"repos/{self.REPO}/branches/dev"): (200, {"commit": {"sha": "base"}}),
+                ("POST", f"repos/{self.REPO}/merges"): (201, bad),
+            })
+            with self.assertRaisesRegex(RuntimeError, "not signed"):
+                train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1))
+            self.assertFalse([c for c in app.calls if c[1] == f"repos/{self.REPO}/pulls"])
+            self.assertTrue(any(c[0] == "DELETE" for c in app.calls), "the branch goes")
+
     def test_retry_reruns_failed_jobs_for_own_checks(self):
         app, actions = FakeGitHub({}), FakeGitHub({})
         node = rollup_node(70, [(1, sha(1))])
         rollup = train.rollup_view(node, cfg(), REQUIRED)
-        train.Live(self.REPO, app, actions).retry(rollup, "checks", [{"id": 555}])
+        train.Live(self.REPO, app, actions, cfg()).retry(rollup, [{"id": 555}], "red")
         self.assertIn(
             ("POST", f"repos/{self.REPO}/actions/runs/555/rerun-failed-jobs", None),
             actions.calls,
@@ -1997,13 +2284,14 @@ class LiveWrites(unittest.TestCase):
         patched = train.parse_manifest(
             next(c[2]["body"] for c in app.calls if c[0] == "PATCH")
         )
-        self.assertEqual(patched["infra_retries"], 1)
+        self.assertEqual((patched["retries"], patched["retried"]), (1, "flake"))
 
     def test_execute_split_opens_halves_then_closes(self):
         node = rollup_node(
             70,
             [(1, sha(1)), (2, sha(2))],
             checks=green()[:2] + [run("Python Lint Pass", "FAILURE")],
+            retries=1,
         )
         result = train.plan(
             data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "red"}
@@ -2015,44 +2303,67 @@ class LiveWrites(unittest.TestCase):
                 opened.append(([m["number"] for m in members], parent))
 
         app = FakeGitHub({})
-        train.execute(result, Recorder(self.REPO, app, FakeGitHub({})), {})
+        train.execute(result, Recorder(self.REPO, app, FakeGitHub({}), cfg()), {})
         self.assertEqual(opened, [([1], "r70"), ([2], "r70")])
         self.assertIn(
             ("PATCH", f"repos/{self.REPO}/pulls/70", {"state": "closed"}), app.calls
         )
 
-    def test_non_infra_red_splits_at_once_with_no_rerun(self):
-        node = rollup_node(
-            70,
-            [(1, sha(1)), (2, sha(2))],
-            checks=green()[:2] + [run("Python Lint Pass", "FAILURE")],
-        )
-        result = train.plan(
-            data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "red"}
-        )
-        self.assertEqual(result["rollup_actions"][0]["action"], "split")
+    def test_a_non_infra_red_reruns_once_then_splits_with_no_rerun(self):
+        red = green()[:2] + [run("Python Lint Pass", "FAILURE")]
         app, actions = FakeGitHub({}), FakeGitHub({})
 
         class Recorder(train.Live):
             def open_rollup(self, members, parent=None):
                 pass
 
-        train.execute(result, Recorder(self.REPO, app, actions), {70: [{"id": 5}]})
+        first = train.plan(
+            data([pr_node(1), pr_node(2)], [rollup_node(70, [(1, sha(1)), (2, sha(2))], checks=red)]),
+            REQUIRED, cfg(), {70: "red"},
+        )
+        train.execute(first, Recorder(self.REPO, app, actions, cfg()), {70: [{"id": 5}]})
+        self.assertEqual([c[1] for c in actions.calls], [f"repos/{self.REPO}/actions/runs/5/rerun-failed-jobs"])
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], checks=red, retries=1)
+        result = train.plan(data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "red"})
+        self.assertEqual(result["rollup_actions"][0]["action"], "split")
+        app, actions = FakeGitHub({}), FakeGitHub({})
+        train.execute(result, Recorder(self.REPO, app, actions, cfg()), {70: [{"id": 5}]})
         self.assertFalse(
             [c for c in app.calls + actions.calls if "rerun" in str(c[1])],
-            "only an all-infra red gets its one re-run",
+            "one re-run per head",
         )
+
+    def test_a_pass_on_retry_is_recorded_once_in_the_rollup_and_the_summary(self):
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], retries=1)
+        manifest = train.parse_manifest(node["body"])
+        node["body"] = train.render_manifest({**manifest, "retried": "flake"})
+        out = train.plan(data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg())
+        act = out["rollup_actions"][0]
+        self.assertEqual((act["action"], act["passed_on_retry"]), ("enqueue", "flake"))
+        app = FakeGitHub({})
+        train.execute(out, train.Live(self.REPO, app, FakeGitHub({}), cfg()), {})
+        body = next(c[2]["body"] for c in app.calls if c[0] == "PATCH")
+        self.assertIn("Passed on retry", body)
+        self.assertEqual(train.parse_manifest(body)["passed_on_retry"], "flake")
+        self.assertTrue(any("Passed on retry" in c[2]["body"] for c in app.calls if c[1].endswith("/issues/70/comments")))
+        self.assertIn("Rollup #70: passed on retry (flake)", train.summary({**out, "mode": "live"}))
+        node["body"] = train.render_manifest({**manifest, "retried": "flake", "passed_on_retry": "flake"})
+        again = train.plan(data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg())
+        self.assertNotIn("passed_on_retry", again["rollup_actions"][0], "recorded once")
+        red = rollup_node(70, [(1, sha(1)), (2, sha(2))], retries=1, checks=RED_CHECKS)
+        red["body"] = train.render_manifest({**manifest, "retried": "flake"})
+        self.assertNotIn("passed_on_retry", train.plan(data([pr_node(1), pr_node(2)], [red]), REQUIRED, cfg())["rollup_actions"][0])
 
     def test_execute_evict_labels_red_and_links_the_failing_run(self):
         node = rollup_node(
-            70, [(1, sha(1))], checks=green()[:2] + [run("Python Lint Pass", "FAILURE")]
+            70, [(1, sha(1))], checks=green()[:2] + [run("Python Lint Pass", "FAILURE")], retries=1
         )
         result = train.plan(data([pr_node(1)], [node]), REQUIRED, cfg(), {70: "red"})
         app, actions = FakeGitHub({}), FakeGitHub({})
         url = f"https://github.com/{self.REPO}/actions/runs/555"
         train.execute(
             result,
-            train.Live(self.REPO, app, actions),
+            train.Live(self.REPO, app, actions, cfg()),
             {70: [{"id": 555, "html_url": url}]},
         )
         self.assertIn(
@@ -2098,8 +2409,14 @@ class RedReader(train.GitHub):
     def attach_permissions(self, data):
         pass
 
-    def attach_chains(self, data):
+    def attach_chains(self, data, train_login):
         pass  # the payload carries each rollup's _chain
+
+    def attach_members(self, data):
+        pass  # the payload carries every member
+
+    def attach_dev_migrations(self, data):
+        data.setdefault("dev_migrations", {})
 
     def attach_checks(self, data, required, cfg):
         pass
@@ -2175,7 +2492,7 @@ class HeldOnRedBase(unittest.TestCase):
     rollup is rebuilt once dev is green."""
 
     def solo(self, **over):
-        return rollup_node(81, [(3, sha(3))], checks=RED_CHECKS, **over)
+        return rollup_node(81, [(3, sha(3))], checks=RED_CHECKS, retries=1, **over)
 
     def test_a_lone_red_with_dev_red_on_the_same_job_is_held_not_evicted(self):
         jobs = held_on(("backend-ci.yml", SHARD))
@@ -2200,7 +2517,6 @@ class HeldOnRedBase(unittest.TestCase):
         )
         self.assertEqual(out["excluded"], {3: "held: base red (rollup #81)"})
         self.assertEqual(out["batches"], [])
-        self.assertTrue(out["busy"], "a held rollup keeps the loop awake")
         green_dev = train.plan(
             data([pr_node(3)], [self.solo()]), REQUIRED, cfg(), {81: "red"}, {}
         )
@@ -2215,7 +2531,6 @@ class HeldOnRedBase(unittest.TestCase):
             [{"action": "hold", "rollup": 81, "jobs": jobs}],
             "no new write while it stays held",
         )
-        self.assertTrue(still["busy"])
         fixed = train.plan(data([pr_node(3)], [node]), REQUIRED, cfg(), {}, {})
         self.assertEqual(fixed["rollup_actions"][0]["action"], "rebuild")
         self.assertEqual(fixed["batches"], [[3]], "never evicted on the old red")
@@ -2234,7 +2549,7 @@ class HeldOnRedBase(unittest.TestCase):
             data([pr_node(3)], [self.solo()]), REQUIRED, cfg(), {81: "red"}, {81: jobs}
         )
         app, actions = FakeGitHub({}), FakeGitHub({})
-        train.execute(result, train.Live("o/r", app, actions), {})
+        train.execute(result, train.Live("o/r", app, actions, cfg()), {})
         patch = next(c for c in app.calls if c[:2] == ("PATCH", "repos/o/r/pulls/81"))
         manifest = train.parse_manifest(patch[2]["body"])
         self.assertEqual(manifest["held"], jobs)
@@ -2249,7 +2564,7 @@ class HeldOnRedBase(unittest.TestCase):
             data([pr_node(3)], [self.solo(held=jobs)]), REQUIRED, cfg(), {}, {81: jobs}
         )
         app, actions = FakeGitHub({}), FakeGitHub({})
-        train.execute(again, train.Live("o/r", app, actions), {})
+        train.execute(again, train.Live("o/r", app, actions, cfg()), {})
         self.assertEqual(app.calls + actions.calls, [], "held: no write per tick")
 
     def tick(self, rollup, routes):
@@ -2324,7 +2639,7 @@ class HeldOnRedBase(unittest.TestCase):
             ),
             ("repos/o/r/actions/jobs/", "FAILED tests/test_x.py::test_y\n"),
         ]
-        node = rollup_node(81, [(3, sha(3))], removals=1)
+        node = rollup_node(81, [(3, sha(3))], removals=1, requeues=1)
         out, _ = self.tick(node, queue_red + dev_push("failure"))
         act = out["rollup_actions"][0]
         self.assertEqual(
@@ -2397,7 +2712,7 @@ class HeldOnRedBase(unittest.TestCase):
     def test_tick_maps_a_gce_shard_red_to_devs_backend_run(self):
         gce = {"id": 701, "display_title": "Backend GCE shards for run 700 attempt 1"}
         other = {"id": 702, "display_title": "Backend GCE shards for run 700 attempt 2"}
-        node = rollup_node(81, [(3, sha(3))], removals=1)
+        node = rollup_node(81, [(3, sha(3))], removals=1, requeues=1)
         out, reader = self.tick(node, self.gce_queue_red([other, gce]) + dev_push("failure"))
         act = out["rollup_actions"][0]
         # The same hold as for a hosted shard: the name maps to dev's run.
@@ -2429,7 +2744,7 @@ class HeldOnRedBase(unittest.TestCase):
 
         self.assertTrue(train.gce_route.runner_lost(lost))
         gce = {"id": 701, "display_title": "Backend GCE shards for run 700 attempt 1"}
-        node = rollup_node(81, [(3, sha(3))], removals=1)
+        node = rollup_node(81, [(3, sha(3))], removals=1, requeues=1)
         with mock.patch("builtins.print") as printed:
             out, reader = self.tick(
                 node, self.gce_queue_red([gce], shard=lost) + dev_push("failure")
@@ -2460,7 +2775,7 @@ class HeldOnRedBase(unittest.TestCase):
             ],
         }
         self.assertFalse(train.gce_route.runner_lost(failed))
-        node = rollup_node(81, [(3, sha(3))], removals=1)
+        node = rollup_node(81, [(3, sha(3))], removals=1, requeues=1)
         out, _ = self.tick(
             node, self.gce_queue_red([gce], shard=failed) + dev_push("failure")
         )
@@ -2473,7 +2788,7 @@ class HeldOnRedBase(unittest.TestCase):
     def test_a_missing_gce_run_is_warned_about_not_silently_skipped(self):
         from unittest import mock
 
-        node = rollup_node(81, [(3, sha(3))], removals=1)
+        node = rollup_node(81, [(3, sha(3))], removals=1, requeues=1)
         with mock.patch("builtins.print") as printed:
             out, _ = self.tick(node, self.gce_queue_red([]) + dev_push("failure"))
         self.assertTrue(
@@ -2488,7 +2803,7 @@ class HeldOnRedBase(unittest.TestCase):
         from unittest import mock
 
         gce = {"id": 701, "display_title": "Backend GCE shards for run 700 attempt 1"}
-        node = rollup_node(81, [(3, sha(3))], removals=1)
+        node = rollup_node(81, [(3, sha(3))], removals=1, requeues=1)
         with mock.patch("builtins.print") as printed:
             out, reader = self.tick(
                 node, self.gce_queue_red([gce], marker="skipped") + dev_push("failure")
@@ -2537,10 +2852,11 @@ class HeldOnRedBase(unittest.TestCase):
 
 
 class WakeAfterBaseRed(unittest.TestCase):
-    """No new trigger types: a paused live loop stays awake to see the
-    base-red issue close, and the push that turns dev green starts a run."""
+    """B10: the live loop is the heartbeat. It runs dev's copy only (a push
+    or a dispatch on dev), keeps ticking while paused or idle, and hands over
+    to the next run on dev when it ends."""
 
-    def test_a_paused_loop_outlives_the_idle_window_and_batches_once_it_closes(self):
+    def test_a_paused_loop_keeps_ticking_and_batches_once_it_closes(self):
         from unittest import mock
 
         clock, ticks = [0.0], []
@@ -2569,7 +2885,9 @@ class WakeAfterBaseRed(unittest.TestCase):
             clock[0] += seconds
 
         with (
-            mock.patch.dict("os.environ", {"REPO": "o/r", "GH_TOKEN": "t"}, clear=True),
+            mock.patch.dict(
+                "os.environ", {"REPO": "o/r", "GH_TOKEN": "t", "DEVFLOW_TRAIN_MIN_BATCH": "1"}, clear=True
+            ),
             mock.patch.object(train, "GitHub", Reader),
             mock.patch.object(train, "tick", tick),
             mock.patch.object(train.time, "monotonic", lambda: clock[0]),
@@ -2585,17 +2903,39 @@ class WakeAfterBaseRed(unittest.TestCase):
         )
         self.assertEqual(ticks[12]["batches"], [[1]], "batches on the first clear tick")
 
-    def test_the_push_that_turns_dev_green_starts_a_train_run(self):
+    def test_only_dev_code_runs_the_live_loop_and_it_hands_over_on_dev(self):
         text = (SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text()
         triggers = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
         push = triggers.split("  push:\n", 1)[1].split("\n  pull_request:\n", 1)[0]
         self.assertEqual(push.strip(), "branches: [dev]", "no path filter on the push")
-        self.assertNotIn("issues:", triggers, "an issues event runs main's copy")
-        live = text.split("\n  live:\n", 1)[1]
-        self.assertIn(
-            "if: github.event_name == 'push' && github.ref == 'refs/heads/dev'", live
+        # These run main's copy (or the pull request's): never the live job.
+        for event in ("issues:", "schedule:", "pull_request_target:", "pull_request_review:", "workflow_run:"):
+            self.assertNotIn(event, triggers)
+        self.assertIn("workflow_dispatch:", triggers)
+        live = text.split("\n  live:\n", 1)[1].split("\n  approve:\n", 1)[0]
+        cond = live.split("if: >-", 1)[1].split("runs-on:", 1)[0]
+        self.assertIn("github.ref == 'refs/heads/dev'", cond)
+        self.assertIn("github.event_name == 'push'", cond)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.rollup == ''", cond)
+        self.assertNotIn("pull_request", cond)
+        self.assertIn("group: devflow-train-dev", live)
+        self.assertIn("cancel-in-progress: false", live, "a newer run waits its turn")
+        self.assertIn("gh workflow run devflow-train.yml --repo \"$REPO\" --ref dev", live)
+        self.assertIn("actions: write", live)
+
+    def test_the_plan_job_runs_only_for_the_trains_own_labels(self):
+        # B11: the labeller labels most pull requests; those start nothing.
+        text = (SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text()
+        plan = text.split("\n  plan:\n", 1)[1].split("\n  live:\n", 1)[0]
+        cond = plan.split("if: >-", 1)[1].split("runs-on:", 1)[0]
+        labels = json.loads(re.search(r"fromJSON\('(\[[^']*\])'\)", cond)[1])
+        self.assertEqual(
+            set(labels),
+            {train.ROLLUP_LABEL, train.HOLD_LABEL, train.RED_LABEL, train.CONFLICT_LABEL,
+             train.STALE_LABEL, train.CLASH_LABEL, "needs-human"},
         )
-        self.assertIn("cancel-in-progress: false", text, "a newer push waits its turn")
+        self.assertIn("github.event.label.name", cond)
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'devflow:rollup')", cond)
 
 
 class ReviewFixes(unittest.TestCase):
@@ -2610,17 +2950,6 @@ class ReviewFixes(unittest.TestCase):
         admitted = admitted if admitted is not None else [pr_node(1), pr_node(2)]
         return self.plan(admitted, [rollup], **kw)["rollup_actions"][0]
 
-    # 5: an unrun suite never counts as a pass
-    def test_a_newer_deferred_never_hides_an_older_failed_full_run(self):
-        runs = [
-            run("Backend Tests Pass", "FAILURE", started="2026-11-26T10:00:00Z"),
-            run("Backend Tests Deferred", "SUCCESS", started="2026-11-26T11:00:00Z"),
-        ]
-        self.assertEqual(train.check_states(runs, REQUIRED[:1], True), {"Backend Tests Pass": "failure"})
-        runs[0] = run("Backend Tests Pass", "SUCCESS", started="2026-11-26T10:00:00Z")
-        self.assertEqual(train.check_states(runs, REQUIRED[:1], True), {"Backend Tests Pass": "success"})
-        self.assertEqual(train.check_states(runs[1:], REQUIRED[:1], True), {"Backend Tests Pass": "deferred"})
-
     # 6a: red non-required checks count
     def test_a_red_check_that_is_not_required_excludes_a_member(self):
         node = pr_node(1)
@@ -2629,11 +2958,14 @@ class ReviewFixes(unittest.TestCase):
         node["commits"] = {"nodes": []}
         self.assertEqual(train.exclusion(view(node), cfg(), {}), "checks not green: all checks=none")
 
-    def test_a_red_check_that_is_not_required_turns_a_rollup_red(self):
+    def test_a_red_check_that_is_not_required_makes_a_rollup_wait(self):
+        # B7: only a required check splits or blames a member.
         rollup = rollup_node(70, self.MEMBERS)
         rollup["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
+        self.assertIsNone(train.red_signal(train.rollup_view(rollup, cfg(), REQUIRED)))
         act = self.action(rollup, failures={70: "red"})
-        self.assertEqual((act["action"], act["signal"]), ("split", "checks"))
+        self.assertEqual(act["action"], "wait")
+        self.assertIn("not required", act["why"])
 
     # 6b: enqueue with expectedHeadOid, only once the rollup's own checks are green
     def test_enqueue_only_when_approved_and_every_check_is_green(self):
@@ -2645,7 +2977,7 @@ class ReviewFixes(unittest.TestCase):
         result = self.plan([pr_node(1), pr_node(2)], [rollup_node(70, self.MEMBERS)])
         self.assertEqual(result["rollup_actions"][0]["action"], "enqueue")
         app = FakeGitHub({})
-        train.execute(result, train.Live("o/r", app, FakeGitHub({})), {})
+        train.execute(result, train.Live("o/r", app, FakeGitHub({}), cfg()), {})
         self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_70", "head": sha(70)}), app.calls)
         live = pathlib.Path(train.__file__).read_text()
         self.assertIn("expectedHeadOid: $head", live)
@@ -2654,11 +2986,12 @@ class ReviewFixes(unittest.TestCase):
     def test_no_merge_queue_builds_and_enqueues_nothing(self):
         payload = data([pr_node(1), pr_node(2), pr_node(3)], [rollup_node(70, self.MEMBERS)])
         payload["repository"]["mergeQueue"] = None
+        payload["repository"]["admitted"]["nodes"].append(pr_node(4, title='Revert "x"'))
         out = train.plan(payload, REQUIRED, cfg())
         self.assertEqual(out["batches"], [])
         self.assertEqual(out["rollup_actions"][0]["action"], "wait")
         self.assertTrue(out["no_queue"])
-        self.assertNotIn("AutoMerge", pathlib.Path(train.__file__).read_text())
+        self.assertEqual(out["solo"], [], "with no queue, auto-merge would merge at once")
 
     # 6c: a member that turns red after batching is dropped
     def test_a_member_that_turns_red_is_dropped_and_a_running_one_waits(self):
@@ -2696,14 +3029,21 @@ class ReviewFixes(unittest.TestCase):
                     return {"merge_base_commit": {"sha": sha(9000)}}
                 return commits[path.rsplit("/", 1)[1]]
 
+        for c in commits.values():
+            c.update(signed_merge("x"), commit={**c["commit"], "verification": {"verified": True}})
         gh, payload = Git("t", "o/r"), data([], [rollup_node(70, self.MEMBERS)])
-        gh.attach_chains(payload)
-        gh.attach_chains(payload)
+        gh.attach_chains(payload, APP)
+        gh.attach_chains(payload, APP)
         self.assertEqual(payload["repository"]["rollups"]["nodes"][0]["_chain"], [(1, sha(1)), (2, sha(2))])
         self.assertEqual(len(reads), 3, "a head's chain never changes")
+        # B9: a merge a person made (or GitHub made for anyone else) breaks it.
+        commits[sha(60)]["author"] = {"login": "mallory"}
+        gh.chains.clear()
+        gh.attach_chains(payload, APP)
+        self.assertIsNone(payload["repository"]["rollups"]["nodes"][0]["_chain"])
         commits[sha(60)]["commit"]["message"] = "a pushed commit"
         gh.chains.clear()
-        gh.attach_chains(payload)
+        gh.attach_chains(payload, APP)
         self.assertIsNone(payload["repository"]["rollups"]["nodes"][0]["_chain"])
 
     # 6f: a person's dequeue is respected
@@ -2715,13 +3055,13 @@ class ReviewFixes(unittest.TestCase):
                 self.assertEqual(out["rollup_actions"][0]["action"], "release")
                 self.assertEqual(out["batches"], [])
                 app = FakeGitHub({})
-                train.execute(out, train.Live("o/r", app, FakeGitHub({})), {})
+                train.execute(out, train.Live("o/r", app, FakeGitHub({}), cfg()), {})
                 labelled = [c[1] for c in app.calls if c[2] == {"labels": [train.HOLD_LABEL]}]
                 self.assertEqual(labelled, ["repos/o/r/issues/1/labels", "repos/o/r/issues/2/labels"])
-        held = pr_node(1, labels=(train.ADMIT_LABEL, train.HOLD_LABEL))
+        held = pr_node(1, labels=(train.HOLD_LABEL,))
         self.assertEqual(self.plan([held])["batches"], [])
 
-    # 3: a person approves every member and every rollup; the train never approves
+    # 3, B14: who approves a rollup
     def test_an_unapproved_or_bot_approved_rollup_waits(self):
         unapproved = rollup_node(70, self.MEMBERS)
         unapproved["reviews"]["nodes"] = []
@@ -2731,30 +3071,110 @@ class ReviewFixes(unittest.TestCase):
         reader["_permissions"] = {"bob": "read"}
         self.assertEqual(self.action(reader)["action"], "wait")
         self.assertEqual(self.action(rollup_node(70, self.MEMBERS))["action"], "enqueue")
+        app = by_approver_app(bot_only(rollup_node(70, self.MEMBERS)))
+        self.assertEqual(self.action(app)["action"], "wait", "approver unset: people only")
+        self.assertEqual(self.action(app, config=cfg(approver=APPROVER))["action"], "enqueue")
 
-    def test_a_member_needs_a_person_before_the_promotion(self):
-        self.assertTrue(train.Config().person_approval, "a code constant, on")
-        reason = train.exclusion(view(bot_only(pr_node(1))), cfg(), {})
-        self.assertEqual(reason, "waits for an approval on this head by a person with write access who is not the author")
+    def test_a_members_author_never_approves_the_rollup(self):
+        mine = pr_node(1, author="bob")  # bob is the only person on the rollup
+        mine["reviews"]["nodes"].append(
+            {"state": "APPROVED", "commit": {"oid": sha(1)}, "author": {"__typename": "User", "login": "carol"}}
+        )
+        mine["_permissions"]["carol"] = "write"
+        act = self.action(rollup_node(70, self.MEMBERS), [mine, pr_node(2)])
+        self.assertEqual((act["action"], act["why"]), ("wait", "an approval of the rollup head"))
+        self.assertEqual(self.action(rollup_node(70, self.MEMBERS))["action"], "enqueue")
 
-    def test_the_train_never_approves_and_holds_no_pull_request_write(self):
-        src = pathlib.Path(train.__file__).read_text()
-        self.assertNotIn("/reviews", src)
-        self.assertNotIn('"APPROVE"', src)
-        wf = (SCRIPTS.parent / "workflows/devflow-train.yml").read_text()
-        self.assertNotRegex(wf, r"pull-requests:\s*write")
-
-    # MUST KEEP: a medium member waits for a non-author writer, also after the promotion
-    def test_the_medium_hold_stands_without_the_person_rule(self):
-        after = cfg(person_approval=False)
-        low = bot_only(pr_node(1))
-        self.assertIsNone(train.exclusion(view(low), after, {}), "low rides on the bot's approval")
-        medium = bot_only(pr_node(2))
+    # MUST KEEP: a medium member waits for a non-author writer
+    def test_the_medium_hold_stands_on_the_approver_apps_approval(self):
+        c = cfg(approver=APPROVER)
+        low = by_approver_app(bot_only(pr_node(1)))
+        self.assertIsNone(train.exclusion(view(low), c, {}), "low rides on the App's approval")
+        medium = pr_node(2)
         medium["reviews"]["nodes"][-1] = verdict_review(sha(2), tier="medium")
-        reason = train.exclusion(view(medium), after, {})
-        self.assertIsNotNone(reason, "the medium hold is gone")
+        medium = by_approver_app(bot_only(medium))
+        reason = train.exclusion(view(medium), c, {})
         self.assertTrue(reason.startswith("medium tier: waits for an approval on this head by a person"), reason)
-        self.assertEqual(train.plan(data([low, medium]), REQUIRED, after)["batches"], [[1]])
+        self.assertEqual(train.plan(data([low, medium]), REQUIRED, c)["batches"], [[1]])
+
+    # Item 17: the approver App approves a rollup, behind the variable
+    def test_the_train_asks_for_an_approval_once_and_only_when_the_variable_is_on(self):
+        unapproved = rollup_node(70, self.MEMBERS)
+        unapproved["reviews"]["nodes"] = []
+        on = cfg(auto_approve=True, approver=APPROVER)
+        self.assertTrue(self.action(unapproved, config=on).get("ask_approval"))
+        self.assertNotIn("ask_approval", self.action(unapproved))
+        result = self.plan([pr_node(1), pr_node(2)], [unapproved], config=on)
+        app, actions = FakeGitHub({}), FakeGitHub({})
+        train.execute(result, train.Live("o/r", app, actions, on), {})
+        self.assertEqual(
+            actions.calls,
+            [("POST", "repos/o/r/actions/workflows/devflow-train.yml/dispatches",
+              {"ref": "dev", "inputs": {"rollup": "70"}})],
+        )
+        body = next(c[2]["body"] for c in app.calls if c[0] == "PATCH")
+        unapproved["body"] = body
+        self.assertTrue(train.parse_manifest(body)["approval_asked"])
+        self.assertNotIn("ask_approval", self.action(unapproved, config=on), "asked once")
+
+    def test_approve_rollup_approves_only_a_signed_chain_of_members_that_qualify(self):
+        members = [pr_node(1), pr_node(2)]
+
+        class Reader(RedReader):
+            def attach_members(self, data):
+                data["repository"]["admitted"]["nodes"] = json.loads(json.dumps(members))
+
+        def approve(rollup, config=None, number=70):
+            approver = FakeGitHub({})
+            reader = Reader(data([pr_node(9)], [rollup]), [])
+            said = train.approve_rollup(
+                reader, approver, REQUIRED, config or cfg(auto_approve=True, approver=APPROVER), number
+            )
+            return said, [c for c in approver.calls if c[1].endswith("/reviews")]
+
+        said, posted = approve(rollup_node(70, self.MEMBERS))
+        self.assertEqual(
+            posted,
+            [("POST", "repos/o/r/pulls/70/reviews",
+              {"commit_id": sha(70), "event": "APPROVE", "body": train.APPROVAL_BODY})],
+        )
+        # Its own red checks do not matter: the queue tests the union.
+        self.assertTrue(approve(rollup_node(70, self.MEMBERS, checks=RED_CHECKS))[1])
+        broken = rollup_node(70, self.MEMBERS)
+        broken["_chain"] = None
+        for name, case in (
+            ("variable off", approve(rollup_node(70, self.MEMBERS), cfg(approver=APPROVER))),
+            ("approver unset", approve(rollup_node(70, self.MEMBERS), cfg(auto_approve=True))),
+            ("not a rollup", approve(rollup_node(70, self.MEMBERS), number=71)),
+            ("unsigned chain", approve(broken)),
+            ("already", approve(by_approver_app(rollup_node(70, self.MEMBERS)))),
+        ):
+            with self.subTest(name):
+                self.assertEqual(case[1], [], case[0])
+        members[0] = pr_node(1, labels=(train.HOLD_LABEL,))
+        said, posted = approve(rollup_node(70, self.MEMBERS))
+        self.assertEqual(posted, [])
+        self.assertIn("no longer qualify", said)
+
+    def test_the_train_token_never_approves_and_only_the_approve_job_holds_the_approver_key(self):
+        import inspect
+
+        live = inspect.getsource(train.Live)
+        self.assertNotIn("/reviews", live)
+        self.assertNotIn('"APPROVE"', live)
+        wf = (SCRIPTS.parent / "workflows/devflow-train.yml").read_text()
+        approve = wf.split("\n  approve:\n", 1)[1]
+        for job in (wf.split("\n  plan:\n", 1)[1].split("\n  approve:\n", 1)[0],):
+            self.assertNotRegex(job, r"pull-requests:\s*write")
+            self.assertNotIn("DEVFLOW_APPROVER_PRIVATE_KEY", job)
+        cond = approve.split("if: >-", 1)[1].split("runs-on:", 1)[0]
+        for part in ("github.event_name == 'workflow_dispatch'", "inputs.rollup != ''",
+                     "github.ref == 'refs/heads/dev'", "vars.DEVFLOW_TRAIN_AUTO_APPROVE == 'true'"):
+            self.assertIn(part, cond)
+        self.assertIn("name: devflow-approver", approve)
+        self.assertIn("pull-requests: read", approve.split("permissions:", 1)[1].split("steps:", 1)[0])
+        self.assertIn("approve-rollup --pr \"$ROLLUP\"", approve)
+        self.assertNotIn("TRAIN_APP_PRIVATE_KEY", approve)
 
     # 4b: dismissed or edited verdicts do not count
     def test_a_dismissed_or_edited_verdict_is_no_verdict(self):
@@ -2764,13 +3184,21 @@ class ReviewFixes(unittest.TestCase):
         self.assertIsNone(latest([{**review, "editor": {"login": "bob"}}], "author-a"))
         self.assertIsNotNone(latest([{**review, "editor": {"login": "reviewer"}}], "author-a"))
 
-    # queue builds = the live ruleset
-    def test_queue_builds_default_matches_the_ruleset_file(self):
-        ruleset = json.loads((SCRIPTS.parent / "merge-queue/dev.ruleset.json").read_text())
-        params = ruleset["rules"][0]["parameters"]
-        self.assertEqual(train.Config().queue_builds, params["max_entries_to_build"])
-        self.assertEqual((params["grouping_strategy"], params["max_entries_to_build"], params["max_entries_to_merge"]),
-                         ("HEADGREEN", 10, 5))
+    # B12: the light-mode (deferred) path is gone; nothing reads a label to admit
+    def test_the_deferred_path_and_the_admission_label_are_gone(self):
+        for name in ("DEFERRED_CHECKS", "FULL_LABEL", "ADMIT_LABEL", "wants_full_run", "member_tier"):
+            self.assertFalse(hasattr(train, name), name)
+        self.assertFalse(hasattr(train.Live, "full_run"))
+        self.assertNotIn("Deferred", pathlib.Path(train.__file__).read_text())
+        self.assertNotIn("ci:full", pathlib.Path(train.__file__).read_text())
+
+    # Item 17: the branch ruleset that makes rollup auto-approval safe
+    def test_the_train_branch_ruleset_lets_only_the_train_app_write(self):
+        ruleset = json.loads((SCRIPTS.parent / "merge-queue/train-branches.ruleset.json").read_text())
+        self.assertEqual(ruleset["conditions"]["ref_name"]["include"], ["refs/heads/" + train.BRANCH_PREFIX + "*"])
+        self.assertEqual({r["type"] for r in ruleset["rules"]}, {"creation", "update", "deletion", "non_fast_forward"})
+        self.assertEqual([a["actor_type"] for a in ruleset["bypass_actors"]], ["Integration"])
+        self.assertIn("train-branches.ruleset.json", (SCRIPTS.parent / "merge-queue/README.md").read_text())
 
     # 8d
     def test_every_action_in_the_train_workflow_is_pinned_by_sha(self):

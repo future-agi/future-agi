@@ -272,3 +272,18 @@ test("an outside contributor's fork PR is never assigned or reassigned", () => {
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(calls, [{ method: "POST", path: "/graphql" }]);
 });
+
+test("a batch train rollup is never assigned or reassigned", () => {
+  const prs = [
+    pr(1, { labels: { nodes: [{ name: "devflow:rollup" }] } }),
+    pr(2, { headRefName: "chore/devflow-train-20261207-1-2-3" }),
+    pr(3, {
+      labels: { nodes: [{ name: "devflow:rollup" }] },
+      reviewRequests: requestedFrom("khushalsonawat"),
+      comments: { nodes: [marker("khushalsonawat", "2020-01-06T05:00:00Z")] },
+    }),
+  ];
+  const { run, calls } = sweep(prs);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(calls, [{ method: "POST", path: "/graphql" }]);
+});
