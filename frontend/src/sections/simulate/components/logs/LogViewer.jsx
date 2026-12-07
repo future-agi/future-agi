@@ -551,7 +551,7 @@ export default function LogViewer({
 
   if (loading && !log) {
     return (
-      <Stack spacing={1} sx={{ p: 2 }} data-testid="log-viewer-loading">
+      <Stack spacing={1} data-testid="log-viewer-loading">
         <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
           Loading sandbox log…
         </Typography>
@@ -566,7 +566,7 @@ export default function LogViewer({
     return (
       <Typography
         role="alert"
-        sx={{ typography: "s2", color: "status.danger.fg", p: 2 }}
+        sx={{ typography: "s2", color: "status.danger.fg" }}
       >
         Could not load sandbox logs. Try again.
       </Typography>
@@ -583,7 +583,7 @@ export default function LogViewer({
       emptyText ||
       "No log for this yet.";
     return (
-      <Typography sx={{ typography: "s2", color: "text.tertiary", p: 2 }}>
+      <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
         {unavailableText}
       </Typography>
     );
@@ -644,7 +644,8 @@ export default function LogViewer({
       ? Math.max(0, now - sb.startedAt)
       : sb?.startedAt != null && sb?.endedAt != null
         ? Math.max(0, sb.endedAt - sb.startedAt)
-        : log.totalDurationMs ?? (typeof log.span === "number" ? log.span : null);
+        : log.totalDurationMs ??
+          (typeof log.span === "number" ? log.span : null);
 
   return (
     <Stack spacing={1.5} sx={{ minWidth: 0 }}>
