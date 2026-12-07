@@ -5,13 +5,15 @@ import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { recordRequests, seedProject } from './hub-seed';
 
-// The E2E frontend is built with VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on
-// (e2e-ci.yml, docker-bake.hcl), so the hub exists with its Topics tab, and a
-// project opens on Topics. The isolated stack has no Enterprise licence: Instant
-// eval and Insights are denied with LICENSE_MISSING (OBS-E2E-053, OBS-E2E-058), so
-// each hub tab shows the same upgrade page its Observe route shows (Topics reads
-// Insights, so it shows the Insights one). That is what proves the hub mounts the
-// existing pages in their existing capability gates. Nothing is stubbed.
+// This flow needs a frontend built with VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on, so the
+// hub exists with its Topics tab and a project opens on Topics. Each flag reaches Vite only
+// through a frontend/Dockerfile ARG fed by docker-bake.hcl, e2e-ci.yml, bin/e2e and
+// bin/lib/build-local.sh. Without VITE_TOPICS_TAB, topicsTabFlag.js falls back to PostHog
+// (off here): no ⓘ, no Topics default tab, no T shortcut, and every /topics stage below fails.
+// The isolated stack has no Enterprise licence: Instant eval and Insights are denied with
+// LICENSE_MISSING (OBS-E2E-053, OBS-E2E-058), so each hub tab shows the same upgrade page its
+// Observe route shows (Topics reads Insights, so it shows the Insights one). That is what proves
+// the hub mounts the existing pages in their existing capability gates. Nothing is stubbed.
 
 // frontend/src/routes/paths.js insightsHub and routes/sections/dashboard.jsx.
 const HUB = '/dashboard/insights';
@@ -44,6 +46,32 @@ const ENTERPRISE = 'Enterprise';
 // same mark in its name.
 const LINK_OUT = 'Open in Insights hub, Enterprise feature';
 const OBSERVE_INSIGHTS_TAB = 'Insights, Enterprise feature';
+// ObserveTabBar.jsx:202-206 (hubLinkHint) and :485-489 (the link-out's CustomTooltip title):
+// with Topics on, the tooltip names the project (ObservePage.jsx:354, projectDetail?.name) and
+// its hub tabs (listHubTabs :162-167 over hubTabsFor, insightsHubLinks.js:22-25), with
+// " · Press T" since topicsShortcut is true (:200-201). The link opens Topics, which needs
+// Insights, denied here (:194-196), so the "Enterprise feature · " prefix applies. The "·" is
+// U+00B7. ObserveTabBar.test.jsx:499-501 pins the same text.
+const linkOutTooltip = (projectName: string) =>
+  `Enterprise feature · Opens Insights for ${projectName}: Topics, Ask and Reports · Press T`;
+// HubFrame.jsx HubFit: with Topics on, the ⓘ beside the title is an IconButton named
+// "How they fit together" (:240-250, aria-haspopup="dialog", aria-expanded); it opens a
+// CustomPopover whose paper is role="dialog", aria-modal, labelled by its h2 of the same text
+// (:258-265, :268-275). While it is open the page behind it is aria-hidden
+// (InsightsHubPage.test.jsx:484-486), so the ⓘ is then found with includeHidden.
+const FIT = 'How they fit together';
+// HubFrame.jsx FitTab: each link is named "<label>, <question>" (:154-156; questions :65-69),
+// with ", Enterprise feature" appended when the tab's feature is denied (:154-156, locked from
+// :296 via TAB_META :41-57). This stack denies Instant eval (Ask) and Insights (Topics, Reports),
+// so all three carry it (InsightsHubPage.test.jsx:587-589 pins that form).
+const FIT_TOPICS = "Topics, What's happening?, Enterprise feature";
+const FIT_ASK = 'Ask, Is this happening?, Enterprise feature';
+const FIT_REPORTS = 'Reports, Why is it happening?, Enterprise feature';
+// HubFrame.jsx: the <ul aria-label="Hand-offs"> (:303-305), one <li> per HAND_OFFS entry
+// (:71-74), "<from>" + arrow svg + visually hidden " to " + "<to>" + visually hidden ": " +
+// "<label>" (:321-358). Iconify renders only an svg, no text (iconify.jsx:50-58).
+const HAND_OFFS_LIST = 'Hand-offs';
+const HAND_OFFS = ['Topics to Ask: Check one thing', 'Topics to Reports: Explain a topic'];
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
 const PICK_TITLE = 'Pick a project';
 const PROJECT_GONE = "This project doesn't exist or you don't have access";
@@ -85,11 +113,14 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-001', area: 'insights-hub',
-    userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar, pick a project, move between its Topics, Ask and Reports tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
+    userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar (link-out, or the T key), pick a project, use \'How they fit together\' to see how its Topics, Ask and Reports tabs and their hand-offs relate and jump to one, move between tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
     steps: ['create two Observe projects through the API', 'open the Insights hub from the left nav',
-      'pick the first project', 'switch to the Ask tab', 'pick the second project in the picker',
+      'pick the first project',
+      'open "How they fit together" from the ⓘ beside the title, then follow its Reports link',
+      'switch to the Ask tab in the tab row', 'pick the second project in the picker',
       'open the Insights hub from the left nav again',
-      'open the first project in Observe and follow its Insights link-out',
+      'open the first project in Observe, hover its Insights link-out to read the tooltip, then follow the link',
+      'open the second project in Observe and press T',
       'open a hub link to a project that does not exist'],
     backendChecks: [
       'both project rows exist in PG tracer_project under the actor org',
@@ -100,16 +131,25 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
       'with no remembered project the hub opens the Topics "pick a project" page',
       'picking a project opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
-      'the Ask tab opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
+      'on the Topics tab, the ⓘ "How they fit together" opens a dialog of that name whose links are exactly "Topics, What\'s happening?, Enterprise feature" → /dashboard/insights/:id/topics (aria-current="page"), "Ask, Is this happening?, Enterprise feature" → /dashboard/insights/:id/ask and "Reports, Why is it happening?, Enterprise feature" → /dashboard/insights/:id/reports',
+      'the dialog\'s Hand-offs list reads exactly "Topics to Ask: Check one thing", "Topics to Reports: Explain a topic"',
+      'its Reports link closes the dialog and opens /dashboard/insights/:id/reports with the Insights upgrade page',
+      'the Ask tab, from Reports, opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker keeps the Ask tab when it opens the second project',
       'opening the hub from the nav again lands on the second project\'s Topics tab',
       'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/topics',
+      'the link-out\'s tooltip reads "Enterprise feature · Opens Insights for <project name>: Topics, Ask and Reports · Press T"',
+      'on another project\'s Observe page, pressing T opens /dashboard/insights/<that id>/topics with the Insights upgrade page',
       'a link to a missing project shows the not-found page and neither upgrade page',
       'the browser never requests an Instant eval or Insights endpoint',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(360_000); // Seven UI_READY browser stages share 300 s; API/PG and headroom 60 s.
+  // The former ceiling, 360 s (seven UI_READY browser stages share 300 s; API/PG and headroom
+  // 60 s), plus one UI_READY for each added stage: the popover and its Reports link, the T key,
+  // and the tooltip folded into the link-out stage. 360 + 3 × 60 = 540 s. No poll budget: nothing
+  // waits on a collector, Temporal or CDC table.
+  test.setTimeout(540_000);
   page.setDefaultTimeout(UI_READY);
   const instantEvalRequests = recordRequests(page, INSTANT_EVAL_API);
   const insightsRequests = recordRequests(page, INSIGHTS_API);
@@ -147,7 +187,40 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await testInfo.attach('topics-tab', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: the Ask tab opens Ask for the same project', async () => {
+  await test.step('UI: "How they fit together" links the project\'s tabs and hand-offs; its Reports link opens Reports', async () => {
+    const info = page.getByRole('button', { name: FIT, exact: true });
+    await ui(info).toHaveAttribute('aria-expanded', 'false');
+    await info.click();
+    const dialog = page.getByRole('dialog', { name: FIT, exact: true });
+    await ui(dialog).toBeVisible();
+    // The page behind the open popover is aria-hidden, so the ⓘ needs includeHidden here.
+    await ui(page.getByRole('button', { name: FIT, exact: true, includeHidden: true }))
+      .toHaveAttribute('aria-expanded', 'true');
+    // Exact set: three links, in tab order (HubFrame.jsx:277-300). The open tab's link is the
+    // page as it stands (:186-188), here /topics with no query or hash (asserted above); the
+    // others are hubPath(id, tab) (:188). Only the open tab carries aria-current="page" (:190).
+    const links = dialog.getByRole('link');
+    await ui(links).toHaveCount(3);
+    await ui(links.nth(0)).toHaveAccessibleName(FIT_TOPICS);
+    await ui(links.nth(0)).toHaveAttribute('href', `${HUB}/${first.id}/topics`);
+    await ui(links.nth(0)).toHaveAttribute('aria-current', 'page');
+    await ui(links.nth(1)).toHaveAccessibleName(FIT_ASK);
+    await ui(links.nth(1)).toHaveAttribute('href', `${HUB}/${first.id}/ask`);
+    await ui(links.nth(1)).not.toHaveAttribute('aria-current');
+    await ui(links.nth(2)).toHaveAccessibleName(FIT_REPORTS);
+    await ui(links.nth(2)).toHaveAttribute('href', `${HUB}/${first.id}/reports`);
+    await ui(links.nth(2)).not.toHaveAttribute('aria-current');
+    await ui(dialog.getByRole('list', { name: HAND_OFFS_LIST, exact: true }).getByRole('listitem'))
+      .toHaveText(HAND_OFFS);
+    await testInfo.attach('fit-popover', { body: await page.screenshot(), contentType: 'image/png' });
+    // A plain click goes through the tab row's handler and closes the popover (:191-204, :233-236).
+    await dialog.getByRole('link', { name: FIT_REPORTS, exact: true }).click();
+    await ui(dialog).toBeHidden();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/reports$`));
+    await expectUpgradePage(page, INSIGHTS_TITLE);
+  });
+
+  await test.step('UI: the Ask tab opens Ask for the same project, from Reports', async () => {
     await page.getByRole('navigation', { name: TAB_ROW })
       .getByRole('button', { name: ASK_TAB, exact: true }).click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/ask$`));
@@ -168,14 +241,38 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await expectUpgradePage(page, INSIGHTS_TITLE);
   });
 
-  await test.step('UI: a project\'s Insights link-out opens it in the hub; its Insights tab stays', async () => {
+  await test.step('UI: a project\'s Insights link-out names it in its tooltip and opens it in the hub; its Insights tab stays', async () => {
     await page.goto(`/dashboard/observe/${first.id}/llm-tracing?tab=traces&selectedTab=trace`,
       { waitUntil: 'domcontentloaded' });
     await ui(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toBeVisible();
     const linkOut = page.getByRole('link', { name: LINK_OUT, exact: true });
     await ui(linkOut).toHaveAttribute('href', `${HUB}/${first.id}/topics`);
+    // MUI Tooltip (CustomTooltip.jsx:11) renders role="tooltip". The project name loads
+    // asynchronously and reads "this project" until it arrives (ObserveTabBar.jsx:203), so the
+    // exact text polls until the minted name is there.
+    await linkOut.hover();
+    await ui(page.getByRole('tooltip')).toHaveText(linkOutTooltip(first.name));
     await linkOut.click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
+    await expectUpgradePage(page, INSIGHTS_TITLE);
+  });
+
+  await test.step('UI: T on another project\'s Observe page opens that project\'s Topics in the hub', async () => {
+    await page.goto(`/dashboard/observe/${second.id}/llm-tracing?tab=traces&selectedTab=trace`,
+      { waitUntil: 'domcontentloaded' });
+    // The tab bar, and with it the keydown listener (ObserveTabBar.jsx:337-386), is mounted.
+    // No browserRead wait here: the project detail may come from cache.
+    await ui(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toBeVisible();
+    await ui(page.getByRole('link', { name: LINK_OUT, exact: true }))
+      .toHaveAttribute('href', `${HUB}/${second.id}/topics`);
+    // T is ignored while a field, menu or overlay holds focus (ObserveTabBar.jsx:126-154, :339,
+    // :355). The only autoFocus in the Observe header sits in the closed project dropdown
+    // (ObserveHeader.jsx:341-347), so nothing should hold focus.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName), { timeout: UI_READY })
+      .toBe('BODY');
+    // ObserveTabBar.jsx:352-359: T navigates to hubPath(projectId, topics) when topicsShortcut.
+    await page.keyboard.press('t');
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${second.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
   });
 
