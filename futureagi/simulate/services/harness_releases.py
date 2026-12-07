@@ -354,11 +354,18 @@ def organization_agent_version(
     return version
 
 
+def scenario_origin(entry: dict[str, Any]) -> str:
+    """Benchmark tasks without a recorded origin belong to the base suite."""
+    origin = entry.get("origin")
+    return origin if isinstance(origin, str) else "base"
+
+
 def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
-        origins[entry["origin"]] = origins.get(entry["origin"], 0) + 1
+        origin = scenario_origin(entry)
+        origins[origin] = origins.get(origin, 0) + 1
     return {
         "id": str(suite.id),
         "digest": suite.digest,
