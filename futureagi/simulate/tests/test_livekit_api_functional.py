@@ -156,19 +156,34 @@ class TestListenerTokenHappyPath:
         LIVEKIT_API_SECRET="test-livekit-secret",
         LIVEKIT_URL="wss://test-livekit.example.com",
     )
+    @pytest.mark.parametrize(
+        ("stored_room", "provider_call_id"),
+        [
+            ("call_another_room", None),
+            # A SIP room the call is not bound to as its provider call id.
+            ("sip__+15550009999_a1b2", "sip__+15550009999_other"),
+            ("sip__+15550009999_a1b2", None),
+        ],
+    )
     def test_listener_token_refuses_a_room_other_than_the_calls_own(
-        self, auth_client, ongoing_call
+        self, auth_client, ongoing_call, stored_room, provider_call_id
     ):
         ongoing_call.provider_call_data = {
-            ProviderChoices.LIVEKIT: {"room_name": "call_another_room"},
+            ProviderChoices.LIVEKIT: {"room_name": stored_room},
         }
-        ongoing_call.save(update_fields=["provider_call_data"])
+        ongoing_call.service_provider_call_id = provider_call_id
+        ongoing_call.save(
+            update_fields=["provider_call_data", "service_provider_call_id"]
+        )
         access_token_cls = MagicMock()
 
         with patch("livekit.api.AccessToken", access_token_cls):
             response = auth_client.get(self.URL_TEMPLATE.format(ongoing_call.id))
 
+        # Refused for its room, not for anything else about the call.
+        message = response.json()["message"]
         assert response.status_code == 400
+        assert message == "Live listening is not available for this call"
         access_token_cls.assert_not_called()
 
     @override_settings(
@@ -198,6 +213,8 @@ class TestListenerTokenHappyPath:
             response = auth_client.get(self.URL_TEMPLATE.format(ongoing_call.id))
 
         assert response.status_code == 200
+        assert response.json()["result"]["room_name"] == sip_room
+        video_grants_cls.assert_called_once()
         assert video_grants_cls.call_args.kwargs["room"] == sip_room
 
     @override_settings(
@@ -286,6 +303,48 @@ class TestCallTokenAgainstTheDatabase:
         assert binding.workflow_id == "wf-1"
         assert binding.provider_call_data["livekit"]["room_name"] == SEEDED_ROOM
         assert binding.service_provider_call_id == SEEDED_ROOM
+
+    def test_a_room_is_bound_elsewhere_when_another_call_holds_it(
+        self, ongoing_call, test_execution, scenario
+    ):
+        holder = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            phone_number="+15550008888",
+            status=CallExecution.CallStatus.ONGOING,
+            service_provider_call_id="sip__held_by_id",
+            provider_call_data={
+                ProviderChoices.LIVEKIT: {"room_name": "sip__held_by_room"},
+            },
+        )
+        bound = async_to_sync(CallExecutionRepository.room_bound_to_another_call)
+
+        assert bound(str(ongoing_call.id), "sip__held_by_id") is True
+        assert bound(str(ongoing_call.id), "sip__held_by_room") is True
+        assert bound(str(holder.id), "sip__held_by_id") is False
+        assert bound(str(ongoing_call.id), "sip__free") is False
+
+    @override_settings(
+        VOICE_CALL_TOKEN_KEY="test-voice-call-token-key",
+        VOICE_INTERNAL_LEGACY_SECRET=False,
+    )
+    def test_a_call_token_does_not_overwrite_a_bound_provider_call_id(
+        self, client, ongoing_call, organization
+    ):
+        ongoing_call.service_provider_call_id = "sip__bound_first"
+        ongoing_call.save(update_fields=["service_provider_call_id"])
+        token = mint_call_token(ongoing_call.id, organization.id, 600)
+
+        response = client.patch(
+            self.PATH.format(ongoing_call.id),
+            data=json.dumps({"service_provider_call_id": SEEDED_ROOM}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+        assert response.status_code == 403
+        ongoing_call.refresh_from_db()
+        assert ongoing_call.service_provider_call_id == "sip__bound_first"
 
     @pytest.mark.parametrize(
         "call_id", ["00000000-0000-4000-8000-0000deadbeef", "not-a-uuid"]

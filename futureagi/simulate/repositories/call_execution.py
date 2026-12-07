@@ -77,6 +77,20 @@ class CallExecutionRepository:
         )
 
     @staticmethod
+    async def room_bound_to_another_call(call_id: UUID | str, room_name: str) -> bool:
+        """Whether a call execution other than ``call_id`` holds the room, as
+        its provider call id or as its stored LiveKit room."""
+        try:
+            call_uuid = UUID(str(call_id))
+        except ValueError:
+            return True
+        holders = CallExecution.objects.filter(
+            Q(service_provider_call_id=room_name)
+            | Q(provider_call_data__livekit__room_name=room_name)
+        ).exclude(id=call_uuid)
+        return await holders.aexists()
+
+    @staticmethod
     async def get_call_id_by_room_name(room_name: str) -> str | None:
         """Look up a CallExecution by its service_provider_call_id (room name).
 

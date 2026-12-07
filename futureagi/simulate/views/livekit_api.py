@@ -26,6 +26,7 @@ from django.conf import settings
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -625,12 +626,16 @@ async def _check_call_token_update(
     The lifecycle fields and the free LiveKit keys must have the worker's
     types (400 otherwise). workflow_id, backend_url and every other stored
     LiveKit key keep their value, and no other key or bucket may be added.
-    egress_id and service_provider_call_id may each be set once while unset
-    (service_provider_call_id also while it is the dispatch room). Numbers in
-    usage are bounded. room_name, once the dispatch room or unset, may become
-    only the dispatch
-    room or the SIP room a caller entered by dialling this call's number (the
-    room LiveKit's SIP dispatch rule made); after that it stays.
+    Numbers in usage are bounded.
+
+    room_name, once the dispatch room or unset, may become only the dispatch
+    room or this call's SIP room; after that it stays. A SIP room is this
+    call's when every SIP caller in it dialled a number the call holds (it is
+    the room LiveKit's SIP dispatch rule made) and no other call holds it.
+    service_provider_call_id may be set once, while unset or the dispatch
+    room, to the call's room or to its SIP room (the bridge room) while
+    room_name stays the dispatch room. egress_id may be set once, to an egress
+    recording one of the call's rooms. A LiveKit lookup that fails is a 503.
     """
     if binding is None or set(fields) - _CALL_TOKEN_FIELDS:
         raise _denied(_CALL_TOKEN_REFUSED)
@@ -665,29 +670,46 @@ async def _check_call_token_update(
         if key == "room_name":
             if not (_unset(current) or current == dispatch_room):
                 raise _denied(_CALL_TOKEN_REFUSED)
-            if value != dispatch_room and not await _is_own_sip_room(call_id, value):
-                raise _denied("The room is not this call's room")
+            if value != dispatch_room:
+                await _require_own_sip_room(call_id, value)
             room_name = value
         elif key != "egress_id" or not _unset(current):
             raise _denied(_CALL_TOKEN_REFUSED)
 
     # The call's room: the one stored or set now, else the dispatch room.
     room_name = room_name or dispatch_room
+    old_id = binding.service_provider_call_id
+    bridge_room = old_id if old_id.startswith(_SIP_ROOM_PREFIX) else ""
+    new_id = fields.get("service_provider_call_id")
+    if new_id is not None and new_id != old_id:
+        # Set once: the room webhooks find the call by it. The dispatch room
+        # counts as unset, since an earlier run finishing late writes it after
+        # a rerun cleared the field.
+        if old_id and old_id != dispatch_room:
+            raise _denied(_CALL_TOKEN_REFUSED)
+        if new_id != room_name:
+            # The SIP bridge room, bound while room_name stays the dispatch
+            # room.
+            if room_name != dispatch_room:
+                raise _denied(_CALL_TOKEN_REFUSED)
+            await _require_own_sip_room(call_id, new_id)
+            bridge_room = new_id
+
     egress_id = livekit.get("egress_id")
     if egress_id is not None and egress_id != stored_livekit.get("egress_id"):
         if not isinstance(egress_id, str) or not egress_id:
             raise _denied(_CALL_TOKEN_REFUSED)
-        if await _egress_room(egress_id) != room_name:
+        own_rooms = {room_name, dispatch_room, bridge_room} - {""}
+        if await _egress_room(egress_id) not in own_rooms:
             raise _denied("The egress does not record this call's room")
 
-    new_id = fields.get("service_provider_call_id")
-    old_id = binding.service_provider_call_id
-    if new_id is not None and new_id != old_id:
-        # Set once, and only to the call's own room name, which the room
-        # webhooks use to find the call. The dispatch room counts as unset: an
-        # earlier run finishing late writes it after a rerun cleared the field.
-        if (old_id and old_id != dispatch_room) or new_id != room_name:
-            raise _denied(_CALL_TOKEN_REFUSED)
+
+async def _require_own_sip_room(call_id: object, room: object) -> None:
+    """Refuse a room unless it is this call's SIP room and no other call's."""
+    if not isinstance(room, str) or not await _is_own_sip_room(call_id, room):
+        raise _denied("The room is not this call's room")
+    if await CallExecutionRepository.room_bound_to_another_call(str(call_id), room):
+        raise _denied("The room belongs to another call")
 
 
 def _livekit_client(lk_api: Any) -> Any:
@@ -701,8 +723,19 @@ def _livekit_client(lk_api: Any) -> Any:
     )
 
 
+class LiveKitUnavailable(APIException):
+    """LiveKit could not be asked; the write is not made and may be retried."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "LiveKit is temporarily unavailable; retry shortly"
+    default_code = "livekit_unavailable"
+    # DRF answers with Retry-After when the exception names a wait (seconds).
+    wait = 5
+
+
 async def _egress_room(egress_id: str) -> str | None:
-    """The room a LiveKit egress records, or None when that cannot be read."""
+    """The room a LiveKit egress records, or None when LiveKit has no such
+    egress. Raises LiveKitUnavailable when LiveKit cannot be asked."""
     from tfc.utils.lazy_extras import load_extra
 
     lk_api = load_extra("livekit.api", "voice")
@@ -714,10 +747,9 @@ async def _egress_room(egress_id: str) -> str | None:
             )
         finally:
             await lkapi.aclose()
-    except Exception:
-        # Unverified is refused: the write is not made.
+    except Exception as exc:
         logger.warning("livekit_api_egress_lookup_failed", egress_id=egress_id)
-        return None
+        raise LiveKitUnavailable() from exc
     for item in response.items:
         if item.egress_id == egress_id:
             return str(item.room_name)
@@ -743,13 +775,13 @@ async def _is_own_sip_room(call_id: object, room: object) -> bool:
 
 async def _sip_numbers_dialled_in(room: str) -> list[str]:
     """The number each SIP participant in a LiveKit room dialled, in E.164
-    ("" when it gave none); empty when the room cannot be read."""
+    ("" when it gave none). Raises LiveKitUnavailable when LiveKit cannot be
+    asked."""
     from tfc.utils.lazy_extras import load_extra
 
     lk_api = load_extra("livekit.api", "voice")
+    sip_kind = load_extra("livekit.protocol.models", "voice").ParticipantInfo.Kind.SIP
     try:
-        models = load_extra("livekit.protocol.models", "voice")
-        sip_kind = models.ParticipantInfo.Kind.SIP
         lkapi = _livekit_client(lk_api)
         try:
             response = await lkapi.room.list_participants(
@@ -757,9 +789,9 @@ async def _sip_numbers_dialled_in(room: str) -> list[str]:
             )
         finally:
             await lkapi.aclose()
-    except Exception:
+    except Exception as exc:
         logger.warning("livekit_api_room_lookup_failed", room=room)
-        return []
+        raise LiveKitUnavailable() from exc
     numbers: list[str] = []
     for participant in response.participants:
         if participant.kind != sip_kind:

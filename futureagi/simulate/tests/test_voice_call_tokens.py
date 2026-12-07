@@ -32,6 +32,7 @@ from simulate.services.voice_call_tokens import (
 from simulate.views.livekit_api import (
     CallConfigView,
     CallExecutionUpdateView,
+    LiveKitUnavailable,
     PhoneResolutionView,
     TemporalSignalView,
     TranscriptsView,
@@ -111,6 +112,7 @@ def _repo(binding=(ORG, WORKFLOW)):
         }
     )
     repo.update_lifecycle = AsyncMock(return_value=True)
+    repo.room_bound_to_another_call = AsyncMock(return_value=False)
     return repo
 
 
@@ -346,13 +348,25 @@ def _own_sip_room(call_id, room):
     return room == SIP_ROOM_A
 
 
-def _patch_call(body, binding=None, egress_room=ROOM_A, bearer=None):
+def _patch_call(
+    body,
+    binding=None,
+    egress_room=ROOM_A,
+    bearer=None,
+    room_taken=False,
+    own_sip_room=_own_sip_room,
+):
     path = f"/simulate/api/livekit/call-execution/{CALL_A}/"
     with (
         patch(REPO, _repo(binding=binding or _stored())) as repo,
-        patch(EGRESS_ROOM, new_callable=AsyncMock, return_value=egress_room),
-        patch(OWN_SIP_ROOM, new_callable=AsyncMock, side_effect=_own_sip_room),
+        patch(EGRESS_ROOM, new_callable=AsyncMock) as egress,
+        patch(OWN_SIP_ROOM, new_callable=AsyncMock, side_effect=own_sip_room),
     ):
+        if isinstance(egress_room, Exception):
+            egress.side_effect = egress_room
+        else:
+            egress.return_value = egress_room
+        repo.room_bound_to_another_call.return_value = room_taken
         response = _send(
             CallExecutionUpdateView,
             _request("patch", path, bearer or _token(), body),
@@ -366,7 +380,7 @@ def _without_room():
 
 
 @pytest.mark.parametrize(
-    ("body", "binding"),
+    ("body", "binding", "egress_room"),
     [
         pytest.param(
             {
@@ -379,6 +393,7 @@ def _without_room():
                 }
             },
             None,
+            ROOM_A,
             id="egress-start",
         ),
         pytest.param(
@@ -389,11 +404,13 @@ def _without_room():
                 },
             },
             None,
+            ROOM_A,
             id="session-flush",
         ),
         pytest.param(
             {"provider_call_data": STORED, "service_provider_call_id": ROOM_A},
             None,
+            ROOM_A,
             id="phone-resolution-write-back",
         ),
         pytest.param(
@@ -405,11 +422,13 @@ def _without_room():
                 "service_provider_call_id": SIP_ROOM_A,
             },
             None,
+            ROOM_A,
             id="sip-room-write-back",
         ),
         pytest.param(
             {"provider_call_data": {"livekit": {"room_name": ROOM_A}}},
             _stored(livekit=_without_room()),
+            ROOM_A,
             id="dispatch-room-set",
         ),
         pytest.param(
@@ -420,6 +439,7 @@ def _without_room():
                 "completed_at": "2026-12-07T10:05:01Z",
             },
             None,
+            ROOM_A,
             id="lifecycle-fields",
         ),
         pytest.param(
@@ -434,12 +454,40 @@ def _without_room():
                 }
             },
             None,
+            ROOM_A,
             id="usage",
+        ),
+        pytest.param(
+            {"service_provider_call_id": SIP_ROOM_A},
+            None,
+            ROOM_A,
+            id="bridge-room-bound-with-the-dispatch-room-kept",
+        ),
+        pytest.param(
+            {
+                "service_provider_call_id": SIP_ROOM_A,
+                "provider_call_data": {"livekit": {"egress_id": "EG_a"}},
+            },
+            None,
+            SIP_ROOM_A,
+            id="bridge-room-and-its-egress",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"egress_id": "EG_a"}}},
+            _stored(service_provider_call_id=SIP_ROOM_A),
+            SIP_ROOM_A,
+            id="egress-of-the-bound-bridge-room",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"egress_id": "EG_a"}}},
+            _stored(livekit={**STORED_LIVEKIT, "room_name": SIP_ROOM_A}),
+            ROOM_A,
+            id="egress-of-the-dispatch-room-after-the-sip-room",
         ),
     ],
 )
-def test_a_token_makes_the_writes_the_worker_makes(body, binding):
-    response, repo = _patch_call(body, binding)
+def test_a_token_makes_the_writes_the_worker_makes(body, binding, egress_room):
+    response, repo = _patch_call(body, binding, egress_room)
 
     assert response.status_code == 200
     repo.update_lifecycle.assert_awaited_once()
@@ -545,16 +593,29 @@ def test_a_token_makes_the_writes_the_worker_makes(body, binding):
             id="egress-not-found",
         ),
         pytest.param(
-            {"service_provider_call_id": "sip_room_2"},
-            _stored(service_provider_call_id="sip_room_1"),
+            {"provider_call_data": {"livekit": {"egress_id": "EG_a"}}},
+            None,
+            SIP_ROOM_A,
+            id="egress-of-an-unbound-sip-room",
+        ),
+        pytest.param(
+            # The call's own room, refused only because an id is already set.
+            {"service_provider_call_id": ROOM_A},
+            _stored(service_provider_call_id="sip__bound_first"),
             ROOM_A,
             id="provider-call-id-already-set",
         ),
         pytest.param(
-            {"service_provider_call_id": "sip_room_2"},
+            {"service_provider_call_id": "sip__+15559_x"},
             None,
             ROOM_A,
-            id="provider-call-id-not-the-room",
+            id="unverified-bridge-room",
+        ),
+        pytest.param(
+            {"service_provider_call_id": "sip__second"},
+            _stored(livekit={**STORED_LIVEKIT, "room_name": SIP_ROOM_A}),
+            ROOM_A,
+            id="bridge-room-while-the-room-is-a-sip-room",
         ),
     ],
 )
@@ -562,6 +623,57 @@ def test_a_token_makes_no_other_write(body, binding, egress_room):
     response, repo = _patch_call(body, binding, egress_room)
 
     assert response.status_code == 403
+    repo.update_lifecycle.assert_not_awaited()
+
+
+SIP_WRITE_BACK = {
+    "provider_call_data": {
+        **STORED,
+        "livekit": {**STORED_LIVEKIT, "room_name": SIP_ROOM_A},
+    },
+    "service_provider_call_id": SIP_ROOM_A,
+}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(SIP_WRITE_BACK, id="room-and-id"),
+        pytest.param({"service_provider_call_id": SIP_ROOM_A}, id="id-only"),
+    ],
+)
+def test_a_token_binds_no_sip_room_another_call_holds(body):
+    response, repo = _patch_call(body, room_taken=True)
+
+    assert response.status_code == 403
+    repo.room_bound_to_another_call.assert_awaited_once_with(CALL_A, SIP_ROOM_A)
+    repo.update_lifecycle.assert_not_awaited()
+
+
+def _livekit_down(call_id, room):
+    raise LiveKitUnavailable()
+
+
+@pytest.mark.parametrize(
+    ("body", "lookups"),
+    [
+        pytest.param(
+            {"provider_call_data": {"livekit": {"egress_id": "EG_a"}}},
+            {"egress_room": LiveKitUnavailable()},
+            id="egress-lookup",
+        ),
+        pytest.param(
+            SIP_WRITE_BACK,
+            {"own_sip_room": _livekit_down},
+            id="sip-room-lookup",
+        ),
+    ],
+)
+def test_a_failed_livekit_lookup_is_a_retryable_503(body, lookups):
+    response, repo = _patch_call(body, **lookups)
+
+    assert response.status_code == 503
+    assert response["Retry-After"] == "5"
     repo.update_lifecycle.assert_not_awaited()
 
 
@@ -743,7 +855,12 @@ def test_the_egress_room_is_read_from_livekit(items, error, room):
         ),
         patch("tfc.utils.lazy_extras.load_extra", return_value=module),
     ):
-        assert asyncio.run(_egress_room("EG_a")) == room
+        if error is None:
+            assert asyncio.run(_egress_room("EG_a")) == room
+        else:
+            # LiveKit could not be asked: retryable, not a refusal.
+            with pytest.raises(LiveKitUnavailable):
+                asyncio.run(_egress_room("EG_a"))
 
     request = lkapi.egress.list_egress.call_args[0][0]
     assert request is module.ListEgressRequest.return_value
@@ -830,7 +947,12 @@ def test_the_numbers_dialled_into_a_room_are_read_from_livekit(
         ),
         patch("tfc.utils.lazy_extras.load_extra", return_value=module),
     ):
-        assert asyncio.run(_sip_numbers_dialled_in(SIP_ROOM_A)) == numbers
+        if error is None:
+            assert asyncio.run(_sip_numbers_dialled_in(SIP_ROOM_A)) == numbers
+        else:
+            # LiveKit could not be asked: retryable, not a refusal.
+            with pytest.raises(LiveKitUnavailable):
+                asyncio.run(_sip_numbers_dialled_in(SIP_ROOM_A))
 
     module.ListParticipantsRequest.assert_called_once_with(room=SIP_ROOM_A)
     lkapi.aclose.assert_awaited_once()
@@ -1383,6 +1505,32 @@ def test_phone_resolution_refuses_the_shared_secret_when_its_setting_is_off():
     assert refused.status_code == 401
     assert accepted.status_code == 200
     phones.resolve_to_call_config.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("configured", "bearer"),
+    [("", ""), (PHONE_SECRET, ""), ("", PHONE_SECRET)],
+)
+def test_an_empty_phone_resolution_secret_never_matches(configured, bearer):
+    path = f"/simulate/api/livekit/phone-resolution/{PHONE}/"
+
+    with (
+        override_settings(
+            VOICE_PHONE_RESOLUTION_SECRET=configured,
+            VOICE_PHONE_RESOLUTION_LEGACY_SECRET=False,
+        ),
+        patch(PHONES) as phones,
+        patch(REPO, _repo()),
+    ):
+        phones.resolve_to_call_config = AsyncMock(return_value={"call_id": CALL_A})
+        response = _send(
+            PhoneResolutionView,
+            _request("get", path, bearer),
+            phone_number=PHONE,
+        )
+
+    assert response.status_code == 401
+    phones.resolve_to_call_config.assert_not_awaited()
 
 
 @pytest.mark.parametrize("legacy_on", [True, False])
