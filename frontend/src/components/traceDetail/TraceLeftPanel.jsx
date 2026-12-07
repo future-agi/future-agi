@@ -15,6 +15,13 @@ const GRAPH_VIEW = { STRUCTURE: "structure", AS_IT_RAN: "as_it_ran" };
 
 // Memoized agent graph from span tree — uses buildTraceGraph for grouping.
 // Click cycles through spans belonging to the clicked node.
+/**
+ * @typedef {{
+ *   spans?: Array<object>,
+ *   onSelectSpan?: (spanId: string) => void,
+ * }} TraceAgentGraphProps
+ */
+/** @type {import("react").NamedExoticComponent<TraceAgentGraphProps>} */
 export const TraceAgentGraph = React.memo(({ spans, onSelectSpan }) => {
   const graphData = useMemo(() => buildTraceGraph(spans), [spans]);
   // Local view state only: not saved to the display config, storage or URL.
