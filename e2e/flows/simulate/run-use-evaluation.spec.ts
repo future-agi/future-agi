@@ -74,11 +74,12 @@ const ALERT = 'alert';
 // evaluate/EvaluateTab.jsx: the saved results rail (each result a button titled by askModel.js askTitleOf, the
 // question's name, which for an evaluation is the evaluation's name).
 const RESULTS_RAIL = 'evaluate-results';
-// evaluate/TrialAnswersView.jsx: the result's status line. askModel.js statusLineOf, once the ask has closed with
-// both trials read: "Completed · 2 trials read…", or "Couldn't grade any of 2 trials" when every grading came back an
-// error (resultStatus.js resultStatusOf). Which one is not claimed (see above).
+// evaluate/TrialAnswersView.jsx: the result's status line. askModel.js statusLineOf, once the ask has closed:
+// "Completed · <n> trials read…", or "Couldn't grade any of <n> trials" when every trial read came back a grading
+// error (resultStatus.js resultStatusOf). n counts answers and grading errors only (askModel.js tallyOf), so it
+// depends on the terminal state, which is not claimed (see above).
 const ASK_STATUS = 'ask-status';
-const CLOSED_LINE = /^(Completed · 2 trials read|Couldn't grade any of 2 trials$)/;
+const CLOSED_LINE = /^(Completed · \d+ trials? read|Couldn't grade any of \d+ trials?$)/;
 // evaluate/ResultIdentity.jsx: the result's own panel, a row per label, closed by "Original results are kept.". An
 // evaluation's Reads row is evalModel.js mappingSummaryOf: each input's key in words, then its kind's label.
 const IDENTITY_END = 'Original results are kept.';
@@ -160,7 +161,7 @@ test(
         'the page\'s GET …/asks/evaluations/ answers 200 with no unavailable refusal and lists the minted eval once, with a null eval_config_id and exactly one input: the minted key, labelled by the key, with no kind; the picker shows it by name and its input\'s read select shows no read',
         'the page\'s check POST …/asks/check/ for the minted eval carries selection {kind: calls, call_ids = exactly {a,b}, note: "Failed trials"} and one question {configured_eval: {name: <minted>}, mapping: {<key>: transcript}} with no kinds; it answers 200 with requested 2, answers 2, priced by use holding the eval\'s name, refusal null, and the question ready 2, unmeasured 0; the page reads "2 evaluated of 2 requested", priced on what it uses, "Evaluate 2 trials"; no simulate_ask row holds the eval\'s name',
         'the launch POST …/asks/ sends the check\'s body with accepted {requested 2, credits_estimate as checked, answers 2} and answers 201 with an id; the rail holds exactly one result, titled with the eval\'s name; the API list holds count 1 and that id; exactly one simulate_ask row holds the eval\'s name',
-        'the ask closes (pending 0, status finished); its question keeps the eval\'s name and the mapping {<key>: transcript}; its counts add up (requested 2, the six counted states sum to 2, nothing pending or gone); its rows are exactly a\'s and b\'s, question q1, each in a terminal state; simulate_eval_result holds exactly those two rows for the run\'s calls, origin ask, the ask\'s id; the page\'s status line reads the close with both trials read, and the result\'s panel names the eval as its Evaluator and reads "<key in words>: Conversation"',
+        'the ask closes (pending 0, status finished); its question keeps the eval\'s name and the mapping {<key>: transcript}; its counts add up (requested 2, the six counted states sum to 2, nothing pending or gone); its rows are exactly a\'s and b\'s, question q1, each in a terminal state; simulate_eval_result holds exactly those two rows for the run\'s calls, origin ask, the ask\'s id; the page\'s status line reads a closed result, not Answering, and the result\'s panel names the eval as its Evaluator and reads "<key in words>: Conversation"',
         'each call\'s status, eval_outputs and harness outcome, and the run\'s status, equal the "before" copy',
       ],
     }),
