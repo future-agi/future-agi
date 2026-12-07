@@ -34,6 +34,7 @@ import {
   Provider,
   RHFField,
 } from "src/sections/auth/signal/parts";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
@@ -392,13 +393,16 @@ export default function JwtRegisterView() {
     markAuthMethodPending(provider);
     setProviderWait(provider);
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axios.get(
         endpoints.auth.service(provider, onboarding_gcp_token),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
       localStorage.setItem("signupProvider", provider);
 

@@ -47,6 +47,7 @@ import {
   RHFField,
   Wait,
 } from "src/sections/auth/signal/parts";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import {
@@ -480,20 +481,22 @@ export default function JwtLoginView() {
       [PropertyName.mode]: provider,
     });
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axiosInstance.get(
         endpoints.auth.service(provider),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
 
       if (response.data?.result?.url) {
         if (returnTo) {
           localStorage.setItem("redirectUrl", returnTo);
         }
-        logger.debug(response.data?.result?.url);
         window.location.href = response.data.result.url;
       } else {
         clearPendingAuthMethod();

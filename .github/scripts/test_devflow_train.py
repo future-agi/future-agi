@@ -2332,6 +2332,209 @@ class HeldOnRedBase(unittest.TestCase):
             ("hold", "queue", held_on(("backend-queue-ci.yml", f"backend / {SHARD}"))),
         )
 
+    def gce_queue_red(self, gce_runs, marker="success", shard=None):
+        """Constructed listings (no GCE run exists yet): queue run 700 was
+        routed to the GCE pool (its watchdog succeeded, with its marker step
+        `marker`: success when it chose the pool, skipped when it chose
+        hosted) and failed; the shard failed only in its GCE shard run 701,
+        under the hosted name (or as `shard` gives that job)."""
+        watchdog = {
+            "id": 5,
+            "name": "backend / GCE shards",
+            "conclusion": "success",
+            "steps": [
+                {
+                    "name": "Decide where the shards run (any doubt runs them hosted)",
+                    "conclusion": "success",
+                },
+                {"name": "Shards run on the GCE pool", "conclusion": marker},
+            ],
+        }
+        return [
+            (
+                "repos/o/r/actions/runs?event=merge_group",
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 700,
+                            "run_attempt": 1,
+                            "conclusion": "failure",
+                            "created_at": "2026-11-26T11:00:00Z",
+                            "head_sha": sha(700),
+                            "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
+                            "path": ".github/workflows/backend-queue-ci.yml",
+                        }
+                    ]
+                },
+            ),
+            (
+                "repos/o/r/actions/runs/700/jobs",
+                {
+                    "jobs": [
+                        watchdog,
+                        {"id": 6, "name": "backend / GCE shard results", "conclusion": "success"},
+                        failed_job(8, "backend / Backend Tests Pass"),
+                    ]
+                },
+            ),
+            (
+                "repos/o/r/actions/workflows/backend-queue-gce.yml/runs",
+                {"workflow_runs": gce_runs},
+            ),
+            (
+                "repos/o/r/actions/runs/701/jobs",
+                {
+                    "jobs": [
+                        {"id": 9, "name": "relay", "conclusion": "success"},
+                        {"id": 10, "name": "pickup", "conclusion": "success"},
+                        shard or failed_job(11, f"backend / {SHARD}"),
+                    ]
+                },
+            ),
+            ("repos/o/r/actions/jobs/", "FAILED tests/test_x.py::test_y\n"),
+        ]
+
+    def test_tick_maps_a_gce_shard_red_to_devs_backend_run(self):
+        gce = {"id": 701, "display_title": "Backend GCE shards for run 700 attempt 1"}
+        other = {"id": 702, "display_title": "Backend GCE shards for run 700 attempt 2"}
+        node = rollup_node(81, [(3, sha(3))], removals=1)
+        out, reader = self.tick(node, self.gce_queue_red([other, gce]) + dev_push("failure"))
+        act = out["rollup_actions"][0]
+        # The same hold as for a hosted shard: the name maps to dev's run.
+        self.assertEqual(
+            (act["action"], act["signal"], act["jobs"]),
+            ("hold", "queue", held_on(("backend-queue-ci.yml", f"backend / {SHARD}"))),
+        )
+        self.assertIn(
+            f"repos/o/r/actions/workflows/backend-queue-gce.yml/runs"
+            f"?event=workflow_dispatch&head_sha={sha(700)}&per_page=100",
+            reader.paths,
+        )
+        self.assertNotIn("repos/o/r/actions/runs/702/jobs?filter=latest&per_page=100", reader.paths)
+
+    def test_a_preempted_gce_shard_is_not_held_on_dev(self):
+        # The shard's pool runner was lost mid-shard (spot preemption: GitHub
+        # failed the job with a step unfinished and no step failed). Dev's run
+        # fails the same job name, but preemption is not that red: no hold.
+        lost = {
+            **failed_job(11, f"backend / {SHARD}"),
+            "status": "completed",
+            "runner_name": "fagi-11-82",
+            "steps": [
+                {"name": "Set up job", "status": "completed", "conclusion": "success"},
+                {"name": "Run shard", "status": "in_progress", "conclusion": None},
+            ],
+        }
+        from unittest import mock
+
+        self.assertTrue(train.gce_route.runner_lost(lost))
+        gce = {"id": 701, "display_title": "Backend GCE shards for run 700 attempt 1"}
+        node = rollup_node(81, [(3, sha(3))], removals=1)
+        with mock.patch("builtins.print") as printed:
+            out, reader = self.tick(
+                node, self.gce_queue_red([gce], shard=lost) + dev_push("failure")
+            )
+        self.assertIn("repos/o/r/actions/runs/701/jobs?filter=latest&per_page=100", reader.paths)
+        # Counted on its own line, as preempted (infra), never as a failure.
+        counted = [
+            str(c.args[0])
+            for c in printed.call_args_list
+            if c.args and "preempted (infra), not as failures" in str(c.args[0])
+        ]
+        self.assertTrue(counted)
+        self.assertTrue(all("queue run 700: 1 GCE shard job(s) preempted" in line for line in counted))
+        self.assertFalse(any(a.get("action") == "hold" for a in out["rollup_actions"]))
+        # What it does instead: no failed job is left, so the red classifies
+        # as "red" (no signature matches a lost runner) and the one member is
+        # evicted, as it was before whenever dev passed that job.
+        self.assertEqual(
+            [(a["action"], a["signal"]) for a in out["rollup_actions"]],
+            [("evict", "queue")],
+        )
+        # The same job, failed in a step (a real red), is held as before.
+        failed = {
+            **lost,
+            "steps": [
+                dict(lost["steps"][0]),
+                {"name": "Run shard", "status": "completed", "conclusion": "failure"},
+            ],
+        }
+        self.assertFalse(train.gce_route.runner_lost(failed))
+        node = rollup_node(81, [(3, sha(3))], removals=1)
+        out, _ = self.tick(
+            node, self.gce_queue_red([gce], shard=failed) + dev_push("failure")
+        )
+        act = out["rollup_actions"][0]
+        self.assertEqual(
+            (act["action"], act["jobs"]),
+            ("hold", held_on(("backend-queue-ci.yml", f"backend / {SHARD}"))),
+        )
+
+    def test_a_missing_gce_run_is_warned_about_not_silently_skipped(self):
+        from unittest import mock
+
+        node = rollup_node(81, [(3, sha(3))], removals=1)
+        with mock.patch("builtins.print") as printed:
+            out, _ = self.tick(node, self.gce_queue_red([]) + dev_push("failure"))
+        self.assertTrue(
+            any("GCE shard run was not found" in str(c.args[0]) for c in printed.call_args_list)
+        )
+        # Without the GCE run's shard failure nothing is shared with dev: no hold.
+        self.assertFalse(any(a.get("action") == "hold" for a in out["rollup_actions"]))
+
+    def test_a_watchdog_that_chose_hosted_reads_no_gce_run_and_warns_nothing(self):
+        # The watchdog also succeeds when it chose hosted (marker skipped):
+        # the shards ran in the queue run, so there is no GCE run to read.
+        from unittest import mock
+
+        gce = {"id": 701, "display_title": "Backend GCE shards for run 700 attempt 1"}
+        node = rollup_node(81, [(3, sha(3))], removals=1)
+        with mock.patch("builtins.print") as printed:
+            out, reader = self.tick(
+                node, self.gce_queue_red([gce], marker="skipped") + dev_push("failure")
+            )
+        warned = [
+            c
+            for c in printed.call_args_list
+            if c.args and "GCE shard run was not found" in str(c.args[0])
+        ]
+        self.assertEqual(warned, [])
+        self.assertFalse(any("backend-queue-gce.yml" in p for p in reader.paths))
+        self.assertFalse(any(a.get("action") == "hold" for a in out["rollup_actions"]))
+
+    def test_gce_names_match_the_breakers(self):
+        for name in (
+            "GCE_WORKFLOW",
+            "GCE_WATCHDOG",
+            "GCE_MARKER_STEP",
+            "GCE_TITLE",
+            "GCE_SHARD_PREFIX",
+        ):
+            self.assertEqual(getattr(train, name), getattr(train.devflow_tick, name), name)
+
+    def test_chose_gce_is_the_breakers_rule(self):
+        def watchdog(conclusion="success", marker="success", steps=True):
+            job = {"name": "backend / GCE shards", "conclusion": conclusion}
+            if steps:
+                job["steps"] = [
+                    {"name": "Shards run on the GCE pool", "conclusion": marker}
+                ]
+            return job
+
+        for jobs in (
+            [watchdog()],
+            [watchdog(marker="skipped")],
+            [watchdog("failure", "skipped")],
+            [watchdog("skipped", "skipped")],
+            [watchdog(steps=False)],
+            [watchdog(), watchdog()],
+            [],
+        ):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(train.chose_gce(jobs), train.devflow_tick.routed_to_gce(jobs))
+        self.assertTrue(train.chose_gce([watchdog()]))
+        self.assertFalse(train.chose_gce([watchdog(marker="skipped")]))
+
 
 class WakeAfterBaseRed(unittest.TestCase):
     """No new trigger types: a paused live loop stays awake to see the

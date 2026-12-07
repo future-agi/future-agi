@@ -38,16 +38,23 @@ permissions:
 
 concurrency:
   # One active run per pull request: a newer push cancels the older run.
+  # A re-run of a pull request run (attempt 2 or later) gets its own group,
+  # keyed by its run ID, and never cancels: otherwise re-running an older run
+  # would join the pull request's group and cancel the run for the current
+  # head, leaving that head without a passing Frontend Develop Pass. Only one
+  # attempt of a run is active at a time, so a group per run never queues
+  # behind another run, and a newer push does not cancel the re-run either.
   # Independent push, scheduled and manual runs do not cancel one another.
-  # Merge-group runs are grouped by the group head SHA and never cancel one another.
-  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.event.merge_group.head_sha || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Merge-group runs, re-runs included, are grouped by the group head SHA and
+  # never cancel one another.
+  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 jobs:
   changes:
     name: Frontend changes
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
@@ -142,6 +149,61 @@ jobs:
             frontend=true
           fi
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+      - name: One latest migration per app
+        # A merge group whose app has two latest migrations cannot merge: the
+        # required Backend and E2E checks say no within minutes. This pipeline
+        # is not a required check on dev today (the note at the top is about
+        # why it has no paths filter), so it went on building and testing for
+        # about 45 minutes per such group (6 Dec 2026), on runners the queue
+        # needed.
+        # A "no" here fails this job, so no frontend job starts and Frontend
+        # Develop Pass fails. The same check as E2E CI's changes job: the
+        # script comes from the landed base and reads the group's migration
+        # files as text out of Git, so nothing of the candidate runs, and a
+        # doubt passes. Merge groups only: a pull request's backend clash is
+        # Backend CI's to report.
+        if: github.event_name == 'merge_group'
+        timeout-minutes: 6
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+        run: |
+          set -euo pipefail
+          script=futureagi/.ci/migration_leaves.py
+          if [[ -z $(git ls-tree "$BASE_SHA" -- "$script") ]]; then
+            echo "::notice title=Migration check::The landed base has no migration check; Backend CI decides."
+            exit 0
+          fi
+          # Blobs come on demand from this blobless checkout, about 830 of
+          # them. A failed or slow read leaves nothing to judge, and a doubt
+          # passes: Backend CI's makemigrations conflict check (in the required
+          # Backend Tests Pass) is the authority on a real double leaf. Each
+          # read is stopped after 150 seconds so a slow read cannot hold the
+          # job, and the time the reads took is logged.
+          # git archive leaves out every path marked export-ignore in
+          # .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
+          attributes=$(git rev-parse --git-path info/attributes)
+          mkdir "$RUNNER_TEMP/candidate"
+          status=0; started=$SECONDS
+          timeout 150 git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" &&
+            mkdir -p "${attributes%/*}" && echo '* -export-ignore -export-subst' >> "$attributes" &&
+            timeout 150 git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' \
+              > "$RUNNER_TEMP/candidate.tar" &&
+            tar -x -C "$RUNNER_TEMP/candidate" -f "$RUNNER_TEMP/candidate.tar" ||
+            status=$?
+          echo "Migration files read in $((SECONDS - started)) s (status $status)."
+          if [[ $status == 124 ]]; then
+            echo "::warning title=Migration check::Reading the migration files out of Git took over 150 seconds and was stopped; Backend CI's migration conflict check (required) decides."
+            exit 0
+          elif [[ $status != 0 ]]; then
+            echo "::warning title=Migration check::Could not read the migration files out of Git; Backend CI decides."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/candidate"
+          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
 
   # Quality checks and the whole test suite, once. `test:run` is every test:
   # `test:unit` and `test:integration` only filter the same files by test name,
