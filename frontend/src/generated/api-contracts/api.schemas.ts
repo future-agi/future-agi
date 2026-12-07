@@ -15202,20 +15202,13 @@ export interface PromptFolderApi {
    * @maxLength 255
    */
   name: string;
-  readonly organization?: string;
-  readonly workspace?: string;
+  readonly organization?: string | null;
+  readonly workspace?: string | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly is_sample?: boolean;
-  parent_folder?: string;
-  /**
-     *
-  Return the name of the user who created this folder.
-  Returns None if created_by is None.
-
-     * @minLength 1
-     */
-  readonly created_by?: string;
+  parent_folder?: string | null;
+  readonly created_by?: string | null;
 }
 
 export interface PromptFolderListResponseApi {
