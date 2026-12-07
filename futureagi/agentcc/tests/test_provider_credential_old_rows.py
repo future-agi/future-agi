@@ -16,6 +16,7 @@ import re
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests as http_requests
 
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
@@ -1008,12 +1009,13 @@ def test_a_prefix_change_where_the_format_applies_it_still_needs_the_key(
 # ----------------------------------------------------------------------------
 
 
-def _outbound():
-    """Stand-ins for both HTTP clients a listing can use, answering one model."""
+def _outbound(payload=None):
+    """Stand-ins for both HTTP clients a listing can use, answering ``payload``."""
+    response_body = {"data": [{"id": "model-a"}]} if payload is None else payload
     session = MagicMock()
-    session.get.return_value.json.return_value = {"data": [{"id": "model-a"}]}
+    session.get.return_value.json.return_value = response_body
     plain = MagicMock()
-    plain.get.return_value.json.return_value = {"data": [{"id": "model-a"}]}
+    plain.get.return_value.json.return_value = response_body
     return session, plain
 
 
@@ -1188,9 +1190,9 @@ def _save_new_prefix(client, cred, route):
     return client.post(UPDATE_PROVIDER_URL, body, format="json")
 
 
-def _list_with_the_saved_key(client, cred, **body):
+def _list_with_the_saved_key(client, cred, *, outbound_payload=None, **body):
     """The fetch_models call with no key, and every outbound GET it made."""
-    session, plain = _outbound()
+    session, plain = _outbound(outbound_payload)
     with (
         patch("agentcc.views.provider_credential.ensure_public_http_url"),
         patch(
@@ -1208,7 +1210,7 @@ def _list_with_the_saved_key(client, cred, **body):
 
 
 @pytest.mark.parametrize("route", ["patch", "update-provider"])
-@pytest.mark.parametrize("api_format", ["cohere", "deepgram"])
+@pytest.mark.parametrize("api_format", ["cohere"])
 def test_a_prefix_saved_without_a_key_does_not_move_the_listing(
     auth_client, organization, gateway, api_format, route
 ):
@@ -1235,6 +1237,78 @@ def test_a_prefix_saved_without_a_key_does_not_move_the_listing(
     assert NEW_PREFIX not in args[0]
     assert kwargs["headers"] == {"Authorization": f"Bearer {SAVED_KEY}"}
     assert SAVED_KEY not in response.content.decode()
+
+
+@pytest.mark.parametrize("route", ["patch", "update-provider"])
+def test_a_deepgram_prefix_saved_without_a_key_does_not_move_the_listing(
+    auth_client, organization, route
+):
+    cred = _seed(
+        organization, "no_stored_prefix", base_url=PREFIX_HOST, api_format="deepgram"
+    )
+
+    saved = _save_new_prefix(auth_client, cred, route)
+
+    assert saved.status_code == 200, saved.json()
+    stored = _saved(cred)
+    assert stored["extra_config"] == {"api_path_prefix": NEW_PREFIX}
+    assert stored["credentials"] == {"api_key": SAVED_KEY}
+
+    deepgram_catalogue = {
+        "stt": [{"canonical_name": "nova-3-general", "batch": True}],
+        "tts": [{"architecture": "aura-2"}],
+    }
+    response, calls = _list_with_the_saved_key(
+        auth_client, cred, outbound_payload=deepgram_catalogue
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"] == {"models": ["aura-2", "nova-3-general"]}
+    assert [args[0] for args, _ in calls] == [
+        f"{PREFIX_HOST}/v1/projects",
+        f"{PREFIX_HOST}/v1/models",
+    ]
+    for args, kwargs in calls:
+        assert NEW_PREFIX not in args[0]
+        assert kwargs["headers"] == {"Authorization": f"Token {SAVED_KEY}"}
+    assert SAVED_KEY not in response.content.decode()
+
+
+def test_deepgram_create_mode_listing_returns_error_on_invalid_key(auth_client):
+    session = MagicMock()
+    projects_response = MagicMock(status_code=401)
+    projects_response.raise_for_status.side_effect = http_requests.HTTPError(
+        "401 Unauthorized", response=projects_response
+    )
+    session.get.return_value = projects_response
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        response = auth_client.post(
+            FETCH_MODELS_URL,
+            {
+                "api_key": NEW_KEY,
+                "base_url": PREFIX_HOST,
+                "api_format": "deepgram",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    result = response.json()["result"]
+    assert result["models"] == []
+    assert result["error"] == "Failed to fetch models from provider"
+    assert NEW_KEY not in response.content.decode()
+    assert session.get.call_count == 1
+    assert session.get.call_args.args[0] == f"{PREFIX_HOST}/v1/projects"
+    assert session.get.call_args.kwargs["headers"] == {
+        "Authorization": f"Token {NEW_KEY}"
+    }
 
 
 @pytest.mark.parametrize("route", ["patch", "update-provider", "fetch_models"])
