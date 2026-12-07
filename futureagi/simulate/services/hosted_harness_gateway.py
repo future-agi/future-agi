@@ -92,6 +92,7 @@ from simulate.services.hosted_harness import (
     LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    build_lost,
     current_run_receipts,
     design_ignored,
     ensure_launch_not_stopped,
@@ -1181,9 +1182,9 @@ _VERTEX_ADC_SIGNATURES = (
     ),
     re.compile(r"google\.auth\.default\s*\(", re.IGNORECASE),
     re.compile(r"from_service_account_file\s*\(", re.IGNORECASE),
-    re.compile(
-        r"genai\.Client\s*\([^)]*vertexai\s*=\s*True", re.IGNORECASE | re.DOTALL
-    ),
+    # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
+    # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
+    re.compile(r"\bvertexai\s*=\s*True\b"),
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -1238,7 +1239,8 @@ def detect_source_credentials(
         for name, text in _source_texts(archive, subfolder):
             scanned += 1
             found |= _connectors_in(name, text)
-            if any(signature.search(text) for signature in _VERTEX_ADC_SIGNATURES):
+            code = _code_only(name, text)
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned
@@ -1246,14 +1248,16 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
+# A read that fails without the key: ``os.environ["X"]``. These keys are required.
 _API_KEY_READS = (
-    re.compile(
-        r"""\b(?:environ(?:\.get\s*\(|\s*\[)|getenv\s*\()\s*["']"""
-        + _API_KEY
-        + r"""["']"""
-    ),
+    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
+)
+# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
+# is listed as optional: asked for, never required.
+_OPTIONAL_API_KEY_READS = (
+    re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
@@ -1266,7 +1270,11 @@ def _code_only(name: str, text: str) -> str:
         return _python_code_only(text)
     if name.endswith(_SCRIPT_SUFFIXES):
         return _script_code_only(text)
-    return text
+    if name.endswith(".json"):
+        return text
+    # .env, TOML, YAML, cfg, requirements and Dockerfiles comment with ``#``, on a line of its
+    # own or after whitespace: a commented-out ``# GOOGLE_APPLICATION_CREDENTIALS=`` declares nothing.
+    return re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", text)
 
 
 def _python_code_only(text: str) -> str:
@@ -1344,15 +1352,26 @@ def _script_code_only(text: str) -> str:
 def detect_source_api_keys(
     archive: bytes, *, subfolder: str | None = None
 ) -> list[str]:
-    names: set[str] = set()
+    """The API keys the code cannot run without."""
+    return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
+
+
+def detect_source_api_key_reads(
+    archive: bytes, *, subfolder: str | None = None
+) -> tuple[list[str], list[str]]:
+    """The API keys the code reads: required ones, then optional ones read only nullably."""
+    required: set[str] = set()
+    optional: set[str] = set()
     try:
         for name, text in _source_texts(archive, subfolder):
             code = _code_only(name, text)
             for read in _API_KEY_READS:
-                names.update(read.findall(code))
+                required.update(read.findall(code))
+            for read in _OPTIONAL_API_KEY_READS:
+                optional.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
-        return []
-    return sorted(names)
+        return [], []
+    return sorted(required), sorted(optional - required)
 
 
 def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
@@ -6325,7 +6344,7 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
-        if exit_code is None and design_ignored(attempt):
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()

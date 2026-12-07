@@ -1756,7 +1756,8 @@ def _store_alk_chat_messages(
                     item["name"] = seg["name"]
             if seg.get("tool_calls"):
                 item["tool_calls"] = seg["tool_calls"]
-            if speaker in {"tool_calls", "tool_call_result"}:
+            # Marked so a reader of the row never takes tool activity or a system segment for the agent speaking.
+            if speaker in {"tool_calls", "tool_call_result", "system"}:
                 item["kind"] = speaker
             if isinstance(seg.get("start_time_ms"), int):
                 item["start_time_ms"] = seg["start_time_ms"]

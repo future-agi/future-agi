@@ -1764,6 +1764,77 @@ def test_recovery_abandons_old_commands_without_redelivering_on_resend(
     assert [row["message_id"] for row in response.json()["commands"]] == [str(retry.id)]
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("quiet", "lease_left", "lost"),
+    [
+        # The sandbox's callback tunnel died: its lease still holds, nothing arrives.
+        (timedelta(minutes=16), timedelta(hours=1), "platform_unreachable"),
+        # Its lease ran out and every callback gets "conversation lease has expired".
+        (timedelta(minutes=16), -timedelta(minutes=1), "conversation_lease_lost"),
+        # A short silence is still restarted, as before.
+        (timedelta(minutes=5), timedelta(hours=1), None),
+    ],
+)
+def test_recovery_fails_a_build_that_stopped_reaching_the_platform(
+    organization, settings, quiet, lease_left, lost
+):
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=f"lost-{lost}")
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-1"
+    ).attempt
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        current_stage="generating_scenarios"
+    )
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-1",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    # Restarts keep giving it fresh STARTING leases; the guest's own contact is what counts.
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state="starting",
+        heartbeat_at=now - timedelta(minutes=20),
+        expires_at=now + lease_left,
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - quiet, updated_at=now - timedelta(minutes=5)
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    if lost is None:
+        assert scheduled == [str(conversation.id)]
+        assert attempt.terminal_failure is None
+        return
+    assert scheduled == []
+    assert counts["lost"] == 1
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure["code"] == lost
+    assert attempt.terminal_failure["stage"] == "generating_scenarios"
+    assert attempt.terminal_failure["details"] == {"set_by": "platform"}
+    # The next sweep neither fails it again nor restarts it while its poll deletes the sandbox.
+    assert recover_stalled_conversations(scheduled.append)["restarted"] == 0
+    assert scheduled == []
+
+
 def _started_turn(organization, key, *, queued_ago, polled_ago):
     """A chat turn running on its command, whose sandbox last polled ``polled_ago``."""
     from django.utils import timezone
