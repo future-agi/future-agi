@@ -157,6 +157,24 @@ export default function SelectedEvalRow({ item, threshold, action }) {
             ))}
           </Stack>
         )}
+        {item.runnable === false && (
+          <Stack
+            role="status"
+            direction="row"
+            spacing={0.75}
+            alignItems="flex-start"
+            sx={{ mt: 0.75 }}
+          >
+            <Iconify
+              icon="solar:danger-triangle-linear"
+              width={14}
+              sx={{ color: "status.warning.fg", flexShrink: 0, mt: "2px" }}
+            />
+            <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+              {EVALS_COPY.notRunnableNoRecordings}
+            </Typography>
+          </Stack>
+        )}
       </Box>
       <EvalCost item={item} />
       {threshold}

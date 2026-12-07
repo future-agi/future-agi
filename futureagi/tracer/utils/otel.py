@@ -15,6 +15,7 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from tracer.utils.content_attributes import content_attribute
 from tracer.utils.normalization import (
     CONTRACT,
     normalize_span,
@@ -773,6 +774,38 @@ def get_user_id_type(user_id_type: str | None) -> str | None:
             return UserIdType.CUSTOM.value
 
 
+def is_no_session(value: Any) -> bool:
+    """Return True when a ``session.id`` value means "no session".
+
+    Every writer that turns ``session.id`` into a session (session row,
+    grouping key, deterministic session id, trace session column) shares this
+    rule, and the collector applies the same one (``normalization.NoSession``):
+    an absent value, the empty string, the number 0 (int or float, including
+    -0.0), ``False``, empty bytes and a list or mapping (which cannot name a
+    session) are no session. Every other value is a session, including the
+    strings ``"0"`` and ``"false"``. The rule applies to newly ingested spans
+    only; stored rows are not regrouped.
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value == ""
+    if isinstance(value, (bool, int, float)):
+        return value == 0
+    if isinstance(value, (bytes, bytearray)):
+        return len(value) == 0
+    if isinstance(value, (list, tuple, dict)):
+        logger.warning("session_id_not_scalar", value_type=type(value).__name__)
+        return True
+    return False
+
+
+def session_name_from_attributes(attributes: dict[str, Any]) -> Any:
+    """Return the span's ``session.id`` value, or None when it has no session."""
+    value = attributes.get(SpanAttributes.SESSION_ID)
+    return None if is_no_session(value) else value
+
+
 class ResourceLimitError(Exception):
     """Custom exception for resource limit errors."""
 
@@ -906,34 +939,15 @@ def convert_otel_span_to_observation_span(
         trace_id = otel_span.get("trace_id")
         span_id = otel_span.get("span_id")
         latency = otel_span.get("latency")
-        session_name = attributes.get(SpanAttributes.SESSION_ID)
+        session_name = session_name_from_attributes(attributes)
 
         attributes[SpanAttributes.RESPONSE] = decoder.parse_json_string(
             attributes.get("fi.llm.output")
             or attributes.get(SpanAttributes.OUTPUT_VALUE, "")
         )
 
-        # Process input value
-        input_val = attributes.get("fi.llm.input", None) or attributes.get(
-            SpanAttributes.INPUT_VALUE, None
-        )
-        if input_val in [None, "", "[]", []]:
-            if attributes.get(SpanAttributes.RAW_INPUT) is not None:
-                input_val = attributes.get(SpanAttributes.RAW_INPUT, None)
-        if input_val in [None, "", "[]", []]:
-            input_val = attributes.get("gen_ai.input.messages")
-        input_val = decoder.parse_nested_json(input_val) if input_val else None
-
-        # Process output value
-        output_val = attributes.get("fi.llm.output", None) or attributes.get(
-            SpanAttributes.OUTPUT_VALUE, None
-        )
-        if output_val in [None, "", "[]", []]:
-            if attributes.get(SpanAttributes.RAW_OUTPUT) is not None:
-                output_val = attributes.get(SpanAttributes.RAW_OUTPUT, None)
-        if output_val in [None, "", "[]", []]:
-            output_val = attributes.get("gen_ai.output.messages")
-        output_val = decoder.parse_nested_json(output_val) if output_val else None
+        input_val = content_attribute(attributes, "input", decoder.parse_nested_json)
+        output_val = content_attribute(attributes, "output", decoder.parse_nested_json)
 
         end_user = None
         if attributes.get(SpanAttributes.USER_ID):
@@ -1603,29 +1617,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
         )
 
     # Process Input/Output
-    input_val = attributes.get("fi.llm.input") or attributes.get(
-        SpanAttributes.INPUT_VALUE
-    )
-    if (
-        input_val in [None, "", "[]", []]
-        and attributes.get(SpanAttributes.RAW_INPUT) is not None
-    ):
-        input_val = attributes.get(SpanAttributes.RAW_INPUT)
-    if input_val in [None, "", "[]", []]:
-        input_val = attributes.get("gen_ai.input.messages")
-    input_val = DECODER.parse_nested_json(input_val) if input_val else None
-
-    output_val = attributes.get("fi.llm.output") or attributes.get(
-        SpanAttributes.OUTPUT_VALUE
-    )
-    if (
-        output_val in [None, "", "[]", []]
-        and attributes.get(SpanAttributes.RAW_OUTPUT) is not None
-    ):
-        output_val = attributes.get(SpanAttributes.RAW_OUTPUT)
-    if output_val in [None, "", "[]", []]:
-        output_val = attributes.get("gen_ai.output.messages")
-    output_val = DECODER.parse_nested_json(output_val) if output_val else None
+    input_val = content_attribute(attributes, "input", DECODER.parse_nested_json)
+    output_val = content_attribute(attributes, "output", DECODER.parse_nested_json)
 
     # Prepare End User data
     end_user = None
@@ -1770,7 +1763,7 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
         "project": project,
         "project_version": project_version,
         "eval_tags": project_version.eval_tags if project_version else [],
-        "session_name": attributes.get(SpanAttributes.SESSION_ID),
+        "session_name": session_name_from_attributes(attributes),
         "project_type": project_type if project_type else "experiment",
     }
 

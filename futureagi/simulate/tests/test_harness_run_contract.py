@@ -727,10 +727,13 @@ class TestVersionRecordedBeforeItsSealedContract:
         sealed = {one["tool"]: one for one in SEALED["tool_entrypoints"]}
         assert entries == {**sealed, "get_order": changed}
         blocked, statuses = self._through_the_views(auth_client, environment)
-        # get_order now reaches the returns ledger itself, so the ledger is an API this test cannot stand in for: every
-        # tool that uses it reads Unsupported, as the production-only rule says of a shared dependency.
-        assert blocked == sorted(TOOLS)
-        assert set(statuses.values()) == {"unsupported"}
+        # get_order now reaches the returns ledger itself, so it reads Unsupported; the tools the agent's own tools
+        # service still serves stay as built, though they share the ledger with it.
+        assert blocked == ["get_order"]
+        assert statuses == {
+            **{one["tool"]: one["status"] for one in tool_status(SEALED)},
+            "get_order": "unsupported",
+        }
 
     def test_a_build_that_amends_a_tool_keeps_its_own_entry_for_that_tool(
         self, user, workspace, monkeypatch
@@ -884,8 +887,8 @@ class TestVersionRecordedBeforeItsSealedContract:
 
         blocked, _ = self._through_the_views(auth_client, environment)
 
-        # get_order now reaches the shared ledger itself, so every tool on it is held, as on dev.
-        assert blocked == sorted(TOOLS)
+        # get_order now reaches the shared ledger itself, so it alone is held; the served tools stay as built.
+        assert blocked == ["get_order"]
 
     def test_a_seal_that_writes_out_a_default_the_author_left_out_still_reaches_the_tools_as_built(
         self, user, workspace, monkeypatch, auth_client

@@ -1075,7 +1075,8 @@ class TestMonitorTestExecutionForChat:
         mock_close_connections,
         test_execution,
     ):
-        """Test execution should be marked completed when no call executions exist."""
+        """Test execution should be marked completed when no call executions
+        exist; its summary is marked not current and no summary is queued."""
         # Execute
         monitor_test_execution_for_chat(str(test_execution.id))
 
@@ -1086,7 +1087,7 @@ class TestMonitorTestExecutionForChat:
             test_execution.eval_explanation_summary_status
             == EvalExplanationSummaryStatus.PENDING
         )
-        mock_eval_summary.assert_called_once()
+        mock_eval_summary.assert_not_called()
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async")
@@ -1112,15 +1113,15 @@ class TestMonitorTestExecutionForChat:
                 call_metadata={"eval_started": True, "eval_completed": True},
             )
 
-        # Execute: the settle completes the run and queues the summary after
-        # the commit.
+        # Execute: the settle completes the run; no summary is queued, even
+        # after the commit.
         with django_capture_on_commit_callbacks(execute=True):
             monitor_test_execution_for_chat(str(test_execution.id))
 
         # Assert
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
-        mock_eval_summary.assert_called_once()
+        mock_eval_summary.assert_not_called()
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     def test_monitor_marks_evaluating_when_evals_running(
@@ -1240,8 +1241,8 @@ class TestMonitorTestExecutionForChat:
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
         )
 
-        # Execute: the settle completes the run and queues the summary after
-        # the commit.
+        # Execute: the settle completes the run; no summary is queued, even
+        # after the commit.
         with (
             patch(
                 "simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async"
@@ -1253,7 +1254,7 @@ class TestMonitorTestExecutionForChat:
         # Assert - should be marked completed
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
-        mock_eval.assert_called_once()
+        mock_eval.assert_not_called()
 
     @pytest.mark.django_db
     def test_monitor_handles_invalid_test_execution_id(self):
@@ -4698,6 +4699,67 @@ class TestProcessPromptBasedChatSimulations:
             id__in=queue, status=CallExecution.CallStatus.REGISTERED
         )
         assert still_queued.count() == 13
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_longest_waiting_organisations_fill_the_batch_first(
+        self, mock_dispatch, monkeypatch, organization, scenario
+    ):
+        monkeypatch.setattr("simulate.tasks.chat_sim.PROMPT_SIM_DISPATCH_BATCH_SIZE", 2)
+        registered = CallExecution.CallStatus.REGISTERED
+        ongoing = CallExecution.CallStatus.ONGOING
+        now = timezone.now()
+        newest = Organization.objects.create(name="Newest prompt-sim organization")
+        middle = Organization.objects.create(name="Middle prompt-sim organization")
+        # Queued newest first, so creation order cannot stand in for wait order.
+        (newest_call,) = _prompt_calls(
+            newest, scenario, registered, 1, now - timedelta(hours=1)
+        )
+        (middle_call,) = _prompt_calls(
+            middle, scenario, registered, 1, now - timedelta(hours=2)
+        )
+        (oldest_call,) = _prompt_calls(
+            organization, scenario, registered, 1, now - timedelta(hours=3)
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 2
+        sent = {call.kwargs["args"][0] for call in mock_dispatch.call_args_list}
+        assert sent == {str(oldest_call), str(middle_call)}
+        assert CallExecution.objects.get(id=oldest_call).status == ongoing
+        assert CallExecution.objects.get(id=middle_call).status == ongoing
+        assert CallExecution.objects.get(id=newest_call).status == registered
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_tied_organisations_are_ordered_by_organization_id(
+        self, mock_dispatch, monkeypatch, organization, scenario
+    ):
+        monkeypatch.setattr("simulate.tasks.chat_sim.PROMPT_SIM_DISPATCH_BATCH_SIZE", 2)
+        registered = CallExecution.CallStatus.REGISTERED
+        ongoing = CallExecution.CallStatus.ONGOING
+        now = timezone.now()
+        (oldest_call,) = _prompt_calls(
+            organization, scenario, registered, 1, now - timedelta(hours=2)
+        )
+        high = Organization.objects.create(
+            id=uuid.UUID(int=2**128 - 1), name="High-id prompt-sim organization"
+        )
+        low = Organization.objects.create(
+            id=uuid.UUID(int=1), name="Low-id prompt-sim organization"
+        )
+        # One shared timestamp, so the two organisations really tie.
+        tied = now - timedelta(hours=1)
+        (high_call,) = _prompt_calls(high, scenario, registered, 1, tied)
+        (low_call,) = _prompt_calls(low, scenario, registered, 1, tied)
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 2
+        sent = {call.kwargs["args"][0] for call in mock_dispatch.call_args_list}
+        assert sent == {str(oldest_call), str(low_call)}
+        assert CallExecution.objects.get(id=oldest_call).status == ongoing
+        assert CallExecution.objects.get(id=low_call).status == ongoing
+        assert CallExecution.objects.get(id=high_call).status == registered
 
 
 # ============================================================================

@@ -335,8 +335,9 @@ def test_a_redacted_name_or_model_longer_than_its_columns_is_cut(monkeypatch):
     assert redacted["observations"][0]["model"] == model.replace(EMAIL, TOKEN)[:255]
 
 
-# A value that is wholly one base64 data URI of an image (48 bytes, so the
-# payload needs no padding).
+# A value that is wholly one base64 data URI of a PNG image: its bytes start
+# with the PNG signature, which a payload must carry to be kept as media (48
+# bytes, so the payload needs no padding).
 MEDIA_BYTES = b"\x89PNG\r\n\x1a\n" * 6
 MEDIA_URI = "data:image/png;base64," + base64.b64encode(MEDIA_BYTES).decode("ascii")
 # Text after a data URI prefix: scanned like any other text.

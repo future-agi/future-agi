@@ -86,7 +86,8 @@ class MetaPromptOptimizer(BaseOptimizer):
                 used to analyze performance and generate new prompts.
         """
         self.teacher = teacher_generator
-        self.api_key = None
+        # This optimizer passes the key straight to LiteLLM, which takes a string.
+        self.api_key: str | None = None
 
     def optimize(
         self,

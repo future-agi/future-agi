@@ -32,7 +32,10 @@ from tracer.utils.create_otel_span import (
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
 )
-from tracer.utils.otel import bulk_convert_otel_spans_to_observation_spans
+from tracer.utils.otel import (
+    SpanAttributes,
+    bulk_convert_otel_spans_to_observation_spans,
+)
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
@@ -82,6 +85,34 @@ def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
     ):
         return int(raw)
     return raw
+
+
+def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
+
+    OTLP JSON (and ``MessageToDict``) carries int64 values as strings, so an
+    int ``session.id`` of 0 would reach the converted dict as ``"0"``, which
+    is a real session id. The shared no-session rule
+    (``tracer.utils.otel.is_no_session``) treats the number 0 as no session,
+    as the collector does for an int attribute, so the int 0 is put back.
+    Every other value keeps the form ``_convert_attributes`` gives it.
+    """
+    converted = _convert_attributes(attributes)
+    # The dict comprehension keeps the last usable entry for a repeated key.
+    for item in reversed(attributes or []):
+        if item.get("key") != SpanAttributes.SESSION_ID or not item.get("value"):
+            continue
+        value = item["value"]
+        type_key = next(iter(value))
+        if type_key in _INT_VALUE_FIELDS:
+            try:
+                is_zero = int(value[type_key]) == 0
+            except (TypeError, ValueError):
+                is_zero = False
+            if is_zero:
+                converted[SpanAttributes.SESSION_ID] = 0
+        break
+    return converted
 
 
 def _format_id(id_str: str) -> str:
@@ -531,7 +562,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     "name": span.get("name"),
                     "start_time": start_time_unix_nano,
                     "end_time": end_time_unix_nano,
-                    "attributes": _convert_attributes(span.get("attributes")),
+                    "attributes": _convert_span_attributes(span.get("attributes")),
                     "events": [
                         {
                             "name": event.get("name"),
