@@ -1036,6 +1036,7 @@ def _build_evaluation_data(
         "config": config.config,
         "eval_tags": template.eval_tags,
         "model": config.model or template.model,
+        "binding_model": config.model,
         "result": eval_result,
         "eval_type_id": template.config.get("eval_type_id"),
         "template_config": template.config,

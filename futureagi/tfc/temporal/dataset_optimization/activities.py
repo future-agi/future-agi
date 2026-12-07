@@ -707,6 +707,7 @@ def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_
                 ),  # For SimulateEvalConfig.config
                 "mapping": converted_mapping,  # Converted mapping with column names
                 "model": user_eval_metric.model or eval_template.model,  # Eval model
+                "binding_model": user_eval_metric.model,
                 "eval_type_id": template_config.get("eval_type_id"),
                 "output_type": template_config.get("output"),
                 "required_keys": template_config.get("required_keys"),
