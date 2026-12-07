@@ -20,7 +20,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       header: "Name",
       enableSorting: false,
       meta: { flex: 1 },
-      minSize: 280,
+      minSize: 210,
       cell: NameCell,
     },
     {
@@ -28,7 +28,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       accessorKey: "status",
       header: "Status",
       enableSorting: false,
-      size: 156,
+      size: 140,
       cell: ({ getValue, row }) => (
         <StatusPill
           status={getValue()}
@@ -43,7 +43,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       accessorKey: "agentType",
       header: "Agent type",
       enableSorting: false,
-      size: 120,
+      size: 150,
       cell: AgentTypeCell,
     },
     {
@@ -51,7 +51,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       accessorKey: "agent",
       header: "Agent",
       enableSorting: false,
-      size: 220,
+      size: 180,
       cell: AgentCell,
     },
     {

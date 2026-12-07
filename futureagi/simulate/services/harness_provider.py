@@ -532,16 +532,17 @@ def _created_browser_sites(payload: dict[str, Any]) -> list[str]:
     """The sites a create request gives its browser, read strictly; none without a browser.
 
     A ``browser`` section names at least one site. A wrong list is refused here, with a coded
-    400, before anything is stored or any sandbox starts.
+    400, before anything is stored or any sandbox starts. Legacy ``metadata.browser_allowed_sites``
+    is read through the same strict validator.
     """
-    from simulate.services.browser_sites import browser_sites
+    from simulate.services.browser_sites import browser_sites, browser_sites_at_pin
 
     browser = payload.get("browser")
-    if browser is None:
-        return []
-    return browser_sites(
-        browser.get("allowed_sites") if isinstance(browser, dict) else None
-    )
+    if browser is not None:
+        return browser_sites(
+            browser.get("allowed_sites") if isinstance(browser, dict) else None
+        )
+    return browser_sites_at_pin(payload)
 
 
 def _validate_known_hosted_egress(payload: dict[str, Any], callback_url: str) -> None:

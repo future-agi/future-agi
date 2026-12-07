@@ -76,18 +76,77 @@ def _is_exact_host(host: str) -> bool:
     return bool(_EXACT_HOST_RE.match(h))
 
 
-def _is_site_pattern(pattern: str) -> bool:
-    """Validate public hostname or ``*.sub.domain`` pattern (blocks IPs, internal suffixes, TLD wildcards)."""
-    p = pattern.strip().lower().rstrip(".")
-    if not p or len(p) > 253:
-        return False
-    if p.startswith("*."):
-        base = p[2:]
-        # Require at least two domain labels after "*." (e.g. *.stripe.com, NEVER *.com or *.io).
-        if not base or base.count(".") < 1:
-            return False
-        return _is_exact_host(base)
-    return _is_exact_host(p)
+def _canonical_allowed_sites(raw_sites: Any) -> tuple[list[str] | None, str | None]:
+    """Validate and normalize allowed sites through the single strict ``browser_sites`` validator."""
+    from simulate.services.browser_sites import _in_one_form
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    try:
+        return _in_one_form(raw_sites), None
+    except HostedHarnessError as exc:
+        return None, exc.message
+
+
+def _site_matches_allowed(host: str, allowed_sites: list[str]) -> bool:
+    """Return True if normalized ``host`` matches an entry in ``allowed_sites``."""
+    h = host.strip().lower().rstrip(".")
+    for pattern in allowed_sites:
+        p = pattern.strip().lower().rstrip(".")
+        if p.startswith("*."):
+            base = p[2:]
+            if h.endswith(f".{base}") and h != base:
+                return True
+        elif h == p:
+            return True
+    return False
+
+
+def _validate_start_url(
+    raw_url: Any,
+    *,
+    simulated_hosts: set[str],
+    allowed_sites: list[str],
+) -> str | None:
+    """Validate ``browser_first_page`` start URL; return error message or ``None`` if valid."""
+    if not isinstance(raw_url, str):
+        return "must be an http:// or https:// URL"
+    text = raw_url.strip()
+    parsed = urlsplit(text)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return "must be a valid http:// or https:// URL"
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+    ):
+        return "start URL must not include username or password credentials"
+    try:
+        port = parsed.port
+    except ValueError:
+        return "start URL has an invalid port"
+    if port is not None:
+        default_port = 80 if scheme == "http" else 443
+        if port != default_port:
+            return f"start URL must use the default port for {scheme}://"
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    if not hostname:
+        return "must be a valid http:// or https:// URL"
+    if hostname not in simulated_hosts:
+        from simulate.services.browser_sites import _one_form
+
+        normalized_host = _one_form(hostname)
+        if normalized_host is None:
+            return (
+                f"first page host {hostname!r} must be a public domain or a declared "
+                "simulated website"
+            )
+        if allowed_sites and not _site_matches_allowed(normalized_host, allowed_sites):
+            return (
+                f"first page host {normalized_host!r} must match one of the configured "
+                "allowed sites"
+            )
+    return None
 
 
 def _is_safe_media_url(url: str) -> bool:
@@ -188,14 +247,19 @@ def _safe_float(
     return parsed
 
 
-def validate_surface_metadata(metadata: Mapping[str, Any] | None) -> None:
+def validate_surface_metadata(
+    metadata: Mapping[str, Any] | None,
+    *,
+    allowed_sites: list[str] | None = None,
+) -> None:
     """Validate Browser/CUA surface keys in job or environment metadata.
 
     Enforces exact ALK security boundaries at the Platform API edge:
     - ``browser_host_overrides``: exact public hostname -> loopback host:port only (SSRF-proof)
     - ``browser_local_world`` / ``browser_read_only_writes``: strict booleans
-    - ``browser_allowed_sites``: public domains or ``*.sub.domain`` (blocks IPs, internal suffixes, TLD wildcards)
-    - ``browser_first_page``: http/https public URL (or declared simulated host), never metadata/private IP or file://
+    - ``browser_allowed_sites``: validated strictly through ``browser_sites._in_one_form``
+    - ``browser_first_page``: http/https public URL (or declared simulated host), no userinfo,
+      default port only, and host must match allowed sites when configured
     - ``browser_viewport`` / ``desktop_environment``: bounded integer dimensions (rejects booleans)
     - ``surface_works_by``: ``"page"`` or ``"screen"``
     - ``simulated_sites``: validated host, name, seed, pages, and reset_seconds
@@ -209,23 +273,16 @@ def validate_surface_metadata(metadata: Mapping[str, Any] | None) -> None:
             if not isinstance(metadata[bool_key], bool):
                 errors[bool_key] = "must be a boolean"
 
+    normalized_allowed_sites: list[str] = list(allowed_sites or [])
     if (
         "browser_allowed_sites" in metadata
         and metadata["browser_allowed_sites"] is not None
     ):
-        sites = metadata["browser_allowed_sites"]
-        if not isinstance(sites, list) or not all(isinstance(s, str) for s in sites):
-            errors["browser_allowed_sites"] = "must be a list of domain patterns"
-        else:
-            for site in sites:
-                cleaned = site.strip().lower()
-                if not _is_site_pattern(cleaned):
-                    errors["browser_allowed_sites"] = (
-                        f"invalid or restricted site pattern {site!r} "
-                        "(must be a public domain like app.example.com or *.example.com; "
-                        "IP literals, internal hosts, and TLD wildcards are blocked)"
-                    )
-                    break
+        sites, err = _canonical_allowed_sites(metadata["browser_allowed_sites"])
+        if err is not None:
+            errors["browser_allowed_sites"] = err
+        elif sites is not None:
+            normalized_allowed_sites = sites
 
     simulated_hosts: set[str] = set()
     if (
@@ -314,18 +371,13 @@ def validate_surface_metadata(metadata: Mapping[str, Any] | None) -> None:
                 simulated_hosts.add(host)
 
     if "browser_first_page" in metadata and metadata["browser_first_page"]:
-        raw_url = metadata["browser_first_page"]
-        if not isinstance(raw_url, str):
-            errors["browser_first_page"] = "must be an http:// or https:// URL"
-        else:
-            parsed = urlsplit(raw_url.strip())
-            hostname = (parsed.hostname or "").lower().rstrip(".")
-            if parsed.scheme.lower() not in ("http", "https") or not hostname:
-                errors["browser_first_page"] = "must be a valid http:// or https:// URL"
-            elif hostname not in simulated_hosts and not _is_exact_host(hostname):
-                errors["browser_first_page"] = (
-                    f"first page host {hostname!r} must be a public domain or a declared simulated website"
-                )
+        url_error = _validate_start_url(
+            metadata["browser_first_page"],
+            simulated_hosts=simulated_hosts,
+            allowed_sites=normalized_allowed_sites,
+        )
+        if url_error is not None:
+            errors["browser_first_page"] = url_error
 
     if "browser_viewport" in metadata and metadata["browser_viewport"] is not None:
         _validate_viewport(metadata["browser_viewport"], "browser_viewport", errors)
@@ -372,6 +424,33 @@ def validate_surface_metadata(metadata: Mapping[str, Any] | None) -> None:
         raise SurfaceValidationError(errors)
 
 
+def _safe_browser_sites_from_payload(payload: Mapping[str, Any]) -> list[str] | None:
+    """Read canonical allowed sites from a payload via ``browser_sites_at_pin`` without crashing reads."""
+    from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    has_canonical_site_key = (
+        (
+            isinstance(payload.get("surface_overrides"), Mapping)
+            and "allowed_sites" in payload["surface_overrides"]
+        )
+        or (
+            isinstance(payload.get("browser"), Mapping)
+            and "allowed_sites" in payload["browser"]
+        )
+        or (
+            isinstance(payload.get("surface"), Mapping)
+            and "allowed_sites" in payload["surface"]
+        )
+    )
+    if not has_canonical_site_key:
+        return None
+    try:
+        return browser_sites_at_pin(payload)
+    except HostedHarnessError:
+        return None
+
+
 def effective_surface_metadata(payload: Mapping[str, Any] | None) -> dict[str, Any]:
     """Merge creation metadata with editable surface overrides without mutating creation provenance."""
     if not isinstance(payload, Mapping):
@@ -387,40 +466,71 @@ def effective_surface_metadata(payload: Mapping[str, Any] | None) -> dict[str, A
                 merged["desktop_environment"] = merged.get("browser_viewport") or True
             elif wb == "page":
                 merged["desktop_environment"] = False
+    canonical_sites = _safe_browser_sites_from_payload(payload)
+    if canonical_sites is not None:
+        merged["browser_allowed_sites"] = canonical_sites
     return merged
 
 
-def environment_needs_for_job(
-    payload: Mapping[str, Any] | None,
+def _desktop_flag_state(raw_desktop: Any) -> tuple[bool, bool]:
+    """Return ``(explicit_true, explicit_false)`` for ``desktop_environment``."""
+    if raw_desktop is True:
+        return True, False
+    if raw_desktop is False:
+        return False, True
+    if isinstance(raw_desktop, Mapping):
+        if not raw_desktop:
+            return False, False
+        enabled = raw_desktop.get("enabled", True)
+        if enabled is False:
+            return False, True
+        return bool(enabled), False
+    return False, False
+
+
+def detect_surface_kind(
+    metadata_or_payload: Mapping[str, Any] | None,
     contract: Mapping[str, Any] | None = None,
-) -> list[str]:
-    """Derive E2B sandbox ``environment_needs`` (e.g. ``["desktop"]`` or ``["browser"]``) from job payload + contract."""
-    meta = effective_surface_metadata(payload)
+    *,
+    is_payload: bool = False,
+) -> str | None:
+    """Single canonical rule for ``"desktop"``, ``"browser"``, or ``None``.
+
+    Handles ``desktop_environment={"enabled": False}`` and empty dicts consistently across
+    dispatch routing, environment detail projection, and list filtering.
+    """
+    from simulate.services.browser_sites import contract_environment_needs
+
+    if is_payload:
+        meta = effective_surface_metadata(metadata_or_payload)
+    else:
+        meta = (
+            dict(metadata_or_payload)
+            if isinstance(metadata_or_payload, Mapping)
+            else {}
+        )
+
     raw_contract = meta.get("contract")
     contract_map: Mapping[str, Any] = (
         contract
         if isinstance(contract, Mapping)
         else (raw_contract if isinstance(raw_contract, Mapping) else {})
     )
-    needs_raw = list(contract_map.get("environment_needs") or [])
-    if not needs_raw and isinstance(contract_map.get("how_it_runs"), Mapping):
-        needs_raw = list(contract_map["how_it_runs"].get("environment_needs") or [])
-    contract_needs = {str(n).strip().lower() for n in needs_raw if str(n).strip()}
+    contract_needs = contract_environment_needs(contract_map)
 
     works_by = str(meta.get("surface_works_by") or "").strip().lower()
-    raw_desktop = meta.get("desktop_environment")
+    desktop_true, desktop_false = _desktop_flag_state(meta.get("desktop_environment"))
     desktop_enabled = bool(
-        (raw_desktop is True)
-        or (isinstance(raw_desktop, Mapping) and raw_desktop.get("enabled", True))
+        desktop_true
         or works_by == "screen"
         or (
-            "desktop" in contract_needs
-            and raw_desktop is not False
+            ("desktop" in contract_needs or "computer" in contract_needs)
+            and not desktop_false
             and works_by != "page"
         )
     )
     if desktop_enabled:
-        return ["desktop"]
+        return "desktop"
 
     browser_enabled = bool(
         "browser" in contract_needs
@@ -428,11 +538,21 @@ def environment_needs_for_job(
         or meta.get("browser_allowed_sites")
         or meta.get("browser_local_world")
         or meta.get("browser_host_overrides")
+        or meta.get("browser_first_page")
         or meta.get("simulated_sites")
     )
     if browser_enabled:
-        return ["browser"]
-    return []
+        return "browser"
+    return None
+
+
+def environment_needs_for_job(
+    payload: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Derive E2B sandbox ``environment_needs`` (e.g. ``["desktop"]`` or ``["browser"]``) from job payload + contract."""
+    kind = detect_surface_kind(payload, contract=contract, is_payload=True)
+    return [kind] if kind else []
 
 
 def surface_summary_from_metadata(
@@ -441,29 +561,10 @@ def surface_summary_from_metadata(
 ) -> dict[str, Any] | None:
     """Project a UI-ready ``world.surface`` summary from job metadata + ALK contract."""
     meta = dict(metadata) if isinstance(metadata, Mapping) else {}
-    contract_map = dict(contract) if isinstance(contract, Mapping) else {}
-
-    needs = list(contract_map.get("environment_needs") or [])
-    if not needs and isinstance(contract_map.get("how_it_runs"), Mapping):
-        needs = list(contract_map["how_it_runs"].get("environment_needs") or [])
-
-    has_desktop = (
-        "desktop" in needs
-        or bool(meta.get("desktop_environment"))
-        or meta.get("surface_works_by") == "screen"
-    )
-    has_browser = (
-        "browser" in needs
-        or has_desktop
-        or bool(meta.get("browser_allowed_sites"))
-        or bool(meta.get("browser_host_overrides"))
-        or bool(meta.get("browser_local_world"))
-        or bool(meta.get("browser_first_page"))
-        or bool(meta.get("simulated_sites"))
-        or meta.get("surface_works_by") == "page"
-    )
-    if not has_browser and not has_desktop:
+    kind = detect_surface_kind(meta, contract=contract, is_payload=False)
+    if kind is None:
         return None
+    has_desktop = kind == "desktop"
 
     works_by = "screen" if has_desktop else "page"
     raw_vp = meta.get("browser_viewport") or (
@@ -500,15 +601,29 @@ def surface_summary_from_metadata(
         if isinstance(s, Mapping) and s.get("host"):
             host = str(s["host"]).strip().lower()
             seen_hosts.add(host)
+            raw_seed = s.get("seed")
+            seed_val = (
+                str(raw_seed).strip()
+                if isinstance(raw_seed, str) and raw_seed.strip()
+                else None
+            )
+            raw_reset = s.get("reset_seconds")
+            reset_val = (
+                _safe_float(raw_reset, -1.0)
+                if raw_reset is not None and not isinstance(raw_reset, bool)
+                else None
+            )
+            if reset_val is not None and reset_val < 0:
+                reset_val = None
             simulated_sites.append(
                 {
                     "name": str(s.get("name") or host),
                     "host": host,
-                    "seed": str(s.get("seed") or "Seed A"),
+                    "seed": seed_val,
                     "pages": _safe_int(
                         s.get("pages"), 1, min_value=1, max_value=MAX_SIMULATED_PAGES
                     ),
-                    "reset_seconds": _safe_float(s.get("reset_seconds"), 1.2),
+                    "reset_seconds": reset_val,
                 }
             )
     for host in overrides:
@@ -518,17 +633,18 @@ def surface_summary_from_metadata(
                 {
                     "name": h.split(".")[0].replace("-", " ").title(),
                     "host": h,
-                    "seed": "Seed A",
-                    "pages": 1,
-                    "reset_seconds": 1.2,
+                    "seed": None,
+                    "pages": None,
+                    "reset_seconds": None,
                 }
             )
 
-    allowed_sites = [
-        str(s).strip().lower()
-        for s in (meta.get("browser_allowed_sites") or [])
-        if str(s).strip()
-    ]
+    raw_allowed = meta.get("browser_allowed_sites")
+    allowed_sites = (
+        [str(s).strip().lower() for s in raw_allowed if str(s).strip()]
+        if isinstance(raw_allowed, list)
+        else []
+    )
 
     # Only mark readiness checks passed when backed by actual verification or configuration.
     verified_readiness = meta.get("surface_readiness_verified")
@@ -551,8 +667,22 @@ def surface_summary_from_metadata(
             "status": "configured" if configured_passed is not None else "pending",
         }
 
+    raw_max_parallel = meta.get("max_parallel_browsers")
+    max_parallel_browsers = (
+        _safe_int(
+            raw_max_parallel,
+            0,
+            min_value=1,
+            max_value=MAX_PARALLEL_BROWSERS,
+        )
+        if raw_max_parallel is not None and not isinstance(raw_max_parallel, bool)
+        else None
+    )
+    if max_parallel_browsers == 0:
+        max_parallel_browsers = None
+
     return {
-        "kind": "desktop" if has_desktop else "browser",
+        "kind": kind,
         "works_by": works_by,
         "viewport": viewport,
         "first_page": str(meta.get("browser_first_page") or ""),
@@ -563,12 +693,7 @@ def surface_summary_from_metadata(
         "action_limit": _safe_int(
             meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
         ),
-        "max_parallel_browsers": _safe_int(
-            meta.get("max_parallel_browsers"),
-            25,
-            min_value=1,
-            max_value=MAX_PARALLEL_BROWSERS,
-        ),
+        "max_parallel_browsers": max_parallel_browsers,
         "readiness_checks": [
             _check_entry("opens_page", "Opens a page", None),
             _check_entry("isolated_browser", "One browser per task", None),
@@ -681,14 +806,66 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         or getattr(scenario_obj, "description", None)
         or ""
     )
-    persona_text = (
+    persona_raw = (
         visual_map.get("persona")
         or (timeline.get("persona") if isinstance(timeline, Mapping) else None)
-        or ""
+        or None
     )
-    expected_checks = visual_map.get("expected_checks") or (
+    persona_out: dict[str, Any] | None = None
+    if isinstance(persona_raw, Mapping):
+        p_name = str(persona_raw.get("name") or persona_raw.get("label") or "").strip()
+        p_role = str(persona_raw.get("role") or persona_raw.get("title") or "").strip()
+        p_desc = str(persona_raw.get("description") or "").strip()
+        if p_name or p_role:
+            persona_out = {"name": p_name or p_role}
+            if p_role:
+                persona_out["role"] = p_role
+            if p_desc:
+                persona_out["description"] = p_desc
+    elif isinstance(persona_raw, str) and persona_raw.strip():
+        persona_out = {"label": persona_raw.strip()}
+
+    raw_checks = visual_map.get("expected_checks") or (
         timeline.get("expected_checks") if isinstance(timeline, Mapping) else []
     )
+    normalized_checks: list[dict[str, Any]] = []
+    if isinstance(raw_checks, list):
+        for chk in raw_checks:
+            if isinstance(chk, Mapping):
+                chk_name = str(
+                    chk.get("name") or chk.get("label") or chk.get("check") or ""
+                ).strip()
+                if not chk_name:
+                    continue
+                entry: dict[str, Any] = {"name": chk_name}
+                if isinstance(chk.get("held"), bool):
+                    entry["held"] = chk["held"]
+                if isinstance(chk.get("judged"), bool):
+                    entry["judged"] = chk["judged"]
+                raw_reason = (
+                    chk.get("reason") or chk.get("detail") or chk.get("message")
+                )
+                if isinstance(raw_reason, str) and raw_reason.strip():
+                    entry["reason"] = raw_reason.strip()
+                normalized_checks.append(entry)
+            elif isinstance(chk, str) and chk.strip():
+                normalized_checks.append({"name": chk.strip()})
+
+    raw_vp = visual_map.get("viewport")
+    viewport = {
+        "width": _safe_int(
+            raw_vp.get("width") if isinstance(raw_vp, Mapping) else None,
+            DEFAULT_VIEWPORT["width"],
+            min_value=MIN_VIEWPORT_W,
+            max_value=MAX_VIEWPORT_W,
+        ),
+        "height": _safe_int(
+            raw_vp.get("height") if isinstance(raw_vp, Mapping) else None,
+            DEFAULT_VIEWPORT["height"],
+            min_value=MIN_VIEWPORT_H,
+            max_value=MAX_VIEWPORT_H,
+        ),
+    }
 
     return {
         "surface": str(surface or "browser"),
@@ -696,11 +873,9 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             visual_map.get("works_by") or ("screen" if surface == "desktop" else "page")
         ),
         "task": str(task_text).strip() or None,
-        "persona": str(persona_text).strip() or None,
-        "expected_checks": [str(c) for c in expected_checks if str(c).strip()]
-        if isinstance(expected_checks, list)
-        else [],
-        "viewport": visual_map.get("viewport") or DEFAULT_VIEWPORT,
+        "persona": persona_out,
+        "expected_checks": normalized_checks,
+        "viewport": viewport,
         "video_url": video_url or None,
         "steps": steps,
         "step_count": len(steps),

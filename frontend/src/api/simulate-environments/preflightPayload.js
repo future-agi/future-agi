@@ -170,10 +170,10 @@ function envelope(draft, name) {
     }
     const sites = String(bs.allowedSitesText || "")
       .split(",")
-      .map((s) => s.trim().toLowerCase())
+      .map((s) => s.trim().toLowerCase().replace(/\.$/, ""))
       .filter(Boolean);
     if (sites.length) {
-      payload.metadata.browser_allowed_sites = sites;
+      payload.browser = { allowed_sites: sites };
     }
     payload.metadata.browser_local_world = Boolean(bs.localWorld);
     payload.metadata.browser_read_only_writes = Boolean(bs.readOnlyWrites);

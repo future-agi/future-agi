@@ -679,19 +679,44 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
     expect(screen.queryByRole("tab", { name: "Chat analytics" })).not.toBeInTheDocument();
 
     const grid = screen.getByTestId("cua-telemetry-grid");
-    expect(grid).toHaveTextContent("Actions");
-    expect(grid).toHaveTextContent("10");
+    expect(grid).toHaveTextContent("10 actions · 3 keyframes");
     expect(grid).toHaveTextContent("Guard status");
-    expect(grid).toHaveTextContent("All passed");
+    expect(grid).toHaveTextContent("Clean");
     expect(grid).toHaveTextContent("Blocked attempts");
     expect(grid).toHaveTextContent("1280 × 800");
-    expect(grid).toHaveTextContent("Screenshots");
-    expect(grid).toHaveTextContent("3");
     expect(grid).toHaveTextContent("12.4s");
     expect(screen.queryByText("Talk ratio")).not.toBeInTheDocument();
     expect(screen.queryByText("Words")).not.toBeInTheDocument();
 
-    // Browser (Page) trial with flagged guards and failure sublayers
+    // Passed trial whose guard blocked an injection -> "Enforced (1 blocked)", not "Violated"
+    mocks.callDetail = {
+      turns: [],
+      stats: {},
+      durationS: 14.0,
+      visualEvidence: {
+        surface: "desktop",
+        works_by: "screen",
+        viewport: { width: 1280, height: 800 },
+        steps: [{ step: 1, action: "click" }],
+        screenshots: [{ step: 1, url: "/media/s1.png" }],
+        cua_guards: {
+          passed_guards: true,
+          cdp_blocked_count: 1,
+          egress_blocked_count: 0,
+        },
+      },
+    };
+    rerender(
+      <ChatCallDrawer
+        task={{ id: "trial-enforced-1", status: "passed" }}
+        onClose={vi.fn()}
+      />,
+    );
+    const enforcedGrid = screen.getByTestId("cua-telemetry-grid");
+    expect(enforcedGrid).toHaveTextContent("Enforced (1 blocked)");
+    expect(enforcedGrid).not.toHaveTextContent("Violated");
+
+    // Browser (Page) trial with violated guards and failure sublayers
     mocks.callDetail = {
       turns: [],
       stats: { words: 22, aiPct: 50, userPct: 50 },
@@ -718,7 +743,7 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
     );
     expect(screen.getByText("Browser (Page)")).toBeInTheDocument();
     const browserGrid = screen.getByTestId("cua-telemetry-grid");
-    expect(browserGrid).toHaveTextContent("Guard flagged");
+    expect(browserGrid).toHaveTextContent("Violated");
     expect(browserGrid).toHaveTextContent("2");
     expect(browserGrid).toHaveTextContent("Failure sublayers");
     expect(browserGrid).toHaveTextContent("cdp_guard, egress_policy");

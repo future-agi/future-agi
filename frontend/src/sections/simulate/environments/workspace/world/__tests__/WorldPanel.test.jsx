@@ -496,7 +496,7 @@ describe("WorldPanel", () => {
 
     it("persists added allowed site via updateHarnessEnvironmentSurfaceSites and invalidates query cache", async () => {
       vi.mocked(updateHarnessEnvironmentSurfaceSites).mockResolvedValueOnce({
-        ok: true,
+        surface: { allowed_sites: ["docs.acme.com", "checkout.stripe.com"] },
       });
       const queryClient = new QueryClient();
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -508,13 +508,16 @@ describe("WorldPanel", () => {
         </QueryClientProvider>,
       );
 
-      await user.type(screen.getByTestId("allow-site-input"), "*.stripe.com");
+      await user.type(
+        screen.getByTestId("allow-site-input"),
+        "checkout.stripe.com",
+      );
       await user.click(screen.getByTestId("allow-site-button"));
 
       expect(updateHarnessEnvironmentSurfaceSites).toHaveBeenCalledTimes(1);
       expect(updateHarnessEnvironmentSurfaceSites).toHaveBeenCalledWith(
         "env-cua-1",
-        { browser_allowed_sites: ["docs.acme.com", "*.stripe.com"] },
+        { browser_allowed_sites: ["docs.acme.com", "checkout.stripe.com"] },
       );
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["harness-environment", "env-cua-1"],
@@ -522,6 +525,27 @@ describe("WorldPanel", () => {
       expect(enqueueSnackbar).toHaveBeenCalledWith("Allowed sites updated", {
         variant: "success",
       });
+    });
+
+    it("shows accurate browser/desktop surface action copy instead of 'the world answers none of them'", () => {
+      render(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: { ...surfaceEnv.worldSurface, kind: "browser", works_by: "page" },
+            toolStatus: [
+              status("click", "surface"),
+              status("type", "surface"),
+              status("navigate", "surface"),
+            ],
+          }}
+          backed
+        />,
+      );
+      expect(
+        screen.getByText("3 browser actions run against simulated sites."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/answers none of them/i)).toBeNull();
     });
 
     it("hides allow-site editor when locked or when viewer cannot edit", () => {

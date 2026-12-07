@@ -724,6 +724,9 @@ SELECT ce.id, ce.status, ce.duration_seconds,
     AND NOT t.deleted AND t.job_id = ANY(%s::uuid[])),
   NULLIF(ce.call_metadata ->> 'harness_scenario_key', ''),
   NULLIF(ce.call_metadata ->> 'use_case', ''),
+  NULLIF(ce.call_metadata #>> '{{surface_task,category}}', ''),
+  NULLIF(s.metadata #>> '{{surface_task,category}}', ''),
+  (ce.call_metadata ? 'alk_visual_artifacts'),
   NULLIF(ce.call_metadata ->> 'goal', ''),
   NULLIF(ce.call_metadata #>> '{{row_data,use_case}}', ''),
   NULLIF(ce.call_metadata #>> '{{row_data,goal}}', ''),
@@ -786,9 +789,15 @@ def _member_values(content: Any) -> dict[str, Any]:
     coverage = (
         content.get("coverage") if isinstance(content.get("coverage"), dict) else {}
     )
+    surface_task = (
+        content.get("surface_task")
+        if isinstance(content.get("surface_task"), dict)
+        else {}
+    )
     sub_goals = content.get("sub_goals")
     return {
         "use_case": _text_or_none(content.get("use_case")),
+        "surface_category": _text_or_none(surface_task.get("category")),
         "name": _text_or_none(content.get("name")),
         "instruction": _text_or_none(content.get("instruction")),
         "persona_name": _text_or_none(persona.get("name")),
@@ -1084,12 +1093,37 @@ def scan_call_values(
             row["result_scenario_name"] = values["name"] or ""
             row["result_situation"] = values["instruction"] or ""
         # Twin: ``result_goal``'s Coalesce in run_results_v3_queries; change both.
+        meta_use_case, meta_call_cat, meta_scen_cat, has_visual, *meta_tail = (
+            metadata_goals
+        )
+        visual_name = (
+            next(
+                (
+                    v
+                    for v in (
+                        None if values is None else _not_empty(values["name"]),
+                        _not_empty(fallbacks[2]),
+                    )
+                    if v is not None
+                ),
+                None,
+            )
+            if has_visual
+            else None
+        )
         row["result_goal"] = next(
             (
                 value
                 for value in (
                     None if values is None else _not_empty(values["use_case"]),
-                    *metadata_goals,
+                    None
+                    if values is None
+                    else _not_empty(values.get("surface_category")),
+                    meta_use_case,
+                    meta_call_cat,
+                    meta_scen_cat,
+                    visual_name,
+                    *meta_tail,
                 )
                 if value is not None
             ),

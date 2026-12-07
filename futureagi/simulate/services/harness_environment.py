@@ -13,6 +13,7 @@ new is computed at read time, and no field is invented when its source is absent
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -514,28 +515,15 @@ def _contract_contains_q(need: dict[str, Any]) -> Q:
 
 
 def _payload_has_desktop(payload: dict[str, Any] | None) -> bool:
-    meta = (payload or {}).get("metadata")
-    if not isinstance(meta, dict):
-        return False
-    return (
-        bool(meta.get("desktop_environment"))
-        or meta.get("surface_works_by") == "screen"
-    )
+    from simulate.services.browser_surface import detect_surface_kind
+
+    return detect_surface_kind(payload, is_payload=True) == "desktop"
 
 
 def _payload_has_browser(payload: dict[str, Any] | None) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    meta = payload.get("metadata")
-    if isinstance(meta, dict) and (
-        meta.get("surface_works_by") == "page"
-        or bool(meta.get("browser_local_world"))
-        or bool(meta.get("browser_allowed_sites"))
-        or bool(meta.get("simulated_sites"))
-    ):
-        return True
-    browser = payload.get("browser")
-    return isinstance(browser, dict) and bool(browser.get("allowed_sites"))
+    from simulate.services.browser_surface import detect_surface_kind
+
+    return detect_surface_kind(payload, is_payload=True) == "browser"
 
 
 def _needs_browser_q() -> Q:
@@ -565,6 +553,7 @@ def _needs_computer_q() -> Q:
         Q(payload__metadata__desktop_environment__isnull=False)
         & ~Q(payload__metadata__desktop_environment=False)
         & ~Q(payload__metadata__desktop_environment={})
+        & ~Q(payload__metadata__desktop_environment__enabled=False)
     )
     return (
         _contract_contains_q(_NEEDS_DESKTOP)
@@ -817,11 +806,29 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
     )
 
 
+_RAW_SIMULATION_SLUG_RE = re.compile(r"^simulation-[0-9a-f]{6,}$", re.IGNORECASE)
+
+
+def _display_agent_name(
+    raw_name: str | None, job: HostedHarnessJob | None = None
+) -> str | None:
+    if raw_name and not _RAW_SIMULATION_SLUG_RE.match(raw_name.strip()):
+        return raw_name
+    if job is not None and isinstance(job.payload, dict):
+        meta = job.payload.get("metadata")
+        if isinstance(meta, dict):
+            meta_name = str(meta.get("agent_name") or "").strip()
+            if meta_name and not _RAW_SIMULATION_SLUG_RE.match(meta_name):
+                return meta_name
+    return raw_name or None
+
+
 def _agents_by_run_test(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
+    jobs_by_run_test = {job.run_test_id: job for job in jobs if job.run_test_id}
     run_tests = RunTest.objects.filter(
-        id__in=[job.run_test_id for job in jobs if job.run_test_id],
+        id__in=list(jobs_by_run_test),
         deleted=False,
         agent_definition__isnull=False,
     ).select_related("agent_definition")
@@ -831,7 +838,9 @@ def _agents_by_run_test(
         if agent is not None:
             agents[run_test.id] = {
                 "id": str(agent.id),
-                "name": agent.agent_name or None,
+                "name": _display_agent_name(
+                    agent.agent_name or None, jobs_by_run_test.get(run_test.id)
+                ),
             }
     return agents
 
@@ -2317,7 +2326,7 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         version = definition.active_version
     return {
         "id": str(definition.id),
-        "name": definition.agent_name or None,
+        "name": _display_agent_name(definition.agent_name or None, job),
         "provider": definition.provider or None,
         "versions_count": definition.version_count,
         "active_version": f"v{version.version_number}" if version else None,
@@ -2428,27 +2437,104 @@ def _world_section_with_surface(
 def update_environment_surface_sites(
     job: HostedHarnessJob,
     updates: dict[str, Any],
+    *,
+    user: Any = None,
 ) -> dict[str, Any] | None:
-    """Atomically update editable Browser/CUA surface overrides without mutating creation provenance."""
+    """Atomically update editable Browser/CUA surface settings through the single strict validator.
+
+    Routes allowed sites through ``browser_sites._in_one_form`` and writes canonical
+    ``payload["browser"]["allowed_sites"]`` (clearing legacy site override keys), validates
+    resolved sandbox egress before saving, and enforces ``assert_benchmark_mutable``.
+    Leaves ``environment_version`` and its content hash untouched so cached bundles remain
+    valid; prior runs preserve their own snapshot on their run payload for reruns.
+    """
     from django.db import transaction
     from django.utils import timezone
 
+    from simulate.services.browser_sites import _in_one_form, browser_sites_at_pin
     from simulate.services.browser_surface import (
+        SurfaceValidationError,
         effective_surface_metadata,
         surface_summary_from_metadata,
         validate_surface_metadata,
     )
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_gateway import (
+        _known_simulator_egress_inputs,
+        _resolved_egress_domains,
+        _validate_resolved_egress_domains,
+    )
+    from simulate.services.hosted_sandbox import sandbox_egress_domain_limit
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
 
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             pk=job.pk
         )
+        assert_benchmark_mutable(locked)
+
         payload = dict(locked.payload or {})
         existing_overrides = dict(payload.get("surface_overrides") or {})
-        new_overrides = {**existing_overrides, **updates}
-        merged = {**effective_surface_metadata(payload), **new_overrides}
-        validate_surface_metadata(merged)
-        payload["surface_overrides"] = new_overrides
+        incoming = dict(updates)
+
+        # Canonicalize allowed sites via the single strict browser_sites validator.
+        canonical_sites: list[str] | None = None
+        if "browser_allowed_sites" in incoming or "allowed_sites" in incoming:
+            raw_sites = (
+                incoming.pop("browser_allowed_sites")
+                if "browser_allowed_sites" in incoming
+                else incoming.pop("allowed_sites")
+            )
+            try:
+                canonical_sites = _in_one_form(raw_sites)
+            except HostedHarnessError as exc:
+                raise SurfaceValidationError(
+                    {"browser_allowed_sites": exc.message}
+                ) from exc
+            existing_overrides.pop("browser_allowed_sites", None)
+            existing_overrides.pop("allowed_sites", None)
+            browser_block = (
+                dict(payload["browser"])
+                if isinstance(payload.get("browser"), dict)
+                else {}
+            )
+            browser_block["allowed_sites"] = canonical_sites
+            payload["browser"] = browser_block
+        else:
+            canonical_sites = browser_sites_at_pin(payload)
+
+        new_overrides = {**existing_overrides, **incoming}
+        if new_overrides:
+            payload["surface_overrides"] = new_overrides
+        else:
+            payload.pop("surface_overrides", None)
+
+        merged = effective_surface_metadata(payload)
+        validate_surface_metadata(merged, allowed_sites=canonical_sites)
+
+        # Validate that the updated sites fit within the sandbox provider's egress limit.
+        effective_sites = browser_sites_at_pin(payload)
+        agent_block = payload.get("agent") or {}
+        secret_refs = (
+            agent_block.get("secret_refs") if isinstance(agent_block, dict) else None
+        ) or {}
+        target_inputs = {str(alias): "" for alias in secret_refs}
+        try:
+            resolved_domains = _resolved_egress_domains(
+                payload,
+                target_inputs,
+                _known_simulator_egress_inputs(),
+                None,
+                browser_sites=effective_sites,
+            )
+            _validate_resolved_egress_domains(
+                resolved_domains, max_domains=sandbox_egress_domain_limit()
+            )
+        except HostedHarnessError as exc:
+            raise SurfaceValidationError(
+                {"browser_allowed_sites": exc.message}
+            ) from exc
+
         locked.payload = payload
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=["payload", "content_updated_at", "updated_at"])

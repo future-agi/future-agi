@@ -3028,9 +3028,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": "Environment not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(job)
         try:
             surface = update_environment_surface_sites(
-                job, dict(request.validated_data)
+                job,
+                dict(request.validated_data),
+                user=getattr(request, "user", None)
+                if getattr(getattr(request, "user", None), "is_authenticated", False)
+                else None,
             )
         except SurfaceValidationError as exc:
             return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)

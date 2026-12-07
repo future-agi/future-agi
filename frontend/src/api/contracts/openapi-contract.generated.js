@@ -179720,9 +179720,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           description:
-            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
           type: "string",
-          enum: ["simulated", "in_process", "unsupported", "unknown"],
+          enum: [
+            "simulated",
+            "in_process",
+            "surface",
+            "unsupported",
+            "unknown",
+          ],
         },
         status_label: {
           title: "Status label",

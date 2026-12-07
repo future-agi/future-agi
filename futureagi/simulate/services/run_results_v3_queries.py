@@ -1177,7 +1177,46 @@ def run_calls_queryset(
                 TextField(),
                 empty=Value(""),
             ),
+            *(
+                (
+                    NullIf(
+                        Subquery(
+                            member.values(level=_member_level("surface_task.category"))[
+                                :1
+                            ],
+                            output_field=TextField(),
+                        ),
+                        Value(""),
+                    ),
+                )
+                if member is not None
+                else ()
+            ),
             _json_text("call_metadata", "use_case"),
+            _json_text("call_metadata", "surface_task", "category"),
+            _json_text("scenario__metadata", "surface_task", "category"),
+            Case(
+                When(
+                    call_metadata__has_key="alk_visual_artifacts",
+                    then=(
+                        Coalesce(
+                            NullIf(
+                                Subquery(
+                                    member.values(level=_member_level("name"))[:1],
+                                    output_field=TextField(),
+                                ),
+                                Value(""),
+                            ),
+                            NullIf(F("scenario__name"), Value("")),
+                            output_field=TextField(),
+                        )
+                        if member is not None
+                        else NullIf(F("scenario__name"), Value(""))
+                    ),
+                ),
+                default=Value(None, output_field=TextField()),
+                output_field=TextField(),
+            ),
             _json_text("call_metadata", "goal"),
             _json_text("call_metadata", "row_data", "use_case"),
             _json_text("call_metadata", "row_data", "goal"),

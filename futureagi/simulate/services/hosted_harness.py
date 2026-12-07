@@ -604,7 +604,7 @@ def create_selected_harness_run(
             # pairing is.
             values_gate(early.runtime, generated=generated)
             # Once, here, before the lock: it reads the agent's contract from storage.
-            refuse_unpaired_pins(environment, early)
+            refuse_unpaired_pins(environment, early, rerun_of=rerun_of)
             paired = early
             if planned is not None:
                 require_pair_runnable(environment, early)
@@ -687,7 +687,7 @@ def create_selected_harness_run(
             paired is None or not _same_pair(resolved, paired)
         ):
             # Checked before the lock unless the pins moved since, or were not resolved then.
-            refuse_unpaired_pins(environment, resolved)
+            refuse_unpaired_pins(environment, resolved, rerun_of=rerun_of)
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -788,7 +788,7 @@ def create_selected_harness_run(
             own_credential_set,
         )
 
-        child_payload = json.loads(json.dumps(environment.payload))
+        child_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
         if (
             pins is not None
             and pins.runtime is not None
@@ -1489,8 +1489,40 @@ def all_run_keys(
     return [key for key in ordered if key not in left_out]
 
 
+def _resolved_surface_payload(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | _RunPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
+) -> dict[str, Any]:
+    """Return a deep copy of ``environment.payload`` with any rerun surface snapshot applied.
+
+    Shared by ``refuse_unpaired_pins`` and ``create_selected_harness_run`` so the browser
+    pairing guard always inspects the exact site list the run will execute with.
+    """
+    raw_payload = json.loads(json.dumps(environment.payload or {}))
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    if (
+        pins is not None
+        and pins.rerun_of is not None
+        and rerun_of is not None
+        and getattr(pins.environment_version, "id", None)
+        == getattr(rerun_of, "environment_version_id", None)
+    ):
+        rerun_payload = rerun_of.payload or {}
+        for key in ("browser", "surface_overrides"):
+            if key in rerun_payload:
+                payload[key] = json.loads(json.dumps(rerun_payload[key]))
+            else:
+                payload.pop(key, None)
+    return payload
+
+
 def refuse_unpaired_pins(
-    environment: HostedHarnessJob, pins: ResolvedPins | None
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
 ) -> None:
     """Refuse pins that pair an agent needing a browser with an environment version naming no
     sites: only a compatible pair runs.
@@ -1505,9 +1537,10 @@ def refuse_unpaired_pins(
         refuse_unpaired_browser_agent,
     )
 
+    effective_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
     refuse_unpaired_browser_agent(
         getattr(pins.agent_version, "id", None),
-        browser_sites_at_pin(environment.payload),
+        browser_sites_at_pin(effective_payload),
     )
 
 
@@ -5182,6 +5215,40 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             completed_calls=calls_completed,
             failed_calls=calls_failed,
         )
+        # When every counted call in the run has reached a terminal state while the run
+        # is still in a transport status (pending/queued/running), transition it cleanly
+        # to EVALUATING and trigger settlement so a missed RUNNING update or terminal job
+        # poll cannot leave the run stuck on Queued with an active Stop button.
+        execution_state = (
+            TestExecution.no_workspace_objects.filter(id=locked_job.test_execution_id)
+            .values("status", "total_calls")
+            .first()
+        )
+        terminal_calls = calls_completed + calls_failed
+        if (
+            execution_state is not None
+            and execution_state["status"] in TRANSPORT_RUN_STATUSES
+            and terminal_calls > 0
+            and (execution_state["total_calls"] or 0) > 0
+            and terminal_calls >= int(execution_state["total_calls"])
+            and not CallExecution.no_workspace_objects.filter(
+                test_execution_id=locked_job.test_execution_id,
+                status__in=(
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
+                    CallExecution.CallStatus.ONGOING,
+                ),
+            ).exists()
+        ):
+            moved = TestExecution.no_workspace_objects.filter(
+                id=locked_job.test_execution_id,
+                status__in=TRANSPORT_RUN_STATUSES,
+            ).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                error_reason=None,
+            )
+            if moved:
+                settle_run_after_commit(locked_job.test_execution_id)
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".

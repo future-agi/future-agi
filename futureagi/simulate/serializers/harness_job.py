@@ -899,6 +899,32 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                         }
                     }
                 )
+        # Cross-field check: when browser.allowed_sites is supplied alongside metadata.browser_first_page,
+        # validate start URL against the canonical browser.allowed_sites list.
+        browser_block = attrs.get("browser")
+        metadata_block = attrs.get("metadata")
+        if isinstance(browser_block, dict) and isinstance(metadata_block, dict):
+            raw_browser_sites = browser_block.get("allowed_sites")
+            if raw_browser_sites is not None and metadata_block.get(
+                "browser_first_page"
+            ):
+                from simulate.services.browser_surface import (
+                    SurfaceValidationError,
+                    _canonical_allowed_sites,
+                    validate_surface_metadata,
+                )
+
+                normalized_sites, site_err = _canonical_allowed_sites(raw_browser_sites)
+                if site_err is None and normalized_sites is not None:
+                    try:
+                        validate_surface_metadata(
+                            metadata_block, allowed_sites=normalized_sites
+                        )
+                    except SurfaceValidationError as exc:
+                        raise serializers.ValidationError(
+                            {"metadata": exc.errors}
+                        ) from exc
+
         # An alias may not appear in BOTH the inline plaintext
         # source.environment_values (Channel 1) and agent.secret_refs — only
         # here are both operands visible (secret_refs lives on the sibling agent).

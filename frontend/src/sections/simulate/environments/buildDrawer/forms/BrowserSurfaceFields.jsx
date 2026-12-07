@@ -21,32 +21,90 @@ const VIEWPORT_PRESETS = [
   { id: "1024x768", label: "Compact · 1024 × 768", width: 1024, height: 768 },
 ];
 
-const INTERNAL_SUFFIXES = [
-  ".internal",
-  ".local",
-  ".localhost",
-  ".home.arpa",
-  ".intranet",
-  ".corp",
-  ".lan",
-];
-const EXACT_HOST_RE =
-  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+export const MAX_BROWSER_SITES = 10;
+
+const LOCAL_TLDS = new Set([
+  "localhost",
+  "internal",
+  "local",
+  "lan",
+  "localdomain",
+  "svc",
+  "arpa",
+  "test",
+  "invalid",
+  "example",
+  "onion",
+  "alt",
+  "intranet",
+  "corp",
+]);
+// Common two-label public suffixes that must never be entered as a bare site.
+const BARE_PUBLIC_SUFFIXES = new Set([
+  "co.uk",
+  "org.uk",
+  "gov.uk",
+  "ac.uk",
+  "com.au",
+  "net.au",
+  "org.au",
+  "co.nz",
+  "co.jp",
+  "co.kr",
+  "co.in",
+  "com.br",
+  "com.cn",
+  "com.mx",
+  "com.sg",
+  "com.hk",
+  "com.tw",
+  "github.io",
+  "appspot.com",
+  "herokuapp.com",
+]);
+const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const NUMBER_LABEL_RE = /^(?:[0-9]+|0x[0-9a-f]*)$/;
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 export function isValidPublicSitePattern(raw) {
-  const s = String(raw || "").trim().toLowerCase().replace(/\.$/, "");
-  if (!s || s.length > 253) return false;
-  const base = s.startsWith("*.") ? s.slice(2) : s;
-  if (s.startsWith("*.") && !base.includes(".")) return false;
-  if (!base || !base.includes(".") || IPV4_RE.test(base) || base.includes(":")) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 253) return false;
+  // Reject wildcards, trailing dots, schemes, paths, ports, credentials, and whitespace.
+  if (
+    trimmed.startsWith("*.") ||
+    trimmed.includes("*") ||
+    trimmed.endsWith(".") ||
+    trimmed.includes("..") ||
+    /[\s/:@?#]/.test(trimmed)
+  ) {
     return false;
   }
-  if (INTERNAL_SUFFIXES.some((suf) => base.endsWith(suf))) return false;
-  return EXACT_HOST_RE.test(base);
+  let host;
+  try {
+    // Runs standard URL/UTS-46 IDNA validation (rejects invalid IDN and punycode).
+    host = new URL(`http://${trimmed}`).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!host || host.length > 253 || !host.includes(".") || host.endsWith(".")) {
+    return false;
+  }
+  if (IPV4_RE.test(host) || host.includes(":")) return false;
+  if (BARE_PUBLIC_SUFFIXES.has(host)) return false;
+  const labels = host.split(".");
+  if (labels.length < 2) return false;
+  if (!labels.every((label) => LABEL_RE.test(label))) return false;
+  // Reject malformed punycode labels like xn-- or xn--zz that fail decoding.
+  if (labels.some((label) => label.startsWith("xn--") && label.length <= 4)) {
+    return false;
+  }
+  const last = labels[labels.length - 1];
+  if (NUMBER_LABEL_RE.test(last) || LOCAL_TLDS.has(last)) return false;
+  return true;
 }
 
-export function validateFirstPageUrl(raw) {
+export function validateFirstPageUrl(raw, allowedSites = []) {
   const trimmed = String(raw || "").trim();
   if (!trimmed) return "";
   try {
@@ -54,9 +112,28 @@ export function validateFirstPageUrl(raw) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return "Must start with http:// or https://";
     }
+    if (parsed.username || parsed.password) {
+      return "Start URL must not include username or password credentials";
+    }
+    if (parsed.port) {
+      const isDefaultPort =
+        (parsed.protocol === "http:" && parsed.port === "80") ||
+        (parsed.protocol === "https:" && parsed.port === "443");
+      if (!isDefaultPort) {
+        return "Start URL must use the default port (80 for http, 443 for https)";
+      }
+    }
     const host = parsed.hostname.toLowerCase();
     if (!isValidPublicSitePattern(host)) {
-      return "Enter a valid website domain (IP addresses and internal hosts are blocked)";
+      return "Enter a valid public website domain (IP addresses, wildcards, and internal hosts are blocked)";
+    }
+    if (Array.isArray(allowedSites) && allowedSites.length > 0) {
+      const normalizedAllowed = allowedSites
+        .map((s) => String(s || "").trim().toLowerCase().replace(/\.$/, ""))
+        .filter(Boolean);
+      if (normalizedAllowed.length > 0 && !normalizedAllowed.includes(host)) {
+        return `Start URL host (${host}) must match one of the allowed sites`;
+      }
     }
     return "";
   } catch {
@@ -111,18 +188,25 @@ export default function BrowserSurfaceFields({ value, onChange }) {
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-  const firstPageError = validateFirstPageUrl(state.firstPage);
+  const firstPageError = validateFirstPageUrl(
+    state.firstPage,
+    state.localWorld ? [] : allowedSites,
+  );
 
   const handleAddSite = () => {
     const cleaned = siteInput.trim().toLowerCase();
     if (!cleaned) return;
     if (!isValidPublicSitePattern(cleaned)) {
-      setSiteError("Enter a domain like app.example.com or *.stripe.com");
+      setSiteError("Enter a public host name like app.example.com (no wildcards, ports, or internal hosts)");
       return;
     }
     if (allowedSites.includes(cleaned)) {
       setSiteInput("");
       setSiteError("");
+      return;
+    }
+    if (allowedSites.length >= MAX_BROWSER_SITES) {
+      setSiteError(`At most ${MAX_BROWSER_SITES} allowed sites can be configured`);
       return;
     }
     patch({ allowedSitesText: [...allowedSites, cleaned].join(", ") });
@@ -223,7 +307,7 @@ export default function BrowserSurfaceFields({ value, onChange }) {
 
           <FieldGroup
             label="Allowed sites"
-            hint="Public domains or *.domain patterns this agent is allowed to reach."
+            hint={`Public host names (up to ${MAX_BROWSER_SITES}) this agent is allowed to reach.`}
           >
             {allowedSites.length > 0 ? (
               <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
@@ -242,7 +326,7 @@ export default function BrowserSurfaceFields({ value, onChange }) {
               <TextField
                 size="small"
                 fullWidth
-                placeholder="app.example.com or *.stripe.com"
+                placeholder="app.example.com"
                 value={siteInput}
                 error={Boolean(siteError)}
                 helperText={siteError || undefined}

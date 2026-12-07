@@ -10,9 +10,11 @@ import {
 
 import Iconify from "src/components/iconify";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
+import { TruncTooltip } from "../../../scenarios/ScenarioTableCells";
 import {
   GROUP_METRIC_COLUMNS,
   HEAD_ROW_PX,
+  TRACE_HEAD_WIDTH,
   evalGrading,
   isBad,
   neutralCheckboxSx,
@@ -239,7 +241,7 @@ export default function TraceGroupHeaderRow({
       direction="row"
       alignItems="center"
       spacing={1.25}
-      sx={{ minWidth: 0 }}
+      sx={{ minWidth: 0, maxWidth: "100%" }}
     >
       <Iconify
         icon={
@@ -250,16 +252,21 @@ export default function TraceGroupHeaderRow({
         width={13}
         sx={{ color: "text.subtitle", flexShrink: 0 }}
       />
-      <Typography
-        noWrap
-        sx={{
-          typography: "s2",
-          fontWeight: "fontWeightSemiBold",
-          color: "text.primary",
-        }}
-      >
-        {group.label}
-      </Typography>
+      <TruncTooltip title={group.label}>
+        <Typography
+          noWrap
+          data-testid="trace-group-label"
+          sx={{
+            typography: "s2",
+            fontWeight: "fontWeightSemiBold",
+            color: "text.primary",
+            minWidth: 0,
+            flex: 1,
+          }}
+        >
+          {group.label}
+        </Typography>
+      </TruncTooltip>
     </Stack>
   );
 
@@ -292,12 +299,36 @@ export default function TraceGroupHeaderRow({
         </TableCell>
       )}
       {descColumns.length === 0 ? (
-        <TableCell sx={{ ...cellSx, pl: 2, overflow: "hidden" }}>
+        <TableCell
+          data-testid="trace-group-label-cell"
+          sx={{
+            ...cellSx,
+            pl: 2,
+            overflow: "hidden",
+            width: TRACE_HEAD_WIDTH.callDetails,
+            maxWidth: TRACE_HEAD_WIDTH.callDetails,
+          }}
+        >
           {label}
         </TableCell>
       ) : (
         descColumns.map((key, i) => (
-          <TableCell key={key} sx={{ ...cellSx, overflow: "hidden" }}>
+          <TableCell
+            key={key}
+            data-testid={i === 0 ? "trace-group-label-cell" : undefined}
+            sx={{
+              ...cellSx,
+              overflow: "hidden",
+              ...(i === 0
+                ? {
+                    width:
+                      TRACE_HEAD_WIDTH[key] || TRACE_HEAD_WIDTH.callDetails,
+                    maxWidth:
+                      TRACE_HEAD_WIDTH[key] || TRACE_HEAD_WIDTH.callDetails,
+                  }
+                : {}),
+            }}
+          >
             {i === 0 ? (
               label
             ) : (

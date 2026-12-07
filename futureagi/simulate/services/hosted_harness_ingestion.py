@@ -178,7 +178,9 @@ _VISUAL_ARTIFACT_KINDS = (
     "screenshot",
 )
 _RECORDING_ARTIFACT_KINDS = _AUDIO_RECORDING_ARTIFACT_KINDS | {"recording_video"}
-_PRIVATE_MEDIA_ARTIFACT_KINDS = frozenset({"screenshot", "video", "recording_video"})
+_PRIVATE_MEDIA_ARTIFACT_KINDS = frozenset(
+    {"screenshot", "video", "recording_video", "visual_timeline", "cua_guards"}
+)
 
 
 def artifact_read_url(
@@ -541,55 +543,53 @@ def ingest_artifact(
         # storage is unavailable or rejects the object.
         temporary.close()
 
-    budget_exceeded = False
-    with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
-        try:
-            artifact = HostedHarnessArtifact.no_workspace_objects.create(
-                job=job,
-                sha256=digest,
-                kind=kind,
-                size=size,
-                content_type=content_type,
-                object_key=object_key,
-                scenario_key=scenario_key,
+    try:
+        with transaction.atomic():
+            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=attempt.job_id
             )
-        except IntegrityError:
-            artifact = HostedHarnessArtifact.no_workspace_objects.get(
-                job=job, sha256=digest
-            )
-            return artifact, False
-        # The first budget check is only an early rejection. Other scenario uploads can finish
-        # while this artifact is being streamed to object storage, so repeat the decision while
-        # holding the job row lock immediately before accounting bytes.
-        absolute_budget = int(job.max_artifact_bytes * 1.1)
-        if job.uploaded_artifact_bytes + size > absolute_budget:
-            budget_exceeded = True
-        else:
+            try:
+                with transaction.atomic():
+                    artifact = HostedHarnessArtifact.no_workspace_objects.create(
+                        job=job,
+                        sha256=digest,
+                        kind=kind,
+                        size=size,
+                        content_type=content_type,
+                        object_key=object_key,
+                        scenario_key=scenario_key,
+                    )
+            except IntegrityError:
+                artifact = HostedHarnessArtifact.no_workspace_objects.get(
+                    job=job, sha256=digest
+                )
+                return artifact, False
+            # The first budget check is only an early rejection. Other scenario uploads can finish
+            # while this artifact is being streamed to object storage, so repeat the decision while
+            # holding the job row lock immediately before accounting bytes. Raise inside the atomic
+            # block so the artifact row is rolled back and never left dangling on budget overflow.
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                raise HostedHarnessError(
+                    "artifact_budget_exceeded",
+                    "artifact exceeds the remaining job upload budget",
+                    status_code=413,
+                )
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             return artifact, True
-
-    # The object was uploaded before the final accounting lock. Remove a rejected unique object
-    # so a losing concurrent upload does not leave untracked storage behind. Cleanup is best effort
-    # because the budget rejection itself must remain authoritative if storage is degraded.
-    if budget_exceeded:
-        try:
-            get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
-        except Exception:  # noqa: BLE001
-            logger.warning(
-                "failed to remove over-budget harness artifact", exc_info=True
-            )
-        raise HostedHarnessError(
-            "artifact_budget_exceeded",
-            "artifact exceeds the remaining job upload budget",
-            status_code=413,
-        )
-    raise HostedHarnessError(
-        "artifact_ingest_failed", "artifact could not be accounted", status_code=500
-    )
+    except HostedHarnessError as exc:
+        if exc.code == "artifact_budget_exceeded":
+            # The object was uploaded before the final accounting lock. Remove a rejected unique
+            # object so a losing concurrent upload does not leave untracked storage behind.
+            # Cleanup is best effort because the budget rejection itself must remain authoritative.
+            try:
+                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "failed to remove over-budget harness artifact", exc_info=True
+                )
+        raise
 
 
 def ingest_manifest(
@@ -1101,14 +1101,25 @@ def _apply_receipt_to_call(
     if call_data:
         call.started_at, call.ended_at = receipt_call_times(call_data)
         call.completed_at = call.ended_at
-        call.duration_seconds = (
-            0 if _call_never_connected(body) else round(call_data["duration_ms"] / 1000)
-        )
+        if _call_never_connected(body):
+            call.duration_seconds = 0
+        elif call_data.get("duration_ms") is not None:
+            call.duration_seconds = round(call_data["duration_ms"] / 1000)
+        elif call.started_at and call.ended_at:
+            call.duration_seconds = round(
+                max(0.0, (call.ended_at - call.started_at).total_seconds())
+            )
     elif body["status"] == "skipped" or call.completed_at is None:
         # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
+        if call.duration_seconds is None and call.started_at is not None:
+            end_ts = call.ended_at or call.completed_at
+            if end_ts is not None:
+                call.duration_seconds = round(
+                    max(0.0, (end_ts - call.started_at).total_seconds())
+                )
     metadata = dict(call.call_metadata or {})
-    record_harness_target(metadata, call)
+    record_harness_target(metadata, call, job=job)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
         metadata.pop("hosted_harness_recovered_artifact_ids", None)
@@ -1282,6 +1293,7 @@ def _apply_receipt_to_call(
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
         _ingest_hosted_visual_artifacts(artifacts, metadata)
+        record_harness_target(metadata, call, job=job)
     call.call_metadata = metadata
     from simulate.services.public_benchmarks import (
         grade_benchmark_trial,

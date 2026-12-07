@@ -327,12 +327,18 @@ export default function RunDetail({
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
   // The agent version this run was pinned to (including branch @ sha for GitHub
-  // agents), else the one it was recorded with.
+  // agents), else the one it was recorded with, else the environment's test subject name.
+  const subjectName =
+    typeof env?.testSubject === "string"
+      ? env.testSubject
+      : env?.testSubject?.name || null;
   const agentLabel =
     formatAgentVersionLabel(
       identity?.pinnedAgentVersion,
       identity?.agentVersion,
-    ) ?? "-";
+    ) ||
+    subjectName ||
+    "-";
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
@@ -1173,6 +1179,10 @@ RunDetail.propTypes = {
     composition: PropTypes.object,
     // Present on a locked public benchmark release (T26).
     benchmarkRelease: PropTypes.object,
+    testSubject: PropTypes.oneOfType([
+      PropTypes.string,
+      PropTypes.shape({ name: PropTypes.string }),
+    ]),
   }).isRequired,
   // Client store state — only read for a non-backed env, to drive the
   // fixture-only `AddEvalsDrawer` fallback the same way it always has.
