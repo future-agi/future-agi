@@ -122,11 +122,11 @@ const postTo = (path: string) => (response: Response) =>
   response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(path);
 
 test(
-  'SIM-E2E-065: a person scores a finished run\'s failed trials with a saved evaluation on its Evaluate tab, mapping its input',
+  'SIM-E2E-073: a person scores a finished run\'s failed trials with a saved evaluation on its Evaluate tab, mapping its input',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-065',
+      id: 'SIM-E2E-073',
       area: 'simulate',
       userGoal:
         'A person with a finished run scores its failed trials with one of their saved evaluations on the Evaluate tab: they pick it by name, say what its one input reads, see how many trials can be read before anything runs, evaluate, and find the result kept beside the run while the run\'s own results stay as they were. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
