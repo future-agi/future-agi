@@ -25,9 +25,12 @@ CHILD_WORKFLOW_CALLS = {"execute_child_workflow", "start_child_workflow"}
 # Calls whose name is chosen when the workflow runs, so no reading of the source can check it.
 # Each is (module, enclosing function). A call of this kind added anywhere else fails the last test.
 NAMES_CHOSEN_AT_RUN_TIME = {
-    # The drop-in task runner runs whichever @temporal_activity its input names; the decorator
-    # registers each one.
-    ("tfc.temporal.drop_in.workflow", "run"),
+    # The drop-in workflows run whichever @temporal_activity their input names, through the
+    # shared job runner; the decorator registers each one.
+    ("tfc.temporal.drop_in.workflow", "run_job"),
+    # A job's failure marker is named from the job's own name; @failure_marker registers it on
+    # the queues the marking workflow runs on.
+    ("tfc.temporal.drop_in.marks_failed", "_mark_failed"),
     # The SQL workbench runs the activity its input names on its own queue.
     ("tfc.temporal.sql_workbench", "run"),
 }
