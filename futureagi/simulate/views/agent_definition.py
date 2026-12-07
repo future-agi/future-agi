@@ -117,7 +117,10 @@ from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    limit_without_workspace,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -387,8 +390,11 @@ class AgentDefinitionView(APIView):
             agents = (
                 filter_agent_rows(
                     annotate_agent_rows(
-                        AgentDefinition.objects.filter(
-                            organization=user_organization,
+                        limit_without_workspace(
+                            AgentDefinition.objects.filter(
+                                organization=user_organization,
+                            ),
+                            request,
                         ),
                         workspace=request_workspace(request),
                     ),
@@ -796,7 +802,7 @@ class AgentDefinitionDetailView(APIView):
         try:
             agent = (
                 annotate_agent_rows(
-                    AgentDefinition.objects.all(),
+                    limit_without_workspace(AgentDefinition.objects.all(), request),
                     workspace=request_workspace(request),
                 )
                 .select_related(
@@ -904,7 +910,8 @@ class AgentRunsView(APIView):
         reject_unknown_fields=True,
     )
     def get(self, request, agent_id, *args, **kwargs):
-        agent = AgentDefinition.objects.filter(
+        agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+        agent = agents.filter(
             id=agent_id,
             organization=getattr(request, "organization", None)
             or request.user.organization,
@@ -916,7 +923,7 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
+class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer

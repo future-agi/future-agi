@@ -116,6 +116,7 @@ from tfc.utils.error_codes import (
     get_specific_error_message,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import without_workspace
 from tfc.utils.functions import get_prompt_stats
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
@@ -255,6 +256,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             organization=getattr(self.request, "organization", None)
             or self.request.user.organization
         )
+        if getattr(self.request, "workspace", None) is None:
+            queryset = without_workspace(queryset, self.request)
         # The decryption will happen automatically through the model's __init__ method
         return queryset
 

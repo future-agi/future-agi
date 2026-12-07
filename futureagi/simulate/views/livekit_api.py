@@ -39,6 +39,7 @@ from simulate.services.agent_definition import (
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.base_viewset import without_workspace, workspace_q
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observability_provider import ProviderChoices
 
@@ -517,20 +518,29 @@ class LiveCallListenerTokenView(APIView):
 
         from simulate.models.test_execution import CallExecution
 
-        try:
-            call = CallExecution.objects.select_related(
-                "test_execution__run_test__agent_definition"
-            ).get(id=call_id)
-        except CallExecution.DoesNotExist:
-            return self.gm.not_found("Call not found")
-
-        # Verify the requesting user belongs to the same organization
+        # The call must belong to a run of the requesting organization, in the
+        # request's workspace.
         user_organization = (
             getattr(request, "organization", None) or request.user.organization
         )
-        call_organization = call.test_execution.run_test.agent_definition.organization
-        if not user_organization or user_organization != call_organization:
+        if not user_organization:
             return self.gm.not_found("Not found")
+        calls = CallExecution.objects.filter(
+            test_execution__run_test__organization=user_organization
+        )
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            calls = calls.filter(
+                workspace_q(
+                    workspace, "test_execution__run_test__workspace", CallExecution
+                )
+            )
+        else:
+            calls = without_workspace(calls, request)
+        try:
+            call = calls.get(id=call_id)
+        except CallExecution.DoesNotExist:
+            return self.gm.not_found("Call not found")
 
         # Check call is ongoing
         if call.status != CallExecution.CallStatus.ONGOING:

@@ -98,6 +98,40 @@ def _reads_every_workspace(request):
     return bool(has_global_workspace_access(organization))
 
 
+def workspace_q(workspace, workspace_lookup, model):
+    """Rows of ``workspace`` through ``workspace_lookup``, by the viewsets' rule.
+
+    A default workspace also sees its organization's null-workspace rows.
+    """
+    if getattr(workspace, "is_default", False):
+        return _default_workspace_q(workspace, workspace_lookup, model)
+    return models.Q(**{workspace_lookup: workspace})
+
+
+def reads_every_workspace(request):
+    """Whether a request that resolved no workspace may read workspace-owned rows.
+
+    Only an organization Admin or Owner reads every workspace of the
+    organization; anyone else reads none of them.
+    """
+    return _reads_every_workspace(request)
+
+
+def without_workspace(queryset, request):
+    """``queryset`` for a request that resolved no workspace (see above)."""
+    if _reads_every_workspace(request):
+        return queryset
+    return queryset.none()
+
+
+def limit_without_workspace(queryset, request):
+    """``queryset`` as is when the request resolved a workspace, whose rows the
+    model manager already scopes; otherwise :func:`without_workspace`."""
+    if getattr(request, "workspace", None) is not None:
+        return queryset
+    return without_workspace(queryset, request)
+
+
 class BaseModelViewSetMixin:
     """
     Mixin for ViewSets that automatically applies workspace and organization

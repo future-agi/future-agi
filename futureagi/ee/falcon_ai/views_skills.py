@@ -19,6 +19,7 @@ from ee.falcon_ai.serializers_skills import (
     SkillListSerializer,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
@@ -57,6 +58,9 @@ class SkillListView(APIView):
 
         if workspace:
             skills = skills.filter(models_workspace_filter(workspace))
+        elif not reads_every_workspace(request):
+            # Without a workspace: builtins and organization-level skills only.
+            skills = skills.filter(workspace__isnull=True)
 
         serializer = SkillListSerializer(skills, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -127,6 +131,8 @@ class SkillDetailView(APIView):
         filters = visible_skills_q(organization) & Q(id=skill_id)
         if workspace:
             filters &= models_workspace_filter(workspace)
+        elif not reads_every_workspace(request):
+            filters &= Q(workspace__isnull=True)
 
         try:
             skill = Skill.no_workspace_objects.select_related("created_by").get(

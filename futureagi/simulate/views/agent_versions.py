@@ -33,6 +33,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
     StrictInputSerializer,
 )
+from tfc.utils.base_viewset import limit_without_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -61,7 +62,8 @@ class _AgentVersionView(APIView):
         return super().handle_exception(exc)
 
     def _agent(self, request, agent_id) -> AgentDefinition:
-        agent = AgentDefinition.objects.filter(
+        agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+        agent = agents.filter(
             id=agent_id,
             organization=getattr(request, "organization", None)
             or request.user.organization,

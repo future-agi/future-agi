@@ -14,6 +14,7 @@ from ee.falcon_ai.serializers_memory import (
     FalconMemoryCreateSerializer,
     FalconMemorySerializer,
 )
+from tfc.utils.base_viewset import reads_every_workspace, without_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
@@ -43,6 +44,8 @@ class MemoryListView(APIView):
 
         if workspace:
             memories = memories.filter(workspace=workspace)
+        else:
+            memories = without_workspace(memories, request)
 
         serializer = FalconMemorySerializer(memories, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -110,6 +113,8 @@ class MemoryDeleteView(APIView):
         }
         if workspace:
             filters["workspace"] = workspace
+        elif not reads_every_workspace(request):
+            return _gm.not_found("Memory not found")
 
         try:
             memory = FalconMemory.objects.get(**filters)
