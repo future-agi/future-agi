@@ -45,6 +45,7 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
+    _utc_isoformat,
     exact_datetime_bound_sql,
     exact_datetime_bounds_in_sql,
 )
@@ -503,7 +504,7 @@ def _align_partition_boundary_timezone(
     """Match generated bucket boundaries to the caller's datetime awareness."""
 
     if reference.tzinfo is not None and boundary.tzinfo is None:
-        return boundary.replace(tzinfo=reference.tzinfo)
+        return boundary.replace(tzinfo=UTC).astimezone(reference.tzinfo)
     if reference.tzinfo is None and boundary.tzinfo is not None:
         return boundary.replace(tzinfo=None)
     return boundary
@@ -2932,7 +2933,7 @@ def read_exact_annotation_graph(
         )
         points.append(
             {
-                "timestamp": timestamp.isoformat(),
+                "timestamp": _utc_isoformat(timestamp),
                 "value": round(aggregate, 9),
                 "primary_traffic": len(values),
             }
@@ -5302,7 +5303,7 @@ def read_exact_session_system_graph(
         value, traffic = values.get(_bucket_key(timestamp), (0.0, 0))
         points.append(
             {
-                "timestamp": timestamp.isoformat(),
+                "timestamp": _utc_isoformat(timestamp),
                 "value": round(value, 9),
                 "primary_traffic": traffic,
             }

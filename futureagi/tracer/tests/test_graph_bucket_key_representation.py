@@ -81,7 +81,8 @@ _SESSION_CASES = [
         datetime(2026, 9, 24),
         "day",
         timedelta(days=2),
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
+        "2026-09-23T00:00:00+00:00",
         id="naive-day-control",
     ),
     pytest.param(
@@ -89,7 +90,8 @@ _SESSION_CASES = [
         datetime(2026, 9, 24),
         "day",
         timedelta(days=2),
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
+        "2026-09-23T00:00:00+00:00",
         id="utc-aware-day",
     ),
     pytest.param(
@@ -97,7 +99,8 @@ _SESSION_CASES = [
         datetime(2026, 9, 24, 13),
         "hour",
         timedelta(days=2),
-        "2026-09-24T13:00:00",
+        "2026-09-24T13:00:00+00:00",
+        "2026-09-24T12:00:00+00:00",
         id="utc-aware-hour",
     ),
     # Past DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS the graph buckets on toMonday.
@@ -106,15 +109,16 @@ _SESSION_CASES = [
         date(2026, 9, 21),
         "day",
         timedelta(days=365),
-        "2026-09-21T00:00:00",
+        "2026-09-21T00:00:00+00:00",
+        "2026-09-14T00:00:00+00:00",
         id="date-week-long-window",
     ),
 ]
 
 
-@pytest.mark.parametrize("spec,bucket,interval,span,expected", _SESSION_CASES)
+@pytest.mark.parametrize("spec,bucket,interval,span,expected,empty", _SESSION_CASES)
 def test_session_graph_publishes_the_bucket_its_statement_returned(
-    monkeypatch, spec, bucket, interval, span, expected
+    monkeypatch, spec, bucket, interval, span, expected, empty
 ):
     from tracer.services.clickhouse import exact_graph_reads as reads
 
@@ -147,11 +151,7 @@ def test_session_graph_publishes_the_bucket_its_statement_returned(
     assert _populated(result["data"]) == [
         {"timestamp": expected, "value": 2.0, "primary_traffic": 2}
     ]
-    # The published timestamp contract is unchanged: naive UTC isoformat.
-    assert all(
-        datetime.fromisoformat(point["timestamp"]).tzinfo is None
-        for point in result["data"]
-    )
+    assert {"timestamp": empty, "value": 0.0, "primary_traffic": 0} in result["data"]
 
 
 _EVAL_CASES = [

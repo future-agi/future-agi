@@ -1,7 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -122,6 +122,23 @@ def test_output_partitions_only_cut_on_bucket_boundaries():
         (start, datetime(2026, 8, 1, 3, 0)),
         (datetime(2026, 8, 1, 3, 0), datetime(2026, 8, 1, 6, 0)),
         (datetime(2026, 8, 1, 6, 0), end),
+    )
+
+
+@pytest.mark.unit
+def test_output_partitions_preserve_utc_cut_instants_for_offset_window():
+    plus_0530 = timezone(timedelta(hours=5, minutes=30))
+    start = datetime(2026, 8, 1, 5, 30, tzinfo=plus_0530)
+    end = start + timedelta(hours=3)
+
+    partitions = output_bucket_partitions(start, end, "hour", max_buckets=1)
+
+    first_cut = datetime(2026, 8, 1, 1, tzinfo=UTC)
+    second_cut = datetime(2026, 8, 1, 2, tzinfo=UTC)
+    assert partitions == (
+        (start, first_cut),
+        (first_cut, second_cut),
+        (second_cut, end),
     )
 
 
@@ -7838,6 +7855,10 @@ def test_annotation_membership_batches_use_current_state_without_ceilings(
     )
     assert result["query_complete"] is True
     assert result["query_sampled"] is False
+    assert result["data"][:2] == [
+        {"timestamp": "2026-01-01T00:00:00+00:00", "value": 0, "primary_traffic": 0},
+        {"timestamp": "2026-01-02T00:00:00+00:00", "value": 4.5, "primary_traffic": 2},
+    ]
 
 
 @pytest.mark.unit

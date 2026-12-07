@@ -45,7 +45,7 @@ import {
   PROPERTY_CATALOG_REQUEST_TIMEOUT_MS,
   usePropertyCatalog,
 } from "src/hooks/useDashboards";
-import { format, isValid, parseISO } from "date-fns";
+import { isValid, parseISO } from "date-fns";
 import _ from "lodash";
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
@@ -122,6 +122,19 @@ const EXCLUDED = new Set([
 ]);
 
 const CHART_HEIGHT = 140;
+
+// Legacy graph routes return UTC buckets without an offset. Give parseISO a
+// zone before parsing, so neither calendar dates nor clock times become local.
+function parseBucketDate(timestamp) {
+  if (typeof timestamp !== "string") return new Date(timestamp);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(timestamp)) {
+    return parseISO(`${timestamp}T00:00:00Z`);
+  }
+  if (/[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(timestamp)) {
+    return parseISO(`${timestamp}Z`);
+  }
+  return parseISO(timestamp);
+}
 
 const graphMetricIdentity = (metric) =>
   metric?.propertyId || metric?.property_id || metric?.id || "";
@@ -930,13 +943,7 @@ const PrimaryGraph = ({
 
     for (const item of items) {
       if (item.timestamp == null) continue;
-      // Server timestamps are UTC; some graph routes still omit the offset.
-      const raw =
-        typeof item.timestamp === "string" &&
-        /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(item.timestamp)
-          ? `${item.timestamp}Z`
-          : item.timestamp;
-      const date = typeof raw === "string" ? parseISO(raw) : new Date(raw);
+      const date = parseBucketDate(item.timestamp);
       if (!isValid(date)) continue;
       const ts = date.getTime();
       mData.push({
@@ -1000,11 +1007,13 @@ const PrimaryGraph = ({
   // Drag-to-zoom → apply as date filter
   const handleZoomed = useCallback(
     (_, { xaxis }) => {
-      if (!setDateFilter || !xaxis?.min || !xaxis?.max) return;
+      if (!setDateFilter || !Number.isFinite(xaxis?.min) || !Number.isFinite(xaxis?.max)) {
+        return;
+      }
       setDateFilter({
         dateFilter: [
-          format(new Date(xaxis.min), "yyyy-MM-dd HH:mm:ss"),
-          format(new Date(xaxis.max), "yyyy-MM-dd HH:mm:ss"),
+          new Date(xaxis.min).toISOString(),
+          new Date(xaxis.max).toISOString(),
         ],
         dateOption: "Custom",
       });

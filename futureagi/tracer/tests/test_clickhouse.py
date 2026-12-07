@@ -2862,24 +2862,17 @@ class TestTimeSeriesQueryBuilder:
 
         from tracer.services.clickhouse.query_builders import TimeSeriesQueryBuilder
 
-        start = datetime(2026, 9, 1, 10, tzinfo=UTC)
+        plus_0530 = timezone(timedelta(hours=5, minutes=30))
         builder = TimeSeriesQueryBuilder(
             project_id="test-project-id",
             filters=[],
             interval="hour",
-            start_date=start,
-            end_date=start + timedelta(hours=1),
+            start_date=datetime(2026, 9, 1, 10, tzinfo=UTC),
+            end_date=datetime(2026, 9, 1, 16, 30, tzinfo=plus_0530),
         )
         rows = [
             {
-                "time_bucket": datetime(
-                    2026,
-                    9,
-                    1,
-                    15,
-                    30,
-                    tzinfo=timezone(timedelta(hours=5, minutes=30)),
-                ),
+                "time_bucket": datetime(2026, 9, 1, 15, 30, tzinfo=plus_0530),
                 "avg_latency": 12,
                 "total_tokens": 0,
                 "avg_cost": 0,

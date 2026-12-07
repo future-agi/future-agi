@@ -23,7 +23,10 @@ const nullableGraphPoint = TracerTraceGetGraphMethodsResponse.shape.result.shape
 // logic keys on "mean" for latency and falls back to the plain name otherwise.
 const traceGraphResponse = TracerTraceGetGraphMethodsResponse.extend({
   result: TracerTraceGetGraphMethodsResponse.shape.result.extend({
-    data: z.array(nullableGraphPoint),
+    // Validate metric fields even on a point with an empty timestamp; discard
+    // only that unplottable point, not its valid siblings or the whole graph.
+    data: z.array(nullableGraphPoint.extend({ timestamp: z.string() }))
+      .transform((points) => points.filter((point) => point.timestamp.trim() !== "")),
     metric_statistic: z.string().optional(),
     series: z.array(z.object({
       version_id: z.string().uuid(),

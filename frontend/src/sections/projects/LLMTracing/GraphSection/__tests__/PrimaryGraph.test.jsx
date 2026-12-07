@@ -1,4 +1,5 @@
 import React from "react";
+import ReactApexChart from "react-apexcharts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
@@ -17,7 +18,7 @@ const { propertyCatalogOptionsSpy } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-apexcharts", () => ({
-  default: ({ series, options }) => (
+  default: vi.fn(({ series, options }) => (
     <div
       data-testid="apex-chart"
       data-primary-series-name={series?.[0]?.name}
@@ -27,7 +28,7 @@ vi.mock("react-apexcharts", () => ({
       data-primary-first-x={series?.[0]?.data?.[0]?.x}
       data-primary-point-count={series?.[0]?.data?.length}
     />
-  ),
+  )),
 }));
 
 const datePickerProps = vi.hoisted(() => ({ current: null }));
@@ -117,6 +118,20 @@ const advanceMetricPagination = (sentinel, intersection) => {
   fireEvent.wheel(sentinel.parentElement, { deltaY: 1 });
 };
 
+const mockLatencyPoints = (data) => axios.post.mockResolvedValue({
+  data: {
+    status: true,
+    result: {
+      metric_name: "latency",
+      data,
+      query_complete: true,
+      query_status: "complete",
+      query_sampled: false,
+      query_completed_at: "2026-09-01T11:00:00+00:00",
+    },
+  },
+});
+
 const deferred = () => {
   let resolve;
   const promise = new Promise((done) => {
@@ -166,29 +181,11 @@ describe("PrimaryGraph", () => {
     vi.stubEnv("TZ", "Asia/Kolkata");
     // Fails instead of passing vacuously if the zone change did not apply.
     expect(new Date("2026-09-01T10:00:00").getTimezoneOffset()).toBe(-330);
-    axios.post.mockResolvedValue({
-      data: {
-        result: {
-          metric_name: "latency",
-          data: [
-            {
-              timestamp: "2026-09-01T10:00:00+00:00",
-              value: 12,
-              primary_traffic: 1,
-            },
-            {
-              timestamp: "not-a-timestamp",
-              value: 999,
-              primary_traffic: 999,
-            },
-          ],
-          query_complete: true,
-          query_status: "complete",
-          query_sampled: false,
-          query_completed_at: "2026-09-01T11:00:00+00:00",
-        },
-      },
-    });
+    mockLatencyPoints([
+      { timestamp: "2026-09-01T10:00:00+00:00", value: 12, primary_traffic: 1 },
+      { timestamp: "not-a-timestamp", value: 999, primary_traffic: 999 },
+      { timestamp: "", value: 999, primary_traffic: 999 },
+    ]);
 
     renderWithQueryClient(
       <PrimaryGraph observeIdOverride="project-override" />,
@@ -202,36 +199,43 @@ describe("PrimaryGraph", () => {
     expect(chart).toHaveAttribute("data-primary-point-count", "1");
   });
 
-  it("reads offset-less graph timestamps as UTC outside UTC", async () => {
+  it.each([
+    ["2026-09-01T10:00:00", "2026-09-01T10:00:00Z"],
+    ["2026-09-01 10:00:00", "2026-09-01T10:00:00Z"],
+    ["2026-09-01", "2026-09-01T00:00:00Z"],
+  ])("reads offset-less bucket %s as UTC outside UTC", async (timestamp, expected) => {
     vi.stubEnv("TZ", "Asia/Kolkata");
     expect(new Date("2026-09-01T10:00:00").getTimezoneOffset()).toBe(-330);
-    axios.post.mockResolvedValue({
-      data: {
-        result: {
-          metric_name: "latency",
-          data: [
-            {
-              timestamp: "2026-09-01T10:00:00",
-              value: 12,
-              primary_traffic: 1,
-            },
-          ],
-          query_complete: true,
-          query_status: "complete",
-          query_sampled: false,
-          query_completed_at: "2026-09-01T11:00:00+00:00",
-        },
-      },
-    });
+    mockLatencyPoints([{ timestamp, value: 12, primary_traffic: 1 }]);
 
-    renderWithQueryClient(
-      <PrimaryGraph observeIdOverride="project-override" />,
-    );
+    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" />);
 
     expect(await screen.findByTestId("apex-chart")).toHaveAttribute(
       "data-primary-first-x",
-      String(Date.parse("2026-09-01T10:00:00Z")),
+      String(Date.parse(expected)),
     );
+  });
+
+  it("shares the selected zoom instants across timezones", async () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    expect(new Date("2026-09-01T10:00:00").getTimezoneOffset()).toBe(-330);
+    const setDateFilter = vi.fn();
+    const start = "2026-09-01T10:00:00.123Z";
+    const end = "2026-09-01T11:00:00.456Z";
+    const min = Date.parse(start);
+    const max = Date.parse(end);
+    mockLatencyPoints([{ timestamp: start, value: 12, primary_traffic: 1 }]);
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" setDateFilter={setDateFilter} />,
+    );
+    await screen.findByTestId("apex-chart");
+
+    const [{ options }] = ReactApexChart.mock.lastCall;
+    act(() => options.chart.events.zoomed(null, { xaxis: { min, max } }));
+    const [shared] = setDateFilter.mock.lastCall;
+    expect(shared).toEqual({ dateFilter: [start, end], dateOption: "Custom" });
+    vi.stubEnv("TZ", "UTC");
+    expect(shared.dateFilter.map((bound) => new Date(bound).getTime())).toEqual([min, max]);
   });
 
   it("plots a gap for incomplete cost while keeping traffic and disclosure", async () => {
