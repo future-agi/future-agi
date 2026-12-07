@@ -2161,7 +2161,9 @@ class DashboardQueryBuilder:
                     "prompt_label": "prompt_label",
                 }
                 scol = _span_col_map.get(bd_name, bd_name)
-                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString(s.{scol}))"
+                bd_expr = (
+                    f"if(ifNull(s.trace_id, '') = '', '(not set)', toString(s.{scol}))"
+                )
 
             elif bd_type == "eval_metric":
                 ev_tid = bd.get("config_id") or bd.get("label_id") or bd_name
@@ -2627,9 +2629,7 @@ class DashboardQueryBuilder:
                 f"ifNull(a.tracer_project_id, toUUID('{NIL_UUID}'))"
             )
             trace_project_fallback = "annotation_trace_project.owner_project_id"
-            trace_project_scope = (
-                "(a.trace_id IS NOT NULL AND ifNull(annotation_trace_project.matched, 0) = 1)"
-            )
+            trace_project_scope = "(a.trace_id IS NOT NULL AND ifNull(annotation_trace_project.matched, 0) = 1)"
         else:
             trace_project_join = ""
             trace_project_fallback = "dictGet('trace_dict', 'project_id', a.trace_id)"

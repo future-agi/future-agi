@@ -6110,7 +6110,8 @@ class TestDashboardQueryBuilder:
             in sql
         )
         assert (
-            "ON s.project_id = e.eval_project_id AND s.trace_id = e.eval_trace_id" in sql
+            "ON s.project_id = e.eval_project_id AND s.trace_id = e.eval_trace_id"
+            in sql
         )
         assert "mapContains(attrs_bool" in sql
         assert "JSONExtractRaw(attributes_extra" in sql
@@ -10697,7 +10698,9 @@ class TestDashboardV2RewriteRouting:
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
         outer = (
-            "(s.project_id, s.trace_id)" if filter_type == "eval_metric" else "s.trace_id"
+            "(s.project_id, s.trace_id)"
+            if filter_type == "eval_metric"
+            else "s.trace_id"
         )
         assert f"{outer} IN (" in sql
         assert "s.project_id IN %(project_ids)s" in sql
