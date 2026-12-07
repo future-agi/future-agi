@@ -268,17 +268,68 @@ def test_http_authoring_rejects_unknown_fields_leaf_ids_and_stale_discard(
     )
     root = f"{BASE}{receipt['context_id']}/"
     assert (
-        admin.delete(root + "draft/", {"revision": 999}, format="json").status_code
-        == 409
+        admin.delete(root + "draft/?revision=999", {}, format="json").status_code == 409
     )
     assert (
         admin.delete(
-            root + "draft/", {"revision": receipt["revision"]}, format="json"
+            f"{root}draft/?revision={receipt['revision']}", {}, format="json"
         ).status_code
         == 204
     )
     started = post(admin, root + "draft/start/", {"revision": 0, "from_version": None})
     assert started["revision"] > receipt["revision"]
+
+
+def test_context_discard_takes_revision_from_query_and_keeps_newer_draft(admin):
+    receipt = post(
+        admin,
+        BASE,
+        {"name": "discarded", "description": "Purpose", "tags": [], "files": None},
+        201,
+    )
+    root = f"{BASE}{receipt['context_id']}/"
+    path = root + "draft/"
+    seen = receipt["revision"]
+    newer = result(
+        admin.put(
+            path,
+            {
+                "revision": seen,
+                "base_version": None,
+                "files": [{"path": "AGENTS.md", "content": "Newer instructions"}],
+                "description": "Newer purpose",
+                "note": "",
+            },
+            format="json",
+        )
+    )
+    assert newer["revision"] > seen
+    # The revision is a required positive query parameter; the body stays empty.
+    for bad in ("", "?revision=", "?revision=abc", "?revision=-1", "?revision=0"):
+        refused = admin.delete(path + bad, {}, format="json")
+        assert refused.status_code == 400, (bad, refused.data)
+        assert refused.data["code"] == "invalid_selector"
+    # A revision in the body is refused even next to a valid query revision.
+    in_body = admin.delete(
+        f"{path}?revision={newer['revision']}",
+        {"revision": newer["revision"]},
+        format="json",
+    )
+    assert in_body.status_code == 400 and in_body.data["code"] == "invalid_selector"
+    assert result(admin.get(path))["revision"] == newer["revision"]
+    stale = admin.delete(f"{path}?revision={seen}", {}, format="json")
+    assert stale.status_code == 409 and stale.data["code"] == "draft_conflict"
+    assert stale.data["detail"]["revision"] == newer["revision"]
+    kept = result(admin.get(path))
+    assert kept["revision"] == newer["revision"]
+    assert kept["files"] == newer["files"] and kept["digest"] == newer["digest"]
+    current = admin.delete(f"{path}?revision={newer['revision']}", {}, format="json")
+    assert current.status_code == 204
+    assert admin.get(path).data["code"] == "draft_not_found"
+    assert result(admin.get(root))["own_draft"] is None
+    # No live draft remains, so a replayed discard is a conflict, as before.
+    retry = admin.delete(f"{path}?revision={newer['revision']}", {}, format="json")
+    assert retry.status_code == 409 and retry.data["code"] == "draft_conflict"
 
 
 def test_incomplete_draft_save_stays_readable_with_diagnostics(admin):

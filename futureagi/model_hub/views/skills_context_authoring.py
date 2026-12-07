@@ -174,13 +174,14 @@ class ContextDraftView(ContextHumanView):
         )
         return self.draft_output(request, context_id, revision=draft.revision)
 
-    @contract(body=s.Revision, status=204)
+    # DELETE bodies can be dropped by proxies, so the revision is a query parameter.
+    @contract(body=leaf.EmptyRequest, query=s.Revision, status=204)
     def delete(self, request, context_id):
         with authoring.locked_context_graph(
             principal=request.skill_principal, context_id=context_id
         ) as (_, draft, _):
             draft = authoring.require_draft_revision(
-                draft, request.validated_data["revision"]
+                draft, request.validated_query_data["revision"]
             )
             _tombstone(draft)
         return Response(status=204)
