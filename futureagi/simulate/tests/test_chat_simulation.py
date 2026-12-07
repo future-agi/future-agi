@@ -4700,6 +4700,67 @@ class TestProcessPromptBasedChatSimulations:
         )
         assert still_queued.count() == 13
 
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_longest_waiting_organisations_fill_the_batch_first(
+        self, mock_dispatch, monkeypatch, organization, scenario
+    ):
+        monkeypatch.setattr("simulate.tasks.chat_sim.PROMPT_SIM_DISPATCH_BATCH_SIZE", 2)
+        registered = CallExecution.CallStatus.REGISTERED
+        ongoing = CallExecution.CallStatus.ONGOING
+        now = timezone.now()
+        newest = Organization.objects.create(name="Newest prompt-sim organization")
+        middle = Organization.objects.create(name="Middle prompt-sim organization")
+        # Queued newest first, so creation order cannot stand in for wait order.
+        (newest_call,) = _prompt_calls(
+            newest, scenario, registered, 1, now - timedelta(hours=1)
+        )
+        (middle_call,) = _prompt_calls(
+            middle, scenario, registered, 1, now - timedelta(hours=2)
+        )
+        (oldest_call,) = _prompt_calls(
+            organization, scenario, registered, 1, now - timedelta(hours=3)
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 2
+        sent = {call.kwargs["args"][0] for call in mock_dispatch.call_args_list}
+        assert sent == {str(oldest_call), str(middle_call)}
+        assert CallExecution.objects.get(id=oldest_call).status == ongoing
+        assert CallExecution.objects.get(id=middle_call).status == ongoing
+        assert CallExecution.objects.get(id=newest_call).status == registered
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_tied_organisations_are_ordered_by_organization_id(
+        self, mock_dispatch, monkeypatch, organization, scenario
+    ):
+        monkeypatch.setattr("simulate.tasks.chat_sim.PROMPT_SIM_DISPATCH_BATCH_SIZE", 2)
+        registered = CallExecution.CallStatus.REGISTERED
+        ongoing = CallExecution.CallStatus.ONGOING
+        now = timezone.now()
+        (oldest_call,) = _prompt_calls(
+            organization, scenario, registered, 1, now - timedelta(hours=2)
+        )
+        high = Organization.objects.create(
+            id=uuid.UUID(int=2**128 - 1), name="High-id prompt-sim organization"
+        )
+        low = Organization.objects.create(
+            id=uuid.UUID(int=1), name="Low-id prompt-sim organization"
+        )
+        # One shared timestamp, so the two organisations really tie.
+        tied = now - timedelta(hours=1)
+        (high_call,) = _prompt_calls(high, scenario, registered, 1, tied)
+        (low_call,) = _prompt_calls(low, scenario, registered, 1, tied)
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 2
+        sent = {call.kwargs["args"][0] for call in mock_dispatch.call_args_list}
+        assert sent == {str(oldest_call), str(low_call)}
+        assert CallExecution.objects.get(id=oldest_call).status == ongoing
+        assert CallExecution.objects.get(id=low_call).status == ongoing
+        assert CallExecution.objects.get(id=high_call).status == registered
+
 
 # ============================================================================
 # Chat CSAT on a transcript the evaluator refuses as too large

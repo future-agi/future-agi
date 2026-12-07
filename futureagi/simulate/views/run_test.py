@@ -169,9 +169,12 @@ from simulate.services.eval_config_edit import (
 )
 from simulate.services.harness_cancel import stop_summaries
 from simulate.services.harness_evals import (
+    EvalSelectionRefused,
     effective_simulation_mapping,
+    harness_artifact_level,
     is_harness_run_test,
     is_regrading_a_finished_harness_run,
+    require_recording_if_mapped,
     runnable_eval_config_ids,
     with_hosted_call_context,
 )
@@ -5633,6 +5636,17 @@ class UpdateEvalConfigView(APIView):
             )
 
             run = validated.get("run", False)
+            # On a harness run test that keeps no recordings, an eval reading
+            # one is neither saved nor graded, as the environments API refuses
+            # it. Asked before the save, so a refusal writes nothing.
+            artifact_level = harness_artifact_level(run_test.id)
+            eval_name = eval_config.name or "This evaluation"
+
+            def keeps_what_it_reads(edited):
+                if run or "mapping" in validated:
+                    require_recording_if_mapped(
+                        eval_name, edited.mapping, artifact_level
+                    )
 
             try:
                 update_eval_config(
@@ -5640,8 +5654,9 @@ class UpdateEvalConfigView(APIView):
                     validated,
                     organization=user_organization,
                     workspace=getattr(request, "workspace", None),
+                    before_save=keeps_what_it_reads,
                 )
-            except EvalConfigEditRefused as refused:
+            except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
                 return self._gm.bad_request(str(refused))
 
             # If run is True, trigger rerun on the specified test execution
@@ -8577,10 +8592,17 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     eval_config_ids,
                     harness_run=harness_run,
                     enable_tool_evaluation=enable_tool_evaluation,
+                    artifact_level=(
+                        harness_artifact_level(run_test.id) if harness_run else None
+                    ),
                 )
             except RegradeEvalNotFound:
                 return self._gm.bad_request(eval_config_not_found)
-            except (RegradeRefused, RegradeNoCompletedCall) as refused:
+            except (
+                RegradeRefused,
+                RegradeNoCompletedCall,
+                EvalSelectionRefused,
+            ) as refused:
                 return self._gm.bad_request(str(refused))
             except RegradeNoCalls:
                 return self._gm.bad_request(

@@ -36,6 +36,9 @@ from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -338,6 +341,9 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True, required=False
+    )
     connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 
@@ -1147,8 +1153,11 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
 
     Only the configs that carry a mapping are listed; the rows ingestion
     creates for the harness's own result columns are bound to the run but were
-    never selected. ``runnable`` and ``editable`` are therefore always true
-    here; both are kept so the frontend reads one rule for every eval list.
+    never selected. ``editable`` is therefore always true here. ``runnable`` is
+    false for a saved eval that reads the call recording on an environment whose
+    artifact level keeps none: the row stays listed so it can be removed, and
+    the frontend warns that it cannot run. Both are kept so the frontend reads
+    one rule for every eval list.
     """
 
     id = serializers.UUIDField()

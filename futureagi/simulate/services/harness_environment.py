@@ -1191,6 +1191,7 @@ def environment_detail(
             "evaluations_count": len(selected),
             "run": _run_link(job),
             "agent": _agent(job),
+            "container_image": _container_image_provenance(job),
             "connect": connect_status(job),
         }
     )
@@ -1232,6 +1233,30 @@ def environment_detail(
             detail, contract.get("tool_entrypoint_details") or []
         )
     return detail
+
+
+def _container_image_provenance(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """Container-image provenance when this environment's composition release was sealed from an image."""
+    from simulate.models import HarnessEnvironmentRelease
+    from simulate.services.harness_releases import (
+        _visible,
+        composition_of,
+        container_image_provenance,
+    )
+
+    composition = composition_of(job)
+    if composition is not None:
+        for entry in reversed(composition.get("environment") or []):
+            digest = entry.get("digest") if isinstance(entry, dict) else None
+            if not digest:
+                continue
+            release = _visible(HarnessEnvironmentRelease, job.organization, digest)
+            if release is None:
+                continue
+            provenance = container_image_provenance(release.manifest)
+            if provenance is not None:
+                return provenance
+    return None
 
 
 def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
@@ -1670,14 +1695,18 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
 
     Each row is the same entry the picker shows, built from the mapping that is
     actually stored — so what was shown when it was added is what runs — plus
-    its `id`, which is what remove addresses, and `runnable`, true by
-    construction here.
+    its `id`, which is what remove addresses, and `runnable`. `runnable` is
+    false for an eval whose stored mapping reads the call recording when the
+    job's artifact level keeps none, since it has nothing to grade there; the
+    row is still listed, never dropped, so it can be seen and removed.
     """
     from simulate.services.eval_config_edit import has_own_mapping
     from simulate.services.harness_eval_suggestions import eval_requirement
     from simulate.services.harness_evals import (
         _required_keys,
         eval_entry,
+        reads_recording,
+        recordings_kept,
         selected_eval_configs,
     )
 
@@ -1685,6 +1714,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     if run_test is None:
         return []
     modality = eval_modality(job)
+    keeps_recordings = recordings_kept(job.artifact_level)
     rows: list[dict[str, Any]] = []
     configs = selected_eval_configs(run_test, mapping_only=True)
     labels = _scenario_column_labels(run_test, configs)
@@ -1727,7 +1757,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
             {
                 **entry,
                 "id": str(config.id),
-                "runnable": True,
+                "runnable": keeps_recordings or not reads_recording(config.mapping),
                 "editable": has_own_mapping(config),
                 **eval_requirement(config),
             }
