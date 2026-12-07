@@ -348,7 +348,7 @@ test(
             timeout: UI_READY_TIMEOUT_MS,
           });
           await waitForLegacyRunDetailLoaded(page, { requireZeroSkeletons: true });
-          await expect(page.getByText('2 / 3', { exact: true })).toBeVisible({
+          await expect(page.getByText('67% passed', { exact: true })).toBeVisible({
             timeout: UI_READY_TIMEOUT_MS,
           });
           const expandToggle = page.getByRole('checkbox', { name: 'Expand all' });
