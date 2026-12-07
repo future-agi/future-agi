@@ -70,6 +70,10 @@ type fakeTrajectoryCH struct {
 	// input_format_skip_unknown_fields=0 with HTTP 500 (not a schema
 	// refusal), so the writer dead-letters the pointer batch.
 	failStrictSpans bool
+	// failStrictSpansWith, when set, answers a spans insert with
+	// input_format_skip_unknown_fields=0 whose body contains it with HTTP
+	// 500, as failStrictSpans does for every such insert.
+	failStrictSpansWith string
 }
 
 func (f *fakeTrajectoryCH) handler() http.Handler {
@@ -102,7 +106,7 @@ func (f *fakeTrajectoryCH) handler() http.Handler {
 		strictErr := ""
 		if table == "spans" && r.URL.Query().Get("input_format_skip_unknown_fields") == "0" {
 			strictErr = f.strictSpansError
-			fail = fail || f.failStrictSpans
+			fail = fail || f.failStrictSpans || (f.failStrictSpansWith != "" && bytes.Contains(body, []byte(f.failStrictSpansWith)))
 		} else if table == "spans" && f.failInlineSpans {
 			fail = true
 		}
@@ -1156,6 +1160,124 @@ func TestRefusedResendFailureLogsItsReason(t *testing.T) {
 			}
 			if got := f.writer.Snapshot().RowsLost; got != tc.lost {
 				t.Errorf("RowsLost = %d, want %d", got, tc.lost)
+			}
+		})
+	}
+}
+
+// TestUnconfirmedSpanRowBillsDrainRaw: a span row the writer neither stored
+// nor dead-lettered bills its drain raw. The dead-letter path is a directory,
+// so the writer cannot open the file: the row is lost (RowsLost) and
+// DeadLetterRow never sees it, so the pointer-row dead-letter count stays 0.
+// The insert fails with 500, not a schema refusal, so nothing is held or
+// resent, and the items insert succeeds. Only the drain's rule that any
+// unconfirmed span row bills the drain raw sets the fallback: without it the
+// lost turn would bill deduped_storage, below raw. The control drain, with
+// every row stored, bills below raw with the dedup discount. When one of two
+// rows of a drain is lost, both requests bill raw, the stored one too: the
+// rule is per drain and fails toward charging the raw amount.
+func TestUnconfirmedSpanRowBillsDrainRaw(t *testing.T) {
+	const (
+		otherPID = "33333333-3333-4333-8333-333333333333"
+		otherOID = "44444444-4444-4444-8444-444444444444"
+	)
+	type session struct {
+		oid, pid string
+		turn     func(t *testing.T, turn int) []byte
+	}
+	own := session{oid: trajTestOID, pid: trajTestPID, turn: attrsTurn}
+	other := session{oid: otherOID, pid: otherPID, turn: func(t *testing.T, turn int) []byte {
+		msgs := []map[string]any{{"role": "system", "content": "Other system prompt " + strings.Repeat("policy ", 120)}}
+		for i := 1; i <= turn; i++ {
+			msgs = append(msgs, map[string]any{"role": "user", "content": fmt.Sprintf("Other question %d %s", i, strings.Repeat("o", 300))})
+		}
+		return makeAgentHTTPReq(t, otherPID, otherOID, "sess-other", 0x50, byte(0x20+turn), msgs, fmt.Sprintf("Other reply %d", turn))
+	}}
+	for _, tc := range []struct {
+		name     string
+		sessions []session
+		failPID  string
+		wantLost uint64
+	}{
+		{name: "all rows confirmed", sessions: []session{own, other}},
+		{name: "row lost", sessions: []session{own}, failPID: trajTestPID, wantLost: 1},
+		// The failing row is the drain's last: a failed insert before it
+		// would dead-letter (here: lose) the rest of the batch unsent.
+		{name: "one of two rows lost", sessions: []session{own, other}, failPID: otherPID, wantLost: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := &fakeTrajectoryCH{}
+			f := newTrajFixture(t, trajectory.Config{Mode: trajectory.ModeOn}, ch, true)
+			// One insert per row, one at a time, so one row of a drain can
+			// fail while the row before it is stored.
+			f.writer.SetMaxInsertBytes(1)
+			f.writer.SetMaxConcurrentInserts(1)
+			// A directory cannot be opened as the dead-letter file: a row
+			// the writer gives up on is lost, never dead-lettered.
+			if err := os.Mkdir(f.dlq, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			usage := &recordingTrajUsage{}
+			f.srv.usage = usage
+			// Turns 1 and 2 are stored, so turn 3 reuses their items.
+			for turn := 1; turn <= 2; turn++ {
+				for _, s := range tc.sessions {
+					postTrajOTLP(t, f.srv, s.oid, s.pid, s.turn(t, turn))
+				}
+				f.srv.drainNow(context.Background())
+			}
+			if s := f.writer.Snapshot(); s.RowsLost != 0 || s.RowsDeadLettered != 0 {
+				t.Fatalf("fixture: turns 1 and 2 must be stored: %+v", s)
+			}
+			usage.mu.Lock()
+			before := len(usage.recs)
+			usage.mu.Unlock()
+
+			ch.mu.Lock()
+			ch.failStrictSpansWith = tc.failPID
+			ch.mu.Unlock()
+			ch.reset()
+			for _, s := range tc.sessions {
+				postTrajOTLP(t, f.srv, s.oid, s.pid, s.turn(t, 3))
+			}
+			f.srv.drainNow(context.Background())
+
+			if s := f.writer.Snapshot(); s.RowsLost != tc.wantLost || s.RowsDeadLettered != 0 {
+				t.Fatalf("turn 3: rows lost %d, dead-lettered %d; want %d lost, none dead-lettered", s.RowsLost, s.RowsDeadLettered, tc.wantLost)
+			}
+			var stored, want []string
+			for _, ins := range insertsInto(ch.snapshot(), "spans") {
+				for _, row := range ins.Rows {
+					pid, _ := row["project_id"].(string)
+					stored = append(stored, pid)
+				}
+			}
+			for _, s := range tc.sessions {
+				if s.pid != tc.failPID {
+					want = append(want, s.pid)
+				}
+			}
+			if strings.Join(stored, ",") != strings.Join(want, ",") {
+				t.Fatalf("turn 3 spans stored for projects %v, want %v", stored, want)
+			}
+
+			usage.mu.Lock()
+			defer usage.mu.Unlock()
+			recs := usage.recs[before:]
+			if usage.legacy != 0 || len(recs) != len(tc.sessions) {
+				t.Fatalf("turn 3 storage events %d (legacy %d), want %d", len(recs), usage.legacy, len(tc.sessions))
+			}
+			for i, rec := range recs {
+				p := rec.Properties
+				if tc.wantLost == 0 {
+					if p.BillingBasis != auth.BasisDedupedStorage || p.Amount() >= p.RawBytes || p.DedupSavedBytes <= 0 {
+						t.Errorf("control: turn 3 request %d must bill below raw with the dedup discount: %+v", i, p)
+					}
+					continue
+				}
+				if p.BillingBasis != auth.BasisRawFallback || p.Amount() != p.RawBytes || p.StoredBytes != p.RawBytes || p.DedupSavedBytes != 0 {
+					t.Errorf("turn 3 request %d of a drain with a lost row must bill raw: %+v", i, p)
+				}
 			}
 		})
 	}
