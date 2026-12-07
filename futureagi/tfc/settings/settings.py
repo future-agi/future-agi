@@ -867,6 +867,11 @@ CELERY_IMPORTS = [
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Seconds a .delay()/.apply_async() made inside an activity waits to start its
+# workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
+TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = _admission_env_int(
+    "TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS", 60
+)
 
 # Start the run summary and Fix My Agent jobs under MarksFailedTaskWorkflow,
 # which marks a job's row failed when the job dies. Off: they start under the
@@ -1027,6 +1032,17 @@ INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
     os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
+)
+# Per-transaction PostgreSQL limits on the escalation evaluator and sweep, in
+# milliseconds (0 = none). A bad value falls back to the default.
+ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000
+)
+ERROR_FEED_ESCALATION_READ_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 60_000
+)
+ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000
 )
 ERROR_FEED_ESCALATION_WORKSPACE_IDS = tuple(
     value.strip()
