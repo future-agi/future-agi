@@ -209,6 +209,7 @@ def rollup_node(
         labels=(train.ROLLUP_LABEL,),
         headRefName=f"{train.BRANCH_PREFIX}r{number}",
     )
+    node["author"]["__typename"] = "Bot" if author == APP else "User"
     node["body"] = train.render_manifest(manifest)
     node["isInMergeQueue"] = in_queue
     node["timelineItems"] = {
@@ -628,7 +629,7 @@ def signed_merge(sha_):
         "sha": sha_,
         "commit": {"verification": {"verified": True}},
         "committer": {"login": "web-flow"},
-        "author": {"login": APP + "[bot]"},
+        "author": {"login": APP + "[bot]", "type": "Bot"},
     }
 
 
@@ -2078,6 +2079,11 @@ class Plan(unittest.TestCase):
         fake = rollup_node(70, [(1, sha(1))], author="someone")
         out = train.plan(data([pr_node(1)], [fake]), REQUIRED, cfg())
         self.assertEqual((out["rollup_actions"], out["batches"]), ([], [[1]]))
+        # A person who renamed to the App's plain login is not the App.
+        renamed = rollup_node(70, [(1, sha(1))])
+        renamed["author"]["__typename"] = "User"
+        self.assertIsNone(train.rollup_view(renamed, cfg(), REQUIRED))
+        self.assertIn("author { __typename login }", train.PR_FIELDS)
 
     def test_tree_parity(self):
         self.assertTrue(

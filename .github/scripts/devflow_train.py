@@ -1172,7 +1172,8 @@ def rollup_action(
 
 def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
     """An open rollup pull request, or None if it is not the train's own."""
-    if bot_login((node.get("author") or {}).get("login")) != cfg.train_login:
+    author = node.get("author") or {}
+    if author.get("__typename") != "Bot" or bot_login(author.get("login")) != cfg.train_login:
         return None
     if not (node.get("headRefName") or "").startswith(BRANCH_PREFIX) or node.get(
         "isCrossRepository"
@@ -1431,7 +1432,7 @@ def tree_parity(candidate: dict, landed: dict) -> bool:
 
 PR_FIELDS = """
   id number title body isDraft isCrossRepository baseRefName headRefName headRefOid
-  author { login } mergeable isInMergeQueue reviewDecision changedFiles
+  author { __typename login } mergeable isInMergeQueue reviewDecision changedFiles
   autoMergeRequest { enabledAt }
   labels(first: 50) { nodes { name } }
   files(first: 100) { nodes { path changeType } }

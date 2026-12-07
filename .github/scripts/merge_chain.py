@@ -42,7 +42,8 @@ def landed_base(get: Callable[[str], dict], repo: str, branch: str, head: str) -
 
 def signed_by(commit: dict, author: str) -> bool:
     """A REST commit that GitHub signed (verified, committer web-flow) with
-    `author` (a login, "[bot]" optional) as its GitHub author."""
+    `author` (a bot login, "[bot]" optional) as its GitHub author, a Bot: a
+    person who renames to the bot's plain login is not it."""
 
     def login(user) -> str:
         return ((user or {}).get("login") or "").removesuffix("[bot]")
@@ -52,6 +53,7 @@ def signed_by(commit: dict, author: str) -> bool:
         verification.get("verified") is True
         and login(commit.get("committer")) == SIGNER
         and bool(author)
+        and (commit.get("author") or {}).get("type") == "Bot"
         and login(commit.get("author")) == author.removesuffix("[bot]")
     )
 
