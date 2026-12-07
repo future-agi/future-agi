@@ -269,171 +269,183 @@ const DevelopView = () => {
   );
 
   // ── Empty state ──
-  if (!isLoading && total === 0 && !debouncedSearch) {
+  const showEmptyState = !isLoading && total === 0 && !debouncedSearch;
+
+  // One drawer for both layouts, always the second child of the fragment, so
+  // React keeps the same instance when the list resolves to empty after the
+  // drawer was opened from the loading layout. A drawer per layout dropped
+  // the upload dialog open inside it.
+  const addDatasetDrawer = (
+    <AddDatasetDrawer
+      open={addDatasetDrawerOpen}
+      onClose={() => setAddDatasetDrawerOpen(false)}
+      refreshGrid={refreshGrid}
+    />
+  );
+
+  if (showEmptyState) {
     return (
-      <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-        <EmptyLayout
-          title="No datasets yet"
-          description="Rows of inputs and expected outputs to run prompts, experiments and evals against. Upload a file, import from Hugging Face, generate synthetic data or add rows from code."
-          link="https://docs.futureagi.com/docs/dataset"
-          linkText="Read the docs"
-          quickstart={QUICKSTART_DATASET}
-          onLinkClick={() => handleOnDocsClicked("datasets_main_page")}
-          action={
-            <Button
-              variant="contained"
-              color="primary"
-              disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
-              size="small"
-              startIcon={<Iconify width={16} icon="solar:add-linear" />}
-              onClick={() => {
-                trackEvent(Events.addDatasetCLicked);
-                setAddDatasetDrawerOpen(true);
-              }}
-            >
-              Add dataset
-            </Button>
-          }
-          icon="/assets/icons/navbar/hugeicons.svg"
-        />
-        <AddDatasetDrawer
-          open={addDatasetDrawerOpen}
-          onClose={() => setAddDatasetDrawerOpen(false)}
-          refreshGrid={refreshGrid}
-        />
-      </Box>
+      <>
+        <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+          <EmptyLayout
+            title="No datasets yet"
+            description="Rows of inputs and expected outputs to run prompts, experiments and evals against. Upload a file, import from Hugging Face, generate synthetic data or add rows from code."
+            link="https://docs.futureagi.com/docs/dataset"
+            linkText="Read the docs"
+            quickstart={QUICKSTART_DATASET}
+            onLinkClick={() => handleOnDocsClicked("datasets_main_page")}
+            action={
+              <Button
+                variant="contained"
+                color="primary"
+                disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
+                size="small"
+                startIcon={<Iconify width={16} icon="solar:add-linear" />}
+                onClick={() => {
+                  trackEvent(Events.addDatasetCLicked);
+                  setAddDatasetDrawerOpen(true);
+                }}
+              >
+                Add dataset
+              </Button>
+            }
+            icon="/assets/icons/navbar/hugeicons.svg"
+          />
+        </Box>
+        {addDatasetDrawer}
+      </>
     );
   }
 
   return (
-    <Box
-      sx={{
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 1.5,
-        overflow: "hidden",
-        minHeight: 0,
-      }}
-    >
-      {/* Top Controls */}
+    <>
       <Box
         sx={{
+          height: "100%",
           display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
+          flexDirection: "column",
           gap: 1.5,
+          overflow: "hidden",
+          minHeight: 0,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <FormSearchField
-            size="small"
-            placeholder="Search"
-            sx={{
-              minWidth: "250px",
-              "& .MuiOutlinedInput-root": { height: "30px" },
-            }}
-            searchQuery={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(0);
-            }}
-          />
-        </Box>
-
-        <Box>
-          {selectedItems.length > 0 ? (
-            <BulkActionsBar
-              selectedCount={selectedItems.length}
-              onDuplicate={() => setOpenDuplicate(true)}
-              onCompare={() => {
-                setBaseColumnDrawerVisible(true);
+        {/* Top Controls */}
+        <Box
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 1.5,
+          }}
+        >
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <FormSearchField
+              size="small"
+              placeholder="Search"
+              sx={{
+                minWidth: "250px",
+                "& .MuiOutlinedInput-root": { height: "30px" },
               }}
-              onDelete={() => setOpenDelete(true)}
-              onCancel={handleCancelSelection}
-              canCreate={RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
-              canDelete={RolePermission.DATASETS[PERMISSIONS.DELETE][role]}
+              searchQuery={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(0);
+              }}
             />
-          ) : (
-            <Button
-              variant="contained"
-              color="primary"
-              disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
-              startIcon={<Iconify icon="solar:add-linear" width={20} />}
-              onClick={() => {
-                trackEvent(Events.addDatasetCLicked);
-                setAddDatasetDrawerOpen(true);
-              }}
-              sx={{ typography: "body2" }}
-            >
-              Add Dataset
-            </Button>
-          )}
+          </Box>
+
+          <Box>
+            {selectedItems.length > 0 ? (
+              <BulkActionsBar
+                selectedCount={selectedItems.length}
+                onDuplicate={() => setOpenDuplicate(true)}
+                onCompare={() => {
+                  setBaseColumnDrawerVisible(true);
+                }}
+                onDelete={() => setOpenDelete(true)}
+                onCancel={handleCancelSelection}
+                canCreate={RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
+                canDelete={RolePermission.DATASETS[PERMISSIONS.DELETE][role]}
+              />
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                disabled={!RolePermission.DATASETS[PERMISSIONS.CREATE][role]}
+                startIcon={<Iconify icon="solar:add-linear" width={20} />}
+                onClick={() => {
+                  trackEvent(Events.addDatasetCLicked);
+                  setAddDatasetDrawerOpen(true);
+                }}
+                sx={{ typography: "body2" }}
+              >
+                Add Dataset
+              </Button>
+            )}
+          </Box>
         </Box>
-      </Box>
 
-      {/* Table */}
-      <DataTable
-        columns={columns}
-        data={items}
-        isLoading={isLoading}
-        rowCount={total}
-        sorting={sorting}
-        onSortingChange={setSorting}
-        rowSelection={rowSelection}
-        onRowSelectionChange={setRowSelection}
-        onRowClick={(row) => {
-          trackEvent(Events.datasetOpened, {
-            [PropertyName.id]: row.id,
-            [PropertyName.name]: row.name,
-          });
-          navigate(`/dashboard/develop/${row.id}`, { state: { dataset: row } });
-        }}
-        getRowId={(row) => row.id}
-        enableSelection
-        emptyMessage="No datasets found"
-      />
-
-      {/* Pagination */}
-      <DataTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(0);
-        }}
-      />
-
-      {/* Drawers / Dialogs */}
-      <AddDatasetDrawer
-        open={addDatasetDrawerOpen}
-        onClose={() => setAddDatasetDrawerOpen(false)}
-        refreshGrid={refreshGrid}
-      />
-      <DuplicateDataset
-        open={openDuplicate}
-        onClose={handleCloseModals}
-        refreshGrid={refreshGrid}
-        selected={selectedItems?.[0]}
-      />
-      <DeleteDataset
-        open={openDelete}
-        onClose={handleCloseModals}
-        refreshGrid={refreshGrid}
-        selected={selectedItems}
-      />
-      {selectedItems.length > 1 && (
-        <BaseColumnDrawer
-          baseColumnDrawerVisible={baseColumnDrawerVisible}
-          selectedDatasets={selectedItems.map((d) => d.id)}
-          onBaseColumnDrawerClose={() => setBaseColumnDrawerVisible(false)}
-          selectedDatasetsValues={selectedItems.map((d) => d.name)}
-          compareFromOutside={true}
+        {/* Table */}
+        <DataTable
+          columns={columns}
+          data={items}
+          isLoading={isLoading}
+          rowCount={total}
+          sorting={sorting}
+          onSortingChange={setSorting}
+          rowSelection={rowSelection}
+          onRowSelectionChange={setRowSelection}
+          onRowClick={(row) => {
+            trackEvent(Events.datasetOpened, {
+              [PropertyName.id]: row.id,
+              [PropertyName.name]: row.name,
+            });
+            navigate(`/dashboard/develop/${row.id}`, {
+              state: { dataset: row },
+            });
+          }}
+          getRowId={(row) => row.id}
+          enableSelection
+          emptyMessage="No datasets found"
         />
-      )}
-    </Box>
+
+        {/* Pagination */}
+        <DataTablePagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(0);
+          }}
+        />
+
+        {/* Drawers / Dialogs */}
+        <DuplicateDataset
+          open={openDuplicate}
+          onClose={handleCloseModals}
+          refreshGrid={refreshGrid}
+          selected={selectedItems?.[0]}
+        />
+        <DeleteDataset
+          open={openDelete}
+          onClose={handleCloseModals}
+          refreshGrid={refreshGrid}
+          selected={selectedItems}
+        />
+        {selectedItems.length > 1 && (
+          <BaseColumnDrawer
+            baseColumnDrawerVisible={baseColumnDrawerVisible}
+            selectedDatasets={selectedItems.map((d) => d.id)}
+            onBaseColumnDrawerClose={() => setBaseColumnDrawerVisible(false)}
+            selectedDatasetsValues={selectedItems.map((d) => d.name)}
+            compareFromOutside={true}
+          />
+        )}
+      </Box>
+      {addDatasetDrawer}
+    </>
   );
 };
 
