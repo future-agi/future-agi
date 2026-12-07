@@ -71,6 +71,109 @@ def _canonical_playground_output(value, response, template, api_call_log_row):
     return payload
 
 
+def _build_eval_setup(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+):
+    call_type = config.get("call_type", None)
+    protect = False
+    is_only_eval = True
+    if call_type:
+        if call_type == "protect":
+            protect = True
+            is_only_eval = False
+
+    # The evaluator set-up writes its settings into the dict it is given.
+    data_config = copy.deepcopy(config.get("config")) if config else {}
+    if not isinstance(data_config, dict):
+        data_config = {}
+    eval_id = eval_id or template.config.get("eval_type_id")
+
+    # Code evals: if the template is explicitly a code eval AND has code,
+    # ensure eval_id is set to CustomCodeEval (guards against frontend saving
+    # the wrong eval_type_id). Don't override for other eval types even if
+    # they happen to have a stale "code" key in their config.
+    if (
+        template.config.get("code")
+        and template.config.get("eval_type_id") == "CustomCodeEval"
+        and eval_id != "CustomCodeEval"
+    ):
+        eval_id = "CustomCodeEval"
+
+    # get eval class from eval_id (use provided eval_id if available, otherwise from template)
+    from evaluations.engine.registry import get_eval_class
+
+    eval_class = globals().get(eval_id)
+    if not eval_class:
+        try:
+            eval_class = get_eval_class(eval_id)
+        except Exception:
+            pass
+    futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
+    runner = EvaluationRunner(
+        eval_id,
+        is_only_eval=is_only_eval,
+        format_output=True,
+        futureagi_eval=futureagi_eval,
+        source=source,
+        source_id=str(template.id),
+        protect=protect,
+        organization_id=org.id,
+        workspace_id=workspace.id if workspace else None,
+    )
+    # Ground-truth and feedback examples join the evaluator's message. A caller
+    # that measured that message before sending passes ``with_examples=False``,
+    # so what it measured is what is sent.
+    runner.examples_from_feedback = with_examples
+    runner.eval_template = template
+    if "mapping" in data_config:
+        data_config.pop("mapping")
+
+    eval_instance = runner._create_eval_instance(
+        config=data_config,
+        eval_class=eval_class,
+        model=model,
+        kb_id=kb_id,
+        runtime_config=config,
+    )
+    return runner, eval_instance, eval_id, futureagi_eval
+
+
+def build_eval_instance(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+):
+    """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
+    _, eval_instance, _, _ = _build_eval_setup(
+        config,
+        template,
+        org,
+        model=model,
+        eval_id=eval_id,
+        workspace=workspace,
+        kb_id=kb_id,
+        source=source,
+        with_examples=with_examples,
+    )
+    return eval_instance
+
+
 def run_eval_func(
     config,
     mappings,
@@ -113,8 +216,6 @@ def run_eval_func(
                     "Use LLM-as-a-Judge or Code evaluations instead."
                 )
 
-        # call_type = config["mapping"].get("call_type",None) ## doubt
-        call_type = config.get("call_type", None)
         workspace = kwargs.get("workspace", None)
         input_data_types = kwargs.get("input_data_types", {})
         error_localizer = kwargs.get("error_localizer", False)
@@ -129,86 +230,19 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
-        protect = False
-        is_only_eval = True
-        if call_type:
-            if call_type == "protect":
-                protect = True
-                is_only_eval = False
-
-        # Run the evaluation and get the result
-        # The evaluator set-up writes its settings into the dict it is given.
-        data_config = copy.deepcopy(config.get("config")) if config else {}
-        if not isinstance(data_config, dict):
-            data_config = {}
-        eval_id = kwargs.get("eval_id", None) or template.config.get("eval_type_id")
-
-        # Code evals: if the template is explicitly a code eval AND has code,
-        # ensure eval_id is set to CustomCodeEval (guards against frontend saving
-        # the wrong eval_type_id). Don't override for other eval types even if
-        # they happen to have a stale "code" key in their config.
-        if (
-            template.config.get("code")
-            and template.config.get("eval_type_id") == "CustomCodeEval"
-            and eval_id != "CustomCodeEval"
-        ):
-            eval_id = "CustomCodeEval"
-
-        # get eval class from eval_id (use provided eval_id if available, otherwise from template)
-        from evaluations.engine.registry import get_eval_class
-
-        eval_class = globals().get(eval_id)
-        if not eval_class:
-            try:
-                eval_class = get_eval_class(eval_id)
-            except Exception:
-                pass
-        futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
         source = kwargs.get("source", "eval_playground")
-        runner = EvaluationRunner(
-            eval_id,
-            is_only_eval=is_only_eval,
-            format_output=True,
-            futureagi_eval=futureagi_eval,
-            source=source,
-            source_id=str(template.id),
-            protect=protect,
-            organization_id=org.id,
-            workspace_id=workspace.id if workspace else None,
-        )
-        # Ground-truth and feedback examples join the evaluator's message. A caller
-        # that measured that message before sending passes ``with_examples=False``,
-        # so what it measured is what is sent.
         with_examples = kwargs.get("with_examples", True)
-        runner.examples_from_feedback = with_examples
 
-        source_config = {
-            "reference_id": str(template.id),
-            "is_futureagi_eval": futureagi_eval,
-        }
-        source_config.update(config)
-        if input_data_types:
-            source_config.update({"input_data_types": input_data_types})
-        source_config.update({"mappings": mappings, "source": "eval_playground"})
-        # api_call_log_row = log_and_deduct_cost_for_api_request(organization=org,api_call_type=APICallTypeChoices.DATASET_EVALUATION.value, config=source_config, source='eval_playground',source_id=template.id, workspace=workspace)
-
-        # if not api_call_log_row:
-        #     raise ValueError("API call not allowed : Error validating the api call.")
-
-        # if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
-        #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
-
-        # runner.load_user_eval_metric()
-        runner.eval_template = template
-        if "mapping" in data_config:
-            data_config.pop("mapping")
-
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
+        runner, eval_instance, eval_id, futureagi_eval = _build_eval_setup(
+            config,
+            template,
+            org,
             model=model,
+            eval_id=kwargs.get("eval_id", None),
+            workspace=workspace,
             kb_id=kb_id,
-            runtime_config=config,
+            source=source,
+            with_examples=with_examples,
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
