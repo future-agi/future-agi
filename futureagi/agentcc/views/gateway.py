@@ -716,8 +716,8 @@ class AgentccGatewayViewSet(ViewSet):
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
                     if field == "guardrails":
-                        # Only the server links a check to a stored policy.
-                        value = without_client_policy_refs(value)
+                        # Keep only the policy links the saved config holds.
+                        value = without_client_policy_refs(value, existing)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)

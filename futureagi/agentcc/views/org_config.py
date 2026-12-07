@@ -91,8 +91,15 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
 
             # Route guardrail credentials through AgentccGuardrailPolicy for encryption
-            # Only the server links a check to a stored policy.
-            guardrails = without_client_policy_refs(data.get("guardrails", {}))
+            # Keep only the policy links the active config already holds.
+            active = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .values_list("guardrails", flat=True)
+                .first()
+            )
+            guardrails = without_client_policy_refs(data.get("guardrails", {}), active)
             if guardrails:
                 data["guardrails"] = guardrails
             raw_checks = guardrails.get("checks")

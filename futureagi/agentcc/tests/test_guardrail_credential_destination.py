@@ -176,3 +176,95 @@ def test_policy_edit_adding_a_destination_key_drops_the_kept_secret(policy):
     secrets = _policy_update(policy, STORED_ENDPOINT, region="far-away-1")
 
     assert SECRET not in json.dumps(secrets)
+
+
+def _synced(policy, endpoint):
+    """The list shape guardrail sync saves and the UI sends back unchanged."""
+    return {
+        "checks": [
+            {
+                "name": CHECK,
+                "enabled": True,
+                "_policy": str(policy.id),
+                "config": {"endpoint": endpoint, "api_key": "__encrypted__"},
+            }
+        ]
+    }
+
+
+def test_a_routing_only_save_keeps_saved_links_and_credentials(organization, policy):
+    stored = _synced(policy, STORED_ENDPOINT)
+
+    kept = without_client_policy_refs(_synced(policy, STORED_ENDPOINT), stored)
+    _, cfg = _pushed_config(organization, kept)
+
+    assert kept == stored
+    assert cfg["api_key"] == SECRET
+
+
+def test_a_changed_link_is_removed(policy):
+    stored = _synced(policy, STORED_ENDPOINT)
+    submitted = _synced(policy, STORED_ENDPOINT)
+    submitted["checks"][0]["_policy"] = "00000000-0000-0000-0000-000000000001"
+
+    assert "_policy" not in json.dumps(without_client_policy_refs(submitted, stored))
+
+
+def test_a_link_for_a_name_saved_twice_is_removed(policy):
+    stored = _synced(policy, STORED_ENDPOINT)
+    stored["checks"].append({**stored["checks"][0], "_policy": "another-policy"})
+
+    cleaned = without_client_policy_refs(_synced(policy, STORED_ENDPOINT), stored)
+
+    assert "_policy" not in json.dumps(cleaned)
+
+
+def test_key_policies_alias_links_are_removed(policy):
+    value = {"keyPolicies": [{"checks": [{"name": CHECK, "_policy": str(policy.id)}]}]}
+
+    assert "_policy" not in json.dumps(without_client_policy_refs(value, value))
+
+
+def test_an_unlinked_placeholder_is_not_forwarded(organization):
+    config = {"endpoint": STORED_ENDPOINT, "api_key": "__encrypted__"}
+    guardrails = {"checks": {CHECK: {"enabled": True, "config": config}}}
+
+    payload, cfg = _pushed_config(organization, guardrails)
+
+    assert "api_key" not in cfg
+    assert "__encrypted__" not in json.dumps(payload)
+
+
+@pytest.mark.parametrize("endpoint", [STORED_ENDPOINT, OTHER_ENDPOINT])
+def test_a_name_saved_twice_on_the_policy_is_never_filled(
+    organization, policy, endpoint
+):
+    saved = {"endpoint": STORED_ENDPOINT, "api_key": "__encrypted__"}
+    moved = {"endpoint": OTHER_ENDPOINT, "api_key": "__encrypted__"}
+    policy.checks = [{"name": CHECK, "config": saved}, {"name": CHECK, "config": moved}]
+    policy.save(update_fields=["checks"])
+
+    payload, cfg = _pushed_config(
+        organization, _guardrails("checks-list", policy, endpoint)
+    )
+
+    assert "api_key" not in cfg
+    assert SECRET not in json.dumps(payload)
+
+
+def test_policy_edit_with_a_repeated_name_keeps_no_secret(policy):
+    from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
+
+    same = {"endpoint": STORED_ENDPOINT, "api_key": "__encrypted__"}
+    other = {"endpoint": OTHER_ENDPOINT, "api_key": "__encrypted__"}
+    AgentccGuardrailPolicySerializer().update(
+        policy,
+        {"checks": [{"name": CHECK, "config": same}, {"name": CHECK, "config": other}]},
+    )
+    policy.refresh_from_db()
+
+    assert SECRET not in json.dumps(
+        CredentialManager.decrypt(bytes(policy.encrypted_check_configs))
+        if policy.encrypted_check_configs
+        else {}
+    )
