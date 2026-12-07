@@ -1,7 +1,7 @@
 """Authentication-strength permissions used by account-management endpoints."""
 
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 
 class RequiresIndependentAuth(BasePermission):
@@ -13,3 +13,30 @@ class RequiresIndependentAuth(BasePermission):
         if getattr(request, "auth_scope", None) is not None:
             raise PermissionDenied(self.message, code="saml_scoped_session")
         return True
+
+
+class RefuseOrgApiKeyChanges(BasePermission):
+    """Change members, invitations and roles only from a person's own sign-in.
+
+    An organization API key acts for a person without being that person's own
+    sign-in, so it may read these routes but not invite, change a role, remove,
+    reactivate, deactivate or delete anyone.
+    """
+
+    message = "Sign in to change members, invitations or roles"
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return True
+        refuse_org_api_key_change(request)
+        return True
+
+
+def refuse_org_api_key_change(request):
+    """Raise for a change to members, invitations or roles made with an API key.
+
+    For a view whose other changes stay open to keys, called on the branch that
+    changes members.
+    """
+    if getattr(request, "org_api_key", None) is not None:
+        raise PermissionDenied(RefuseOrgApiKeyChanges.message, code="api_key_session")

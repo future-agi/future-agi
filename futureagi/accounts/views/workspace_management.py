@@ -32,6 +32,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     DeactivateUserResponseSerializer,
@@ -344,7 +345,7 @@ class WorkspaceListAPIView(APIView):
 class WorkspaceInviteAPIView(APIView):
     """API for inviting users to workspaces"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1076,7 +1077,7 @@ class UserListAPIView(APIView):
 class UserRoleUpdateAPIView(APIView):
     """API for updating user roles at both organization and workspace levels"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1592,7 +1593,7 @@ class UserRoleUpdateAPIView(APIView):
 class ResendInviteAPIView(APIView):
     """API for resending invites with workspace context"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1737,7 +1738,7 @@ class ResendInviteAPIView(APIView):
 class DeleteUserAPIView(APIView):
     """API for deleting users or removing invites at both organization and workspace levels"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1855,7 +1856,7 @@ class DeleteUserAPIView(APIView):
 class DeactivateUserAPIView(APIView):
     """API for deactivating users (marking as inactive)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -2032,7 +2033,7 @@ class SwitchWorkspaceAPIView(APIView):
 
 
 class ManageTeamView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
