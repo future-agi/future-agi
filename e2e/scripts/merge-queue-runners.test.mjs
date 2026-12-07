@@ -565,3 +565,14 @@ test('a fork pull request and a merge group not proved fork-free never log in to
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a merge group whose layer cache login fails builds cold instead of failing the job', () => {
+  const workflow = parse(read(workflowFile('e2e-ci')));
+  for (const id of Object.keys(CACHE_LOGIN_JOBS)) {
+    const login = workflow.jobs[id].steps.find(step => step.uses?.startsWith('docker/login-action@'));
+    assert.ok(login, id);
+    // Only a merge group tolerates the failure; a failed pull request, push,
+    // nightly or dispatch login fails the job.
+    assert.equal(login['continue-on-error'], "${{ github.event_name == 'merge_group' }}", id);
+  }
+});

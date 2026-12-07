@@ -944,11 +944,13 @@ jobs:
         # RUNNER_TEMP that the step after the bake deletes, pass or fail.
         # The login is limited to same-repository candidates, the same
         # scope as a same-repository pull request. Fork candidates never
-        # receive the token.
+        # receive the token. On a merge group a failed login does not fail
+        # the job; the bake then builds cold.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
@@ -1734,11 +1736,13 @@ jobs:
         # RUNNER_TEMP that the step after the bake deletes, pass or fail.
         # The login is limited to same-repository candidates, the same
         # scope as a same-repository pull request. Fork candidates never
-        # receive the token.
+        # receive the token. On a merge group a failed login does not fail
+        # the job; the bake then builds cold.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
@@ -2153,11 +2157,13 @@ jobs:
         # RUNNER_TEMP that the step after the bake deletes, pass or fail.
         # The login is limited to same-repository candidates, the same
         # scope as a same-repository pull request. Fork candidates never
-        # receive the token.
+        # receive the token. On a merge group a failed login does not fail
+        # the job; the bake then builds cold.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
@@ -2610,10 +2616,12 @@ jobs:
         # As in the ordinary legs: fork PRs never log in, a merge group only
         # on the queue-forks proof (forks == 'false'), and the read-only
         # token goes to a private Docker config deleted right after the bake.
+        # A merge group whose login fails builds cold instead of failing.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
