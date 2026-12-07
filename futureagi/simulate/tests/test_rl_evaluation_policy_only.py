@@ -1062,6 +1062,40 @@ def test_playable_stops_when_ready_world_becomes_withheld(
         rl_test_trials._playable(evaluation)
 
 
+def test_release_removed_canceled_evaluation_returns_cap_slot(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
+    env_name = f"{ready.environment.name}@{ready.name}"
+    response = _start(trainer, {"env_name": env_name})
+    assert response.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+
+    settings.RL_READY_WITHHELD = [env_name]
+    rl_test_trials._begin_stop(evaluation, "release_removed")
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == (
+        RlEvaluation.State.CANCELED,
+        "release_removed",
+    )
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+    # Restoring the release allows a new evaluation without losing the cap slot.
+    settings.RL_READY_WITHHELD = []
+    retry = _start(trainer, {"env_name": env_name})
+    assert retry.status_code == 202
+
+
 def test_running_policy_only_hides_passed_failed_and_omits_episode_id_header(
     trainer, lock, provider, checkpoint, kicked
 ):

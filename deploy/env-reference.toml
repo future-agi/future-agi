@@ -914,7 +914,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["RL_READY_WITHHELD"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Comma-separated ready world names withheld from the RL catalogue and new sessions (for example when a release gate fails); sessions already running finish."
+    text = "Comma-separated ready world names withheld from the RL catalogue and new sessions (for example when a release gate fails); running evaluations on that world are stopped (`release_removed`), while standalone sessions already running finish."
 
     [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]

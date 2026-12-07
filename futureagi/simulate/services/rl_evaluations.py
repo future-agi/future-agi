@@ -223,11 +223,16 @@ def _counted(queryset):
         state=RlEvaluation.State.FAILED,
         stop_reason="sandbox_isolation_unavailable",
     )
+    release_removed = Q(
+        state=RlEvaluation.State.CANCELED,
+        stop_reason="release_removed",
+    )
     return (
         _exposed(queryset)
         .exclude(platform_failed)
         .exclude(never_played)
         .exclude(isolation_outage)
+        .exclude(release_removed)
     )
 
 
