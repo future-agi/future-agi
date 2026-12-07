@@ -81,6 +81,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github, agent_fix_tree
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     continue_fix_run,
@@ -3540,6 +3541,11 @@ class TestLaunchConstraints:
         assert (request.observes_models, request.meters_agent_cost) == (False, True)
 
     def test_the_user_s_models_and_limits_are_kept(self, source_run, user):
+        # Allow switching to m2 under the agent's Constraints so the launch narrows it.
+        agent = source_run.environment.agent_version.agent_definition
+        set_epoch_constraints(
+            agent, {"model": {"mode": "approved", "approved": ["m2"]}}
+        )
         usage = self._source_usage(
             source_run, [CallUsage(models=["m1"], llm_spans=2, cost_usd=0.01)]
         )

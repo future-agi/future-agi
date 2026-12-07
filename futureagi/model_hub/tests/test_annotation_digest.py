@@ -110,10 +110,56 @@ def digest_project(digest_org, digest_workspace):
     return _make_project(digest_org, digest_workspace)
 
 
+def _make_member(user, organization, workspace):
+    """Active organization and workspace rows: digests only reach users who
+    are still active members of the queue's organization and workspace."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return user
+
+
+def _remove_member(user, organization):
+    """Deactivate the rows the way member removal does; the account and the
+    queue row stay."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization
+    ).update(is_active=False)
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=user, workspace__organization=organization
+    ).update(is_active=False)
+
+
 @pytest.fixture
 def digest_queue(
     digest_org, digest_workspace, digest_project, digest_user, manager_user
 ):
+    _make_member(digest_user, digest_org, digest_workspace)
+    _make_member(manager_user, digest_org, digest_workspace)
     queue = AnnotationQueue.objects.create(
         name="Digest Queue",
         organization=digest_org,
@@ -302,6 +348,7 @@ class TestRealtimeDigest:
         digest_project,
     ):
         """Explicit reviewer role sees completed items awaiting review."""
+        _make_member(reviewer_user, digest_org, digest_queue.workspace)
         AnnotationQueueAnnotator.objects.create(
             queue=digest_queue,
             user=reviewer_user,
@@ -654,6 +701,192 @@ class TestOverlappingRuns:
 
         state = AnnotationNotificationState.objects.get(user=digest_user)
         assert state.last_realtime_digest_at is None
+
+
+# ---------------------------------------------------------------------------
+# Members removed from the organization
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestRemovedMemberGetsNoDigest:
+    @pytest.mark.parametrize("track", ["daily", "realtime"])
+    def test_removed_annotator_gets_no_digest(
+        self, digest_user, digest_queue, digest_org, digest_project, track
+    ):
+        from model_hub.utils.annotation_digest import (
+            _digest_candidates,
+            _send_daily_for_user,
+            _send_realtime_for_user,
+        )
+
+        _create_queue_item(
+            digest_queue,
+            assigned_to=digest_user,
+            status=QueueItemStatus.PENDING.value,
+            organization=digest_org,
+            project=digest_project,
+        )
+        digest_user.last_timezone = "UTC"
+        digest_user.save()
+        nine = datetime(2026, 5, 15, 9, 0, tzinfo=UTC)
+
+        _remove_member(digest_user, digest_org)
+        digest_user.refresh_from_db()
+        assert digest_user.is_active
+
+        with patch("model_hub.utils.annotation_digest.email_helper") as mock_send:
+            if track == "daily":
+                sent = _send_daily_for_user(digest_user, nine)
+            else:
+                sent = _send_realtime_for_user(digest_user, timezone.now())
+
+        assert sent is False
+        mock_send.assert_not_called()
+        assert digest_user.pk not in {u.pk for u in _digest_candidates()}
+
+    def test_removed_manager_gets_no_review_digest(
+        self, digest_user, manager_user, digest_queue, digest_org, digest_project
+    ):
+        from model_hub.utils.annotation_digest import _send_realtime_for_user
+
+        _create_queue_item(
+            digest_queue,
+            assigned_to=digest_user,
+            status=QueueItemStatus.COMPLETED.value,
+            organization=digest_org,
+            project=digest_project,
+        )
+        _remove_member(manager_user, digest_org)
+
+        with patch("model_hub.utils.annotation_digest.email_helper") as mock_send:
+            sent = _send_realtime_for_user(manager_user, timezone.now())
+
+        assert sent is False
+        mock_send.assert_not_called()
+
+    def test_member_removed_only_from_workspace_gets_no_digest(
+        self, digest_user, digest_queue, digest_org, digest_project
+    ):
+        """Still in the organization, but no longer in the queue's workspace."""
+        from accounts.models.workspace import WorkspaceMembership
+        from model_hub.utils.annotation_digest import _send_realtime_for_user
+
+        _create_queue_item(
+            digest_queue,
+            assigned_to=digest_user,
+            status=QueueItemStatus.PENDING.value,
+            organization=digest_org,
+            project=digest_project,
+        )
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=digest_user, workspace=digest_queue.workspace
+        ).update(is_active=False)
+
+        with patch("model_hub.utils.annotation_digest.email_helper") as mock_send:
+            sent = _send_realtime_for_user(digest_user, timezone.now())
+
+        assert sent is False
+        mock_send.assert_not_called()
+
+    def test_pending_invite_gets_no_digest(
+        self, digest_org, digest_workspace, digest_queue, digest_project
+    ):
+        """An invited user whose memberships are not yet active."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+        from model_hub.utils.annotation_digest import _send_realtime_for_user
+
+        invitee = User.objects.create_user(
+            email="digest-invitee@example.com",
+            password="pw",
+            name="Digest Invitee",
+            organization=digest_org,
+        )
+        _make_member(invitee, digest_org, digest_workspace)
+        OrganizationMembership.no_workspace_objects.filter(user=invitee).update(
+            is_active=False
+        )
+        WorkspaceMembership.no_workspace_objects.filter(user=invitee).update(
+            is_active=False
+        )
+        AnnotationQueueAnnotator.objects.create(
+            queue=digest_queue, user=invitee, role=AnnotatorRole.ANNOTATOR.value
+        )
+        _create_queue_item(
+            digest_queue,
+            assigned_to=invitee,
+            status=QueueItemStatus.PENDING.value,
+            organization=digest_org,
+            project=digest_project,
+        )
+
+        with patch("model_hub.utils.annotation_digest.email_helper") as mock_send:
+            sent = _send_realtime_for_user(invitee, timezone.now())
+
+        assert sent is False
+        mock_send.assert_not_called()
+
+    def test_org_admin_without_workspace_row_still_gets_digest(
+        self, digest_user, digest_queue, digest_org, digest_project
+    ):
+        """Admins reach every workspace through global access."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+        from model_hub.utils.annotation_digest import _send_realtime_for_user
+        from tfc.constants.levels import Level
+
+        _create_queue_item(
+            digest_queue,
+            assigned_to=digest_user,
+            status=QueueItemStatus.PENDING.value,
+            organization=digest_org,
+            project=digest_project,
+        )
+        WorkspaceMembership.no_workspace_objects.filter(user=digest_user).delete()
+        OrganizationMembership.no_workspace_objects.filter(user=digest_user).update(
+            level=Level.ADMIN, role="Admin"
+        )
+
+        with patch("model_hub.utils.annotation_digest.email_helper") as mock_send:
+            sent = _send_realtime_for_user(digest_user, timezone.now())
+
+        assert sent is True
+        mock_send.assert_called_once()
+
+
+@pytest.mark.django_db
+class TestRuleCompletionRecipients:
+    def test_removed_creator_and_manager_not_emailed(
+        self, digest_user, manager_user, digest_queue, digest_org
+    ):
+        from model_hub.models.annotation_queues import AutomationRule
+        from model_hub.utils.annotation_queue_helpers import (
+            _rule_completion_recipients,
+        )
+
+        rule = AutomationRule.objects.create(
+            name="Digest rule",
+            queue=digest_queue,
+            source_type="trace",
+            conditions={},
+            organization=digest_org,
+            created_by=digest_user,
+        )
+        # Control: both are emailed while they are members.
+        assert set(_rule_completion_recipients(rule)) == {
+            digest_user.email,
+            manager_user.email,
+        }
+
+        _remove_member(digest_user, digest_org)
+        _remove_member(manager_user, digest_org)
+
+        assert _rule_completion_recipients(rule) == []
+        assert (
+            _rule_completion_recipients(rule, triggered_by_user_id=manager_user.id)
+            == []
+        )
 
 
 # ---------------------------------------------------------------------------

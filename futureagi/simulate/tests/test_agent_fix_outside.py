@@ -371,7 +371,7 @@ class TestSubmit:
             [HELD],
             [SEEN],
         )
-        assert set(request.surfaces) == set(Surface)
+        assert set(request.surfaces) == {Surface.PROMPT, Surface.TOOLS}
         # The engine reads the base the tree was checked on, and the tree as sent.
         stored = engine.submitted_archive(fix_run)
         assert engine.archive_files(stored) == FIXED
