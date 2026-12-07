@@ -1,4 +1,4 @@
-"""RL WS-1, ``policy_only``: play each (test task, trial) of an evaluation as its own RL session.
+"""Blind test evaluation, ``policy_only``: play each (test task, trial) of an evaluation as its own RL session.
 
 A server-driven copy of what a Path A trainer does: open a session, ``/create`` the task, read
 the prompt and the tools in OpenAI's format, and call the checkpoint for each turn, relaying
@@ -11,7 +11,7 @@ key never enters one.
 * One session per trial (``RlSession`` holds one episode), opened with the evaluation's starting
   key, so the sweep's key and unlock checks stop it as they stop a trainer's.
 * At most ``RL_TEST_EVALUATION_PARALLELISM`` trials at once; a full organization is waited out.
-* Charging (Rishav D6, 7 Dec): once if a customer turn or judge call ran, never on an infra
+* Charging: once if a customer turn or judge call ran, never on an infra
   fault. The terminal call is what charges, so a checkpoint fault after the customer spoke
   still ends the episode with it; a platform fault never does.
 """
@@ -27,6 +27,7 @@ from typing import Any
 
 import requests
 import structlog
+import urllib3.exceptions
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
@@ -56,7 +57,22 @@ MAX_CHECKPOINT_BYTES = 1024 * 1024
 CANCEL_REASONS = frozenset(
     {"key_revoked", "unlocked", "environment_deleted", "release_removed"}
 )
+# A read of the answer that stopped: too slow, or the connection broke.
+_READ_TIMEOUTS = (requests.Timeout, urllib3.exceptions.ReadTimeoutError, TimeoutError)
+_READ_BROKEN = (
+    requests.ConnectionError,
+    urllib3.exceptions.ProtocolError,
+    urllib3.exceptions.HTTPError,
+    OSError,
+)
+# The speech tool is named by the environment's sandbox: ``say``, with underscores added when a
+# world tool already has that name. Used only when the tool listing does not name it.
 _SPEECH_NAME = re.compile(r"^say_*$")
+# The activity's time_limit (simulate.tasks.rl_evaluations.play_rl_test_trial). A trial stops
+# starting new work with enough left for its slowest last checkpoint turn and the judged terminal
+# call, so it ends before the limit and a late write cannot follow a re-claim.
+TRIAL_SECONDS = 2100
+_TERMINAL_RESERVE_SECONDS = 360
 DEFAULT_PROMPT = (
     "You are an agent helping a customer. Use the tools to act. {speech_line}"
     "When the conversation is over, call {terminal}."
@@ -275,9 +291,10 @@ def advance(evaluation: RlEvaluation) -> None:
             )
         return
     if settings.RL_ADMISSIONS_OPEN:
-        free = (
+        free = min(
             int(settings.RL_TEST_EVALUATION_PARALLELISM)
-            - trials.filter(state=Trial.State.RUNNING).count()
+            - trials.filter(state=Trial.State.RUNNING).count(),
+            _org_room(evaluation.organization_id),
         )
         if free > 0:
             ready = trials.filter(
@@ -295,6 +312,19 @@ def advance(evaluation: RlEvaluation) -> None:
                 )
     if not trials.filter(state__in=(Trial.State.PENDING, Trial.State.RUNNING)).exists():
         _finalize(evaluation, RlEvaluation.State.COMPLETED, counts(evaluation))
+
+
+def _org_room(organization_id) -> int:
+    """How many more test trials the organization may run now. Taken under an organization
+    lock held to the end of the caller's transaction, so two evaluations advancing at once
+    cannot both take the last place."""
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    advisory_xact_lock(f"rl-test-trials-org:{organization_id}")
+    running = Trial.no_workspace_objects.filter(
+        evaluation__organization_id=organization_id, state=Trial.State.RUNNING
+    ).count()
+    return int(settings.RL_TEST_EVALUATION_ORG_SANDBOXES) - running
 
 
 def _dispatch(trial_id: str, claimed_at: datetime) -> None:
@@ -320,7 +350,9 @@ def _dispatch(trial_id: str, claimed_at: datetime) -> None:
 
 def play_trial(trial_id: str, claimed_at: datetime) -> None:
     """Play one claimed trial. A repeat of the same dispatch finds it no longer claimed by
-    ``claimed_at`` and does nothing."""
+    ``claimed_at`` and does nothing; every write is fenced by the claim, so a worker that
+    outlived its claim never overwrites the attempt that replaced it."""
+    started = time.monotonic()
     trial = (
         Trial.no_workspace_objects.select_related("evaluation", "session")
         .filter(id=trial_id, state=Trial.State.RUNNING, claimed_at=claimed_at)
@@ -330,20 +362,25 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         return
     evaluation = trial.evaluation
     try:
-        reward, code = _play(trial, evaluation)
+        reward, code = _play(trial, evaluation, _last_start(started))
         # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
         _close(trial)
-        _settle(trial, reward=reward, code=code)
+        _settle(trial, claimed_at, reward=reward, code=code)
     except _Wait as wait:
-        trial.state, trial.claimed_at = Trial.State.PENDING, None
-        trial.not_before = timezone.now() + wait.after
-        trial.save(update_fields=["state", "claimed_at", "not_before", "session"])
+        _fenced(
+            trial,
+            claimed_at,
+            state=Trial.State.PENDING,
+            claimed_at=None,
+            not_before=timezone.now() + wait.after,
+            session=trial.session,
+        )
     except _Ungraded as ungraded:
         _close(trial)
-        _settle(trial, reward=None, code=ungraded.code)
+        _settle(trial, claimed_at, reward=None, code=ungraded.code)
     except _Stop as stop:
         _close(trial)
-        _settle(trial, reward=None, code=_code_for(stop.reason))
+        _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
         _stop(evaluation.id, stop.reason)
     except Exception as exc:
         if not isinstance(exc, _PlatformFault):
@@ -351,18 +388,27 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         _close(trial)
         evaluation.refresh_from_db(fields=["stop_reason"])
         if evaluation.stop_reason:
-            _settle(trial, reward=None, code=_code_for(evaluation.stop_reason))
+            _settle(
+                trial, claimed_at, reward=None, code=_code_for(evaluation.stop_reason)
+            )
+        elif trial.attempts + 1 < MAX_ATTEMPTS:
+            _fenced(
+                trial,
+                claimed_at,
+                attempts=trial.attempts + 1,
+                state=Trial.State.PENDING,
+                claimed_at=None,
+                session=None,
+            )
         else:
-            trial.attempts += 1
-            if trial.attempts < MAX_ATTEMPTS:
-                trial.state, trial.claimed_at, trial.session = (
-                    Trial.State.PENDING,
-                    None,
-                    None,
-                )
-                trial.save(update_fields=["attempts", "state", "claimed_at", "session"])
-            else:
-                _settle(trial, reward=None, code="sandbox_failed")
+            _fenced(
+                trial,
+                claimed_at,
+                attempts=trial.attempts + 1,
+                state=Trial.State.UNGRADED,
+                reward=None,
+                ungraded_code="sandbox_failed",
+            )
     finally:
         from simulate.services.rl_evaluations import advance_one
 
@@ -374,16 +420,37 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
             )
 
 
-def _settle(trial: Trial, *, reward: float | None, code: str | None) -> None:
+def _fenced(trial: Trial, claimed_at: datetime, **fields: Any) -> bool:
+    """Write ``fields`` only while the trial is still this worker's claim; False when another
+    attempt holds it (the write is dropped)."""
+    written = Trial.no_workspace_objects.filter(
+        id=trial.id, state=Trial.State.RUNNING, claimed_at=claimed_at
+    ).update(**fields)
+    if not written:
+        logger.warning("rl_test_trial_write_dropped", trial_id=str(trial.id))
+    return bool(written)
+
+
+def _settle(
+    trial: Trial, claimed_at: datetime, *, reward: float | None, code: str | None
+) -> bool:
     if reward is not None:
-        trial.state, trial.reward, trial.ungraded_code = Trial.State.GRADED, reward, ""
-    else:
-        trial.state, trial.reward, trial.ungraded_code = (
-            Trial.State.UNGRADED,
-            None,
-            code or "not_graded",
+        return _fenced(
+            trial,
+            claimed_at,
+            state=Trial.State.GRADED,
+            reward=reward,
+            ungraded_code="",
+            session=trial.session,
         )
-    trial.save(update_fields=["state", "reward", "ungraded_code", "session"])
+    return _fenced(
+        trial,
+        claimed_at,
+        state=Trial.State.UNGRADED,
+        reward=None,
+        ungraded_code=code or "not_graded",
+        session=trial.session,
+    )
 
 
 def _close(trial: Trial) -> None:
@@ -448,7 +515,9 @@ def _open(trial: Trial, evaluation: RlEvaluation, playable) -> RlSession:
             raise _Stop("out_of_credits") from exc
         raise
     trial.session = session
-    trial.save(update_fields=["session"])
+    Trial.no_workspace_objects.filter(
+        id=trial.id, state=Trial.State.RUNNING, claimed_at=trial.claimed_at
+    ).update(session=session)
     return session
 
 
@@ -590,11 +659,9 @@ def _ask(
                 raise _CheckpointFault("checkpoint_refused")
             try:
                 raw = response.raw.read(MAX_CHECKPOINT_BYTES + 1, decode_content=True)
-            except requests.Timeout as exc:
+            except _READ_TIMEOUTS as exc:
                 raise _CheckpointFault("checkpoint_timeout") from exc
-            except Exception as exc:  # noqa: BLE001 - a read that broke off
-                if "timed out" in str(exc).lower():
-                    raise _CheckpointFault("checkpoint_timeout") from exc
+            except _READ_BROKEN as exc:
                 raise _CheckpointFault("checkpoint_unreachable") from exc
         finally:
             response.close()
@@ -610,8 +677,39 @@ def _ask(
     raise _CheckpointFault(last)
 
 
-def _play(trial: Trial, evaluation: RlEvaluation) -> tuple[float | None, str | None]:
-    """Play the trial to its graded reward; raises for anything that is not one."""
+def _last_start(started: float) -> float:
+    """The latest monotonic time a new checkpoint turn or tool call may start: the slowest turn
+    (two attempts at the full read timeout, plus the pause) and the terminal call still fit
+    inside the activity's time_limit."""
+    turn = 2 * (10 + int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)) + 5
+    return started + TRIAL_SECONDS - turn - _TERMINAL_RESERVE_SECONDS
+
+
+def _speech_of(listing: dict[str, Any], tools: list[dict[str, Any]]) -> str | None:
+    """The tool that speaks to the simulated customer, or None when the episode has no customer.
+    The listing's ``speech_tool`` when it names one; else the tool the sandbox names ``say``."""
+    named = listing.get("speech_tool")
+    if isinstance(named, dict):
+        named = named.get("name")
+    if isinstance(named, str) and named:
+        return named
+    return next(
+        (
+            tool["function"]["name"]
+            for tool in tools
+            if _SPEECH_NAME.match(str((tool.get("function") or {}).get("name") or ""))
+            and ((tool.get("function") or {}).get("parameters") or {}).get("required")
+            == ["message"]
+        ),
+        None,
+    )
+
+
+def _play(
+    trial: Trial, evaluation: RlEvaluation, last_start: float
+) -> tuple[float | None, str | None]:
+    """Play the trial to its graded reward; raises for anything that is not one. No new turn
+    or tool call starts after ``last_start`` (monotonic)."""
     evaluation.refresh_from_db(fields=["state", "stop_reason", "deadline_at"])
     if evaluation.state != RlEvaluation.State.RUNNING or evaluation.stop_reason:
         raise _Ungraded(_code_for(evaluation.stop_reason or "canceled"))
@@ -660,23 +758,15 @@ def _play(trial: Trial, evaluation: RlEvaluation) -> tuple[float | None, str | N
     terminal = str((listing.get("terminal_tool") or {}).get("name") or "")
     if not terminal:
         raise _PlatformFault("no_terminal_tool")
-    speech = next(
-        (
-            tool["function"]["name"]
-            for tool in tools
-            if _SPEECH_NAME.match(str((tool.get("function") or {}).get("name") or ""))
-            and ((tool.get("function") or {}).get("parameters") or {}).get("required")
-            == ["message"]
-        ),
-        None,
-    )
+    speech = _speech_of(listing, tools)
     blocks = [
         str(block.get("text") or "")
         for block in prompt or []
         if isinstance(block, dict)
     ]
-    # The task's prompt, then what the customer said on opening: a customer turn has run.
-    customer_spoke = len(blocks) > 1
+    # An episode with a simulated customer (it publishes a speech tool) opens with the
+    # customer's first line, so a customer turn has already run.
+    customer_spoke = speech is not None
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
@@ -696,16 +786,18 @@ def _play(trial: Trial, evaluation: RlEvaluation) -> tuple[float | None, str | N
     began = time.monotonic()
     finished = False
     for _turn in range(int(settings.RL_TEST_EVALUATION_MAX_TURNS)):
-        if time.monotonic() - began > int(
-            settings.RL_TEST_EVALUATION_EPISODE_SECONDS
-        ) or (evaluation.deadline_at and timezone.now() >= evaluation.deadline_at):
+        if (
+            time.monotonic() - began > int(settings.RL_TEST_EVALUATION_EPISODE_SECONDS)
+            or time.monotonic() >= last_start
+            or (evaluation.deadline_at and timezone.now() >= evaluation.deadline_at)
+        ):
             break
         episode.session = _touch(episode.session)
         try:
             message = _ask(evaluation, key, trial, messages, tools)
         except _CheckpointFault as fault:
             if customer_spoke:
-                # A customer turn ran, so the episode is charged once (D6); its reward is not
+                # A customer turn ran, so the episode is charged once; its reward is not
                 # the checkpoint's, so it is not counted.
                 episode.call(terminal, {})
             raise _Ungraded(fault.code) from fault
@@ -732,6 +824,8 @@ def _play(trial: Trial, evaluation: RlEvaluation) -> tuple[float | None, str | N
             messages.append({"role": "user", "content": _text_of(answer)})
             continue
         for call in tool_calls:
+            if time.monotonic() >= last_start:
+                break
             function = call.get("function") or {}
             tool = str(function.get("name") or "")
             try:

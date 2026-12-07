@@ -35,8 +35,9 @@ def advance_rl_test_evaluations() -> dict[str, int]:
         close_old_connections()
 
 
-# One policy_only trial: boot, up to RL_TEST_EVALUATION_EPISODE_SECONDS of play, the terminal
-# call. No retry: a lost trial is found by its claim's age and played again by ``advance``.
+# One policy_only trial: boot, play and the terminal call, all inside this time_limit
+# (rl_test_trials.TRIAL_SECONDS, which stops new work early enough). No retry: a lost trial is
+# found by its claim's age and played again by ``advance``.
 @temporal_activity(time_limit=2100, max_retries=0, queue="tasks_l")
 def play_rl_test_trial(trial_id: str, claimed_at: str) -> None:
     from datetime import datetime

@@ -273,7 +273,7 @@ class RunEpisodesView(_TrainerView):
         return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
 
 
-# --- RL WS-1: score a checkpoint on the test split, blind -----------------------------------
+# --- score a checkpoint on the test split, blind ------------------------------------------
 
 
 def _evaluation_refused(errors: dict) -> Response:

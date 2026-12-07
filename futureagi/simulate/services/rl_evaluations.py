@@ -1,4 +1,4 @@
-"""RL WS-1: score a trainer's checkpoint on an environment's test split, blind.
+"""Score a trainer's checkpoint on an environment's test split, blind.
 
 A trainer key starts an evaluation and reads back counts and a range, never a task, transcript,
 judge reason or per-task outcome.
@@ -161,12 +161,38 @@ def _digest(body: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _counted(queryset):
-    """The evaluations that use up a place under the caps: started, or starting now. A launch
-    that failed before it started does not."""
+def _exposed(queryset):
+    """The evaluations that put the test split in front of a checkpoint, or are about to: started,
+    or starting now. A launch that failed before it started did not."""
     return queryset.filter(
         Q(started_at__isnull=False) | Q(state=RlEvaluation.State.PENDING)
     )
+
+
+# Ungraded codes that say the trainer's side took part: its checkpoint answered badly or not at
+# all, a judge graded nothing, its credits ran out, or its run outlasted the wall clock.
+_TRAINER_SIDE_CODES = [
+    "checkpoint_unreachable",
+    "checkpoint_timeout",
+    "checkpoint_refused",
+    "checkpoint_bad_output",
+    "policy_not_called",
+    "not_graded",
+    "out_of_credits",
+    "evaluation_timeout",
+]
+
+
+def _counted(queryset):
+    """The evaluations that use up a place under the caps: every one exposed, except one that
+    failed on the platform's side alone (no trial graded, and no code that names the trainer's
+    side). That one gives its place back; it still counts in ``test_exposures``."""
+    platform_failed = (
+        Q(state=RlEvaluation.State.FAILED, graded=0)
+        & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
+        & ~Q(stop_reason__in=["out_of_credits", "evaluation_timeout"])
+    )
+    return _exposed(queryset).exclude(platform_failed)
 
 
 def _require_caps(organization, target_key: str) -> None:
@@ -602,7 +628,7 @@ def _counts_of(evaluation: RlEvaluation) -> Counts:
 
 
 def exposures_of(evaluation: RlEvaluation) -> int:
-    return _counted(
+    return _exposed(
         RlEvaluation.no_workspace_objects.filter(
             organization_id=evaluation.organization_id,
             target_key=evaluation.target_key,

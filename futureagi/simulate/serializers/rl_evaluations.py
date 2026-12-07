@@ -1,4 +1,4 @@
-"""RL WS-1's evaluations API: what a trainer sends to score a checkpoint on the test split, and
+"""The RL evaluations API: what a trainer sends to score a checkpoint on the test split, and
 the counts it reads back. No field names a task; the split is not a field."""
 
 from rest_framework import serializers

@@ -1,4 +1,4 @@
-"""A blind test evaluation of an outside trainer's checkpoint (RL WS-1).
+"""A blind test evaluation of an outside trainer's checkpoint.
 
 Not CDC-mirrored. One row per evaluation: the organization, the lock or ready release whose
 test split it scores, the checkpoint endpoint (its key kept as a stored secret), and the

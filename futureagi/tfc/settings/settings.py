@@ -1373,11 +1373,17 @@ def _rl_flag(name: str, default: bool) -> bool:
     raise ImproperlyConfigured(f"{name} must be true or false")
 
 
-# Blind test evaluation of a trainer's checkpoint (RL WS-1). Caps bound how often one
+# Blind test evaluation of a trainer's checkpoint. Caps bound how often one
 # organization scores a test split; the rest bound one evaluation's time and sandboxes.
 RL_TEST_EVALUATIONS_PER_DAY = _rl_positive_int("RL_TEST_EVALUATIONS_PER_DAY", 10)
 RL_TEST_EVALUATIONS_PER_TARGET = _rl_positive_int("RL_TEST_EVALUATIONS_PER_TARGET", 50)
 RL_TEST_EVALUATION_PARALLELISM = _rl_positive_int("RL_TEST_EVALUATION_PARALLELISM", 4)
+# Test trials an organization runs at once across all its evaluations. They use the same
+# RL_MAX_LIVE_SANDBOXES places as training, so evaluations take at most this many and training
+# keeps the rest (20 - 8 = 12 by default); further trials wait their turn.
+RL_TEST_EVALUATION_ORG_SANDBOXES = _rl_positive_int(
+    "RL_TEST_EVALUATION_ORG_SANDBOXES", 8
+)
 RL_TEST_EVALUATION_MAX_SECONDS = _rl_positive_int(
     "RL_TEST_EVALUATION_MAX_SECONDS", 3 * 60 * 60
 )

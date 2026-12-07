@@ -1,4 +1,4 @@
-"""RL WS-1: what an evaluation's result says, from its counts alone."""
+"""Blind test evaluation: what an evaluation's result says, from its counts alone."""
 
 import pytest
 
@@ -97,3 +97,35 @@ def test_exposures_count_every_started_evaluation_of_the_target(workspace):
         )
 
     assert evaluation_view(last)["test_exposures"] == 3
+
+
+@pytest.mark.parametrize(
+    "ungraded_by, graded, counted",
+    [
+        ({"sandbox_failed": 30}, 0, False),
+        ({"worker_lost": 10, "task_unservable": 20}, 0, False),
+        ({"sandbox_failed": 29, "checkpoint_timeout": 1}, 0, True),
+        ({"sandbox_failed": 20}, 10, True),
+    ],
+)
+def test_a_platform_only_failure_gives_its_cap_place_back(
+    workspace, ungraded_by, graded, counted
+):
+    from django.utils import timezone
+
+    from simulate.services.rl_evaluations import _counted, exposures_of
+
+    evaluation = _evaluation(
+        workspace,
+        state="failed",
+        graded=graded,
+        passed=graded,
+        ungraded_by=ungraded_by,
+        started_at=timezone.now(),
+    )
+
+    places = _counted(RlEvaluation.no_workspace_objects.all()).count()
+
+    assert places == (1 if counted else 0)
+    # The test split was still put in front of the checkpoint.
+    assert exposures_of(evaluation) == 1

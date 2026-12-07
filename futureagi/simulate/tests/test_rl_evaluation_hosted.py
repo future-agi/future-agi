@@ -1,4 +1,4 @@
-"""RL WS-1, hosted_agent: a trainer scores a Path B checkpoint on its environment's whole test
+"""Blind test evaluation, hosted_agent: a trainer scores a Path B checkpoint on its environment's whole test
 split. One hosted test run plays it; each trial is scored with the train reward rule, and the
 trainer reads back counts only."""
 

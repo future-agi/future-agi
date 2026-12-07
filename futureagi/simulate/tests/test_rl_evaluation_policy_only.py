@@ -1,4 +1,4 @@
-"""RL WS-1, policy_only: each (test task, trial) is played server-side as its own RL session,
+"""Blind test evaluation, policy_only: each (test task, trial) is played server-side as its own RL session,
 the checkpoint called for each turn. The sandbox and the checkpoint are fakes; the relay, the
 record of each call and the reward are the real ones."""
 
@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+import urllib3.exceptions
 from django.test import TestCase
 from django.utils import timezone
 
@@ -45,14 +46,16 @@ def no_sleep(monkeypatch):
     monkeypatch.setattr(rl_test_trials.time, "sleep", lambda seconds: None)
 
 
-SANDBOX = {"graded": True}
+# Per test: whether the terminal answer is graded, whether the episode has a simulated customer
+# (the sandbox then publishes its speech tool), and the speech tool's name when the listing says it.
+SANDBOX = {"graded": True, "speaks": True, "speech_tool": None}
 
 
 @pytest.fixture(autouse=True)
 def openai_tools(monkeypatch):
     """The sandbox's tools in OpenAI's format when asked, with ALK's speech tool ``say``; and
     whether its terminal answer is graded, set per test through ``SANDBOX``."""
-    SANDBOX["graded"] = True
+    SANDBOX.update(graded=True, speaks=True, speech_tool=None)
     handle = FakeSandbox.handle
 
     def handle_openai(self, method, url, headers, body):
@@ -76,7 +79,7 @@ def openai_tools(monkeypatch):
                             for name, parameters in (
                                 ("lookup_order", {"type": "object", "properties": {}}),
                                 (
-                                    "say",
+                                    SANDBOX["speech_tool"] or "say",
                                     {
                                         "type": "object",
                                         "properties": {"message": {"type": "string"}},
@@ -84,8 +87,14 @@ def openai_tools(monkeypatch):
                                     },
                                 ),
                             )
+                            if SANDBOX["speaks"] or name == "lookup_order"
                         ],
                         "terminal_tool": {"name": "end_conversation", "arg": None},
+                        **(
+                            {"speech_tool": SANDBOX["speech_tool"]}
+                            if SANDBOX["speech_tool"]
+                            else {}
+                        ),
                     },
                 )
         return handle(self, method, url, headers, body)
@@ -120,6 +129,14 @@ class _Checkpoint:
         step = self.script.pop(0) if self.script else {"content": None}
         if isinstance(step, type) and issubclass(step, Exception):
             raise step("checkpoint fault")
+        if step == "read_timeout":
+            # Headers came back, then the body stalled past the read timeout.
+            def read(size, decode_content=True):
+                raise urllib3.exceptions.ReadTimeoutError(None, url, "Read timed out.")
+
+            return SimpleNamespace(
+                status_code=200, raw=SimpleNamespace(read=read), close=lambda: None
+            )
         payload = __import__("json").dumps({"choices": [{"message": step}]}).encode()
         return SimpleNamespace(
             status_code=self.status,
@@ -335,9 +352,11 @@ def test_a_full_evaluation_completes_with_counts_and_a_rate(
     ).exists()
 
 
-def test_an_unreachable_checkpoint_before_the_customer_spoke_is_not_charged(
+def test_an_unreachable_checkpoint_with_no_customer_is_not_charged(
     trainer, lock, provider, checkpoint, kicked
 ):
+    # No simulated customer: no customer turn has run when the checkpoint first fails.
+    SANDBOX["speaks"] = False
     checkpoint.script = [requests.ConnectionError, requests.ConnectionError]
     evaluation = _evaluation(_start(trainer))
     trial = _claim(evaluation)[0]
@@ -552,5 +571,92 @@ def test_no_judge_reason_reaches_the_trainer(
             for inner in value:
                 yield from keys(inner)
 
-    # Counts and codes only (Rishav D5): no field carries a judge's reasons.
+    # Counts and codes only: no field carries a judge's reasons.
     assert not {"reason", "reasons", "judge_reason", "explanation"} & set(keys(body))
+
+
+def test_a_customer_opened_episode_is_charged_when_the_checkpoint_fails_at_once(
+    trainer, lock, provider, checkpoint, kicked
+):
+    # The sandbox's real shape: one prompt block, the customer's opening line, and a speech tool.
+    checkpoint.script = [requests.ConnectionError, requests.ConnectionError]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_unreachable")
+    # The customer's opening ran, so the episode is ended with its terminal call (one charge).
+    assert [call["name"] for call in provider.server.calls] == ["end_conversation"]
+
+
+def test_the_speech_tool_the_listing_names_is_used(
+    trainer, lock, provider, checkpoint, kicked
+):
+    SANDBOX["speech_tool"] = "talk_to_customer"
+    checkpoint.script = [{"content": "Hello, I can help."}, {"content": None}]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    # A plain reply goes to the customer through the named tool.
+    names = [call["name"] for call in provider.server.calls]
+    assert names[0] == "talk_to_customer"
+    assert provider.server.calls[0]["input"] == {"message": "Hello, I can help."}
+
+
+def test_a_stalled_checkpoint_read_is_a_timeout(
+    trainer, lock, provider, checkpoint, kicked
+):
+    checkpoint.script = ["read_timeout"]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_timeout")
+
+
+def test_a_late_worker_never_overwrites_the_attempt_that_replaced_it(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    reclaimed = timezone.now() + timedelta(seconds=5)
+    play = rl_test_trials._play
+
+    def outlived(trial_row, evaluation_row, last_start):
+        result = play(trial_row, evaluation_row, last_start)
+        # While this worker was still playing, its claim was lost and the trial claimed again.
+        RlEvaluationTrial.no_workspace_objects.filter(id=trial_row.id).update(
+            claimed_at=reclaimed, attempts=1
+        )
+        return result
+
+    monkeypatch.setattr(rl_test_trials, "_play", outlived)
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.claimed_at, trial.reward) == ("running", reclaimed, None)
+
+
+def test_the_organization_runs_a_bounded_number_of_test_trials(
+    trainer, lock, kicked, settings
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 4
+    settings.RL_TEST_EVALUATION_ORG_SANDBOXES = 3
+    first = _evaluation(_start(trainer))
+    second = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-2"}))
+
+    _claim(first)
+    _claim(second)
+
+    running = RlEvaluationTrial.no_workspace_objects.filter(state="running").count()
+    assert running == 3
+    assert RlEvaluationTrial.no_workspace_objects.filter(
+        evaluation=second, state="pending"
+    ).exists()
