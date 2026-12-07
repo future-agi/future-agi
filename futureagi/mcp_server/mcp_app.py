@@ -7,9 +7,9 @@ no session affinity, survives server restarts, horizontally scalable.
 """
 
 import json
-import os
 import time
 from contextvars import ContextVar
+from urllib.parse import urlsplit
 
 import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
@@ -30,6 +30,7 @@ from mcp_server.api_executor import (
     executor,
 )
 from mcp_server.generated_registry import registry
+from mcp_server.public_url import mcp_base_url
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -49,18 +50,6 @@ _request_context: ContextVar[MCPRequestContext | None] = ContextVar(
     "mcp_request_context", default=None
 )
 
-# Build allowed hosts from MCP_SERVER_BASE_URL for DNS rebinding protection.
-_mcp_base_url = os.environ.get("MCP_SERVER_BASE_URL", "")
-_allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
-if _mcp_base_url:
-    from urllib.parse import urlparse
-
-    _parsed = urlparse(_mcp_base_url)
-    if _parsed.hostname:
-        _allowed_hosts.append(_parsed.hostname)
-        if _parsed.port:
-            _allowed_hosts.append(f"{_parsed.hostname}:{_parsed.port}")
-
 # Create the low-level MCP server so inputSchema comes directly from OpenAPI.
 mcp = Server(
     "Future AGI",
@@ -71,10 +60,27 @@ mcp = Server(
     ),
 )
 
-_transport_security = TransportSecuritySettings(
-    enable_dns_rebinding_protection=True,
-    allowed_hosts=_allowed_hosts,
-)
+
+def _transport_security_settings() -> TransportSecuritySettings:
+    public = urlsplit(mcp_base_url())
+    hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
+    origins = []
+    if public.hostname:
+        host = public.hostname
+        if ":" in host:
+            host = f"[{host}]"
+        hosts.append(host)
+        authority = host
+        if public.port is not None:
+            hosts.append(f"{host}:{public.port}")
+            if (public.scheme, public.port) not in {("https", 443), ("http", 80)}:
+                authority = f"{host}:{public.port}"
+        origins.append(f"{public.scheme}://{authority}")
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=origins,
+    )
 
 
 class APIKeyExpired(Exception):
@@ -498,8 +504,6 @@ def get_mcp_oauth_app():
     """
     global _oauth_app
     if _oauth_app is None:
-        import os
-
         from mcp.server.auth.routes import (
             create_auth_routes,
             create_protected_resource_routes,
@@ -514,13 +518,30 @@ def get_mcp_oauth_app():
         from mcp_server.constants import TOOL_GROUPS
         from mcp_server.oauth_provider import FutureAGIOAuthProvider
 
-        base_url = os.environ.get("MCP_SERVER_BASE_URL", "http://localhost:8000")
+        base_url = mcp_base_url()
+        issuer_url = AnyHttpUrl(base_url)
+        if issuer_url.scheme == "http" and issuer_url.host not in {
+            "localhost",
+            "127.0.0.1",
+        }:
+            logger.warning(
+                "MCP OAuth sign-in is unavailable: configure an HTTPS BASE_URL or "
+                "MCP_SERVER_BASE_URL, or use http://localhost or http://127.0.0.1."
+            )
+            _oauth_app = JSONResponse(
+                {
+                    "error": "temporarily_unavailable",
+                    "error_description": "MCP OAuth requires HTTPS or localhost.",
+                },
+                status_code=503,
+            )
+            return _oauth_app
 
         provider = FutureAGIOAuthProvider()
 
         auth_routes = create_auth_routes(
             provider=provider,
-            issuer_url=AnyHttpUrl(base_url),
+            issuer_url=issuer_url,
             client_registration_options=ClientRegistrationOptions(
                 enabled=True,
                 valid_scopes=list(TOOL_GROUPS.keys()),
@@ -531,7 +552,7 @@ def get_mcp_oauth_app():
 
         resource_routes = create_protected_resource_routes(
             resource_url=AnyHttpUrl(f"{base_url}/mcp"),
-            authorization_servers=[AnyHttpUrl(base_url)],
+            authorization_servers=[issuer_url],
             scopes_supported=list(TOOL_GROUPS.keys()),
         )
 
@@ -560,7 +581,7 @@ def get_mcp_streamable_app():
             event_store=None,
             json_response=True,
             stateless=True,
-            security_settings=_transport_security,
+            security_settings=_transport_security_settings(),
             # MCP 1.30 defaults this to 4 MiB, which 413s tool calls carrying
             # inline base64 media (e.g. add_dataset_rows cells) that the rest
             # of the ingress path already accepts; match the same ceiling
@@ -604,9 +625,6 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
     Supports: Bearer token (OAuth) or X-Api-Key + X-Secret-Key headers.
     """
-    import os
-
-    from asgiref.sync import sync_to_async
     from starlette.responses import Response as StarletteResponse
 
     headers = dict(scope.get("headers", []))
@@ -615,8 +633,8 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     method = scope.get("method", "GET")
 
     # Build WWW-Authenticate header for 401 responses (RFC 9728)
-    base_url = os.environ.get("MCP_SERVER_BASE_URL", "http://localhost:8000")
-    www_auth = f'Bearer resource_metadata="{base_url}/.well-known/oauth-protected-resource/mcp"'
+    resource_metadata = f"{mcp_base_url()}/.well-known/oauth-protected-resource/mcp"
+    www_auth = f'Bearer resource_metadata="{resource_metadata}"'
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None

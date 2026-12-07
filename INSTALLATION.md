@@ -808,6 +808,12 @@ same way and set `FI_COLLECTOR_PUBLIC_URL` to its URL: the in-app SDK snippet
 and the setup screen then show it as `FI_TRACES_URL`, next to the API's URL
 (`BASE_URL`, else `VITE_HOST_API`) as `FI_BASE_URL`.
 
+MCP clients use `BASE_URL` for the `/mcp` endpoint and OAuth discovery. If MCP
+is served at a different address, set `MCP_SERVER_BASE_URL` on the backend to
+that base URL, without `/mcp`. For MCP OAuth sign-in from another machine, the
+effective base URL must use HTTPS. HTTP is supported for sign-in only on
+`localhost` or `127.0.0.1`. The consent page stays on `FRONTEND_URL`.
+
 ---
 
 ## Telemetry and outbound connections

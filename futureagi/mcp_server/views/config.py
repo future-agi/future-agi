@@ -1,6 +1,5 @@
 """Dashboard API endpoints for MCP configuration."""
 
-from django.conf import settings
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,6 +8,7 @@ from rest_framework.views import APIView
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.public_url import mcp_base_url
 from mcp_server.serializers.connection import (
     MCPConnectionSerializer,
     MCPConnectionUpdateSerializer,
@@ -30,10 +30,7 @@ class MCPConfigView(APIView):
 
     def _get_mcp_url(self):
         """Build the public MCP endpoint URL."""
-        host = getattr(settings, "MCP_SERVER_HOST", None) or getattr(
-            settings, "BASE_URL", ""
-        )
-        return f"{host}/mcp" if host else None
+        return f"{mcp_base_url()}/mcp"
 
     @swagger_auto_schema(
         responses={
