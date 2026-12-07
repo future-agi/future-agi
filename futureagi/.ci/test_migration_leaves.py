@@ -680,14 +680,19 @@ class WorkflowTest(unittest.TestCase):
         # read the files with it would see one latest migration and pass. The
         # step's own pathspecs both match, so its archive cannot fail here.
         archived = group.git(
-            "archive", "--format=tar", "HEAD",
-            ":(glob)futureagi/**/migrations/*.py", ":(glob)futureagi/**/apps.py",
+            "archive",
+            "--format=tar",
+            "HEAD",
+            ":(glob)futureagi/**/migrations/*.py",
+            ":(glob)futureagi/**/apps.py",
         )
         self.assertIn("simulate/apps.py", archived)
         self.assertIn("0003_mine.py", archived)
         self.assertNotIn("0003_theirs.py", archived)
         # No attributes override exists before the step runs.
-        attributes = group.repo / group.git("rev-parse", "--git-path", "info/attributes").strip()
+        attributes = (
+            group.repo / group.git("rev-parse", "--git-path", "info/attributes").strip()
+        )
         self.assertFalse(attributes.exists())
         return group
 
