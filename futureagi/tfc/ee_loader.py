@@ -49,6 +49,13 @@ def api_schema_public(environ=None) -> bool:
     )
 
 
+def topics_explore_setting(environ=None) -> bool:
+    """``TOPICS_EXPLORE``: the Topics explore reads on a self-hosted install.
+    Off unless set to on, true or 1."""
+    environ = os.environ if environ is None else environ
+    return environ.get("TOPICS_EXPLORE", "off").strip().lower() in ("on", "true", "1")
+
+
 def _is_oss_mode() -> bool:
     """Env-var-based OSS detection for use during Django settings load.
 

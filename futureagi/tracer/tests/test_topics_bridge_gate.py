@@ -12,6 +12,7 @@ import pytest
 from rest_framework import status
 
 from analytics.posthog_util import posthog_tracker
+from tfc.ee_loader import topics_explore_setting
 from tfc.utils.general_methods import GeneralMethods
 from tracer.services.topics_bridge import gate
 from tracer.services.topics_bridge.gate import topics_explore_gated
@@ -34,20 +35,21 @@ def self_hosted(settings):
 @pytest.fixture
 def hosted(settings):
     settings.CLOUD_DEPLOYMENT = "DEV"
-    # A hosted deployment ignores the setting, so it is on where it must not
-    # matter.
+    # A hosted deployment ignores the setting: tests that expect a 404 turn it
+    # on and tests that expect the handler turn it off.
     settings.TOPICS_EXPLORE = True
     return settings
 
 
 @pytest.fixture
 def asked(monkeypatch):
-    """Records each flag call; answers with ``asked.answer``."""
+    """Records each flag call; answers with ``asked.answer``, or with
+    ``asked.answer(groups)`` when it is a function."""
     calls = SimpleNamespace(calls=[], answer=False)
 
     def flag(name, distinct_id, groups=None):
-        calls.calls.append((name, groups))
-        return calls.answer
+        calls.calls.append((name, distinct_id, groups))
+        return calls.answer(groups) if callable(calls.answer) else calls.answer
 
     monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
     return calls
@@ -67,11 +69,21 @@ class _View:
 
 
 # ─── Self-hosted ─────────────────────────────────────────────────────────────
-def test_the_setting_is_off_by_default(self_hosted, asked):
-    asked.answer = True
-    assert self_hosted.TOPICS_EXPLORE is False
-    assert not gate.enabled_for(_organization())
-    assert asked.calls == []
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({}, False),
+        ({"TOPICS_EXPLORE": "off"}, False),
+        ({"TOPICS_EXPLORE": "on"}, True),
+        ({"TOPICS_EXPLORE": " ON "}, True),
+        ({"TOPICS_EXPLORE": "true"}, True),
+        ({"TOPICS_EXPLORE": "1"}, True),
+        ({"TOPICS_EXPLORE": "yes"}, False),
+        ({"TOPICS_EXPLORE": ""}, False),
+    ],
+)
+def test_the_setting_is_off_unless_turned_on(environ, expected):
+    assert topics_explore_setting(environ) is expected
 
 
 def test_self_hosted_follows_the_setting_and_never_asks_posthog(self_hosted, asked):
@@ -113,16 +125,33 @@ def test_a_view_without_its_own_helper_still_answers_404(self_hosted):
 
 # ─── Hosted ──────────────────────────────────────────────────────────────────
 def test_hosted_reads_the_flag_on_the_organization_group(hosted, asked):
+    hosted.TOPICS_EXPLORE = False
     organization = _organization()
     asked.answer = True
     assert gate.enabled_for(organization)
-    assert asked.calls == [("topicsExplore", {"organization": str(organization.pk)})]
+    assert asked.calls == [
+        ("topicsExplore", organization.pk, {"organization": str(organization.pk)})
+    ]
 
 
 def test_hosted_on_lets_the_request_through(hosted, asked):
+    hosted.TOPICS_EXPLORE = False
     asked.answer = True
     view = _View()
-    assert view.get(_request(_organization())) == "handled"
+    request = _request(_organization())
+    assert view.get(request) == "handled"
+    assert view.handled == [request]
+
+
+def test_hosted_reads_the_request_organization_not_the_user_one(hosted, asked):
+    home, acting = _organization(), _organization()
+    user = SimpleNamespace(pk=uuid.uuid4(), organization=home)
+    asked.answer = lambda groups: groups == {"organization": str(home.pk)}
+    view = _View()
+    response = view.get(SimpleNamespace(organization=acting, user=user))
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert view.handled == []
+    assert asked.calls == [("topicsExplore", user.pk, {"organization": str(acting.pk)})]
 
 
 @pytest.mark.parametrize("answer", [False, None], ids=["flag_off", "flag_missing"])
