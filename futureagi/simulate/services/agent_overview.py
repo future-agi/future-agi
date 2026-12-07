@@ -14,6 +14,7 @@ from django.db.models import (
     Q,
     QuerySet,
     Subquery,
+    UUIDField,
     Value,
     When,
     Window,
@@ -27,6 +28,7 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
     HostedHarnessJob,
 )
 from simulate.selectors.agent_environments import (
@@ -74,13 +76,15 @@ def _environment_jobs(
 def _environments(
     workspace: Any,
 ) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
-    return _environment_jobs(workspace).filter(_owner=OuterRef("pk"))
+    return _environment_jobs(workspace).filter(owned_by(OuterRef("pk")))
 
 
 def annotate_agent_rows(
     queryset: QuerySet[AgentDefinition], *, workspace: Any
 ) -> QuerySet[AgentDefinition]:
     """The agent rows, each counting the environments the viewer in ``workspace`` lists."""
+    from simulate.services.agent_versions import configured_connector_expression
+
     environments = _environments(workspace)
     first_environment = environments.order_by("created_at")
     stored_setups = AgentVersionSetup.no_workspace_objects.filter(
@@ -153,7 +157,7 @@ def annotate_agent_rows(
                 Q(provider__isnull=True) | Q(provider=""),
                 then=F("_build_source_kind"),
             ),
-            default=F("provider"),
+            default=configured_connector_expression(),
             output_field=CharField(),
         ),
         _observed=Case(
@@ -185,6 +189,7 @@ def environment_refs(
     jobs = (
         _environment_jobs(workspace)
         .filter(_owner__in=[agent.id for agent in agents])
+        .defer("stage_outputs", "failure", "capability_snapshot")
         .annotate(
             position=Window(
                 RowNumber(),
@@ -200,6 +205,48 @@ def environment_refs(
             {"id": str(job.id), "name": environment_name(job)}
         )
     return refs
+
+
+def agent_must_pass_summary(
+    agent: AgentDefinition, *, workspace: Any
+) -> dict[str, Any]:
+    """Total must-pass scenarios across ``agent``'s visible environments."""
+    environments = list(
+        listed_environment_jobs()
+        .filter(in_scope(workspace))
+        .filter(owned_by(agent.id))
+        .only("id", "name", "payload", "suite_version_id")
+        .order_by("created_at", "id")
+    )
+    if not environments:
+        return {"total": 0, "environments": []}
+    suite_ids = [
+        env.suite_version_id for env in environments if env.suite_version_id is not None
+    ]
+    counts_by_suite: dict[Any, int] = {}
+    if suite_ids:
+        counts_by_suite = dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id__in=suite_ids,
+                content__must_pass=True,
+            )
+            .order_by()
+            .values("suite_version_id")
+            .annotate(total=Count("id"))
+            .values_list("suite_version_id", "total")
+        )
+    env_rows = [
+        {
+            "id": str(env.id),
+            "name": environment_name(env),
+            "count": int(counts_by_suite.get(env.suite_version_id, 0)),
+        }
+        for env in environments
+    ]
+    return {
+        "total": sum(row["count"] for row in env_rows),
+        "environments": env_rows,
+    }
 
 
 def observability_on(agent: AgentDefinition) -> bool:
@@ -257,9 +304,11 @@ def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
 
 
 def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
-    """What the versions list needs beside each row: its side row and how many
-    environments have it as their default."""
+    """What the versions list needs beside each row: its side row, how many
+    environments have it as their default, and its attached library skills."""
     from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
     runtimes = {
@@ -268,19 +317,49 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             agent_version_id__in=ids
         ).defer("credential_blob", "diff")
     }
+    following = {
+        definition_id: version.id
+        for definition_id, version in current_agent_versions(
+            version.agent_definition_id for version in versions
+        ).items()
+        if version.id in ids
+    }
+    held = Q(agent_version_id__in=ids) | Q(
+        agent_version__isnull=True, run_test__agent_version_id__in=ids
+    )
+    runs = Coalesce("agent_version_id", "run_test__agent_version_id")
+    if following:
+        held |= Q(
+            agent_version__isnull=True,
+            run_test__agent_version__isnull=True,
+            run_test__agent_definition_id__in=following,
+        )
+        runs = Coalesce(
+            "agent_version_id",
+            "run_test__agent_version_id",
+            Case(
+                *(
+                    When(run_test__agent_definition_id=agent_id, then=Value(version_id))
+                    for agent_id, version_id in following.items()
+                ),
+                output_field=UUIDField(),
+            ),
+        )
     counts = (
         HostedHarnessJob.no_workspace_objects.filter(
-            agent_version_id__in=ids,
-            run_test__deleted=False,
+            held,
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
             environment__isnull=True,
             deleted=False,
         )
-        .values("agent_version_id")
+        .annotate(_version=runs)
+        .values("_version")
         .annotate(total=Count("id"))
     )
     return {
         "runtimes": runtimes,
-        "environments_count": {row["agent_version_id"]: row["total"] for row in counts},
+        "environments_count": {row["_version"]: row["total"] for row in counts},
+        "library_skills": resolve_version_skills(versions),
     }
 
 

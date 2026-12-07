@@ -9,11 +9,10 @@ export const UPLOAD_SOURCE = "upload";
 // Hosted platforms and other ways that save a voice agent to Agents.
 export const PLATFORM_SOURCES = ["vapi", "retell", "livekit", "phone"];
 
-// What each row says it brings: on this page every platform way saves a voice
-// agent, so none promises chat.
+// What each row says it brings: Vapi connects voice agents; Retell AI supports both voice and chat.
 const PAGE_LINES = {
   vapi: "Add your Vapi API key and the assistant · Voice",
-  retell: "Add your Retell AI API key and the agent · Voice",
+  retell: "Add your Retell AI API key and the agent · Voice and chat",
 };
 
 // The SDK frameworks traceAI instruments, none connectable from here yet:

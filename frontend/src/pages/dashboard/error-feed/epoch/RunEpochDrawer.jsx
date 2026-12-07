@@ -602,8 +602,14 @@ function PlanForm({
   const { environment, blocked, sample } = plan;
   const [picks, setPicks] = useState(sample.picks);
   const [spares, setSpares] = useState(sample.alternates);
-  const [editingDiagnosis, setEditingDiagnosis] = useState(false);
-  const [diagnosisOverride, setDiagnosisOverride] = useState("");
+  // The fix the issue's root-cause analysis proposed starts the suggested change: open
+  // (for an agent Epoch can edit) and sent as the diagnosis override unless the person
+  // edits or hides it.
+  const rcaFix = (plan.rca_fix || "").trim();
+  const [editingDiagnosis, setEditingDiagnosis] = useState(
+    Boolean(rcaFix) && plan.agent_editable !== false,
+  );
+  const [diagnosisOverride, setDiagnosisOverride] = useState(rcaFix);
   const failure = create.error ? fixErrorOf(create.error) : null;
   const taken = new Set(
     failure?.code === "issue_epoch_picks_in_review"
@@ -630,8 +636,14 @@ function PlanForm({
     AGENT_SOURCE[String(linkedAgent?.source_kind || "").toLowerCase()] || null;
   const diagnosis = plan.diagnosis ?? null;
   const hasDiagnosis = Boolean(
-    diagnosis?.description || diagnosis?.fix_hypothesis || diagnosis?.falsifier,
+    diagnosis?.description ||
+      diagnosis?.fix_hypothesis ||
+      diagnosis?.falsifier ||
+      rcaFix,
   );
+  // Read-only unless the root-cause fix fills the field below.
+  const suggested = rcaFix || diagnosis?.fix_hypothesis;
+  const overrideLabel = rcaFix ? "Suggested change" : "Diagnosis override";
   const fitWarnings = plan.fit_warnings ?? [];
   const showBlockedAlert =
     Boolean(blocked) && (editable || blocked.code !== "fix_agent_not_editable");
@@ -718,11 +730,11 @@ function PlanForm({
                     {diagnosis.description}
                   </Typography>
                 ) : null}
-                {diagnosis?.fix_hypothesis ? (
+                {suggested && !(rcaFix && editingDiagnosis) ? (
                   <Typography
                     sx={{ typography: "s3", color: "text.secondary" }}
                   >
-                    {`Suggested change: ${diagnosis.fix_hypothesis}`}
+                    {`Suggested change: ${suggested}`}
                   </Typography>
                 ) : null}
                 {diagnosis?.falsifier ? (
@@ -738,11 +750,11 @@ function PlanForm({
                     multiline
                     minRows={2}
                     size="small"
-                    label="Diagnosis override"
+                    label={overrideLabel}
                     placeholder="Steer what Epoch tries to fix instead of the stored diagnosis (optional)"
                     value={diagnosisOverride}
                     onChange={(e) => setDiagnosisOverride(e.target.value)}
-                    inputProps={{ "aria-label": "Diagnosis override" }}
+                    inputProps={{ "aria-label": overrideLabel }}
                     data-testid="epoch-diagnosis-override"
                     sx={{ mt: 0.75 }}
                   />
@@ -860,12 +872,12 @@ function PlanForm({
             size="small"
             variant="text"
             disabled={!!blocked || !picks.length}
-            onClick={() =>
-              setEditingDiagnosis((open) => {
-                if (open) setDiagnosisOverride("");
-                return !open;
-              })
-            }
+            onClick={() => {
+              // Hiding drops the override; opening again starts from the
+              // root-cause fix, or empty without one.
+              setDiagnosisOverride(editingDiagnosis ? "" : rcaFix);
+              setEditingDiagnosis(!editingDiagnosis);
+            }}
             sx={{ color: "text.secondary" }}
             data-testid="epoch-edit-plan"
           >

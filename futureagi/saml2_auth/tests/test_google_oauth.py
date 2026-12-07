@@ -32,6 +32,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
 from saml2_auth import google_oauth, views
+from saml2_auth.tests.oauth_helpers import start_oauth_login
 
 CLIENT_ID = "synthetic-google-client"
 CODE = "synthetic-authorization-code-marker"
@@ -238,8 +239,10 @@ def google_user(db):
 
 
 def _callback():
+    # The sign-in starts in the same client, so its cookie and state match.
     client = APIClient()
-    response = client.get(reverse("auth0_callback"), {"code": CODE})
+    state = start_oauth_login(client, "google")["state"]
+    response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
     return client, response
 
 
@@ -431,7 +434,9 @@ def test_google_retains_access_token_hash_validation(identity_server, google_use
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+# Microsoft's callback verifies its own ID token; its cases live in
+# test_microsoft_signin_identity.py.
+@pytest.mark.parametrize("provider", ["google", "github"])
 def test_personal_email_signup_redirects_with_work_email_message(
     identity_server, monkeypatch, provider
 ):
@@ -441,7 +446,9 @@ def test_personal_email_signup_redirects_with_work_email_message(
     identity_server["issue"](claims={"email": personal})
     callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
     before, users = AuthToken.objects.count(), User.objects.count()
-    response = APIClient().get(reverse(callback), {"code": CODE})
+    client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
+    response = client.get(reverse(callback), {"code": CODE, "state": state})
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
@@ -623,7 +630,7 @@ def test_google_decode_refuses_unusable_signing_key(signing_keys, key):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["github", "microsoft"])
+@pytest.mark.parametrize("provider", ["github"])
 @pytest.mark.parametrize("failure", [None, "token", "profile"])
 def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server,
@@ -636,8 +643,11 @@ def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server["profile_status"] = 400 if failure == "profile" else 200
     caplog.set_level(logging.DEBUG)
     client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
     before = AuthToken.objects.count()
-    response = client.get(reverse(f"{provider}-callback"), {"code": CODE})
+    response = client.get(
+        reverse(f"{provider}-callback"), {"code": CODE, "state": state}
+    )
     if failure:
         _assert_denied(client, response, before)
     else:
@@ -671,7 +681,8 @@ def test_google_marketplace_callback_preserves_organization(
     )
     token = marketplace._mint_onboarding_token(account)
     # Only ancillary procurement and post-registration jobs are replaced. The
-    # callback, HTTP token exchange, JWT verifier, state reader and signup run.
+    # sign-in start, callback, HTTP token exchange, JWT verifier, state check
+    # and signup run.
     monkeypatch.setattr(
         marketplace.gcp_procurement, "get_account", lambda _: {"approvals": []}
     )
@@ -679,12 +690,15 @@ def test_google_marketplace_callback_preserves_organization(
     if not valid:
         identity_server["issue"](key=1, kid="current")
     client = APIClient()
+    query = start_oauth_login(client, "google", onboarding_token=token)
+    # The onboarding token stays on the server; only the random state travels.
+    assert token not in json.dumps(query)
     before = AuthToken.objects.count()
     response = client.get(
         reverse("auth0_callback"),
         {
             "code": CODE,
-            "state": marketplace.encode_oauth_state(token),
+            "state": query["state"],
         },
     )
     if valid:
@@ -730,7 +744,7 @@ def preserve_root_logging():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+@pytest.mark.parametrize("provider", ["google", "github"])
 @pytest.mark.parametrize("valid", [True, False])
 def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server,
@@ -755,12 +769,15 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server["status"] = 200 if valid else 400
     callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
     client = APIClient()
+    # Started before the capture, so only the callback's request is logged.
+    state = start_oauth_login(client, provider)["state"]
     before = AuthToken.objects.count()
     with capture_security_logging() as logs:
         response = client.get(
             reverse(callback),
             {
                 "code": CODE,
+                "state": state,
                 "id_token": identity_server["id_token"],
                 "access_token": ACCESS_TOKEN,
                 "customToken": "synthetic-custom-token-marker",
@@ -792,6 +809,7 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
             CLAIM_MARKER,
             "synthetic-custom-token-marker",
             "synthetic-uppercase-token-marker",
+            state,
         ):
             assert marker not in rendered
 
@@ -955,7 +973,11 @@ def test_inactive_account_is_a_denial_not_an_error(
 ):
     User.objects.filter(pk=google_user.pk).update(is_active=False)
     before = AuthToken.objects.count()
-    response = APIClient().get(reverse(callback), {"code": CODE})
+    # The sign-in starts in the same client, so its cookie and state match.
+    client = APIClient()
+    sign_in = "google" if callback == "auth0_callback" else "github"
+    state = start_oauth_login(client, sign_in)["state"]
+    response = client.get(reverse(callback), {"code": CODE, "state": state})
     assert _denial_message(response) == views.OAUTH_ACCOUNT_INACTIVE_MESSAGE
     assert _reason_code(response) == ["account_inactive"]
     assert AuthToken.objects.count() == before
@@ -970,19 +992,28 @@ def test_marketplace_state_for_existing_account_is_a_denial_not_an_error(
     identity_server, google_user, view_log
 ):
     from accounts import gcp_marketplace_utils as marketplace
+    from accounts.models.gcp_marketplace import GCPMarketplaceAccount
 
-    marker = "synthetic-onboarding-marker"
-    before = AuthToken.objects.count()
-    response = APIClient().get(
-        reverse("auth0_callback"),
-        {"code": CODE, "state": marketplace.encode_oauth_state(marker)},
+    org = Organization.objects.create(name="Synthetic Marketplace")
+    account = GCPMarketplaceAccount.objects.create(
+        procurement_account_id="synthetic-procurement-account",
+        organization=org,
     )
+    token = marketplace._mint_onboarding_token(account)
+    client = APIClient()
+    # The onboarding token is kept with the sign-in on the server.
+    state = start_oauth_login(client, "google", onboarding_token=token)["state"]
+    before = AuthToken.objects.count()
+    response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
     assert _denial_message(response) == views.OAUTH_ACCOUNT_EXISTS_MESSAGE
     assert _reason_code(response) == ["account_exists"]
     assert AuthToken.objects.count() == before
     assert _logged(view_log, "error") == []
     assert _logged(view_log, "warning") == _denied("auth0", "account_exists")
-    assert marker not in repr(view_log.calls)
+    assert token not in repr(view_log.calls)
+    # The existing account did not take over the subscription.
+    account.refresh_from_db()
+    assert account.approved_at is None
 
 
 @pytest.mark.django_db
@@ -1048,7 +1079,7 @@ def test_google_token_response_without_id_token_is_logged(
     # Used to redirect with no log line at all.
     identity_server["id_token"] = None
     before = AuthToken.objects.count()
-    response = APIClient().get(reverse("auth0_callback"), {"code": CODE})
+    _, response = _callback()
     assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
     assert _reason_code(response) == ["oauth_callback_failed"]
     assert AuthToken.objects.count() == before

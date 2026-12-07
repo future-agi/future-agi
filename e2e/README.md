@@ -628,9 +628,14 @@ yarn coverage --base origin/<base> --title "<branch or PR title>" --body <file>
 
 ## Quarantine and the flake policy
 
-**`retries: 0`.** A flow that passes only on the second attempt is telling you something true about
-the product, and a retry throws that signal away. A spec that flakes twice is quarantined with a
-ticket and an owner — never retried.
+**One retry in CI, and it is reported.** CI re-runs a failed test once (`retries: 1` when `CI` is
+set; local runs and `E2E_LIVE_LLM=1` runs keep `retries: 0`). A flow that passes only on the second
+attempt is telling you something true about the product, so the retry does not hide it: each
+stack's report job lists every test that passed on retry in its step summary, as a warning, and in
+the `flaky` list of `shard-parity.json` (artifact `e2e-merged-results-<stack>`). A spec that keeps
+showing up there is quarantined with a ticket and an owner. Suites whose receipts require one pass
+on the first attempt, or that call paid models (Error Feed, the Skills cohorts and journeys, the
+native Skills run, host-update fallibility), pass `--retries=0`.
 
 Quarantine lives in `e2e/.quarantine.json`, a flat array whose entry shape matches the backend's
 `futureagi/.test_quarantine.json`:
@@ -733,6 +738,54 @@ and checks four things: the install stays on the Distributed setup
 run the head commit's `:local` images, the first account still signs in, and the trace is still
 there.
 
+### Merge-queue runners
+
+In `future-agi/future-agi`, `BACKEND_QUEUE_RUNNER=blacksmith` can move merge-group jobs in Backend CI,
+its queue wrapper, E2E CI and Python types to `blacksmith-4vcpu-ubuntu-2404`, including planning,
+collection and the required checks. PR, push, scheduled and manual runs keep their previous runners.
+
+**Jobs moved by this switch stay hosted for fork-origin candidates.** Backend CI, E2E CI and Python
+types each first run a small GitHub-hosted `queue-pool` job (`.github/scripts/merge_group_forks.py`);
+the queue wrapper reads Backend CI's answer through that workflow's `pool` output. The check walks the
+candidate's first-parent merge commits back to where it leaves the target branch, so entries ahead of
+it in a cumulative candidate count too, and maps each commit to its pull request, newest first. Moved
+jobs select the 4-vCPU label only when it answers `blacksmith`: every pull request's head repository is
+this repository. A fork, a deleted head repository, a commit it cannot map, more entries than its cap,
+an API error, a rate limit or a timeout answers `hosted`, and it stops at the first such member. The
+script comes from the landed target branch (`base_ref`), not from the candidate or `base_sha`, which
+under HEADGREEN can be an unlanded entry ahead. Its steps continue on error, so a failed checkout or
+check also answers hosted. The job continues on error too, so a lost runner or the job's 5-minute
+timeout leaves no answer (hosted) without failing the workflow or a required check. Without
+the opt-in it is skipped and every label stays hosted. Checkout credentials, the `setup-uv` and Yarn
+caches and the backend apt key follow the same answer, so a candidate answered `hosted` keeps the
+labels, credentials and caches it would have without the opt-in. The candidate's workflow files still decide which jobs read that answer,
+so a change to them needs code-owner review; see the go/no-go list in
+[the merge-queue pilot](../.github/merge-queue/README.md) before setting the variable.
+
+Each opted-in merge group makes three `queue-pool` runs, each at most one comparison plus one lookup
+per member (fewer when a fork is found), against the repository's shared `GITHUB_TOKEN` request budget.
+Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a busy queue.
+
+`blacksmith-overflow` backend shards need both a saturated hosted queue and a `blacksmith` answer from
+`queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
+hosted.
+
+Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
+code never receives paid runners): the registered Skills journeys worker keeps its existing
+`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+
+These stay on their hosted labels:
+
+- Fresh migrate and Extended overlay: their checkout references a private token (Extended overlay is
+  also skipped on merge groups).
+- The ordinary E2E shards, the Skills cohorts, the campaign executor and Error Feed: they move Docker's
+  data root before building, and that has not been verified on the 4-vCPU disk layout. They stay hosted
+  until a trusted disk canary passes.
+
+If the 4-vCPU pool is unavailable, an authorized operator can unset the variable, then dequeue and
+re-enqueue affected entries to schedule those jobs on GitHub-hosted runners. Changing the variable does
+not move already queued jobs; do not cancel `merge_group` runs by hand.
+
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix
@@ -816,8 +869,41 @@ all of them passed, so they cannot be skipped on every shard unseen. A manual ru
 `E2E Tests Pass` passes in two cases only: every shard and the `report` job succeeded, or the
 `changes` job found nothing that needs the suite. A skipped `report` job does not pass.
 
+**Draft pull requests.** A draft's runs of Backend CI and E2E CI (and of Frontend Develop,
+Standalone install CI and Update CI) skip the heavy jobs: shards, legs, builds, installs and
+rehearsals. So do the Update rehearsal milestones, the Update real boot smoke, Helm chart CI's
+kind installs, Frontend image CI, Model serving CI and the Collector tests (none of them
+required). Lint, contracts and the planning jobs still run. Update CI's Real rehearsals are
+skipped by the `changes` job's decision (`scripts/update-rehearsal-decision.sh`), not by a
+condition of their own: on a draft into any base but `main` it runs neither unless the
+`update-rehearsal` label is set, and a draft into `main` is judged as before. AgentCC Gateway CI
+is deliberately not gated: its one job also runs the generated-contract check, which must keep
+running on drafts.
+
+On a draft, the required aggregators `Backend Tests Pass` and `E2E Tests Pass` (and
+`Frontend Develop Pass`) report red with a "Draft pull request" error. This is by design, not a
+failure to fix: on every attempt of a draft's run, into any base, the gate runs and fails rather
+than skips. Its check sits on the head commit, which another pull request can share, and GitHub
+counts a skipped required check as passing; a failing one blocks every pull request on that head
+instead. GitHub itself refuses to merge a draft pull request or add it to the merge queue, so for
+the draft itself the red check costs nothing while it stays a draft. It can cost a ready pull
+request that shares the draft's head commit (one branch opened into two bases, or two branches at
+the same commit): the draft's red gate can block that ready pull request. Re-running the red
+check does not help, because it re-runs the draft's run, which fails again by design. To recover,
+mark the draft ready for review; the ready pull request then passes on the draft's new full run,
+which tested the draft's base. For two branches at the same commit, a new commit on the ready
+pull request's own branch also separates the heads. Marking the pull request ready for review
+(`ready_for_review`) starts a full run, which becomes the newest suite for the head commit and
+supersedes the draft's red result. It cancels a draft's run still in progress, or, in the
+workflows that cancel only on a push (milestones, boot smoke, Collector), waits for it. Until it
+reports, the draft's failed gate is the head's result, so nothing merges early. A ready flip made
+with the workflow token starts no run; push to start one. Merge-group, push, scheduled and manual
+runs are unchanged. `e2e/scripts/draft-skip.test.mjs` pins which jobs a draft skips, that the
+gates fail on a draft and the AgentCC Gateway CI decision.
+
 **Why edits and labels start no run.** Backend CI, Python lint and E2E CI start only on `opened`,
-`synchronize` and `reopened`. A run for any other activity type becomes the workflow's newest
+`synchronize` and `reopened` (Backend CI and E2E CI also on `ready_for_review`, above). A run for
+any other activity type becomes the workflow's newest
 suite for the head commit. GitHub then ignores the required check of the older, real suite, so the
 merge queue refuses the PR, although the real run is green. Blacksmith edits every new PR's body
 about 4 s after it opens, which is how #4332 (green run 45070958943, then skipped run 45070969031)
@@ -841,9 +927,11 @@ another pull request or stale. A green verdict is **proved against the base tip 
 not at merge time: the base can move after it. A receipt is written by the producing run's own
 workflow, which for a pull request comes from that pull request's merge commit, so this check has
 the same trust as the required checks. If `CI_SCOPE_MODE` ever narrows the suites, a retargeted
-pull request whose suite was not selected records no receipt and stays red into main. Until the
-repository owner makes it required on main, push a commit after a retarget into main if it is
-red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
+pull request whose suite was not selected records no receipt and stays red into main. A draft's
+runs record no receipt either, so for a pull request retargeted into main while it was a draft this
+check is red; it also starts on `ready_for_review`, and then waits for the full runs that marking
+it ready starts, as it does after a push. Until the repository owner makes it required on main,
+push a commit after a retarget into main if it is red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
 Real rehearsals).
 
 To rebalance after flows were added or got slower, download the `e2e-merged-results-distributed`
@@ -1087,12 +1175,12 @@ This is synthetic container evidence, not E2B qualification.
 and `traceAI` repositories. It takes the first branch that exists, not the first
 one that builds:
 
-| Product event | Branches in priority order |
-| --- | --- |
-| Pull request | PR head name, PR base name, `dev`, `main` |
-| release-please pull request into `main` | `release/dev-<sha9>` only |
-| Merge queue | Target branch, `dev`, `main` |
-| Push, dispatch or schedule | Checked-out branch name, `dev`, `main` |
+| Product event                           | Branches in priority order                |
+| --------------------------------------- | ----------------------------------------- |
+| Pull request                            | PR head name, PR base name, `dev`, `main` |
+| release-please pull request into `main` | `release/dev-<sha9>` only                 |
+| Merge queue                             | Target branch, `dev`, `main`              |
+| Push, dispatch or schedule              | Checked-out branch name, `dev`, `main`    |
 
 Feature branches pair by **the same name** when it exists in a package repo. An
 unpaired product PR targeting `dev` tests against SDK `dev`, the version that
@@ -1213,13 +1301,13 @@ groups and nightly runs always run all seven. The runner verifies the pair again
 the exact tested SHA; 063 also verifies the application wheel instead of
 rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
 
-| Case | Stack | Evidence required |
-| --- | --- | --- |
-| SKILLS-E2E-056 | Standalone, campaigns on | Protected CLI refuses without Checkpoint P; no counts or campaign writes |
-| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim |
-| SKILLS-E2E-063 | Standalone | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B |
-| J3 driver | Distributed | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
-| J4 driver | Distributed | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image |
+| Case                     | Stack                                       | Evidence required                                                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SKILLS-E2E-056           | Standalone, campaigns on                    | Protected CLI refuses without Checkpoint P; no counts or campaign writes                                                                                                                                                                 |
+| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim                                                                                              |
+| SKILLS-E2E-063           | Standalone                                  | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B                                                                                                               |
+| J3 driver                | Distributed                                 | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
+| J4 driver                | Distributed                                 | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image                                                                                             |
 
 How it is kept safe and private:
 

@@ -41,7 +41,9 @@ import {
   startAuthentication,
 } from "@simplewebauthn/browser";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -65,11 +67,11 @@ export default function JwtLoginView() {
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = searchParams.get("returnTo");
+  const returnTo = safeInAppPath(searchParams.get("returnTo"));
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
-    if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+    if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
   };
@@ -142,10 +144,11 @@ export default function JwtLoginView() {
       if (isValidUtm(val)) utmParams.set(key, val);
     });
 
-    const returnTo = params.get("returnTo");
+    // URLSearchParams.get has already decoded the value; a value that is not
+    // a plain in-app path carries no UTM keys worth keeping.
+    const returnTo = safeInAppPath(params.get("returnTo"));
     if (returnTo) {
-      const decodedReturnTo = decodeURIComponent(returnTo);
-      const innerUrl = new URL(decodedReturnTo, window.location.origin);
+      const innerUrl = new URL(returnTo, window.location.origin);
       const innerParams = new URLSearchParams(innerUrl.search);
 
       utmKeys.forEach((key) => {
@@ -436,24 +439,22 @@ export default function JwtLoginView() {
       [PropertyName.mode]: provider,
     });
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axiosInstance.get(
         endpoints.auth.service(provider),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
 
       if (response.data?.result?.url) {
-        if (
-          returnTo &&
-          returnTo.startsWith("/") &&
-          !returnTo.startsWith("//")
-        ) {
+        if (returnTo) {
           localStorage.setItem("redirectUrl", returnTo);
         }
-        logger.debug(response.data?.result?.url);
         rememberSocialProvider(provider);
         window.location.href = response.data.result.url;
       } else {

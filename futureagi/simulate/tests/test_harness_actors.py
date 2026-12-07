@@ -2555,6 +2555,48 @@ def test_a_tool_reaching_a_system_the_environment_has_no_copy_of_reads_unsupport
     assert production_only({}) == [] and production_only(None) == []
 
 
+def test_a_served_tool_reads_the_same_whichever_tools_share_its_dependency():
+    from simulate.services.harness_tool_reach import production_only, tool_status
+
+    def contract(used_by):
+        return {
+            "runtime": {"language": "python"},
+            "tools": [{"name": "refund"}, {"name": "lookup_charge"}],
+            "tool_entrypoints": [
+                {
+                    "tool": "refund",
+                    "mode": "service",
+                    "service": "tools-api",
+                    "endpoint": "/refund",
+                },
+                {
+                    "tool": "lookup_charge",
+                    "mode": "import",
+                    "module": "m",
+                    "callable": "c",
+                },
+            ],
+            "dependencies": [
+                {
+                    "name": "stripe",
+                    "engine": "https",
+                    "reached": {"host": "api.stripe.com"},
+                    "used_by": used_by,
+                }
+            ],
+        }
+
+    def statuses(used_by):
+        return {one["tool"]: one["status"] for one in tool_status(contract(used_by))}
+
+    alone, shared = ["refund"], ["refund", "lookup_charge"]
+    assert production_only(contract(alone)) == []
+    # Only the import-mode tool reaches production; the served one never does.
+    assert production_only(contract(shared)) == ["lookup_charge"]
+    assert statuses(shared)["refund"] == statuses(alone)["refund"] == "simulated"
+    assert statuses(shared)["lookup_charge"] == "unsupported"
+
+
 def test_door_reach_reads_service_tools_only():
     from simulate.services.harness_tool_reach import door_reach
 

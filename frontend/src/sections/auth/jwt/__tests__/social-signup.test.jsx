@@ -136,6 +136,7 @@ describe("social sign-in refusals on the login page", () => {
     expect(mocks.get).toHaveBeenCalledTimes(1);
     expect(mocks.get).toHaveBeenCalledWith(
       "/saml2_auth/login/?provider=github",
+      { withCredentials: true },
     );
     expect(
       screen.queryByText("Unable to process OAuth callback"),
@@ -275,6 +276,7 @@ describe("social buttons while the redirect starts", () => {
       expect(mocks.get).toHaveBeenCalledTimes(1);
       expect(mocks.get).toHaveBeenCalledWith(
         "/saml2_auth/login/?provider=google",
+        { withCredentials: true },
       );
 
       // Back from the provider restores the page from the bfcache.
