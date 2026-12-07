@@ -49,7 +49,8 @@ const SAMPLE_LINE = new RegExp(
 interface Estimate { result: { population: number; rows_to_read: number; needs_confirm: boolean; confirm_rows: number } }
 interface Started { result: { task_id: string; rows_requested: number; population: number; is_sample: boolean } }
 interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
-interface EstimateBody { date_preset?: string }
+interface EstimateFilter { column_id: string; filter_config: { filter_op: string; filter_value: string[] } }
+interface EstimateBody { date_preset?: string; filters?: EstimateFilter[] }
 
 /** Saves the org's TypeSafe key the way AI Providers does, unless a flow
  * earlier in this worker already saved it (the licensed actor is shared). */
@@ -58,6 +59,12 @@ async function ensureTypesafeKey(actor: TestActor): Promise<void> {
     .result.providers.filter(p => p.provider === TYPESAFE_KEY_BODY.provider);
   if (!(await typesafe())[0]?.has_key) await actor.api.post(API_KEYS, TYPESAFE_KEY_BODY);
   expect(await typesafe()).toEqual([expect.objectContaining({ has_key: true })]);
+}
+
+/** The created_at windows an estimate request counts over, as epoch milliseconds. */
+function windowsOf(body: EstimateBody): number[][] {
+  return (body.filters ?? []).filter(f => f.column_id === 'created_at' && f.filter_config.filter_op === 'between')
+    .map(f => f.filter_config.filter_value.map(value => Date.parse(value)));
 }
 
 /** Sends `count` traces to the project, numbered from `from`. */
@@ -103,7 +110,7 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     ],
     backendChecks: [
       'POST /tracer/instant-eval/estimate/ answers population 4, rows_to_read 4, needs_confirm true and confirm_rows 3 for the project\'s past week',
-      'no POST /tracer/instant-eval/estimate/ is sent for another date preset before the date menu opens, and one is sent for each of the seven presets, with its date_preset, once it opens',
+      'no POST /tracer/instant-eval/estimate/ is sent for another date preset before the date menu opens, and one is sent for each of the seven presets, with its date_preset and its own created_at window, once it opens',
       'POST /tracer/instant-eval/start/ sent confirmed for 4 rows answers 409 INSTANT_EVAL_CONFIRM with rows_to_read 5',
       'POST /tracer/instant-eval/start/ sent unconfirmed with sample_size 3 returns a task_id for 3 of 5 rows, as a sample',
       'PG holds exactly one tracer_instant_eval_run for the project in the actor org, that task\'s, with rows_requested 3, sample_size 3 and population 5, and its tracer_eval_task has spans_limit 3',
@@ -181,6 +188,19 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     const presets = estimates.slice(before).map(body => body.date_preset);
     await testInfo.attach('preset-counts', { contentType: 'application/json', body: JSON.stringify(presets) });
     expect([...presets].sort()).toEqual([...PRESETS].sort());
+    // Each preset is counted over its own created_at window: Yesterday ends where Today
+    // starts, and the rolling presets end with Today (the next local midnight) and start
+    // further back in turn.
+    const windows = Object.fromEntries(estimates.slice(before).map(body => [String(body.date_preset), windowsOf(body)]));
+    await testInfo.attach('preset-windows', { contentType: 'application/json', body: JSON.stringify(windows) });
+    for (const key of PRESETS) expect(windows[key], key).toHaveLength(1);
+    const [today, yesterday] = [windows.Today[0], windows.Yesterday[0]];
+    expect(yesterday[1]).toBe(today[0]);
+    const rolling = ROLLING.map(key => windows[key][0]);
+    expect(rolling.map(([, end]) => end)).toEqual(ROLLING.map(() => today[1]));
+    const rollingStarts = rolling.map(([start]) => start);
+    expect(rollingStarts).toEqual([...rollingStarts].sort((a, b) => b - a));
+    expect(new Set(rollingStarts).size).toBe(ROLLING.length);
     await testInfo.attach('date-menu', { body: await page.screenshot(), contentType: 'image/png' });
     await page.keyboard.press('Escape');
     await ui(page.getByRole('menuitem')).toHaveCount(0);

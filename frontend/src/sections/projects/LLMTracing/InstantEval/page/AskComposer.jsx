@@ -1188,11 +1188,25 @@ export default function AskComposer({
     return true;
   };
 
+  // A run the server held to read every row is sized by the server's count
+  // at the start, which can be more than the estimate's: the drawer's
+  // sample is drawn from, and costed for, the rows it would read.
+  const recounted =
+    inHub && serverConfirm && serverConfirm.args?.sampleSize == null
+      ? Math.floor(
+          Number(serverConfirm.rows ?? 0) / (estimate?.sessions_per_user || 1),
+        )
+      : 0;
+  const sizing =
+    estimate && recounted > count
+      ? { ...estimate, population: recounted }
+      : estimate;
+  const sizingCount = Math.max(count, recounted);
   // The confirm drawer's way to a smaller run: the default sample, else the
   // largest offered, that starts without a confirm.
   const quickSizes = inHub
     ? sizes.filter((size) => {
-        const sized = choiceCost(estimate, size, filled);
+        const sized = choiceCost(sizing, size, filled);
         return sized?.allowed && !sized.needsConfirm;
       })
     : [];
@@ -1202,19 +1216,19 @@ export default function AskComposer({
   const fitSize =
     inHub &&
     !quickSizes.length &&
-    estimate &&
+    sizing &&
     !population.handedOver &&
     !population.fallback
       ? Math.min(
           Math.floor(
-            (estimate.confirm_rows ?? 0) / (estimate.sessions_per_user || 1),
+            (sizing.confirm_rows ?? 0) / (sizing.sessions_per_user || 1),
           ),
-          maxSampleSize(estimate),
-          choiceCost(estimate, null, filled)?.fitsSize ?? Infinity,
-          count - 1,
+          maxSampleSize(sizing),
+          choiceCost(sizing, null, filled)?.fitsSize ?? Infinity,
+          sizingCount - 1,
         )
       : 0;
-  const fitCost = fitSize >= 1 ? choiceCost(estimate, fitSize, filled) : null;
+  const fitCost = fitSize >= 1 ? choiceCost(sizing, fitSize, filled) : null;
   const fits = Boolean(fitCost?.allowed && !fitCost.needsConfirm);
   const quickSize = quickSizes.includes(defaultChoice(estimate))
     ? defaultChoice(estimate)
@@ -1223,7 +1237,7 @@ export default function AskComposer({
       : fits
         ? fitSize
         : null;
-  const quickCost = quickSize ? choiceCost(estimate, quickSize, filled) : null;
+  const quickCost = quickSize ? choiceCost(sizing, quickSize, filled) : null;
   // The size changes only once the sample starts, so a run held back
   // leaves the drawer as it was. A size the view doesn't offer is kept as
   // a typed one.

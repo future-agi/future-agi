@@ -21,6 +21,7 @@ import {
   withFilters,
 } from "src/sections/projects/observeScope";
 import { palette } from "src/theme/palette";
+import axios, { endpoints } from "src/utils/axios";
 
 const fakes = vi.hoisted(() => ({ estimate: vi.fn(), project: vi.fn() }));
 
@@ -114,6 +115,21 @@ const PRESET_COUNTS = {
   "12M": 12000,
 };
 
+// The server's side of a count: what the window a request carries holds,
+// whatever preset it names. A window no preset resolves to now (the scope's
+// own, resolved as this file loads) holds 4.
+const countFor = (body) => {
+  const item = (body.filters || []).find(
+    (filter) => filter.column_id === "created_at",
+  );
+  const [from, to] = item?.filter_config.filter_value || [];
+  const key = Object.keys(PRESET_COUNTS).find((name) => {
+    const [start, end] = presetWindow(name, new Date());
+    return from === start && to === end;
+  });
+  return key ? PRESET_COUNTS[key] : 4;
+};
+
 const scopeFor = (unit) => makeScope({ unit, dateOption: "7D" });
 const SCOPES = {
   traces: scopeFor("traces"),
@@ -154,7 +170,7 @@ function Stateful({ unit, onAsk }) {
 
 // The page's part when the server, counting again at the start, finds more
 // rows than were confirmed: it holds the run until its numbers are confirmed.
-function ServerHeld({ onAsk }) {
+function ServerHeld({ onAsk, recount = { rows: 6000, credits: 300 } }) {
   const [scope, setScope] = useState(SCOPES.sessions);
   const [held, setHeld] = useState(null);
   const drop = useCallback(() => setHeld(null), []);
@@ -173,7 +189,7 @@ function ServerHeld({ onAsk }) {
       onAsk={(args) => {
         onAsk(args);
         if (!args.confirm && args.sampleSize == null)
-          setHeld({ args, rows: 6000, credits: 300 });
+          setHeld({ args, ...recount });
       }}
     />
   );
@@ -184,12 +200,13 @@ function renderComposer({
   unit = "sessions",
   onAsk = vi.fn(),
   serverHolds = false,
+  recount,
 }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const composer = serverHolds ? (
-    <ServerHeld onAsk={onAsk} />
+    <ServerHeld onAsk={onAsk} recount={recount} />
   ) : (
     <Stateful unit={unit} onAsk={onAsk} />
   );
@@ -244,13 +261,21 @@ beforeEach(() => {
 });
 
 describe("date preset counts", () => {
-  beforeEach(() => {
-    fakes.estimate.mockImplementation(async ({ datePreset }) => ({
-      ...SMALL,
-      population: PRESET_COUNTS[datePreset] ?? 4,
-    }));
+  let post;
+  beforeEach(async () => {
+    // Each count goes out as the request the server reads, and is what the
+    // window in that request holds.
+    const actual = await vi.importActual("../../useInstantEval");
+    fakes.estimate.mockImplementation(actual.estimateAsk);
+    post = vi.spyOn(axios, "post").mockImplementation(async (url, body) => {
+      expect(url).toBe(endpoints.project.instantEvalEstimate());
+      return { data: { result: { ...SMALL, population: countFor(body) } } };
+    });
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    post.mockRestore();
+  });
 
   it("are read in the hub only once the date menu opens", async () => {
     const now = new Date(2026, 10, 2, 15, 30);
@@ -263,26 +288,32 @@ describe("date preset counts", () => {
     expect(fakes.estimate).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("menuitem", { name: /Past 30D/ }),
-      ).toHaveTextContent("Past 30D900");
-      expect(
-        screen.getByRole("menuitem", { name: /Past 12M/ }),
-      ).toHaveTextContent("Past 12M12,000");
-    });
+    // Each shows what its own window holds.
+    await waitFor(() =>
+      [
+        "Today, 2",
+        "Yesterday, 3",
+        "Past 7D, 4",
+        "Past 30D, 900",
+        "Past 3M, 2,500",
+        "Past 6M, 4,100",
+        "Past 12M, 12,000",
+      ].forEach((name) =>
+        expect(screen.getByRole("menuitem", { name })).toBeInTheDocument(),
+      ),
+    );
     // One count per preset; a custom range has none.
     expect(fakes.estimate).toHaveBeenCalledTimes(8);
     expect(
       screen.getByRole("menuitem", { name: "Custom range" }),
     ).toHaveTextContent(/^Custom range$/);
-    // Each is counted over its own window, with the scope's filters (the
-    // first read is the scope's own count).
-    const counted = fakes.estimate.mock.calls.slice(1).map(([args]) => args);
+    // Each request carries its own window, with the scope's filters (the
+    // first is the scope's own count).
+    const sent = post.mock.calls.slice(1).map(([, body]) => body);
     Object.keys(PRESET_COUNTS).forEach((key) => {
-      const args = counted.find((call) => call.datePreset === key);
-      expect(args).toMatchObject({ projectId: "project-1", unit: "sessions" });
-      expect(args.filters).toEqual([windowItem(presetWindow(key, now))]);
+      const body = sent.find((item) => item.date_preset === key);
+      expect(body).toMatchObject({ project_id: "project-1", unit: "sessions" });
+      expect(body.filters).toEqual([windowItem(presetWindow(key, now))]);
     });
   });
 
@@ -307,10 +338,10 @@ describe("date preset counts", () => {
     vi.setSystemTime(after);
     fireEvent.click(await screen.findByRole("button", { name: "Past 7D" }));
     await waitFor(() => expect(fakes.estimate).toHaveBeenCalledTimes(15));
-    const today = fakes.estimate.mock.calls
+    const today = post.mock.calls
       .slice(8)
-      .map(([args]) => args)
-      .find((args) => args.datePreset === "Today");
+      .map(([, body]) => body)
+      .find((body) => body.date_preset === "Today");
     expect(today.filters).toEqual([windowItem(presetWindow("Today", after))]);
   });
 
@@ -610,6 +641,47 @@ describe("a run the server counts past the confirm size at its start", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
     );
+  });
+
+  it("offers a sample of the server's count when the estimate saw fewer", async () => {
+    // One session within a confirm size of 3, started unconfirmed; the
+    // server counts 4 at the start.
+    fakes.estimate.mockResolvedValue({
+      ...SMALL,
+      population: 1,
+      rows_to_read: 1,
+      confirm_rows: 3,
+      choices: [{ ...SMALL.choices[0], rows_to_read: 1 }],
+    });
+    const onAsk = renderComposer({
+      hub: true,
+      serverHolds: true,
+      recount: { rows: 4, credits: null },
+    });
+    await typeQuestion();
+    await clickAsk("Ask Jev about 1 session");
+    expect(onAsk.mock.calls[0][0]).toMatchObject({
+      sampleSize: null,
+      confirm: false,
+    });
+    const drawer = await screen.findByTestId("ask-confirm-drawer");
+    expect(
+      within(drawer).getByRole("heading", { name: "Read all 4 sessions?" }),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(
+        "A sample of 3: about 10 s. You can pause or stop it while it runs.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Read a sample" }),
+    );
+    expect(onAsk).toHaveBeenCalledTimes(2);
+    expect(onAsk.mock.calls[1][0]).toMatchObject({
+      sampleSize: 3,
+      confirm: false,
+      rows: 3,
+    });
   });
 
   it("goes back without starting", async () => {
