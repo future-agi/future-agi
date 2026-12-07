@@ -1040,6 +1040,50 @@ class TestLimitStopLifecycleAndResume:
         resumed = resume_run(finished_run.test_execution, user=user)
         assert resumed == [call_b.id]
 
+    def test_a_resume_records_that_the_hosted_harness_records_the_run(
+        self, finished_run, calls, user, workflow
+    ):
+        # A run started before runs recorded who records their results, so the
+        # resume's own write is what records it.
+        call_a, call_b = calls
+        _result(finished_run, call_a)
+        _result(
+            finished_run,
+            call_b,
+            status="errored",
+            body={
+                "call": None,
+                "failure": _failure("platform_sync", "usage_exhausted"),
+            },
+        )
+        payload = dict(finished_run.payload)
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "usage_limit": {
+                "allowed": False,
+                "error_code": "FREE_TIER_LIMIT",
+                "message": "Free tier limit reached",
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            limit_reached_at=None,
+            payload=payload,
+        )
+        finished_run.refresh_from_db()
+        execution = finished_run.test_execution
+        metadata = dict(execution.execution_metadata or {})
+        metadata.pop("result_sink", None)
+        TestExecution.no_workspace_objects.filter(id=execution.id).update(
+            execution_metadata=metadata
+        )
+
+        resumed = resume_run(finished_run.test_execution, user=user)
+
+        assert resumed == [call_b.id]
+        execution.refresh_from_db()
+        assert execution.execution_metadata["result_sink"] == "hosted_harness"
+
     def test_chosen_call_rerun_below_limit_succeeds_and_resets_finalization(
         self, finished_run, calls, cloud_billing, workflow
     ):

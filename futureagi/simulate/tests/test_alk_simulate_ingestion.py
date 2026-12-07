@@ -3428,7 +3428,20 @@ class TestPerCallRoutesReachRunnerCalls:
         call.refresh_from_db()
         assert call.duration_seconds == _LONGEST_CALL_SECONDS
 
-    def test_an_end_before_the_start_is_refused(self, auth_client, run_test):
+    @pytest.mark.parametrize(
+        ("ends_early_by", "duration_seconds"),
+        [
+            # By whole seconds, with no duration of its own.
+            (30.0, None),
+            # By less than a second, which whole seconds would round to zero.
+            (0.5, None),
+            # With a duration of its own, which would otherwise be used as is.
+            (30.0, 60),
+        ],
+    )
+    def test_an_end_before_the_start_is_refused(
+        self, auth_client, run_test, ends_early_by, duration_seconds
+    ):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -3437,25 +3450,27 @@ class TestPerCallRoutesReachRunnerCalls:
         call = CallExecution.objects.get(id=call_ids[0])
         before = _finished_call_snapshot(call)
         started_at = timezone.now()
+        body = {
+            "status": "completed",
+            "transcript": _transcript_payload(),
+            "started_at": started_at.isoformat(),
+            "ended_at": (started_at - timedelta(seconds=ends_early_by)).isoformat(),
+        }
+        if duration_seconds is not None:
+            body["duration_seconds"] = duration_seconds
 
         with patch(
             "simulate.services.test_executor.TestExecutor._deduct_call_cost"
         ) as deduct:
             response = auth_client.patch(
-                f"{ALK_BASE}/call-executions/{call.id}/result/",
-                {
-                    "status": "completed",
-                    "transcript": _transcript_payload(),
-                    "started_at": started_at.isoformat(),
-                    "ended_at": (started_at - timedelta(seconds=30)).isoformat(),
-                },
-                format="json",
+                f"{ALK_BASE}/call-executions/{call.id}/result/", body, format="json"
             )
 
         assert response.status_code == 400, response.content
         deduct.assert_not_called()
         assert _finished_call_snapshot(call) == before
         assert call.started_at is None
+        assert call.ended_at is None
 
     def test_a_transcript_longer_than_the_longest_call_is_refused(
         self, auth_client, run_test
@@ -3693,16 +3708,27 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
     def test_a_customer_run_harness_execution_still_records_its_results(
         self, user, organization, workspace, run_test
     ):
+        from simulate.services.hosted_harness import create_hosted_job
+        from simulate.tests.test_harness_provider import _v1_payload
+
+        # The organization's own harness job, which its runner names at start.
+        job, _ = create_hosted_job(
+            user.organization,
+            _v1_payload(scenario_count=1),
+            idempotency_key="customer-run-harness",
+            workspace=workspace,
+        )
         client = _org_key_client(user, organization, workspace)
         start = client.post(
             f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
-            {"harness_job_id": str(uuid.uuid4())},
+            {"harness_job_id": str(job.id)},
             format="json",
         )
         assert start.status_code == 200, start.content
         execution_id = start.json()["result"]["test_execution_id"]
         execution = SimTestExecution.objects.get(id=execution_id)
         assert execution.execution_metadata["result_sink"] == "sdk"
+        assert execution.execution_metadata["harness_job_id"] == str(job.id)
 
         batch = client.post(
             f"{ALK_BASE}/test-executions/{execution_id}/batch/", {}, format="json"
@@ -3808,36 +3834,53 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
         assert call.status == CallExecution.CallStatus.COMPLETED
         assert call.duration_seconds == _LONGEST_CALL_SECONDS + 1
 
-    def test_the_services_check_the_call_again_with_its_row_locked(
-        self, auth_client, run_test
+    @pytest.mark.parametrize("route", ["result", "recording", "status"])
+    def test_a_hand_over_as_the_row_is_locked_is_seen_by_the_write(
+        self, user, organization, workspace, run_test, route
     ):
-        """The views read an unlocked row; a call queued for the platform to
-        place since then is left as it is by the services."""
+        """The view reads the call unlocked. The call is queued for the platform
+        to place just as the write takes its row lock; the write, which checks
+        the call with the row locked, leaves it as it is."""
         from unittest.mock import MagicMock
 
-        from simulate.models.run_test import CreateCallExecution
-        from simulate.services.alk_simulate_ingestion import (
-            ALKSimulateCallNotFoundError,
-            ingest_alk_sim_result,
-            mark_alk_sim_call_ongoing,
-            store_alk_recording,
-        )
+        from django.core.files.uploadedfile import SimpleUploadedFile
 
-        _, call_ids = _start_and_batch(auth_client, run_test)
-        stale = CallExecution.objects.get(id=call_ids[0])
-        CreateCallExecution.objects.create(
-            call_execution=stale,
-            phone_number_id="",
-            to_number="",
-            system_prompt="",
-            metadata={},
-            voice_settings={},
-        )
+        from simulate.models.run_test import CreateCallExecution
+
+        client = _org_key_client(user, organization, workspace)
+        _, call_ids = _start_and_batch(client, run_test)
         call = CallExecution.objects.get(id=call_ids[0])
         before = _finished_call_snapshot(call)
-        storage = MagicMock()
+        lock_calls = CallExecution.objects.select_for_update
 
+        def _queue_then_lock(*args, **kwargs):
+            locking = lock_calls(*args, **kwargs)
+            get_locked = locking.get
+
+            def _get(*get_args, **get_kwargs):
+                CreateCallExecution.objects.get_or_create(
+                    call_execution_id=call.id,
+                    defaults={
+                        "phone_number_id": "",
+                        "to_number": "",
+                        "system_prompt": "",
+                        "metadata": {},
+                        "voice_settings": {},
+                    },
+                )
+                return get_locked(*get_args, **get_kwargs)
+
+            locking.get = _get
+            return locking
+
+        call_base = f"{ALK_BASE}/call-executions/{call.id}"
+        storage = MagicMock()
         with (
+            patch.object(
+                CallExecution.objects,
+                "select_for_update",
+                side_effect=_queue_then_lock,
+            ),
             patch(
                 "simulate.services.alk_simulate_ingestion.get_storage_client",
                 return_value=storage,
@@ -3846,24 +3889,273 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
                 "simulate.services.test_executor.TestExecutor._deduct_call_cost"
             ) as deduct,
         ):
-            with pytest.raises(ALKSimulateCallNotFoundError):
-                ingest_alk_sim_result(
-                    stale,
-                    run_test.organization,
+            if route == "result":
+                response = client.patch(
+                    f"{call_base}/result/",
                     {"status": "completed", "transcript": _transcript_payload()},
-                    refuse_finished=True,
-                    sdk_caller=True,
+                    format="json",
                 )
-            with pytest.raises(ALKSimulateCallNotFoundError):
-                store_alk_recording(
-                    stale, b"RIFFaudio", refuse_finished=True, sdk_caller=True
+            elif route == "recording":
+                response = client.post(
+                    f"{call_base}/recording/",
+                    {"file": SimpleUploadedFile("call.wav", b"RIFFaudio")},
+                    format="multipart",
                 )
-            assert mark_alk_sim_call_ongoing(stale, sdk_caller=True) is False
+            else:
+                response = client.patch(
+                    f"{call_base}/status/", {"status": "ongoing"}, format="json"
+                )
 
+        assert CreateCallExecution.objects.filter(call_execution_id=call.id).exists()
+        if route == "status":
+            assert response.status_code == 200, response.content
+            assert response.json()["result"]["updated"] is False
+        else:
+            assert response.status_code == 404, response.content
         deduct.assert_not_called()
         storage.put_object.assert_not_called()
         assert _finished_call_snapshot(call) == before
         assert call.status == CallExecution.CallStatus.PENDING
+
+    def test_a_build_s_executions_record_that_the_hosted_harness_records_them(
+        self, user, organization, workspace, settings
+    ):
+        from simulate.models import HostedHarnessJob
+        from simulate.services.hosted_harness import (
+            begin_scenarios,
+            create_hosted_job,
+            provision_scenarios,
+            register_attempt,
+        )
+        from simulate.tests.test_harness_provider import _v1_payload
+
+        def _persona(key):
+            return {
+                "scenario_key": key,
+                "name": key,
+                "role": "customer",
+                "situation": f"{key} situation",
+                "outcome": f"{key} outcome",
+                "persona": {"name": key},
+            }
+
+        settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
+        build, _ = create_hosted_job(
+            user.organization,
+            _v1_payload(scenario_count=1),
+            idempotency_key="sink-build",
+            workspace=workspace,
+        )
+        attempt = register_attempt(
+            build.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+        provision_scenarios(
+            attempt,
+            {
+                "operation": "provision",
+                "name": "Sink build suite",
+                "modality": "text",
+                "personas": [_persona("scenario-a")],
+            },
+        )
+        build.refresh_from_db()
+
+        # A first begin starts the build's execution.
+        begin_scenarios(
+            attempt,
+            {"run_test_id": str(build.run_test_id), "scenario_keys": ["scenario-a"]},
+        )
+        build.refresh_from_db()
+        execution = SimTestExecution.no_workspace_objects.get(
+            id=build.test_execution_id
+        )
+        assert execution.execution_metadata["result_sink"] == "hosted_harness"
+
+        # An added scenario extends that execution; started as an execution
+        # that does not say who records its results, the extension records it.
+        metadata = dict(execution.execution_metadata)
+        metadata.pop("result_sink")
+        SimTestExecution.no_workspace_objects.filter(id=execution.id).update(
+            execution_metadata=metadata
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=build.id).update(
+            scenario_count=2
+        )
+        attempt.job.refresh_from_db()
+        provision_scenarios(
+            attempt,
+            {
+                "operation": "provision",
+                "name": "Sink build suite",
+                "modality": "text",
+                "personas": [_persona("scenario-a"), _persona("scenario-b")],
+            },
+        )
+        begin_scenarios(
+            attempt,
+            {
+                "run_test_id": str(build.run_test_id),
+                "scenario_keys": ["scenario-a", "scenario-b"],
+            },
+        )
+
+        execution.refresh_from_db()
+        assert execution.execution_metadata["result_sink"] == "hosted_harness"
+        calls = list(
+            CallExecution.no_workspace_objects.filter(test_execution=execution)
+        )
+        assert len(calls) == 2
+        client = _org_key_client(user, organization, workspace)
+        for call in calls:
+            before = _finished_call_snapshot(call)
+            for answer in _per_call_responses(client, call.id):
+                assert answer.status_code == 404, answer.content
+            assert _finished_call_snapshot(call) == before
+        batch = client.post(
+            f"{ALK_BASE}/test-executions/{execution.id}/batch/", {}, format="json"
+        )
+        assert batch.status_code == 404, batch.content
+
+
+def _completed_sdk_calls(client, run_test):
+    """An SDK run of two calls, both finished with results of their own."""
+    execution_id, next_page = _start_paged_run(client, run_test)
+    call_ids = [next_page(), next_page()]
+    with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+        for index, call_id in enumerate(call_ids):
+            response = client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "result_digest": _HELD_DIGESTS[index],
+                },
+                format="json",
+            )
+            assert response.status_code == 200, response.content
+    execution = SimTestExecution.objects.get(id=execution_id)
+    return execution, [CallExecution.objects.get(id=cid) for cid in call_ids]
+
+
+_HELD_DIGESTS = ("sha256:" + "c" * 64, "sha256:" + "e" * 64)
+
+
+def _hosted_rerun(execution, calls):
+    """Rerun ``calls`` of ``execution`` on the hosted runner, as the rerun
+    views do; returns the runner dispatch's arguments."""
+    from simulate.views.run_test import _dispatch_hosted_rerun, _reset_for_hosted_rerun
+
+    for call in calls:
+        _reset_for_hosted_rerun(execution, call)
+    with patch(
+        "simulate.temporal.client.start_simulation_runner_workflow",
+        return_value="sim-runner-rerun",
+    ) as dispatch:
+        _dispatch_hosted_rerun(execution, [str(call.id) for call in calls])
+    return dispatch.call_args.kwargs
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestHostedRerunHandsOverOnlyItsCalls:
+    def test_a_partial_hosted_rerun_hands_over_only_the_chosen_call(
+        self, user, organization, workspace, run_test
+    ):
+        client = _org_key_client(user, organization, workspace)
+        execution, (rerun_call, kept_call) = _completed_sdk_calls(client, run_test)
+
+        dispatched = _hosted_rerun(execution, [rerun_call])
+
+        assert dispatched["call_execution_ids"] == [str(rerun_call.id)]
+        execution.refresh_from_db()
+        assert execution.execution_metadata["result_sink"] == "sdk"
+        rerun_call.refresh_from_db()
+        assert rerun_call.status == CallExecution.CallStatus.PENDING
+        assert rerun_call.call_metadata["result_sink"] == "hosted_runner"
+        kept_call.refresh_from_db()
+        assert "result_sink" not in kept_call.call_metadata
+        kept_before = _finished_call_snapshot(kept_call)
+        rerun_before = _finished_call_snapshot(rerun_call)
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            replay = client.patch(
+                f"{ALK_BASE}/call-executions/{kept_call.id}/result/",
+                {"status": "completed", "result_digest": _HELD_DIGESTS[1]},
+                format="json",
+            )
+            rerun_answers = _per_call_responses(client, rerun_call.id)
+            batch = client.post(
+                f"{ALK_BASE}/test-executions/{execution.id}/batch/", {}, format="json"
+            )
+
+        assert replay.status_code == 200, replay.content
+        for answer in rerun_answers:
+            assert answer.status_code == 404, answer.content
+        # The execution is still the SDK's, but its rerun call is not for it
+        # to claim.
+        assert batch.status_code == 400, batch.content
+        deduct.assert_not_called()
+        assert _finished_call_snapshot(kept_call) == kept_before
+        assert _finished_call_snapshot(rerun_call) == rerun_before
+        assert "alk_batch_claimed" not in rerun_call.call_metadata
+
+    def test_a_full_hosted_rerun_hands_over_every_call(
+        self, user, organization, workspace, run_test
+    ):
+        client = _org_key_client(user, organization, workspace)
+        execution, calls = _completed_sdk_calls(client, run_test)
+
+        dispatched = _hosted_rerun(execution, calls)
+
+        assert dispatched["call_execution_ids"] == [str(call.id) for call in calls]
+        execution.refresh_from_db()
+        assert execution.execution_metadata["result_sink"] == "sdk"
+        for call in calls:
+            call.refresh_from_db()
+            assert call.status == CallExecution.CallStatus.PENDING
+            assert call.call_metadata["result_sink"] == "hosted_runner"
+            for answer in _per_call_responses(client, call.id):
+                assert answer.status_code == 404, answer.content
+        batch = client.post(
+            f"{ALK_BASE}/test-executions/{execution.id}/batch/", {}, format="json"
+        )
+        assert batch.status_code == 400, batch.content
+
+    def test_the_hand_over_takes_the_execution_lock_before_it_resets_the_call(
+        self, user, organization, workspace, run_test
+    ):
+        """/batch allocation locks the execution's row first. The hand-over takes
+        that lock before it writes the call, so no batch sees the call reset and
+        still claimable."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from simulate.views.run_test import _reset_for_hosted_rerun
+
+        client = _org_key_client(user, organization, workspace)
+        execution, (call, _) = _completed_sdk_calls(client, run_test)
+
+        with CaptureQueriesContext(connection) as captured:
+            _reset_for_hosted_rerun(execution, call)
+
+        statements = [query["sql"] for query in captured.captured_queries]
+        execution_lock = next(
+            index
+            for index, sql in enumerate(statements)
+            if '"simulate_test_execution"' in sql and "FOR UPDATE" in sql
+        )
+        call_writes = [
+            index
+            for index, sql in enumerate(statements)
+            if sql.startswith('UPDATE "simulate_call_execution"')
+        ]
+        assert call_writes
+        assert execution_lock < min(call_writes)
+        call.refresh_from_db()
+        assert call.call_metadata["result_sink"] == "hosted_runner"
 
 
 @pytest.mark.integration
@@ -9597,9 +9889,10 @@ class TestHostedRerunDispatch:
         assert kwargs["run_test_id"] == str(run_test.id)
         assert kwargs["scenario_ids"] == scenario_ids
         assert kwargs["simulator_id"] == str(run_test.simulator_agent_id)
-        # From the rerun on, the hosted runner records the execution's results.
+        # The dispatch hands over no call by itself: the calls it reruns were
+        # handed over when they were reset, and the execution is left as it is.
         te.refresh_from_db()
-        assert te.execution_metadata["result_sink"] == "hosted_runner"
+        assert "result_sink" not in (te.execution_metadata or {})
 
 
 def test_dataset_language_none_single_multi():

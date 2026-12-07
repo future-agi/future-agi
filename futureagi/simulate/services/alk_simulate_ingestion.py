@@ -78,6 +78,8 @@ GROUPED_SCENARIOS_ORIGIN = "alk_sdk_ingestion_grouped"
 # The SDK start route marks the executions an SDK caller starts and so records
 # itself; the platform's hosted runner and hosted harness mark the executions
 # they start. Written once the execution exists, before any call is allocated.
+# The same key in a call's ``call_metadata`` hands that one call to the
+# platform, as a hosted rerun of chosen calls does.
 RESULT_SINK_KEY = "result_sink"
 SDK_RESULT_SINK = "sdk"
 HOSTED_RUNNER_RESULT_SINK = "hosted_runner"
@@ -92,8 +94,10 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
     {
         _ALK_BATCH_CLAIMED_KEY,
         HOSTED_TARGET_PROVIDER,
-        # Marks a call an ALK runner records; the per-call routes read it.
+        # Marks a call an ALK runner records, and who records it; the per-call
+        # routes and /batch read them.
         "external_runner",
+        RESULT_SINK_KEY,
         "cost_deducted",
         "csat_dispatched",
         # Eval/CSAT idempotency guards + failure diagnostics the backend owns;
@@ -201,18 +205,25 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
 
 
-def with_result_sink(execution_metadata: dict | None, sink: str) -> dict:
-    """A copy of ``execution_metadata`` naming ``sink`` as who records the
-    execution's call results."""
-    metadata = dict(execution_metadata or {})
+def with_result_sink(metadata: dict | None, sink: str) -> dict:
+    """A copy of an execution's ``execution_metadata`` or a call's
+    ``call_metadata`` naming ``sink`` as who records its call results."""
+    metadata = dict(metadata or {})
     metadata[RESULT_SINK_KEY] = sink
     return metadata
 
 
+def is_platform_owned_call(call_execution: CallExecution) -> bool:
+    """Whether this one call was handed to the platform (see ``RESULT_SINK_KEY``)."""
+    metadata = call_execution.call_metadata or {}
+    return metadata.get(RESULT_SINK_KEY) in PLATFORM_RESULT_SINKS
+
+
 def sdk_writable_calls(queryset):
     """``queryset`` narrowed to the calls an SDK caller may write: marked for an
-    ALK runner, never queued for the platform to place, and not on an execution
-    whose results the platform records."""
+    ALK runner, never queued for the platform to place, not handed to the
+    platform themselves, and not on an execution whose results the platform
+    records."""
     from simulate.models.run_test import CreateCallExecution
 
     placed_by_platform = Exists(
@@ -222,8 +233,10 @@ def sdk_writable_calls(queryset):
         ~placed_by_platform, call_metadata__contains={"external_runner": "alk"}
     )
     for sink in PLATFORM_RESULT_SINKS:
+        platform_sink = {RESULT_SINK_KEY: sink}
+        queryset = queryset.exclude(call_metadata__contains=platform_sink)
         queryset = queryset.exclude(
-            test_execution__execution_metadata__contains={RESULT_SINK_KEY: sink}
+            test_execution__execution_metadata__contains=platform_sink
         )
     return queryset
 
@@ -975,8 +988,9 @@ def create_alk_sim_call_execution_batch(
     When omitted, the legacy ``batch_size + 1`` behavior is preserved.
 
     With ``sdk_caller``, only an execution the SDK start route marked as its
-    own (``is_sdk_owned_execution``) takes a batch; checked under the
-    execution's lock.
+    own (``is_sdk_owned_execution``) takes a batch, and a call handed to the
+    platform (``is_platform_owned_call``) is never claimed; both checked under
+    the execution's row lock, which a hosted rerun's hand-over also takes.
     """
     if count is not None and count < 1:
         raise ALKSimulateIngestionError("count must be at least 1")
@@ -1006,6 +1020,9 @@ def create_alk_sim_call_execution_batch(
                 existing_call.status == CallExecution.CallStatus.PENDING
                 and not (existing_call.call_metadata or {}).get(_ALK_BATCH_CLAIMED_KEY)
             )
+            # A call handed to the platform is the platform's runner's to claim.
+            if sdk_caller and is_platform_owned_call(existing_call):
+                is_unclaimed = False
             if is_unclaimed:
                 available.append((existing_call, True))
 
@@ -1108,9 +1125,7 @@ def mark_alk_sim_call_ongoing(
         return _flip_pending_to_ongoing(call_execution.id)
     with transaction.atomic():
         try:
-            locked = CallExecution.objects.select_for_update().get(
-                id=call_execution.id
-            )
+            locked = CallExecution.objects.select_for_update().get(id=call_execution.id)
         except CallExecution.DoesNotExist:
             return False
         try:
@@ -1688,6 +1703,16 @@ def _apply_payload(
     if ended_at:
         call_execution.ended_at = ended_at
         call_execution.completed_at = ended_at
+    # Checked before any duration is worked out: an SDK caller's call may not
+    # end before it started, however small the gap and whatever duration the
+    # result also gives.
+    if (
+        sdk_caller
+        and call_execution.started_at
+        and call_execution.ended_at
+        and call_execution.ended_at < call_execution.started_at
+    ):
+        raise ALKSimulateIngestionError("the call cannot end before it started")
 
     duration = payload.get("duration_seconds")
     if duration is not None:

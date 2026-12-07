@@ -7017,6 +7017,27 @@ def _restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
         )
 
 
+def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
+    """Reset one call for a hosted rerun and hand that call alone to the hosted
+    runner. One transaction under the execution's row lock, the lock ALK /batch
+    allocation takes first, then the call's: no batch sees the call reset and
+    claimable before it is the hosted runner's. The execution's other calls,
+    and who records them, are left as they are."""
+    from simulate.services.alk_simulate_ingestion import (
+        HOSTED_RUNNER_RESULT_SINK,
+        with_result_sink,
+    )
+
+    with transaction.atomic():
+        TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
+        clear_call_for_rerun(call_execution)
+        call_execution.call_metadata = with_result_sink(
+            call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
+        )
+        call_execution.status = CallExecution.CallStatus.PENDING
+        call_execution.save(update_fields=["call_metadata", "status", "updated_at"])
+
+
 def _create_rerun_call_execution(call_execution):
     """Create new CreateCallExecution for rerun"""
 
@@ -7269,23 +7290,15 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     ``build_start_runner_job`` uses for the rebuilt job, so this dispatch's
     mode cannot disagree with the transport the builder derives for it.
     """
-    from simulate.services.alk_simulate_ingestion import (
-        HOSTED_RUNNER_RESULT_SINK,
-        with_result_sink,
-    )
     from simulate.services.hosted_runner import (
         resolve_run_agent_version,
         resolve_runner_mode,
     )
     from simulate.temporal.client import start_simulation_runner_workflow
 
-    # From here the hosted runner records this execution's call results. Set on
-    # the instance the caller saves afterwards too, so that save keeps it.
-    test_execution.execution_metadata = with_result_sink(
-        test_execution.execution_metadata, HOSTED_RUNNER_RESULT_SINK
-    )
-    test_execution.save(update_fields=["execution_metadata", "updated_at"])
-
+    # The calls it reruns were handed to the hosted runner when they were reset
+    # (``_reset_for_hosted_rerun``); who records the execution's other calls is
+    # left as it is.
     run_test = test_execution.run_test
     scenario_ids = [str(sid) for sid in (test_execution.scenario_ids or [])]
     agent_version = resolve_run_agent_version(run_test, test_execution)
@@ -7667,7 +7680,7 @@ class CallExecutionRerunView(APIView):
                         # would find nothing to adopt (400 → "failed, no
                         # transcript"). That reset is fine for the native path.
                         if is_hosted:
-                            clear_call_for_rerun(call_execution)
+                            _reset_for_hosted_rerun(test_execution, call_execution)
                         else:
                             # The reset and the queue record land together, so
                             # the call is never reset without its queue record.
@@ -8271,7 +8284,7 @@ class TestExecutionRerunView(APIView):
                     successful_reruns, failed_reruns = [], []
                     for call_execution in call_executions:
                         try:
-                            clear_call_for_rerun(call_execution)
+                            _reset_for_hosted_rerun(test_execution, call_execution)
                             successful_reruns.append(str(call_execution.id))
                         except Exception as e:
                             failed_reruns.append(
