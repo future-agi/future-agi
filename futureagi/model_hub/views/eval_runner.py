@@ -1079,9 +1079,15 @@ class EvaluationRunner:
 
     def _initialize_eval_metric(self, *, update_status=True):
         """Load metric metadata; batch row runners leave status to their task."""
-        self.user_eval_metric = UserEvalMetric.objects.select_related(
-            "pinned_version",
-        ).get(id=self.user_eval_metric_id)
+        from evaluations.engine.version_switch import (
+            build_from_version_enabled,
+            resolve_version_for_tracking,
+        )
+
+        metric_qs = UserEvalMetric.objects.all()
+        if build_from_version_enabled():
+            metric_qs = metric_qs.select_related("pinned_version")
+        self.user_eval_metric = metric_qs.get(id=self.user_eval_metric_id)
         self.dataset = self.user_eval_metric.dataset
 
         if not self.organization_id and self.dataset:
@@ -1091,8 +1097,6 @@ class EvaluationRunner:
             )
 
         if not self.use_working_copy and self.version_number is None:
-            from evaluations.engine.version_switch import resolve_version_for_tracking
-
             # Resolve the version that will actually run (pinned wins, else
             # template default) so run records and usage logs agree.
             self._resolved_version = resolve_version_for_tracking(
@@ -1107,7 +1111,9 @@ class EvaluationRunner:
 
         if update_status:
             self.user_eval_metric.status = StatusType.RUNNING.value
-            self.user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                status=StatusType.RUNNING.value
+            )
 
     def _prepare_template(self, template):
         """Return an unsaveable versioned template copy when the rollout switch is on."""
@@ -1229,7 +1235,18 @@ class EvaluationRunner:
                     exc_info=True,
                 )
         if resolved_version is None and getattr(self, "user_eval_metric", None):
-            resolved_version = getattr(self.user_eval_metric, "pinned_version", None)
+            try:
+                resolved_version = getattr(
+                    self.user_eval_metric, "pinned_version", None
+                )
+            except Exception:
+                logger.warning(
+                    "effective_config_version_resolution_failed",
+                    path="eval_runner",
+                    eval_template_id=str(getattr(self.eval_template, "id", "")),
+                    version_number=self.version_number,
+                    exc_info=True,
+                )
 
         snapshot = getattr(resolved_version, "config_snapshot", None)
         if isinstance(snapshot, dict):
@@ -3527,7 +3544,9 @@ class EvaluationRunner:
 
                 if not self.cancel_event:
                     self.user_eval_metric.status = StatusType.COMPLETED.value
-                    self.user_eval_metric.save(update_fields=["status"])
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                        status=StatusType.COMPLETED.value
+                    )
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                     )
@@ -3606,7 +3625,9 @@ class EvaluationRunner:
                 usage_check = check_usage(org_id, api_call_type)
                 if not usage_check.allowed:
                     self.user_eval_metric.status = StatusType.FAILED.value
-                    self.user_eval_metric.save(update_fields=["status"])
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                        status=StatusType.FAILED.value
+                    )
                     from model_hub.tasks.user_evaluation import (
                         _mark_cells_usage_limit_error,
                     )
@@ -3620,7 +3641,9 @@ class EvaluationRunner:
             )
             if not self.cancel_event:
                 self.user_eval_metric.status = StatusType.COMPLETED.value
-                self.user_eval_metric.save(update_fields=["status"])
+                UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                    status=StatusType.COMPLETED.value
+                )
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
@@ -3628,7 +3651,9 @@ class EvaluationRunner:
             # traceback.print_exc()
             logger.exception("Exception in run_prompt")
             self.user_eval_metric.status = StatusType.ERROR.value
-            self.user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                status=StatusType.ERROR.value
+            )
             # Flip any still-running cells (+ their paired reason cells) to
             # ERROR so the UI doesn't leave a loading skeleton behind when
             # the runner crashes before per-row error handlers get a chance.

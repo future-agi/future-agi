@@ -410,6 +410,131 @@ class TestModelForOptimiserEval:
             == expected
         )
 
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("row_model", ["row-model-a", None])
+    def test_version_copy_with_empty_version_model_picks_config_snapshot_model(
+        self, row_model
+    ):
+        org, workspace, user = _make_org_ws_user("opt-empty-vm")
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"opt-empty-vm-{uuid.uuid4().hex[:8]}",
+            organization=org,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+                "required_keys": ["input"],
+                "rule_prompt": "ROW {{input}}",
+                "model": "row-model-a",
+            },
+            criteria="ROW {{input}}",
+            model=row_model,
+            pass_threshold=0.5,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+                "required_keys": ["input"],
+                "rule_prompt": "V1 {{input}}",
+                "model": "gpt-4o",
+            },
+            criteria="V1 {{input}}",
+            model="",
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        with override_settings(**{SETTING_NAME: 1}):
+            result = template_for_optimiser_eval(template)
+
+        assert is_template_version_copy(result.template) is True
+        assert result.template.config["model"] == "gpt-4o"
+        assert (
+            model_for_optimiser_eval(
+                binding_model=None,
+                template=result.template,
+                fallback_model="turing_large",
+            )
+            == "gpt-4o"
+        )
+        assert (
+            model_for_optimiser_eval(
+                binding_model="explicit-binding-m",
+                template=result.template,
+                fallback_model="turing_large",
+            )
+            == "explicit-binding-m"
+        )
+
+    def test_non_copy_template_keeps_template_model_over_config_model(self):
+        non_copy = SimpleNamespace(
+            model="row-model-a",
+            config={"model": "config-only-model"},
+        )
+        assert is_template_version_copy(non_copy) is False
+        assert (
+            model_for_optimiser_eval(
+                binding_model=None,
+                template=non_copy,
+                fallback_model="turing_large",
+            )
+            == "row-model-a"
+        )
+
+    @pytest.mark.django_db
+    def test_version_copy_without_config_model_falls_back_to_template_model(self):
+        org, workspace, user = _make_org_ws_user("opt-no-cfg-m")
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"opt-no-cfg-m-{uuid.uuid4().hex[:8]}",
+            organization=org,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+                "required_keys": ["input"],
+                "rule_prompt": "ROW {{input}}",
+            },
+            criteria="ROW {{input}}",
+            model="row-model-a",
+            pass_threshold=0.5,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+                "required_keys": ["input"],
+                "rule_prompt": "V1 {{input}}",
+            },
+            criteria="V1 {{input}}",
+            model="version-only-m",
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        with override_settings(**{SETTING_NAME: 1}):
+            result = template_for_optimiser_eval(template)
+
+        assert is_template_version_copy(result.template) is True
+        assert (
+            model_for_optimiser_eval(
+                binding_model=None,
+                template=result.template,
+                fallback_model="turing_large",
+            )
+            == "version-only-m"
+        )
+
 
 class TestStoredBindingModel:
     @pytest.mark.parametrize(

@@ -9518,8 +9518,13 @@ class StopUserEvalView(APIView):
 
                 # Mark the eval as Error so list/sidebar show the failure
                 # state alongside the per-cell error reason.
+                now = timezone.now()
                 eval_metric.status = StatusType.ERROR.value
-                eval_metric.save(update_fields=["status", "updated_at"])
+                eval_metric.updated_at = now
+                UserEvalMetric.objects.filter(id=eval_metric.id).update(
+                    status=StatusType.ERROR.value,
+                    updated_at=now,
+                )
 
                 # Flip running cells (eval + paired reason) to ERROR so the
                 # UI doesn't leave a loading skeleton next to a stopped eval.
@@ -12894,10 +12899,21 @@ def run_evaluation_task(evaluation_data):
     try:
         logger.info("-----INSIDE run_evaluation_task -----")
 
-        # Update status for all metrics. select_related avoids an N+1 when
-        # version stamping resolves each metric's pinned/default version.
+        from evaluations.engine.version_switch import (
+            build_from_version_enabled,
+            resolve_version_for_tracking,
+        )
+
+        # Update status for all metrics. Only join pinned_version when building
+        # from saved versions is enabled so switch-off version-table outages
+        # stay inside resolve_version_for_tracking.
+        metric_related = (
+            ("template", "pinned_version")
+            if build_from_version_enabled()
+            else ("template",)
+        )
         metrics = UserEvalMetric.objects.filter(id__in=metric_ids).select_related(
-            "template", "pinned_version"
+            *metric_related
         )
         metric_map = {str(metric.id): metric for metric in list(metrics)}
         metrics.update(status=StatusType.RUNNING.value)
@@ -13022,11 +13038,6 @@ def run_evaluation_task(evaluation_data):
                     # Stamp which eval version will run — pinned wins, else
                     # the template default (resolve_for_metric).
                     from functools import partial
-
-                    from evaluations.engine.version_switch import (
-                        build_from_version_enabled,
-                        resolve_version_for_tracking,
-                    )
 
                     version = resolve_version_for_tracking(
                         partial(EvalTemplateVersion.objects.resolve_for_metric, metric),

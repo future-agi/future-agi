@@ -1383,10 +1383,11 @@ class TestRunnerAndRunEvalFuncSwitch:
         assert built.kwargs["model"] == "turing_flash"
 
     @pytest.mark.parametrize("enabled", [0, 1])
+    @pytest.mark.parametrize("pinned", [False, True])
     def test_dataset_runner_db_error_in_init_logged_when_off_and_raised_when_on(
-        self, monkeypatch, enabled
+        self, enabled, pinned
     ):
-        org, workspace, _user, template, _v1 = _make_diverged_llm_template()
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
         dataset = Dataset.objects.create(
             name="err-runner-ds", organization=org, workspace=workspace
         )
@@ -1396,21 +1397,14 @@ class TestRunnerAndRunEvalFuncSwitch:
             organization=org,
             workspace=workspace,
             template=template,
+            pinned_version=v1 if pinned else None,
             config={"mapping": {}},
-        )
-
-        def _boom_resolve_for_metric(_metric):
-            raise OperationalError("synthetic version lookup outage")
-
-        monkeypatch.setattr(
-            EvalTemplateVersion.objects,
-            "resolve_for_metric",
-            _boom_resolve_for_metric,
         )
 
         if enabled:
             with (
                 override_settings(**{SETTING_NAME: 1}),
+                _fail_version_reads(),
                 pytest.raises(OperationalError),
             ):
                 EvaluationRunner(
@@ -1419,6 +1413,7 @@ class TestRunnerAndRunEvalFuncSwitch:
         else:
             with (
                 override_settings(**{SETTING_NAME: 0}),
+                _fail_version_reads(),
                 capture_logs() as records,
             ):
                 runner = EvaluationRunner(
@@ -1427,9 +1422,87 @@ class TestRunnerAndRunEvalFuncSwitch:
             assert runner._resolved_version is None
             assert runner.version_number is None
             assert any(
-                r.get("event") == "version_tracking_failed" and r.get("path")
+                r.get("event") == "version_tracking_failed"
+                and r.get("path")
+                == "views.eval_runner.EvaluationRunner._initialize_eval_metric"
                 for r in records
             )
+
+    def test_dataset_runner_load_and_effective_config_survive_outage_when_off_pinned(
+        self,
+    ):
+        from structlog.testing import capture_logs
+
+        from model_hub.models.develop_dataset import Dataset
+        from model_hub.models.evals_metric import UserEvalMetric
+        from model_hub.views.eval_runner import EvaluationRunner
+
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="err-runner-load-ds", organization=org, workspace=workspace
+        )
+        metric = UserEvalMetric.objects.create(
+            name="err-runner-load-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1,
+            config={"mapping": {}},
+        )
+
+        with (
+            override_settings(**{SETTING_NAME: 0}),
+            _fail_version_reads(),
+            capture_logs() as records,
+        ):
+            runner = EvaluationRunner(
+                user_eval_metric_id=metric.id, update_metric_status=False
+            )
+            runner.load_user_eval_metric()
+            effective_config = runner._get_effective_eval_config()
+
+        assert runner._resolved_version is None
+        assert runner.version_number is None
+        assert effective_config["eval_type_id"] == template.config["eval_type_id"]
+        assert effective_config["rule_prompt"] == template.config["rule_prompt"]
+        assert any(
+            r.get("event") == "effective_config_version_resolution_failed"
+            and r.get("path") == "eval_runner"
+            for r in records
+        )
+
+    def test_dataset_runner_keeps_pinned_version_join_when_on(self):
+        from django.test.utils import CaptureQueriesContext
+
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="pin-join-runner-ds", organization=org, workspace=workspace
+        )
+        metric = UserEvalMetric.objects.create(
+            name="pin-join-runner-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1,
+            config={"mapping": {}},
+        )
+        version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+        with (
+            override_settings(**{SETTING_NAME: 1}),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            runner = EvaluationRunner(
+                user_eval_metric_id=metric.id, update_metric_status=False
+            )
+
+        assert runner._resolved_version == v1
+        standalone_version_reads = [
+            q["sql"] for q in queries if f"FROM {version_table}" in q["sql"]
+        ]
+        assert standalone_version_reads == []
 
     def test_run_eval_func_setting_on_uses_version_for_build_scoring_and_stamp(
         self, monkeypatch

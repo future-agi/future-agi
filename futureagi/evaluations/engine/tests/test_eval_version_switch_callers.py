@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -399,15 +400,19 @@ def test_tracer_version_lookup_error_logged_when_off_and_raised_when_on(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("pinned", [False, True])
 def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_when_on(
-    monkeypatch, enabled
+    monkeypatch, enabled, pinned
 ):
-    """process_single_evaluation logs and continues without a stamp when off, and raises when on."""
+    """process_evaluation_single_task -> process_single_evaluation -> EvaluationRunner
+    survives a version-table outage when off (logging version_tracking_failed) and raises when on."""
     from structlog.testing import capture_logs
 
+    from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Dataset
     from model_hub.models.evals_metric import UserEvalMetric
     from model_hub.tasks import user_evaluation as user_eval_task_module
+    from model_hub.views.eval_runner import EvaluationRunner
 
     org, workspace, user = _make_org_ws_user("task-db-err")
     dataset = Dataset.objects.create(
@@ -423,29 +428,41 @@ def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_whe
         criteria="ROW",
         model="turing_large",
     )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
     metric = UserEvalMetric.objects.create(
         name="task-db-err-metric",
         dataset=dataset,
         organization=org,
         workspace=workspace,
         template=template,
+        pinned_version=v1 if pinned else None,
         config={"mapping": {}},
     )
 
-    captured_source_configs = []
+    captured_runners = []
 
-    class _StubRunner:
-        def __init__(self, **kwargs):
-            captured_source_configs.append(dict(kwargs.get("source_configs") or {}))
-            self._check_cancel_callback = None
+    def _capture_run_prompt(self):
+        captured_runners.append(
+            {
+                "source_configs": dict(self.source_configs or {}),
+                "resolved_version": self._resolved_version,
+                "version_number": self.version_number,
+                "in_memory_status": self.user_eval_metric.status,
+            }
+        )
+        return None
 
-        def _get_all_column_ids_being_used(self):
-            return []
-
-        def run_prompt(self):
-            return None
-
-    monkeypatch.setattr(user_eval_task_module, "EvaluationRunner", _StubRunner)
+    monkeypatch.setattr(EvaluationRunner, "run_prompt", _capture_run_prompt)
+    monkeypatch.setattr(user_eval_task_module, "close_old_connections", lambda: None)
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
         lambda *_a, **_k: SimpleNamespace(allowed=True),
@@ -483,27 +500,676 @@ def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_whe
         lambda *_a, **_k: False,
     )
 
+    payload = {"type": "single", "eval_id": str(metric.id)}
     if enabled:
         with (
             override_settings(**{SETTING_NAME: 1}),
             _fail_version_reads(),
             pytest.raises(OperationalError),
         ):
-            user_eval_task_module.process_single_evaluation(metric)
+            user_eval_task_module.process_evaluation_single_task._original_func(payload)
     else:
         with (
             override_settings(**{SETTING_NAME: 0}),
             _fail_version_reads(),
             capture_logs() as records,
         ):
-            user_eval_task_module.process_single_evaluation(metric)
-        assert len(captured_source_configs) == 1
-        assert "version_id" not in captured_source_configs[0]
-        assert "version_number" not in captured_source_configs[0]
-        assert any(
-            r.get("event") == "version_tracking_failed" and r.get("path")
+            user_eval_task_module.process_evaluation_single_task._original_func(payload)
+        assert len(captured_runners) == 1
+        assert "version_id" not in captured_runners[0]["source_configs"]
+        assert "version_number" not in captured_runners[0]["source_configs"]
+        assert captured_runners[0]["resolved_version"] is None
+        assert captured_runners[0]["version_number"] is None
+        assert captured_runners[0]["in_memory_status"] == StatusType.RUNNING.value
+        metric.refresh_from_db()
+        assert metric.status == StatusType.RUNNING.value
+        logged_paths = {
+            r.get("path")
             for r in records
+            if r.get("event") == "version_tracking_failed"
+        }
+        assert "tasks.user_evaluation.process_single_evaluation" in logged_paths
+        assert (
+            "views.eval_runner.EvaluationRunner._initialize_eval_metric" in logged_paths
         )
+
+
+@pytest.mark.django_db
+def test_dataset_single_task_keeps_pinned_version_join_when_on(monkeypatch):
+    from django.test.utils import CaptureQueriesContext
+
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.tasks import user_evaluation as user_eval_task_module
+
+    org, workspace, user = _make_org_ws_user("task-pin-join")
+    dataset = Dataset.objects.create(
+        name="task-pin-join-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"task-pin-join-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="task-pin-join-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+    )
+    seen = []
+    monkeypatch.setattr(user_eval_task_module, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        user_eval_task_module,
+        "process_single_evaluation",
+        lambda obj: seen.append(obj.pinned_version),
+    )
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        user_eval_task_module.process_evaluation_single_task._original_func(
+            {"type": "single", "eval_id": str(metric.id)}
+        )
+
+    assert seen == [v1]
+    standalone_version_reads = [
+        q["sql"] for q in queries if f"FROM {version_table}" in q["sql"]
+    ]
+    assert standalone_version_reads == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_prompt_completion_survives_version_outage_when_off_pinned(monkeypatch):
+    from model_hub.models.choices import StatusType
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user("run-prompt-ok")
+    dataset = Dataset.objects.create(
+        name="run-prompt-ok-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"run-prompt-ok-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="run-prompt-ok-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+    )
+
+    monkeypatch.setattr(
+        EvaluationRunner, "update_cell", lambda self, row_ids=None: None
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+
+    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+        runner = EvaluationRunner(user_eval_metric_id=metric.id)
+        runner.run_prompt()
+
+    assert runner.user_eval_metric.status == StatusType.COMPLETED.value
+    metric.refresh_from_db()
+    assert metric.status == StatusType.COMPLETED.value
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_prompt_error_path_marks_error_and_stops_cells_during_version_outage_when_off_pinned(
+    monkeypatch,
+):
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user("run-prompt-err")
+    dataset = Dataset.objects.create(
+        name="run-prompt-err-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"run-prompt-err-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="run-prompt-err-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+    )
+    column = Column.objects.create(
+        name="run-prompt-err-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    def _fail_update_cell(self, row_ids=None):
+        raise RuntimeError("synthetic row failure")
+
+    monkeypatch.setattr(EvaluationRunner, "update_cell", _fail_update_cell)
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+
+    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+        runner = EvaluationRunner(user_eval_metric_id=metric.id)
+        with pytest.raises(RuntimeError, match="synthetic row failure"):
+            runner.run_prompt()
+
+    assert runner.user_eval_metric.status == StatusType.ERROR.value
+    metric.refresh_from_db()
+    assert metric.status == StatusType.ERROR.value
+    cell.refresh_from_db()
+    assert cell.status == CellStatus.ERROR.value
+
+
+@pytest.mark.django_db
+def test_check_and_update_eval_status_survives_version_outage_when_off_pinned(
+    monkeypatch,
+):
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.views import eval_runner as eval_runner_module
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user("check-status-outage")
+    dataset = Dataset.objects.create(
+        name="check-status-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"check-status-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="check-status-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="check-status-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="Passed",
+        status=CellStatus.PASS.value,
+    )
+    tracked_events = []
+    monkeypatch.setattr(eval_runner_module, "get_mixpanel_properties", lambda **_k: {})
+    monkeypatch.setattr(
+        eval_runner_module,
+        "track_mixpanel_event",
+        lambda event, props: tracked_events.append(event),
+    )
+
+    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+        runner = EvaluationRunner(
+            user_eval_metric_id=metric.id, update_metric_status=False
+        )
+        runner._check_and_update_eval_status(column.id)
+
+    assert runner.user_eval_metric.status == StatusType.COMPLETED.value
+    metric.refresh_from_db()
+    assert metric.status == StatusType.COMPLETED.value
+    assert len(tracked_events) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_prompt_usage_denial_survives_version_outage_when_off_pinned(monkeypatch):
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user("run-prompt-limit")
+    dataset = Dataset.objects.create(
+        name="run-prompt-limit-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"run-prompt-limit-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="run-prompt-limit-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+    )
+    column = Column.objects.create(
+        name="run-prompt-limit-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_k: SimpleNamespace(
+            allowed=False,
+            reason="limit",
+            error_code="USAGE_LIMIT",
+            dimension="evals",
+            current_usage=1,
+            limit=1,
+            upgrade_cta=None,
+        ),
+        raising=False,
+    )
+
+    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+        runner = EvaluationRunner(user_eval_metric_id=metric.id)
+        with pytest.raises(ValueError, match="limit"):
+            runner.run_prompt()
+
+    metric.refresh_from_db()
+    assert metric.status == StatusType.ERROR.value
+    cell.refresh_from_db()
+    assert cell.status == CellStatus.ERROR.value
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "case",
+    [
+        "single_usage_denied",
+        "single_agent_denied",
+        "experiment_usage_denied",
+        "single_skip_prompt",
+    ],
+)
+def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, case):
+    from model_hub.models.choices import SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Column, Dataset
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.models.run_prompt import RunPrompter
+    from model_hub.tasks import user_evaluation as user_eval_task_module
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user(f"task-status-{case}")
+    dataset = Dataset.objects.create(
+        name=f"task-status-ds-{case}", organization=org, workspace=workspace
+    )
+
+    eval_type = "agent" if case == "single_agent_denied" else "llm"
+    metric_config = {"mapping": {}}
+    if case == "single_skip_prompt":
+        prompter = RunPrompter.objects.create(
+            dataset=dataset,
+            model="gpt-4o-mini",
+            name="dep-prompt",
+            organization=org,
+            workspace=workspace,
+            status=StatusType.RUNNING.value,
+        )
+        prompt_col = Column.objects.create(
+            name="dep-prompt-col",
+            dataset=dataset,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(prompter.id),
+            data_type="text",
+        )
+        metric_config = {"mapping": {"input": str(prompt_col.id)}}
+
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"task-status-{case}-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type=eval_type,
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    ver = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name=f"task-status-metric-{case}",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        pinned_version=ver,
+        config=metric_config,
+    )
+
+    denied_usage = SimpleNamespace(
+        allowed=False,
+        reason="limit",
+        error_code="USAGE_LIMIT",
+        dimension="evals",
+        current_usage=1,
+        limit=1,
+        upgrade_cta=None,
+    )
+    monkeypatch.setattr(user_eval_task_module, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        user_eval_task_module, "get_mixpanel_properties", lambda **_k: {}
+    )
+    monkeypatch.setattr(
+        user_eval_task_module, "track_mixpanel_event", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "is_running",
+        lambda *_a, **_k: False,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "mark_running",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "mark_completed",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "clear_cancel_flag",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "should_cancel",
+        lambda *_a, **_k: False,
+    )
+
+    if case in ("single_usage_denied", "experiment_usage_denied"):
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *_a, **_k: denied_usage,
+            raising=False,
+        )
+        task_type = "experiment" if case == "experiment_usage_denied" else "single"
+        with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+            with pytest.raises(ValueError, match="limit"):
+                user_eval_task_module.process_evaluation_single_task._original_func(
+                    {"type": task_type, "eval_id": str(metric.id)}
+                )
+        metric.refresh_from_db()
+        assert metric.status == StatusType.FAILED.value
+    elif case == "single_agent_denied":
+        monkeypatch.setattr(
+            "tfc.capabilities.service.is_configured", lambda: True, raising=False
+        )
+        monkeypatch.setattr(
+            "tfc.capabilities.service.check",
+            lambda *_a, **_k: SimpleNamespace(allowed=False),
+            raising=False,
+        )
+        with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+            with pytest.raises(ValueError, match="Agent evaluations are not available"):
+                user_eval_task_module.process_evaluation_single_task._original_func(
+                    {"type": "single", "eval_id": str(metric.id)}
+                )
+        metric.refresh_from_db()
+        assert metric.status == StatusType.FAILED.value
+    else:
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *_a, **_k: SimpleNamespace(allowed=True),
+            raising=False,
+        )
+        monkeypatch.setattr(
+            EvaluationRunner,
+            "run_prompt",
+            lambda self: (_ for _ in ()).throw(
+                AssertionError(
+                    "run_prompt must not run when dependent prompt is running"
+                )
+            ),
+        )
+        previous_updated_at = metric.updated_at - timedelta(minutes=5)
+        UserEvalMetric.objects.filter(id=metric.id).update(
+            updated_at=previous_updated_at
+        )
+        metric.refresh_from_db()
+        previous_updated_at = metric.updated_at
+        with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+            user_eval_task_module.process_evaluation_single_task._original_func(
+                {"type": "single", "eval_id": str(metric.id)}
+            )
+        metric.refresh_from_db()
+        assert metric.status == StatusType.NOT_STARTED.value
+        assert metric.updated_at > previous_updated_at
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch):
+    from rest_framework.test import APIClient
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import UserEvalMetric
+    from tfc.utils.distributed_state import evaluation_tracker
+
+    org, workspace, user = _make_org_ws_user("stop-eval-outage")
+    dataset = Dataset.objects.create(
+        name="stop-eval-outage-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"stop-eval-outage-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="stop-eval-outage-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    previous_updated_at = metric.updated_at - timedelta(minutes=5)
+    UserEvalMetric.objects.filter(id=metric.id).update(updated_at=previous_updated_at)
+    metric.refresh_from_db()
+    previous_updated_at = metric.updated_at
+    eval_column = Column.objects.create(
+        name="stop-eval-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    reason_column = Column.objects.create(
+        name="stop-eval-reason-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION_REASON.value,
+        source_id=f"{eval_column.id}-sourceid-{metric.id}",
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    eval_cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=eval_column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    reason_cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=reason_column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    monkeypatch.setattr(evaluation_tracker, "request_cancel", lambda *_a, **_k: None)
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+        response = client.post(
+            f"/model-hub/develops/{dataset.id}/stop_user_eval/{metric.id}/",
+            {},
+            format="json",
+        )
+
+    assert response.status_code == 200, getattr(response, "data", response.content)
+    metric.refresh_from_db()
+    assert metric.status == StatusType.ERROR.value
+    assert metric.updated_at > previous_updated_at
+    eval_cell.refresh_from_db()
+    assert eval_cell.status == CellStatus.ERROR.value
+    assert eval_cell.value == "Evaluation stopped by user"
+    reason_cell.refresh_from_db()
+    assert reason_cell.status == CellStatus.ERROR.value
+    assert reason_cell.value == "Evaluation stopped by user"
 
 
 @pytest.mark.django_db

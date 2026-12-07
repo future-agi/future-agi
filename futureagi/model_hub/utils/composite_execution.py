@@ -54,9 +54,11 @@ def prepare_composite_child(
     """Return ``(effective_child_template, resolved_version)`` for one child.
 
     When building from saved versions is disabled, makes no version lookup of
-    its own and returns ``(link.child, live_pin)``. When enabled, resolves the
-    version once (a live pin wins; otherwise the child's default version) and
-    returns a read-only ``template_as_of_version`` copy alongside that version.
+    its own and returns ``(link.child, link.pinned_version)`` (keeping any
+    soft-deleted pin as before). When enabled, soft-deleted pins are ignored
+    and the version is resolved once (a live pin wins; otherwise the child's
+    default version), returning a read-only ``template_as_of_version`` copy
+    alongside that version.
     """
     from evaluations.engine import instance as eval_instance_module
     from evaluations.engine.version_switch import build_from_version_enabled
@@ -125,17 +127,18 @@ def resolve_child_binding(
 ) -> tuple[dict[str, Any], str | None]:
     """The runtime config and model a composite child runs with.
 
-    The child's live pinned version snapshot, then its link config, go over the
-    composite's runtime `config`. Its model is the link's `run_config` → link
-    config → live pinned version → child template → `model`.
+    The child's pinned version snapshot (ignoring soft-deleted pins when
+    building from saved versions is enabled), then its link config, go over
+    the composite's runtime `config`. Its model is the link's `run_config` →
+    link config → pinned version → child template → `model`.
     """
     from model_hub.services.eval_template_as_of import is_template_version_copy
 
     runtime_config = dict(config) if config else {}
 
-    # Version pinning: if this child has a live pin, its snapshot overrides the
-    # template's live config/criteria/model for this run only. A soft-deleted
-    # pin counts as no pin anywhere in the loop.
+    # Version pinning: apply the child's pinned version snapshot over the
+    # template's live config/criteria/model for this run only. Soft-deleted
+    # pins are ignored only when building from saved versions is enabled.
     live_pin = _live_pinned_version(link)
     if live_pin is not None:
         if live_pin.config_snapshot:

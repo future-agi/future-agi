@@ -14,6 +14,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import Q
+from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
 from tfc.utils.media_tools import MediaToolUnavailable
@@ -261,7 +262,9 @@ def process_single_evaluation(user_eval_metric):
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _err_msg = (
                 "Agent evaluations are not available on your plan. "
                 "Use LLM-as-a-Judge or Code evaluations instead."
@@ -297,7 +300,9 @@ def process_single_evaluation(user_eval_metric):
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -388,8 +393,13 @@ def process_single_evaluation(user_eval_metric):
                 "process_single_evaluation_skipped_dependent_prompt",
                 eval_id=str(user_eval_metric.id),
             )
+            now = timezone.now()
             user_eval_metric.status = StatusType.NOT_STARTED.value
-            user_eval_metric.save()
+            user_eval_metric.updated_at = now
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.NOT_STARTED.value,
+                updated_at=now,
+            )
     except Exception as e:
         logger.exception(
             "process_single_evaluation_error",
@@ -471,7 +481,9 @@ def process_experiment_evaluation(user_eval_metric):
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -587,11 +599,18 @@ def execute_evaluation():
 def process_evaluation_single_task(evaluation):
     close_old_connections()
 
-    # select_related avoids an N+1 when resolve_for_metric touches
-    # pinned_version/template during version stamping.
-    eval_obj = UserEvalMetric.objects.select_related(
-        "dataset", "template", "pinned_version"
-    ).get(id=evaluation["eval_id"])
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    # Only join pinned_version when building from saved versions is enabled so
+    # switch-off version-table outages stay inside resolve_version_for_tracking.
+    metric_related = (
+        ("dataset", "template", "pinned_version")
+        if build_from_version_enabled()
+        else ("dataset", "template")
+    )
+    eval_obj = UserEvalMetric.objects.select_related(*metric_related).get(
+        id=evaluation["eval_id"]
+    )
     logger.info(f"Processing evaluation {eval_obj.id}")
 
     if evaluation["type"] == "single":

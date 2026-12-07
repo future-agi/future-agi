@@ -1977,20 +1977,33 @@ def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
     assert captured_logs[0]["config"].get("version_number") == v_del.version_number
 
 
+def _fail_version_reads():
+    from django.db import OperationalError, connection
+
+    table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    def wrapper(execute, sql, params, many, context):
+        if table in sql:
+            raise OperationalError("synthetic version lookup outage")
+        return execute(sql, params, many, context)
+
+    return connection.execute_wrapper(wrapper)
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("pinned", [False, True])
 def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_when_on(
-    monkeypatch, enabled
+    monkeypatch, enabled, pinned
 ):
     """Batch dataset rerun logs and continues without a stamp when off, and fails when on."""
-    from django.db import OperationalError
     from structlog.testing import capture_logs
 
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.views import develop_dataset as dataset_views
 
-    org, workspace, _user = _make_org_ws_user("rerun-db-err")
+    org, workspace, user = _make_org_ws_user("rerun-db-err")
     dataset = Dataset.objects.create(
         name="rerun-db-err-ds", organization=org, workspace=workspace
     )
@@ -2005,12 +2018,23 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
         model="gpt-4o-mini",
         visible_ui=True,
     )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
     metric = UserEvalMetric.objects.create(
         name="rerun-db-err-metric",
         dataset=dataset,
         organization=org,
         workspace=workspace,
         template=tpl,
+        pinned_version=v1 if pinned else None,
         config={"mapping": {}},
         status=StatusType.RUNNING.value,
     )
@@ -2046,14 +2070,11 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
     monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
     monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
 
-    def _boom_resolve_for_metric(_metric):
-        raise OperationalError("synthetic version lookup outage")
-
-    monkeypatch.setattr(
-        EvalTemplateVersion.objects, "resolve_for_metric", _boom_resolve_for_metric
-    )
-
-    with override_settings(**{SETTING_NAME: enabled}), capture_logs() as records:
+    with (
+        override_settings(**{SETTING_NAME: enabled}),
+        _fail_version_reads(),
+        capture_logs() as records,
+    ):
         dataset_views.run_evaluation_task._original_func(
             {
                 "metric_ids": [str(metric.id)],
@@ -2072,6 +2093,205 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
         assert "version_id" not in runner_args["source_configs"]
         assert "version_number" not in runner_args["source_configs"]
         assert any(
-            r.get("event") == "version_tracking_failed" and r.get("path")
+            r.get("event") == "version_tracking_failed"
+            and r.get("path") == "views.develop_dataset.run_evaluation_task"
             for r in records
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dataset_batch_rerun_keeps_pinned_version_join_when_on(monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+
+    org, workspace, user = _make_org_ws_user("rerun-pin-join")
+    dataset = Dataset.objects.create(
+        name="rerun-pin-join-ds", organization=org, workspace=workspace
+    )
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-pin-join-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="rerun-pin-join-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        pinned_version=v1,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-pin-join-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    submitted_rows = []
+    monkeypatch.setattr(
+        dataset_views,
+        "_run_dataset_evaluation_row",
+        lambda metric_id, row_id, runner_args: submitted_rows.append(
+            (metric_id, row_id, dict(runner_args))
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id)],
+            }
+        )
+
+    assert len(submitted_rows) == 1
+    assert submitted_rows[0][2]["version_number"] == v1.version_number
+    standalone_version_reads = [
+        q["sql"] for q in queries if f"FROM {version_table}" in q["sql"]
+    ]
+    assert standalone_version_reads == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dataset_batch_rerun_row_execution_survives_version_outage_when_off_pinned(
+    monkeypatch,
+):
+    """Real batch row execution survives a process-wide version-table outage when switch is off."""
+    from django.db import OperationalError
+    from django.db.backends.utils import CursorWrapper
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    org, workspace, user = _make_org_ws_user("rerun-row-outage")
+    dataset = Dataset.objects.create(
+        name="rerun-row-outage-ds", organization=org, workspace=workspace
+    )
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-row-outage-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="rerun-row-outage-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        pinned_version=v1,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-row-outage-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    monkeypatch.setattr(
+        EvaluationRunner,
+        "_process_eval_result",
+        lambda self, r, mappings: ({"reason": "ok"}, CellStatus.PASS.value, "Passed"),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+
+    version_table = f'"{EvalTemplateVersion._meta.db_table}"'
+    orig_execute = CursorWrapper.execute
+
+    def _failing_execute(self, sql, params=None):
+        if isinstance(sql, str) and version_table in sql:
+            raise OperationalError("synthetic version lookup outage")
+        return orig_execute(self, sql, params)
+
+    # Patch CursorWrapper globally so ThreadPoolExecutor row workers hit the outage too.
+    monkeypatch.setattr(CursorWrapper, "execute", _failing_execute)
+
+    with override_settings(**{SETTING_NAME: 0}):
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id)],
+            }
+        )
+
+    metric.refresh_from_db()
+    cell.refresh_from_db()
+    assert metric.status == StatusType.COMPLETED.value
+    assert cell.status == CellStatus.PASS.value
+    assert cell.value == "Passed"
