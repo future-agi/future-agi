@@ -121,6 +121,17 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# Never submit tenant work under the control plane's shared gateway credential
+# alone. The organization comes from the request context, not a caller header.
+BATCH_ORG_REQUIRED = "An organization is required for batch requests"
+
+BATCH_NOT_CONFIRMED = (
+    "The gateway could not confirm the batch was accepted. "
+    "If a batch ID is shown, look it up before submitting again; "
+    "another submission may run the same work twice."
+)
+
+
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 # What update-provider answers when the request keeps part of the saved
@@ -1666,16 +1677,33 @@ class AgentccGatewayViewSet(ViewSet):
             max_concurrency = request.validated_data.get("max_concurrency", 5)
             if not requests_list:
                 return self._gm.bad_request("requests array is required")
-            result = client.submit_batch(requests_list, max_concurrency)
+            org_id = self._current_org_id(request)
+            if not org_id:
+                return self._gm.forbidden_response(BATCH_ORG_REQUIRED)
+            result = client.submit_batch(requests_list, max_concurrency, owner=org_id)
             batch_id = result.get("batch_id") or result.get("id")
+            unknown = result.get("status") == "outcome_unknown"
             if batch_id:
-                org_id = self._current_org_id(request)
-                cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                try:
+                    cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                except Exception as e:  # noqa: BLE001 - cache errors vary by backend
+                    # The gateway has the batch either way: answer with what it
+                    # said, never the cache's error text or a prompt to resubmit.
+                    logger.warning(
+                        "submit_batch_cache_set_failed", error_type=type(e).__name__
+                    )
+            if unknown:
+                message = BATCH_NOT_CONFIRMED
+                if batch_id:
+                    message += f" Batch ID: {batch_id}"
+                return self._gm.bad_request(message)
             return self._gm.success_response(result)
         except GatewayClientError as e:
+            if e.status_code == 503:
+                return self._gm.bad_request(BATCH_NOT_CONFIRMED)
             return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("submit_batch_error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - request boundary: answered and logged by type
+            logger.warning("submit_batch_error", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
 
     @swagger_auto_schema(
@@ -1692,9 +1720,11 @@ class AgentccGatewayViewSet(ViewSet):
             if not batch_id:
                 return self._gm.bad_request("batch_id query param is required")
             owner = cache.get(f"agentcc_batch:{batch_id}")
+            # A legacy submit could cache "" for no organization; a cache miss
+            # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
-            result = client.get_batch(batch_id)
+            result = client.get_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
@@ -1718,9 +1748,11 @@ class AgentccGatewayViewSet(ViewSet):
             if not batch_id:
                 return self._gm.bad_request("batch_id is required")
             owner = cache.get(f"agentcc_batch:{batch_id}")
+            # A legacy submit could cache "" for no organization; a cache miss
+            # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
-            result = client.cancel_batch(batch_id)
+            result = client.cancel_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
