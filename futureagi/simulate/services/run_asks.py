@@ -9,7 +9,7 @@ since the check is refused, and the ask engine refuses a changed cost.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import structlog
@@ -76,7 +76,9 @@ def _offered_template(
         template = (
             None
             if eval_config is None
-            else offered.filter(id=eval_config.eval_template_id).first()
+            else offered.select_related("organization", "workspace")
+            .filter(id=eval_config.eval_template_id)
+            .first()
         )
         if template is not None and template.name != name:
             template = None
@@ -95,6 +97,7 @@ def _one_definition(
     execution: TestExecution,
     organization: Any,
     workspace_id: Any,
+    workspace_loader: Callable[[], Any] | None = None,
 ) -> ask_engine.Definition:
     if one.get("configured_eval") is None:
         return ask_engine.typed_question(
@@ -119,6 +122,15 @@ def _one_definition(
         organization=organization,
         workspace_id=workspace_id,
     )
+    workspace = (
+        None
+        if eval_config is None
+        else (
+            workspace_loader()
+            if workspace_loader is not None
+            else ask_engine._workspace(workspace_id)
+        )
+    )
     return ask_engine.configured_eval(
         key,
         template,
@@ -126,7 +138,7 @@ def _one_definition(
         mapping=one["mapping"],
         eval_config=eval_config,
         organization=organization,
-        workspace=ask_engine._workspace(workspace_id),
+        workspace=workspace,
     )
 
 
@@ -289,6 +301,13 @@ def question_definitions(
     """The questions, keyed q1..q5 in the order they were asked: a typed question as
     typed, a configured eval as its template read through the person's mapping."""
     definitions: list[ask_engine.Definition] = []
+    workspace_cache: list[Any] = []
+
+    def load_workspace() -> Any:
+        if not workspace_cache:
+            workspace_cache.append(ask_engine._workspace(workspace_id))
+        return workspace_cache[0]
+
     for index, one in enumerate(questions, start=1):
         key = f"q{index}"
         try:
@@ -299,6 +318,7 @@ def question_definitions(
                     execution=execution,
                     organization=organization,
                     workspace_id=workspace_id,
+                    workspace_loader=load_workspace,
                 )
             )
         except SelectionRefused as refused:

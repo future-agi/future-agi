@@ -967,9 +967,6 @@ def configured_eval(
         None if (eval_config is None or current is None) else current.model
     )
     digest = template_digest(template)
-    resolved_workspace = (
-        workspace if workspace is not None else getattr(template, "workspace", None)
-    )
 
     if eval_config is not None:
         runtime_config, applied_carried = _extract_eval_config_settings(
@@ -980,8 +977,13 @@ def configured_eval(
             str(eval_config.kb_id_id) if eval_config.kb_id_id is not None else None
         )
         kb_arg = str(eval_config.kb_id) if eval_config.kb_id_id is not None else None
-        resolved_model = (
-            _resolve_eval_model(
+        if _resolve_model:
+            resolved_workspace = (
+                workspace
+                if workspace is not None
+                else getattr(template, "workspace", None)
+            )
+            resolved_model = _resolve_eval_model(
                 template,
                 runtime_config=runtime_config,
                 model_arg=config_model,
@@ -989,9 +991,8 @@ def configured_eval(
                 organization=organization,
                 workspace=resolved_workspace,
             )
-            if _resolve_model
-            else None
-        )
+        else:
+            resolved_model = None
         applied_settings: dict[str, Any] | None = {
             "model": resolved_model,
             **applied_carried,
@@ -1648,6 +1649,7 @@ def _configured_template(
     that would not be offered as it was chosen is refused as changed."""
     template = (
         _offered_templates(organization.id, workspace_id)
+        .select_related("organization", "workspace")
         .filter(id=definition.eval_template_id)
         .first()
         if definition.eval_template_id
@@ -1678,7 +1680,11 @@ def _configured_template(
             mapping=dict(definition.inputs),
             eval_config=eval_config,
             organization=organization,
-            workspace=_workspace(workspace_id),
+            workspace=(
+                _workspace(workspace_id)
+                if eval_config is not None and rebuild
+                else None
+            ),
             _resolve_model=rebuild,
         )
     except LaunchRefused:
