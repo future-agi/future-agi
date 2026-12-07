@@ -4,7 +4,6 @@
 
 ### Bug Fixes
 
-- **sdk:** A standalone evaluation now returns its graded answer with `skipped_step` when saving the row, starting error localization, or attaching the result to a span fails after charging, instead of failing with a 500. A batched evaluation that stops before grading or charging an item now includes `completed_results` and `failed_index` on its 500 response, matching 400, 402, and 429 batch stops.
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
