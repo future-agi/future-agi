@@ -220,7 +220,7 @@ class AgentLoop:
         if tools_override is not None:
             self.tools = tools_override
         else:
-            self.tools = load_tools_for_mode(self.mode)
+            self.tools = load_tools_for_mode(self.mode, active_skill=skill)
 
         # 1b. Load external MCP connector tools (skip when tools are overridden)
         if tools_override is None:

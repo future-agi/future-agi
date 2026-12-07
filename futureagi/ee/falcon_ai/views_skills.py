@@ -1,4 +1,6 @@
+from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.text import slugify
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -18,6 +20,7 @@ from ee.falcon_ai.serializers_skills import (
     SkillDetailSerializer,
     SkillListSerializer,
 )
+from ee.falcon_ai.workspace_scope import scoped_workspace
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -27,6 +30,39 @@ _gm = GeneralMethods()
 def visible_skills_q(organization):
     """Skills visible to an org: its own custom skills plus all global builtins."""
     return Q(organization=organization) | Q(organization__isnull=True, is_builtin=True)
+
+
+@transaction.atomic
+def _create_custom_skill(organization, workspace, slug, data, user):
+    if Skill.no_workspace_objects.filter(
+        organization__isnull=True, is_builtin=True, slug=slug
+    ).exists():
+        return None
+
+    fields = {**data, "created_by": user}
+    # The slug is reserved across the organization. Only read the conflicting
+    # ID here; replacement is limited to a deleted custom skill in this workspace.
+    skill, created = Skill._base_manager.only("id").get_or_create(
+        organization=organization,
+        slug=slug,
+        defaults={"workspace": workspace, **fields},
+    )
+    if created:
+        return skill
+
+    local = Skill.all_objects.filter(
+        id=skill.id, organization=organization, workspace=workspace, is_builtin=False
+    )
+    if local.filter(deleted=True).update(
+        **fields,
+        deleted=False,
+        deleted_at=None,
+        is_active=True,
+        example_trajectories=[],
+        updated_at=timezone.now(),
+    ):
+        return local.get()
+    return None
 
 
 class SkillListView(APIView):
@@ -42,21 +78,19 @@ class SkillListView(APIView):
     )
     def get(self, request):
         organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", None)
+        workspace = scoped_workspace(request)
 
-        if not organization:
-            return _gm.forbidden_response("No organization context")
+        if not workspace:
+            return _gm.forbidden_response("Organization and workspace context required")
 
         # Visible skills = this org's custom skills + global builtins (org IS NULL).
         # Bypass BaseModelManager's auto-workspace scoping — it excludes rows
         # where organization_id IS NULL, which would hide every global skill.
         skills = Skill.no_workspace_objects.select_related("created_by").filter(
             visible_skills_q(organization),
+            models_workspace_filter(workspace),
             is_active=True,
         )
-
-        if workspace:
-            skills = skills.filter(models_workspace_filter(workspace))
 
         serializer = SkillListSerializer(skills, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -71,10 +105,10 @@ class SkillListView(APIView):
     )
     def post(self, request):
         organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", None)
+        workspace = scoped_workspace(request)
 
-        if not organization:
-            return _gm.forbidden_response("No organization context")
+        if not workspace:
+            return _gm.forbidden_response("Organization and workspace context required")
 
         serializer = SkillCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -82,29 +116,12 @@ class SkillListView(APIView):
         data = serializer.validated_data
         slug = slugify(data["name"])
 
-        # Slug must be unique among both this org's skills and global builtins —
-        # otherwise the user's new skill would shadow a system skill by slug.
-        if Skill.no_workspace_objects.filter(
-            visible_skills_q(organization), slug=slug
-        ).exists():
+        skill = _create_custom_skill(organization, workspace, slug, data, request.user)
+        if skill is None:
             return _gm.custom_error_response(
                 status.HTTP_409_CONFLICT,
                 f"Skill with slug '{slug}' already exists",
             )
-
-        skill = Skill.objects.create(
-            organization=organization,
-            workspace=workspace,
-            name=data["name"],
-            slug=slug,
-            description=data["description"],
-            icon=data.get("icon", "mdi:star"),
-            instructions=data["instructions"],
-            tool_names=data.get("tool_names", []),
-            trigger_phrases=data.get("trigger_phrases", []),
-            is_builtin=False,
-            created_by=request.user,
-        )
 
         result_serializer = SkillDetailSerializer(skill)
         return Response(
@@ -120,17 +137,17 @@ class SkillDetailView(APIView):
 
     def _get_skill(self, request, skill_id):
         organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", None)
-        if not organization:
-            return None, _gm.forbidden_response("No organization context")
-
-        filters = visible_skills_q(organization) & Q(id=skill_id)
-        if workspace:
-            filters &= models_workspace_filter(workspace)
+        workspace = scoped_workspace(request)
+        if not workspace:
+            return None, _gm.forbidden_response(
+                "Organization and workspace context required"
+            )
 
         try:
             skill = Skill.no_workspace_objects.select_related("created_by").get(
-                filters,
+                visible_skills_q(organization),
+                models_workspace_filter(workspace),
+                id=skill_id,
             )
             return skill, None
         except Skill.DoesNotExist:

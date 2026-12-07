@@ -1,7 +1,7 @@
 import uuid
 
 import structlog
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from tfc.utils.base_model import BaseModel
@@ -254,6 +254,24 @@ class FalconMemory(BaseModel):
     class Meta:
         ordering = ["-created_at"]
         unique_together = [("workspace", "key")]
+
+    @classmethod
+    @transaction.atomic
+    def save_value(cls, *, organization, workspace, key, value, source, user):
+        fields = {"value": value, "created_by": user, "source": source}
+        memory, created = cls.all_objects.select_for_update().get_or_create(
+            organization=organization, workspace=workspace, key=key, defaults=fields
+        )
+        if created:
+            return memory, True
+
+        replacing_deleted = memory.deleted
+        if replacing_deleted:
+            fields.update(deleted=False, deleted_at=None, conversation=None)
+        for field, new_value in fields.items():
+            setattr(memory, field, new_value)
+        memory.save(update_fields=[*fields, "updated_at"])
+        return memory, replacing_deleted
 
     def __str__(self):
         return f"{self.key}: {self.value[:50]}"
