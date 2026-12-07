@@ -251,12 +251,16 @@ describe("Jev editor save and test contract", () => {
 
   it("sends the mapping on test auto-save before invoking the playground", async () => {
     render(<EvalDetailPage />);
+    await userEvent.type(
+      screen.getByLabelText("Describe a pass (true)"),
+      "Explicitly confirmed",
+    );
     await userEvent.click(test());
     await waitFor(() => expect(mocks.run).toHaveBeenCalled());
     expect(mocks.update).toHaveBeenCalledWith(
       expect.objectContaining({
         jev_mapping: mapping("noul", {
-          pass: { criteria_true: "", criteria_false: "" },
+          pass: { criteria_true: "Explicitly confirmed", criteria_false: "" },
         }),
       }),
     );
@@ -590,6 +594,8 @@ describe("Jev editor save and test contract", () => {
   });
 
   it("does not carry few-shot examples from a previous version into an empty version", async () => {
+    const fewShotError =
+      "Few-shot examples is not supported with Jev models. Nothing was changed or removed from your template.";
     mocks.versions = {
       versions: [
         {
@@ -613,11 +619,19 @@ describe("Jev editor save and test contract", () => {
       ],
     };
     render(<EvalDetailPage />);
+    expect(screen.getByText(fewShotError)).toBeInTheDocument();
     expect(test()).toBeDisabled();
     await userEvent.click(
       screen.getByRole("button", { name: "Load old version" }),
     );
-    expect(test()).toBeEnabled();
+    expect(screen.queryByText(fewShotError)).not.toBeInTheDocument();
+    expect(test()).toBeDisabled();
+    await userEvent.hover(test().parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Open the working copy or restore this version to run a test.",
+    );
+    await edit();
+    expect(save()).toBeEnabled();
   });
 
   it.each([{}, { Same: 0, same: 1 }])(

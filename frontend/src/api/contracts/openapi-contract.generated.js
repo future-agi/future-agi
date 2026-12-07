@@ -81193,6 +81193,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        use_working_copy: {
+          title: "Use working copy",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     EvalPlayGroundFeedback: {
@@ -82419,7 +82424,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         instructions: {
           title: "Instructions",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         model: {
@@ -82532,6 +82536,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Publish",
           type: "boolean",
           "x-nullable": true,
+        },
+        is_draft: {
+          title: "Is draft",
+          type: "boolean",
+          default: false,
         },
         template_format: {
           title: "Template format",
@@ -134763,6 +134772,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error details",
           type: "object",
         },
+        ran_working_copy: {
+          title: "Ran working copy",
+          type: "boolean",
+        },
       },
     },
     EvalExplanationSummaryRefreshResult: {
@@ -135673,6 +135686,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "created_by_name",
         "version_count",
         "current_version",
+        "has_unsaved_changes",
         "tags",
         "check_internet",
         "error_localizer_enabled",
@@ -135782,6 +135796,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Current version",
           type: "string",
           minLength: 1,
+        },
+        has_unsaved_changes: {
+          title: "Has unsaved changes",
+          type: "boolean",
         },
         tags: {
           type: "array",
@@ -197023,6 +197041,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Version number",
           type: "integer",
           "x-nullable": true,
+        },
+        working_copy: {
+          title: "Working copy",
+          type: "boolean",
         },
         children: {
           type: "array",
