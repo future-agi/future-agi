@@ -93,11 +93,14 @@ export function reviewSentence({
   const labels = all
     .filter((s) => surfaces.includes(s.id))
     .map((s) => s.label.toLowerCase());
+  const scope = labels.length
+    ? `, changing ${listOf(labels)} only`
+    : ", with no editable surfaces enabled";
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
     "must-pass case",
     "must-pass cases",
-  )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
+  )}${scope}, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
 const BUDGET_STEPS = [500, 1000, 1500, 2500, 5000, 10000, 25000, 50000];
@@ -132,6 +135,38 @@ export const marginSteps = (value) => [
 export const seenModelsOf = (options) =>
   options?.defaults?.allowed_models ?? [];
 export const seesModels = (options) => seenModelsOf(options).length > 0;
+
+export const modelKeyOf = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .split("/")
+    .pop();
+
+// The approved models from the agent's Constraints when model mode is "approved",
+// or null when the agent locks the model or no Constraints were served.
+export const approvedModelsOf = (options) =>
+  options?.agent_constraints?.model?.mode === "approved"
+    ? options.agent_constraints.model.approved ?? []
+    : null;
+
+// Initial allowed_models in the launch form: baseline seen models plus any
+// agent-approved alternatives when the agent's Constraints allow switching.
+export function initialAllowedModels(options) {
+  const seen = seenModelsOf(options);
+  if (!seen.length) return [];
+  const approved = approvedModelsOf(options);
+  if (!approved?.length) return seen;
+  const keys = new Set(seen.map(modelKeyOf));
+  const merged = [...seen];
+  for (const name of approved) {
+    const key = modelKeyOf(name);
+    if (key && !keys.has(key)) {
+      keys.add(key);
+      merged.push(name);
+    }
+  }
+  return merged;
+}
 
 // Whether the run exported the agent's model calls at all, named or not.
 export const isTraced = (options) =>
@@ -169,9 +204,11 @@ export function launchError({
   targets,
   protectedKeys,
   surfaces,
+  hasAllowedSurfaces = true,
   limits,
   models = [],
   seenModels = [],
+  approvedModels = null,
   costLimit = "",
   testKeys = [],
 }) {
@@ -198,20 +235,40 @@ export function launchError({
   if (protectedKeys.some((k) => targets.includes(k))) {
     return "A case can't be both a target and must-pass.";
   }
-  if (!surfaces.length) return "Pick at least one part it may change.";
-  return guardsError({ models, seenModels, costLimit });
+  if (!surfaces.length) {
+    return hasAllowedSurfaces
+      ? "Pick at least one part it may change."
+      : "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.";
+  }
+  return guardsError({ models, seenModels, approvedModels, costLimit });
 }
 
 // What's wrong with the model lock or the cost limit: the rows under More
 // settings, which open while one is wrong.
-export function guardsError({ models = [], seenModels = [], costLimit = "" }) {
+export function guardsError({
+  models = [],
+  seenModels = [],
+  approvedModels = null,
+  costLimit = "",
+}) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
-  const keyOf = (name) => name.toLowerCase().split("/").pop();
-  const kept = new Set(models.map(keyOf));
-  const leftOut = seenModels.filter((name) => !kept.has(keyOf(name)));
+  const kept = new Set(models.map(modelKeyOf));
+  const leftOut = seenModels.filter((name) => !kept.has(modelKeyOf(name)));
   if (leftOut.length) {
     return `Allow every model this run called: ${leftOut.join(", ")}.`;
+  }
+  if (seenModels.length && Array.isArray(approvedModels)) {
+    const allowedKeys = new Set([
+      ...seenModels.map(modelKeyOf),
+      ...approvedModels.map(modelKeyOf),
+    ]);
+    const unapproved = models.filter(
+      (name) => !allowedKeys.has(modelKeyOf(name)),
+    );
+    if (unapproved.length) {
+      return `Only models approved in this agent's Constraints are allowed: ${unapproved.join(", ")}.`;
+    }
   }
   if (Number.isNaN(costLimitOf(costLimit))) {
     return "The cost limit must be a number of dollars above 0.";

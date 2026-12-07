@@ -114,6 +114,7 @@ export function useConnectAgent() {
 export function useFoundCheck(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async () =>
       unwrap(
         (await axios.post(endpoints.agentDefinitions.foundCheck(agentId), {}))
