@@ -63,7 +63,10 @@ from simulate.serializers.requests.run_test_evals import (
     EvalConfigUpdateRequestSerializer,
 )
 from simulate.serializers.response.run_test import RunVersionLabelSerializer
-from simulate.serializers.trial_pass import TrialPassFieldsSerializer
+from simulate.serializers.trial_pass import (
+    ScenarioSummaryFieldsSerializer,
+    TrialPassFieldsSerializer,
+)
 from simulate.types import (
     LifecycleState,
     UnprovedNext,
@@ -209,7 +212,9 @@ class RunEnvironmentRefSerializer(serializers.Serializer):
 
 
 class HarnessRunSummarySerializer(
-    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
 ):
     kind = serializers.ChoiceField(choices=(RUN_KIND_ENVIRONMENT, RUN_KIND_SIMULATE))
     test_execution_id = serializers.UUIDField()
@@ -3484,12 +3489,9 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
-    # Trials per selected scenario, used to compute the credit estimate.
+    # Trials per selected scenario; also scales the credit estimate.
     trials = serializers.IntegerField(
-        min_value=1,
-        max_value=20,
-        required=False,
-        default=1,
+        min_value=1, max_value=20, default=1, help_text="Trials per scenario."
     )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
@@ -3579,6 +3581,13 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
+    )
+    trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
+    calls = serializers.IntegerField(
+        help_text="The calls the run would make: selected scenarios × trials."
+    )
+    max_executions = serializers.IntegerField(
+        help_text="The most calls one run may make; a larger run is refused."
     )
     # List-rate credit estimate from earlier runs of this environment, or why unavailable.
     cost = HarnessRunCostEstimateSerializer()
