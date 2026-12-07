@@ -407,6 +407,80 @@ class TestFalconAIConsumer:
         assert event.properties["gateway_cost_usd"] == "0.07"
         assert event.properties["pricing_source"] == "gateway"
 
+    @patch("ee.falcon_ai.consumers.check_usage")
+    @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")
+    @patch("ee.falcon_ai.consumers.StreamBuffer")
+    @patch("ee.falcon_ai.consumers.AgentLoop")
+    @patch.object(
+        FalconAIConsumer, "_update_conversation_tokens", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_assistant_message", new_callable=AsyncMock)
+    @patch.object(
+        FalconAIConsumer, "_get_conversation_and_history", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_user_message", new_callable=AsyncMock)
+    @patch.object(FalconAIConsumer, "_emit_chat_usage")
+    async def test_turn_for_deleted_chat_sends_no_done(
+        self,
+        mock_emit_usage,
+        mock_save_user_message,
+        mock_get_history,
+        mock_save_assistant,
+        mock_update_tokens,
+        mock_agent_loop,
+        mock_stream_buffer,
+        mock_fetch_urls,
+        mock_check_usage,
+    ):
+        mock_fetch_urls.return_value = ""
+        mock_check_usage.return_value = SimpleNamespace(allowed=True, reason="")
+        stream_buffer = mock_stream_buffer.return_value
+        agent = mock_agent_loop.return_value
+        agent.llm_client = SimpleNamespace(_gateway_cost=0)
+        agent.run = AsyncMock(
+            return_value={
+                "id": str(uuid.uuid4()),
+                "content": "",
+                "tool_calls": [],
+                "model_used": "turing_large",
+                "mode": "general",
+                "input_tokens": 10,
+                "output_tokens": 3,
+            }
+        )
+        # The chat was deleted during the turn: the save finds no conversation.
+        mock_save_assistant.return_value = None
+        mock_save_user_message.return_value = MagicMock(id=uuid.uuid4())
+        mock_get_history.return_value = (MagicMock(id=uuid.uuid4()), [])
+
+        org = _make_org("org-123")
+        workspace = MagicMock(id=uuid.uuid4())
+        consumer = _make_consumer(
+            query_string=f"workspace_id={workspace.id}",
+            user=_make_user(organization=org),
+        )
+        consumer.organization = org
+        consumer.organization_id = str(org.id)
+        consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
+        consumer.user = consumer.scope["user"]
+        consumer._owns_conversation = AsyncMock(return_value=True)
+
+        conversation_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {"type": "chat", "conversation_id": conversation_id, "message": "Hi"}
+        )
+        await consumer._agent_task
+
+        sent_types = [c.args[0]["type"] for c in consumer.send_json.call_args_list]
+        assert "done" not in sent_types
+        stream_buffer.cleanup_after_done.assert_not_called()
+        assert stream_buffer.set_status.call_args.args == ("cancelled",)
+        mock_update_tokens.assert_not_awaited()
+        # Usage already incurred before the delete is still recorded once.
+        mock_emit_usage.assert_called_once()
+        assert mock_emit_usage.call_args.args[:2] == (10, 3)
+
 
 def _member_with_legacy_fk(*, membership_active):
     """Synthetic user whose legacy FK points at a new organization.

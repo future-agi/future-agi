@@ -76,6 +76,20 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self.conversation_deleted = False
+
+    async def _conversation_deleted(self):
+        """Whether the chat was deleted while this turn ran (sticky once seen)."""
+        from ee.falcon_ai.models import Conversation
+
+        if self.conversation_deleted:
+            return True
+        if not isinstance(self.conversation, Conversation):
+            return False  # evaluation callers pass a stand-in, never deleted
+        # Read the row, not this instance: DELETE may run in another worker.
+        rows = Conversation._base_manager.filter(pk=self.conversation.pk, deleted=True)
+        self.conversation_deleted = await database_sync_to_async(rows.exists)()
+        return self.conversation_deleted
 
     def _turn_budget_reached(self):
         """True once this turn's input + output tokens reach MAX_TURN_TOKENS."""
@@ -347,6 +361,9 @@ class AgentLoop:
             if self._turn_budget_reached():
                 budget_exhausted = True
                 break
+            # A deleted chat starts no further model calls.
+            if iteration and await self._conversation_deleted():
+                break
             # Token-budget-based warning — more natural than iteration count
             turn_tokens = self.total_input_tokens + self.total_output_tokens
             budget_used = (
@@ -520,6 +537,9 @@ class AgentLoop:
             # text and billing, but its tool calls are not dispatched.
             if self._turn_budget_reached():
                 budget_exhausted = True
+                break
+            # Nor any tool calls, if the chat was deleted during the model call.
+            if await self._conversation_deleted():
                 break
 
             # Build assistant message with tool calls for conversation.
@@ -827,7 +847,7 @@ class AgentLoop:
             )
 
         # Send completion card if we have one
-        if completion_card:
+        if completion_card and not self.conversation_deleted:
             await send_callback(
                 {
                     "type": "completion",
@@ -864,6 +884,8 @@ class AgentLoop:
     ):
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
+            return None
+        if await self._conversation_deleted():
             return None
 
         try:

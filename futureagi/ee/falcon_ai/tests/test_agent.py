@@ -8,6 +8,7 @@ Tests cover:
 - Agent run with mocked LLM
 """
 
+import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock
@@ -560,3 +561,116 @@ class TestDirectAnthropicParallelToolCalls:
             "toolu_b": "output=1",
         }
         assert result["content"].endswith("Both match.")
+
+
+class _NoParams(BaseModel):
+    pass
+
+
+class _HeldLookup:
+    """Synthetic read-only tool that waits at a barrier until released."""
+
+    name = "synthetic_held_lookup"
+    description = "Look up datasets (synthetic)."
+    input_schema = {"type": "object", "properties": {}}
+    input_model = _NoParams
+
+    def __init__(self):
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def async_execute(self, params, context):
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        return ToolResult(content="2 datasets")
+
+
+def _model_spy(calls, during_first_call=None):
+    """First call asks for the held tool; any later call writes a summary."""
+
+    async def stream(messages, tools=None):
+        calls.append(messages)
+        if len(calls) > 1:
+            yield {
+                "choices": [{"delta": {"content": "Summary"}, "finish_reason": "stop"}],
+                "model": "test-model",
+                "usage": {"prompt_tokens": 20, "completion_tokens": 5},
+            }
+            return
+        if during_first_call:
+            await during_first_call()
+        call = {
+            "index": 0,
+            "id": "call_1",
+            "function": {"name": _HeldLookup.name, "arguments": "{}"},
+        }
+        yield {
+            "choices": [
+                {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+            ],
+            "model": "test-model",
+        }
+        yield {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}}
+
+    return stream
+
+
+@pytest.mark.django_db(transaction=True)
+class TestDeletedConversationStopsTurn:
+    ASK = "List my datasets and summarize them"
+
+    async def _delete(self, auth_client, conversation):
+        resp = await sync_to_async(auth_client.delete)(
+            f"/falcon-ai/conversations/{conversation.id}/"
+        )
+        assert resp.status_code == 204
+
+    @pytest.mark.asyncio
+    async def test_delete_during_tool_starts_no_further_model_call(
+        self, falcon_context, conversation, auth_client
+    ):
+        conversation.title = "New conversation"  # in memory: title would be generated
+        agent = AgentLoop(falcon_context, conversation)
+        tool, model_calls, send_callback = _HeldLookup(), [], AsyncMock()
+        agent.llm_client.stream_completion = _model_spy(model_calls)
+
+        turn = asyncio.create_task(
+            agent.run(self.ASK, [], send_callback, tools_override=[tool])
+        )
+        started = asyncio.create_task(tool.started.wait())
+        await asyncio.wait({turn, started}, return_when=asyncio.FIRST_COMPLETED)
+        started.cancel()
+        assert tool.started.is_set(), "the turn ended before reaching the tool"
+
+        await self._delete(auth_client, conversation)
+        tool.release.set()
+        result = await turn
+
+        assert len(model_calls) == 1  # no summary call, no title call
+        assert tool.calls == 1
+        assert result["title"] is None
+        assert len(_events(send_callback, "iteration_start")) == 1
+        assert (result["input_tokens"], result["output_tokens"]) == (10, 3)
+
+    @pytest.mark.asyncio
+    async def test_delete_during_model_call_starts_no_tool_call(
+        self, falcon_context, conversation, auth_client
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        tool, model_calls, send_callback = _HeldLookup(), [], AsyncMock()
+        tool.release.set()
+        agent.llm_client.stream_completion = _model_spy(
+            model_calls, lambda: self._delete(auth_client, conversation)
+        )
+
+        result = await agent.run(self.ASK, [], send_callback, tools_override=[tool])
+
+        # The delete ran inside the stream; an error there would also stop it.
+        assert _events(send_callback, "error") == []
+        assert agent.conversation_deleted is True
+        assert len(model_calls) == 1
+        assert tool.calls == 0
+        assert _events(send_callback, "tool_call_start") == []
+        assert result["tool_calls"] == []
