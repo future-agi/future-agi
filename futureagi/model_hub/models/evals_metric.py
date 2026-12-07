@@ -585,6 +585,10 @@ class EvalTemplateVersionManager(models.Manager):
         eval_tags=_UNSET,
         choices=_UNSET,
         multi_choice=_UNSET,
+        created_source=None,
+        previous_default_version_id=None,
+        *,
+        make_default: bool = True,
     ):
         """
         Create a new version for an eval template.
@@ -595,7 +599,9 @@ class EvalTemplateVersionManager(models.Manager):
         error_localizer_enabled, eval_tags, choices, multi_choice) default to
         capturing the current template value at version-creation time. Pass an
         explicit value to override (e.g. composite versions that don't carry
-        these fields).
+        these fields). Pass make_default=False when saving a dataset column's
+        own pinned version so the template's active default version is left
+        unchanged.
         """
         from django.db import transaction
 
@@ -640,9 +646,10 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
-            self.filter(eval_template=eval_template, is_default=True).update(
-                is_default=False
-            )
+            if make_default:
+                self.filter(eval_template=eval_template, is_default=True).update(
+                    is_default=False
+                )
 
             version = self.create(
                 eval_template=eval_template,
@@ -651,7 +658,7 @@ class EvalTemplateVersionManager(models.Manager):
                 config_snapshot=config_snapshot or {},
                 criteria=criteria or "",
                 model=model or "",
-                is_default=True,
+                is_default=make_default,
                 created_by=user,
                 organization=organization,
                 workspace=workspace,
@@ -662,6 +669,8 @@ class EvalTemplateVersionManager(models.Manager):
                 eval_tags=eval_tags,
                 choices=choices,
                 multi_choice=multi_choice,
+                created_source=created_source,
+                previous_default_version_id=previous_default_version_id,
             )
 
             return version
@@ -820,6 +829,25 @@ class EvalTemplateVersion(ModelBaseModel):
         null=True,
         blank=True,
         help_text="Whether several choices may be picked at this version. NULL on pre-snapshot versions.",
+    )
+    created_source = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Origin marker for automated passes (such as 'alignment_pass'); "
+            "NULL for normal user-created versions."
+        ),
+    )
+    previous_default_version_id = models.UUIDField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Default version UUID replaced by an automated alignment pass; "
+            "NULL for normal user-created versions."
+        ),
     )
 
     objects = EvalTemplateVersionManager()

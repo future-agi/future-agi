@@ -127,8 +127,11 @@ def _add_item(auth_client, queue_id, row):
 
 
 def _second_user(organization, workspace=None):
+    """An active member of ``organization`` (and of ``workspace`` if given)."""
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
     member = User.objects.create_user(
@@ -138,11 +141,21 @@ def _second_user(organization, workspace=None):
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
     if workspace:
         WorkspaceMembership.objects.get_or_create(
             workspace=workspace,
             user=member,
-            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "organization_membership": org_membership,
+            },
         )
     return member
 

@@ -95,16 +95,23 @@ class KeyCheckTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
 
 
+CHECK_STEP = "Check that the author and the sender are admins or trusted authors"
+
+
 class AdminCheckTests(unittest.TestCase):
-    def check(self, author, sender, permissions, base="dev", head_ref="feat/x"):
+    def check(self, author, sender, permissions, base="dev", head_ref="feat/x", trusted=None):
+        """GITHUB_OUTPUT of the admin check. `trusted` is AUTO_APPROVE_LOGINS;
+        None leaves it unset."""
         cases = "\n".join(f'  *"/collaborators/{login}/permission"*) echo {p} ;;' for login, p in permissions.items())
         env = {"GH_TOKEN": "x", "REPO": REPO, "AUTHOR": author, "SENDER": sender, "BASE": base, "HEAD_REF": head_ref}
-        done, _, output = run(step_script("admin", "Check that the author and the sender are repository admins"), env, cases)
+        if trusted is not None:
+            env["AUTO_APPROVE_LOGINS"] = trusted
+        done, _, output = run(step_script("admin", CHECK_STEP), env, cases)
         self.assertEqual(done.returncode, 0, done.stderr)
         return output
 
     def test_admin_author_and_sender_approve(self):
-        self.assertIn("approve=true", self.check("boss", "boss", {"boss": "admin"}))
+        self.assertEqual(self.check("boss", "boss", {"boss": "admin"}), "approve=true\nrule=admin\n")
 
     def test_main_approves_only_an_admin_hotfix_branch(self):
         admin = {"boss": "admin"}
@@ -121,17 +128,102 @@ class AdminCheckTests(unittest.TestCase):
         self.assertNotIn("APPROVAL_MODE", job("admin"))
         self.assertIn("github.event.pull_request.base.ref == 'dev'", job("devflow"))
 
+    def test_a_batch_train_rollup_starts_neither_rule(self):
+        # The train App authors rollups; its own approve job judges them. Only
+        # the author marks one: a writer sets a label or a branch name.
+        for name in ("admin", "devflow"):
+            condition = job(name).split("runs-on:", 1)[0]
+            self.assertIn(
+                "!(github.event.pull_request.user.type == 'Bot' && "
+                "github.event.pull_request.user.login == 'futureagi-devflow-train[bot]')",
+                condition,
+            )
+            self.assertNotIn("devflow:rollup", condition)
+            self.assertNotIn("chore/devflow-train-", condition)
+
     def test_a_non_admin_author_or_sender_does_not(self):
         self.assertEqual(self.check("dev", "dev", {"dev": "write"}), "")
         self.assertEqual(self.check("boss", "dev", {"boss": "admin", "dev": "write"}), "")
 
 
+class TrustedAuthorTests(unittest.TestCase):
+    """AUTO_APPROVE_LOGINS: listed logins with write (or maintain) access
+    qualify like admins, into dev only."""
+
+    check = AdminCheckTests.check
+    team = {"boss": "admin", "ann": "write", "bob": "write", "eve": "write"}
+
+    def test_a_listed_author_and_sender_approve_with_the_trusted_rule(self):
+        self.assertEqual(self.check("ann", "ann", self.team, trusted="ann,bob"), "approve=true\nrule=trusted\n")
+        self.assertIn("rule=trusted", self.check("ann", "bob", self.team, trusted="ann,bob"))
+
+    def test_an_unlisted_sender_on_a_listed_authors_branch_does_not(self):
+        self.assertEqual(self.check("ann", "eve", self.team, trusted="ann"), "")
+
+    def test_an_unlisted_non_admin_does_not(self):
+        self.assertEqual(self.check("eve", "eve", self.team, trusted="ann,bob"), "")
+
+    def test_the_authors_rule_names_the_approval(self):
+        self.assertIn("rule=admin", self.check("boss", "ann", self.team, trusted="ann"))
+        self.assertIn("rule=trusted", self.check("ann", "boss", self.team, trusted="ann"))
+
+    def test_unset_or_empty_is_admins_only(self):
+        for trusted in (None, "", " ", ",", " , ,"):
+            with self.subTest(trusted=trusted):
+                self.assertEqual(self.check("ann", "ann", self.team, trusted=trusted), "")
+                self.assertEqual(self.check("boss", "boss", self.team, trusted=trusted), "approve=true\nrule=admin\n")
+
+    def test_case_and_whitespace_in_the_list(self):
+        for trusted in ("ANN", " Ann ", "bob ,  ann", "bob,\n\tann", "bob ann", ",,ann,,"):
+            with self.subTest(trusted=trusted):
+                self.assertIn("rule=trusted", self.check("ann", "ann", self.team, trusted=trusted))
+        self.assertIn("rule=trusted", self.check("Ann", "ANN", {"Ann": "write", "ANN": "write"}, trusted="ann"))
+
+    def test_only_whole_logins_match_literally(self):
+        people = {"ann": "write", "joann": "write", "an": "write", "": "write"}
+        for author, trusted in [
+            ("ann", "*"),
+            ("ann", "an*"),
+            ("ann", "a?n"),
+            ("ann", "[a]nn"),
+            ("ann", "joann"),
+            ("joann", "ann"),
+            ("an", "ann"),
+            ("", "ann,,bob"),
+            ("", ","),
+        ]:
+            with self.subTest(author=author, trusted=trusted):
+                self.assertEqual(self.check(author, author, people, trusted=trusted), "")
+
+    def test_the_list_is_never_run_as_shell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "pwned"
+            for trusted in (f"$(touch {marker})", f"`touch {marker}`", f"ann;touch {marker}"):
+                with self.subTest(trusted=trusted):
+                    self.check("ann", "ann", self.team, trusted=trusted)
+                    self.assertFalse(marker.exists())
+
+    def test_a_listed_login_needs_write_access(self):
+        for permission in ("read", "none"):
+            with self.subTest(permission=permission):
+                self.assertEqual(self.check("ann", "ann", {"ann": permission}, trusted="ann"), "")
+
+    def test_main_ignores_the_list(self):
+        self.assertEqual(self.check("ann", "ann", self.team, "main", "hotfix/x", trusted="ann"), "")
+        self.assertEqual(self.check("ann", "ann", self.team, "main", "feat/x", trusted="ann"), "")
+        self.assertIn("rule=admin", self.check("boss", "boss", self.team, "main", "hotfix/x", trusted="ann"))
+
+    def test_the_variable_reaches_the_script_only_through_env(self):
+        lines = [line.strip() for line in text().splitlines() if "vars.AUTO_APPROVE_LOGINS" in line]
+        self.assertEqual(lines, ["AUTO_APPROVE_LOGINS: ${{ vars.AUTO_APPROVE_LOGINS }}"] * 2)
+
+
 class ApproveTests(unittest.TestCase):
-    def approve(self, current):
+    def approve(self, current, rule="admin", code=0):
         cases = f'  *"/pulls/1 --jq .head.sha"*) echo {current} ;;\n  *"-X POST"*) echo approved ;;'
-        env = {"GH_TOKEN": "app", "REPO": REPO, "PR": "1", "HEAD_SHA": HEAD}
+        env = {"GH_TOKEN": "app", "REPO": REPO, "PR": "1", "HEAD_SHA": HEAD, "RULE": rule}
         done, calls, _ = run(step_script("approve", "Approve the head commit"), env, cases)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, code, done.stderr)
         return [c for c in calls if "-X POST" in c]
 
     def test_approves_the_event_head(self):
@@ -139,6 +231,18 @@ class ApproveTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn(f"commit_id={HEAD}", posted[0])
         self.assertIn("event=APPROVE", posted[0])
+
+    def test_each_rule_says_why_it_approved(self):
+        for rule, why in (("admin", "the author is a repository admin."), ("trusted", "the author is on the trusted-author list.")):
+            with self.subTest(rule=rule):
+                posted = self.approve(HEAD, rule)
+                self.assertEqual(len(posted), 1)
+                self.assertIn(f"body=Approved automatically: {why} The change still lands", posted[0])
+
+    def test_an_unknown_rule_approves_nothing(self):
+        for rule in ("", "write", "admin trusted"):
+            with self.subTest(rule=rule):
+                self.assertEqual(self.approve(HEAD, rule, code=1), [])
 
     def test_a_moved_head_is_not_approved(self):
         self.assertEqual(self.approve("b" * 40), [])

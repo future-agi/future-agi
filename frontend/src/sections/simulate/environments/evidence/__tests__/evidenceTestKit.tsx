@@ -83,6 +83,7 @@ export const EPOCH_DEFAULTS: EpochDefaults = {
     { id: "prompt", label: "Instructions", allowed: true, reason: null },
     { id: "code", label: "Code", allowed: false, reason: "Not in the repo" },
   ],
+  locked_paths: [],
   budget_credits: 1500,
   budget_credits_max: 50000,
   max_minutes_max: 1440,

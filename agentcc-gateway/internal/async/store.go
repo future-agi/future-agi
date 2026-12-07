@@ -66,7 +66,14 @@ func (j *Job) ToResponse() *JobResponse {
 		StartedAt:    j.StartedAt,
 		CompletedAt:  j.CompletedAt,
 		ExpiresAt:    j.ExpiresAt,
-		Error:        j.Error,
+	}
+	if j.Error != nil {
+		// Served from the job store, not through models.WriteError, so the
+		// message is redacted here: an upstream's error text can quote a
+		// credential back.
+		e := *j.Error
+		e.Message = models.RedactSecrets(e.Message)
+		jr.Error = &e
 	}
 
 	if j.Response != nil {
