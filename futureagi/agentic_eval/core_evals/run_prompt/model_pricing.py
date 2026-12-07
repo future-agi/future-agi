@@ -22,6 +22,11 @@ def _normalize_model_name(name: str) -> str:
     return name.strip().lower()
 
 
+def _separator_key(name: str) -> str:
+    # "claude-sonnet-5.5" and "claude-sonnet-5-5" name the same model.
+    return name.replace(".", "-")
+
+
 def _extract_provider_hint(model_name_normalized: str) -> Optional[str]:
     if "/" not in model_name_normalized:
         return None
@@ -171,6 +176,16 @@ def _find_best_match(
         if _normalize_model_name(available_name) == requested_norm:
             return model
 
+    # 1b) Same name once "." and "-" are treated alike, so "claude-sonnet-5.5"
+    # finds "claude-sonnet-5-5" before step 3 can take "claude-sonnet-5".
+    requested_key = _separator_key(requested_norm)
+    for model in models:
+        available_name = model.get("model_name")
+        if not isinstance(available_name, str):
+            continue
+        if _separator_key(_normalize_model_name(available_name)) == requested_key:
+            return model
+
     # 2) Exact match against aliases (handles missing/extra provider prefixes)
     alias_candidates: list[dict] = []
     for model in models:
@@ -184,6 +199,29 @@ def _find_best_match(
             alias_candidates.append(model)
     best = _pick_best_candidate(
         alias_candidates,
+        provider_hint=provider_hint,
+        prefer_unprefixed=prefer_unprefixed,
+    )
+    if best:
+        return best
+
+    # 2b) Alias match with "." and "-" treated alike, so
+    # "anthropic/claude-sonnet-5.5" finds "claude-sonnet-5-5"
+    requested_alias_keys = {_separator_key(alias) for alias in requested_aliases}
+    separator_candidates: list[dict] = []
+    for model in models:
+        available_name = model.get("model_name")
+        if not isinstance(available_name, str):
+            continue
+        available_norm = _normalize_model_name(available_name)
+        available_alias_keys = {_separator_key(a) for a in _aliases(available_norm)}
+        if (
+            _separator_key(available_norm) in requested_alias_keys
+            or requested_key in available_alias_keys
+        ):
+            separator_candidates.append(model)
+    best = _pick_best_candidate(
+        separator_candidates,
         provider_hint=provider_hint,
         prefer_unprefixed=prefer_unprefixed,
     )
@@ -253,8 +291,10 @@ def get_model_info(model_name: str) -> Optional[dict]:
     Get full model configuration by model name with fuzzy matching support.
 
     Matching strategy (in order):
-    1. Exact match
-    2. Alias match (handles provider prefixes like "openai/tts-1" vs "tts-1")
+    1. Exact match, then the same with "." and "-" treated alike
+       (e.g., "claude-sonnet-5.5" matches "claude-sonnet-5-5")
+    2. Alias match (handles provider prefixes like "openai/tts-1" vs "tts-1"),
+       then the same with "." and "-" treated alike
     3. Longest prefix match with boundary checks for versioned names
        (e.g., "gpt-5-nano-2025-08-07" matches "gpt-5-nano")
     4. Version-like expansion for unversioned names

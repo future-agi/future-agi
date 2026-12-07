@@ -173,3 +173,42 @@ func TestTokenCost_ProviderPrefixedFallback(t *testing.T) {
 		t.Fatalf("my-proxy/gpt-4o must not price, got %v", c)
 	}
 }
+
+// A dotted version with no key of its own prices from the hyphenated key,
+// before the org's custom price; dotted keys that exist are unchanged.
+func TestTokenCost_DottedVersionUsesHyphenatedKey(t *testing.T) {
+	tbl, err := LoadTable("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tbl.Cost("claude-sonnet-5.5", 1000, 500); ok {
+		t.Fatal("embedded table must have no claude-sonnet-5.5 key for this test")
+	}
+	db := &fakeDB{row: fakeRow{err: pgx.ErrNoRows}}
+	p := New(tbl, NewCustomPricing(db, time.Hour, slog.Default()))
+	ctx := observePricingContext()
+
+	// 1000*2e-6 + 500*1e-5
+	c, ok := p.TokenCost(ctx, "org", "claude-sonnet-5.5", 1000, 500, "project")
+	if !ok || !nearCost(c, 0.007) {
+		t.Fatalf("claude-sonnet-5.5 = %v ok=%v, want 0.007", c, ok)
+	}
+	if want, _ := tbl.Cost("claude-sonnet-5-5", 1000, 500); !nearCost(c, want) {
+		t.Fatalf("claude-sonnet-5.5 = %v, want the claude-sonnet-5-5 rate %v", c, want)
+	}
+	if db.calls != 0 {
+		t.Fatalf("custom lookups = %d, want 0 when the hyphenated key prices it", db.calls)
+	}
+
+	want, ok := tbl.Cost("gpt-5.5", 1000, 500)
+	if !ok || want == 0 {
+		t.Fatal("embedded table must price gpt-5.5")
+	}
+	if c, ok := p.TokenCost(ctx, "org", "gpt-5.5", 1000, 500, "project"); !ok || !nearCost(c, want) {
+		t.Fatalf("gpt-5.5 = %v ok=%v, want %v", c, ok, want)
+	}
+
+	if c, ok := p.TokenCost(ctx, "org", "acme-model-9.9", 1000, 500, "project"); ok {
+		t.Fatalf("acme-model-9.9 must not price, got %v", c)
+	}
+}

@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
@@ -9,8 +10,10 @@ import (
 
 // Pricer chains the token-based pricing sources. The first two keep Django's
 // exact precedence (otel.py:calculate_cost_from_tokens): litellm table by
-// exact model key, else per-org CustomAIModel. A provider-prefixed name that
-// both miss ("openai/gpt-4o") is then priced from the table's bare entry when
+// exact model key, else per-org CustomAIModel. Between the two, a dotted name
+// with no key of its own ("claude-sonnet-5.5") is priced from its hyphenated
+// key ("claude-sonnet-5-5"); Django had no such step. A provider-prefixed
+// name that both miss ("openai/gpt-4o") is then priced from the table's bare entry when
 // the prefix is that entry's provider (Table.ProviderPrefixedCost); Django had
 // no such step. For a span that came through OpenRouter, OpenRouterTokenCost
 // tries the table's "openrouter/<slug>" entry just before that step.
@@ -60,6 +63,13 @@ func (p *Pricer) tokenCost(
 	table := p.table.Load()
 	if c, ok := table.Cost(model, promptTokens, completionTokens); ok {
 		return c, true
+	}
+	// A dotted version with no key of its own ("claude-sonnet-5.5") prices as
+	// the hyphenated key ("claude-sonnet-5-5").
+	if dashed := strings.ReplaceAll(model, ".", "-"); dashed != model {
+		if c, ok := table.Cost(dashed, promptTokens, completionTokens); ok {
+			return c, true
+		}
 	}
 	if p.custom != nil && orgID != "" {
 		// Use the resolved project, not the sender's project_type hint. Unknown

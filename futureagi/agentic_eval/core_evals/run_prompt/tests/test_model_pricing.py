@@ -27,6 +27,7 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
 )
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.model_pricing import (
+    _separator_key,
     get_model_info,
     get_model_pricing,
     list_available_models,
@@ -545,6 +546,68 @@ class TestModelNameResolution:
         assert info is not None
         assert "dall-e-2" in info["model_name"]
         assert info["mode"] == "image_generation"
+
+    def test_claude_sonnet_5_dot_5_matches_hyphenated(self):
+        """Dotted Claude model resolves to the same info as hyphenated version."""
+        dot_result = get_model_info("claude-sonnet-5.5")
+        hyphen_result = get_model_info("claude-sonnet-5-5")
+
+        assert dot_result is not None
+        assert dot_result == hyphen_result
+
+    def test_claude_sonnet_5_dot_5_pricing(self):
+        """Dotted Claude model returns the expected pricing."""
+        pricing = get_model_pricing("claude-sonnet-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 2
+        assert pricing["output_per_1M_tokens"] == 10
+
+    def test_gpt_5_dot_5_resolves_correctly(self):
+        """Existing dotted OpenAI model still resolves correctly."""
+        pricing = get_model_pricing("gpt-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 5
+        assert pricing["output_per_1M_tokens"] == 30
+
+    def test_separator_key_treats_dot_and_hyphen_alike(self):
+        """Dots and hyphens give the same separator key."""
+        assert _separator_key("claude-sonnet-5.5") == _separator_key(
+            "claude-sonnet-5-5"
+        )
+        assert _separator_key("gpt-5.5") == _separator_key("gpt-5-5")
+
+    def test_dotted_claude_sonnet_is_not_matched_to_sonnet_5(self):
+        """claude-sonnet-5.5 is claude-sonnet-5-5, not a version of claude-sonnet-5."""
+        info = get_model_info("claude-sonnet-5.5")
+
+        assert info is not None
+        assert info["model_name"] == "claude-sonnet-5-5"
+        assert info["pricing"]["input_per_1M_tokens"] == 2
+        assert info["pricing"]["output_per_1M_tokens"] == 10
+
+    def test_dotted_claude_haiku_pricing(self):
+        """Dotted Claude Haiku model is priced as claude-haiku-5-5."""
+        pricing = get_model_pricing("claude-haiku-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 0.1
+        assert pricing["output_per_1M_tokens"] == 0.5
+
+    def test_provider_prefixed_dotted_claude_matches_hyphenated(self):
+        """A provider prefix does not stop the dotted name from matching."""
+        info = get_model_info("anthropic/claude-sonnet-5.5")
+
+        assert info is not None
+        assert info["model_name"] == "claude-sonnet-5-5"
+
+    def test_names_with_dots_still_match_exactly(self):
+        """Model names that contain dots keep their exact match."""
+        assert get_model_info("gpt-5.5")["model_name"] == "gpt-5.5"
+        assert get_model_info("gpt-image-1.5")["model_name"] == "gpt-image-1.5"
+        bedrock = "us.anthropic.claude-3-5-sonnet-20241022-v2:0"
+        assert get_model_info(bedrock)["model_name"] == bedrock
 
 
 # =============================================================================
