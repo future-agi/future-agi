@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from accounts.authentication import APIKeyAuthentication
@@ -93,6 +94,24 @@ def test_bound_key_cannot_name_another_workspace(named_by):
     _, key, admin_of = _member_setup()
     request = _authenticated(key, **named_by(str(admin_of.id)))
     assert request.workspace.id == key.workspace_id
+
+    allowed, message = _allowed(request)
+
+    assert allowed is False
+    assert message == BOUND_KEY_OTHER_WORKSPACE
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "not-named"])
+def test_bound_key_whose_workspace_cannot_be_used_is_refused(named):
+    # The member administers ``admin_of``; the key's own workspace is
+    # deactivated, so the key may not act as admin anywhere.
+    _, key, admin_of = _member_setup()
+    Workspace.no_workspace_objects.filter(pk=key.workspace_id).update(is_active=False)
+    try:
+        request = _authenticated(key, header=str(admin_of.id) if named else None)
+    except PermissionDenied:
+        # Authentication may refuse such a key already; that is also a refusal.
+        return
 
     allowed, message = _allowed(request)
 

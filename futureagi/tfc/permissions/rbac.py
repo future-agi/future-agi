@@ -189,15 +189,21 @@ def _is_workspace_bound_key(request) -> bool:
 
 
 def bound_key_names_other_workspace(request, workspace_id) -> bool:
-    """Whether a workspace-bound API key names a workspace other than its own.
+    """Whether a workspace-bound API key acts outside its own workspace.
 
-    Such a key acts only in the workspace authentication resolved for it.
+    True when the request did not resolve to the key's own workspace, or when
+    ``workspace_id`` names a different workspace. Such a key acts only in its
+    own workspace.
     """
-    if not _is_workspace_bound_key(request) or not workspace_id:
+    if not _is_workspace_bound_key(request):
+        return False
+    own = uuid.UUID(str(request.org_api_key.workspace_id))
+    current = getattr(getattr(request, "workspace", None), "id", None)
+    if current is None or uuid.UUID(str(current)) != own:
+        return True
+    if not workspace_id:
         return False
     try:
-        named = uuid.UUID(str(workspace_id))
+        return uuid.UUID(str(workspace_id)) != own
     except ValueError:
         return True
-    current = getattr(getattr(request, "workspace", None), "id", None)
-    return current is None or named != uuid.UUID(str(current))
