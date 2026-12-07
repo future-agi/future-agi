@@ -33,11 +33,7 @@ import {
   projectMissing,
   runFailureReason,
 } from "./insightsApi";
-import {
-  buildColorOrder,
-  buildSegments,
-  runTops,
-} from "./insightsDistribution";
+import { railSegments } from "./insightsDistribution";
 import {
   formatCount,
   formatPercent,
@@ -249,11 +245,10 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
   const [renaming, setRenaming] = useState(false);
   const run = config.latest_run;
   const active = isRunActive(run?.status);
-  const segments = useMemo(() => {
-    if (run?.status !== "completed") return [];
-    const order = buildColorOrder({ taxonomy: config.taxonomy, runs: [run] });
-    return buildSegments(runTops(run), { order, mode, max: LEGEND_ITEMS });
-  }, [config.taxonomy, run, mode]);
+  const segments = useMemo(
+    () => railSegments(config, { mode, max: LEGEND_ITEMS }),
+    [config, mode],
+  );
 
   const when = run
     ? active

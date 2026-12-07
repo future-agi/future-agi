@@ -32,6 +32,11 @@ export const isMutedCategory = (category) =>
   /^other$/i.test(String(category?.name || "").trim());
 
 const byCountDesc = (a, b) => (b.count || 0) - (a.count || 0);
+const text = (value) => String(value || "");
+const byCountThenName = (a, b) =>
+  byCountDesc(a, b) ||
+  text(a.name).localeCompare(text(b.name)) ||
+  text(a.id).localeCompare(text(b.id));
 
 // Top-level items of a run in the shape the charts use.
 export const runTops = (run) =>
@@ -57,10 +62,15 @@ export const resultTops = (categories = []) =>
 /**
  * Slot order for category ids. The report's saved categories (`taxonomy`
  * tops, the same on the reports home and the report page) come first, then
- * categories first seen in `runs` (oldest run first), then `extra` (the
- * current run's tops, which may not be in the run list yet).
+ * `lead` as given, then categories first seen in `runs` (oldest run first),
+ * then `extra` (the current run's tops, which may not be in the run list yet).
  */
-export function buildColorOrder({ taxonomy, runs = [], extra = [] } = {}) {
+export function buildColorOrder({
+  taxonomy,
+  lead = [],
+  runs = [],
+  extra = [],
+} = {}) {
   const order = [];
   const seen = new Set();
   const add = (item) => {
@@ -69,11 +79,45 @@ export function buildColorOrder({ taxonomy, runs = [], extra = [] } = {}) {
     order.push(item.id);
   };
   (taxonomy?.tops || []).forEach(add);
+  lead.forEach(add);
   [...runs]
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
     .forEach((run) => [...runTops(run)].sort(byCountDesc).forEach(add));
   [...extra].sort(byCountDesc).forEach(add);
   return order;
+}
+
+/**
+ * The slot order of one report, shared by its card on the rail and its
+ * page. `config` is a list item (latest run only) or the full report (with
+ * `runs`); `extra` is the open run's tops. With saved categories the order
+ * is theirs, as before; categories that are not saved then follow the runs
+ * each side can see, so they can still differ between the two. With none
+ * saved the rail cannot see older runs, so on both the latest completed run's
+ * categories (largest first, ties by name) take the first slots; categories
+ * found only in other runs follow.
+ */
+export function reportColorOrder(config, { extra = [] } = {}) {
+  const latest = config?.latest_run;
+  const runs = config?.runs || (latest ? [latest] : []);
+  const taxonomy = config?.taxonomy;
+  if (taxonomy?.tops?.length) return buildColorOrder({ taxonomy, runs, extra });
+  const lead =
+    latest?.status === "completed"
+      ? [...runTops(latest)].sort(byCountThenName)
+      : [];
+  return buildColorOrder({ lead, runs, extra });
+}
+
+/** A rail card's bar: the latest completed run, in the report's colours. */
+export function railSegments(config, { mode = "light", max } = {}) {
+  const run = config?.latest_run;
+  if (run?.status !== "completed") return [];
+  return buildSegments(runTops(run), {
+    order: reportColorOrder(config),
+    mode,
+    max,
+  });
 }
 
 export function colorFor(id, order, mode = "light") {
