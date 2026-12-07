@@ -42252,7 +42252,10 @@ export const RlEvaluationRequestApiMode = {
 } as const;
 
 export interface RlEvaluationPolicyApi {
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
   base_url: string;
   /** @minLength 1 */
   api_key: string;

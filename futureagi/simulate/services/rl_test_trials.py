@@ -774,6 +774,9 @@ def _read_bounded(response, deadline: float, max_bytes: int, *, aborted=None) ->
     total = 0
     raw = getattr(response, "raw", None)
     reader = getattr(raw, "read1", None) or getattr(raw, "read", None)
+    if not callable(reader):
+        content = getattr(response, "content", None)
+        return content[: max_bytes + 1] if isinstance(content, bytes) else b""
     is_read1 = hasattr(raw, "read1")
     while total <= max_bytes:
         remaining = deadline - time.monotonic()

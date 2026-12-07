@@ -106846,10 +106846,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         passed: {
           title: "Passed",
           type: "integer",
+          "x-nullable": true,
         },
         failed: {
           title: "Failed",
           type: "integer",
+          "x-nullable": true,
         },
         ungraded: {
           title: "Ungraded",
@@ -155694,6 +155696,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         base_url: {
           title: "Base url",
           type: "string",
+          maxLength: 2048,
           minLength: 1,
         },
         api_key: {

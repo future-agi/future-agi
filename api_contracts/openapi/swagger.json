@@ -227434,6 +227434,7 @@
                 "base_url": {
                     "title": "Base url",
                     "type": "string",
+                    "maxLength": 2048,
                     "minLength": 1
                 },
                 "api_key": {
@@ -227610,11 +227611,13 @@
                 },
                 "passed": {
                     "title": "Passed",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "failed": {
                     "title": "Failed",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "ungraded": {
                     "title": "Ungraded",
