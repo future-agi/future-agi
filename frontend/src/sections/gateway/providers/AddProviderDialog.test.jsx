@@ -277,6 +277,34 @@ describe("AddProviderDialog validation", () => {
     expect(config).not.toHaveProperty("weight");
   });
 
+  it("shows a rejected weight's range on the input and saves its replacement", async () => {
+    renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    await userEvent.click(save);
+    const message =
+      "Enter a finite number from -1.7976931348623157e+308 to 1.7976931348623157e+308, inclusive.";
+    await act(async () =>
+      updateMutate.mock.calls[0][1].onError({
+        statusCode: 400,
+        attr: "weight",
+        details: { weight: [message] },
+        result: `weight: ${message}`,
+      }),
+    );
+
+    const weight = screen.getByRole("spinbutton", { name: "Weight" });
+    expect(weight).toHaveAttribute("aria-invalid", "true");
+    expect(weight).toHaveAccessibleDescription(message);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(weight, { target: { value: "0" } });
+    await userEvent.click(save);
+    const { config } = updateMutate.mock.calls[1][0];
+    expect(config.weight).toBe(0);
+    expect(config).not.toHaveProperty("keep_weight");
+  });
+
   it("sends no weight for a new provider", async () => {
     renderCreateDialog();
 

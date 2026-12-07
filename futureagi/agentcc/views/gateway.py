@@ -900,10 +900,8 @@ class AgentccGatewayViewSet(ViewSet):
             if len(set(activation)) > 1:
                 return self._gm.bad_request("is_active and enabled must agree.")
             sent_active = activation[0] if activation else None
-            # The edit dialog shows no weight. It sends keep_weight instead,
-            # and the weight is taken from the provider row as it stands when
-            # the save is made (below), not from a read that may be stale. A
-            # save without keep_weight sets the weight it sends, or none.
+            # Unless correcting a rejected weight, the editor sends keep_weight
+            # so the save uses the current row, not a possibly stale read.
             keep_weight = provider_config.pop("keep_weight", False)
             if not isinstance(keep_weight, bool):
                 return self._gm.bad_request("keep_weight must be true or false.")

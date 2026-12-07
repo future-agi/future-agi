@@ -986,10 +986,11 @@ def test_a_dialog_save_keeps_a_stored_weight_the_push_does_not_send(
     assert _pushed(gateway, organization, name) == push_before
 
 
+@pytest.mark.parametrize("weight", ["heavy", 10**400])
 def test_a_dialog_save_does_not_route_a_provider_its_weight_keeps_out(
-    auth_client, organization, gateway
+    auth_client, organization, gateway, weight
 ):
-    # A weight of the wrong type, left by an older save, keeps the whole
+    # An unreadable weight, left by an older save, keeps the whole
     # provider out of the push. Save keeps that weight, so the row check
     # refuses an unrelated edit rather than drop the weight and put the
     # provider back into routing; the weight must be corrected first.
@@ -997,7 +998,7 @@ def test_a_dialog_save_does_not_route_a_provider_its_weight_keeps_out(
     cred = _seed(
         organization,
         "stored_prefix",
-        extra_config={"api_path_prefix": "/openai/v1", "weight": "heavy"},
+        extra_config={"api_path_prefix": "/openai/v1", "weight": weight},
     )
     before = _saved(cred)
     assert name not in _assemble_providers(str(organization.id))
@@ -1010,7 +1011,11 @@ def test_a_dialog_save_does_not_route_a_provider_its_weight_keeps_out(
     )
 
     assert response.status_code == 400, response.json()
-    assert "weight holds a value of the wrong type" in response.json()["message"]
+    body = response.json()
+    assert body["attr"] == "weight"
+    (message,) = body["details"]["weight"]
+    assert "-1.7976931348623157e+308 to 1.7976931348623157e+308" in message
+    assert message in body["message"]
     gateway.set_org_config.assert_not_called()
     assert _saved(cred) == before
     assert name not in _assemble_providers(str(organization.id))

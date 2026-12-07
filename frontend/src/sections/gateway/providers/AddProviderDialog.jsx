@@ -374,6 +374,7 @@ const FIELD_LABELS = {
   baseUrl: "Base URL",
   apiKey: "API Key",
   timeout: "Timeout",
+  weight: "Weight",
 };
 
 // Names the endpoint a model is served on. It rides with the ID so the warning
@@ -419,6 +420,8 @@ const AddProviderDialog = ({
   const [modelInput, setModelInput] = useState("");
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  // null keeps the locked row's weight; only a server refusal opens the input.
+  const [replacementWeight, setReplacementWeight] = useState(null);
 
   // AWS Bedrock credentials
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -568,6 +571,7 @@ const AddProviderDialog = ({
       // Stored negative concurrency already inherits the gateway's base limit.
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
+      setReplacementWeight(null);
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -779,6 +783,7 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setReplacementWeight(null);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -1020,6 +1025,13 @@ const AddProviderDialog = ({
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
     }
 
+    if (
+      replacementWeight !== null &&
+      (replacementWeight === "" || !Number.isFinite(Number(replacementWeight)))
+    ) {
+      newErrors.weight = errors.weight || "Enter a finite number.";
+    }
+
     setErrors(newErrors);
     setSummaryDismissed(false);
     return Object.keys(newErrors).length === 0;
@@ -1068,11 +1080,10 @@ const AddProviderDialog = ({
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
-    // update-provider replaces the saved config whole, and this dialog has no
-    // weight field: an edit asks the server to keep the weight the provider
-    // stores when the save lands, never one read when the dialog opened. A
-    // new provider is sent none, so the gateway's default applies.
-    if (isEditMode) config.keep_weight = true;
+    if (isEditMode) {
+      if (replacementWeight === null) config.keep_weight = true;
+      else config.weight = Number(replacementWeight);
+    }
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1096,6 +1107,17 @@ const AddProviderDialog = ({
           handleClose();
         },
         onError: (err) => {
+          const weightMessage = err?.details?.weight?.[0];
+          if (
+            isEditMode &&
+            err?.statusCode === 400 &&
+            typeof weightMessage === "string"
+          ) {
+            setReplacementWeight((value) => value ?? "");
+            setErrors((prev) => ({ ...prev, weight: weightMessage }));
+            setSummaryDismissed(false);
+            return;
+          }
           enqueueSnackbar(
             getSafeActionErrorMessage(
               err,
@@ -1110,6 +1132,11 @@ const AddProviderDialog = ({
     );
   };
 
+  const saveErrorDetails = updateProvider.error?.details;
+  const weightErrorShownInline =
+    replacementWeight !== null &&
+    saveErrorDetails?.weight &&
+    Object.keys(saveErrorDetails).length === 1;
   const modelsLoading = fetchScheduled || fetchModels.isPending;
 
   // A typed key answered with an empty list; hand-entered models lift it.
@@ -1630,7 +1657,22 @@ const AddProviderDialog = ({
             />
           </Stack>
 
-          {updateProvider.isError && (
+          {isEditMode && replacementWeight !== null && (
+            <TextField
+              label="Weight"
+              type="number"
+              inputProps={{ step: "any" }}
+              value={replacementWeight}
+              onChange={(e) => {
+                setReplacementWeight(e.target.value);
+                setErrors((prev) => ({ ...prev, weight: undefined }));
+              }}
+              error={!!errors.weight}
+              helperText={errors.weight}
+            />
+          )}
+
+          {updateProvider.isError && !weightErrorShownInline && (
             <Alert severity="error">
               {updateProvider.error?.message ||
                 (isEditMode
