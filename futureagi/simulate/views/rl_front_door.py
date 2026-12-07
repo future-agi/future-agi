@@ -276,17 +276,23 @@ class RunEpisodesView(_TrainerView):
 # --- score a checkpoint on the test split, blind ------------------------------------------
 
 
+# Every way a request might pick what is scored: the test split is always scored whole.
+_TASK_FIELDS = ("task_specs", "tasks", "task_ids", "task", "split", "splits")
+
+
 def _evaluation_refused(errors: dict) -> Response:
     """A request naming tasks or a split is refused as one: the whole test split is always
     scored. Anything else its serializer refuses is answered as a runs request is."""
-    if any(
-        name in errors and errors[name] == ["Unknown field."]
-        for name in ("task_specs", "split")
-    ):
+    named = [
+        name
+        for name in _TASK_FIELDS
+        if name in errors and errors[name] == ["Unknown field."]
+    ]
+    if named:
         refused = HostedHarnessError(
             "evaluation_tasks_fixed",
-            "An evaluation always scores the whole test split; task_specs and split are"
-            " not fields.",
+            f"An evaluation always scores the whole test split, so {named[0]!r} is not a"
+            " field: remove it.",
         )
         return Response(refused.as_dict(), status=refused.status_code)
     return _run_refused(errors)

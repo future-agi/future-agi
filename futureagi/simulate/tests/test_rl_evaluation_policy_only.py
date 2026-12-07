@@ -238,6 +238,9 @@ def test_one_pending_trial_per_test_task_and_trial(trainer, lock, kicked):
             "policy_model_required",
         ),
         ({"task_specs": ["x"]}, "evaluation_tasks_fixed"),
+        # What a first-time trainer types: refused for what it is, not as an unknown field.
+        ({"tasks": ["x"]}, "evaluation_tasks_fixed"),
+        ({"task_ids": ["x"]}, "evaluation_tasks_fixed"),
     ],
 )
 def test_refusals_create_nothing(trainer, lock, kicked, body, code):
