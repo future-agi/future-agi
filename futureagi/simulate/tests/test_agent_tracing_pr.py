@@ -1201,7 +1201,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         assert data["files_changed"] == [".env.futureagi.example", "TRACING_SETUP.md"]
         committed = repo.committed_files_for_branch(data["branch"])
         guide = committed["TRACING_SETUP.md"].decode("utf-8")
-        assert "poetry add fi-instrumentation-otel" in guide
+        assert 'poetry add "fi-instrumentation-otel' in guide
 
     @pytest.mark.parametrize(
         "pyproject",
@@ -1252,7 +1252,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         assert data["files_changed"] == [".env.futureagi.example", "TRACING_SETUP.md"]
         committed = repo.committed_files_for_branch(data["branch"])
         guide = committed["TRACING_SETUP.md"].decode("utf-8")
-        assert "poetry add fi-instrumentation-otel" in guide
+        assert 'poetry add "fi-instrumentation-otel' in guide
 
     def test_post_merge_node_retry_returns_409_already_configured_no_redundant_guide(
         self, auth_client, organization, workspace, user
