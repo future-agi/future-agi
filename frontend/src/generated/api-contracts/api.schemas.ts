@@ -31382,6 +31382,17 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export interface HarnessReleaseContainerImageApi {
+  /** @minLength 1 */
+  image_ref: string;
+  /** @minLength 1 */
+  resolved_image_digest: string;
+  /** @minLength 1 */
+  runtime: string;
+  /** @minLength 1 */
+  inspected_at: string;
+}
+
 export type HarnessEnvironmentConnectApiState =
   (typeof HarnessEnvironmentConnectApiState)[keyof typeof HarnessEnvironmentConnectApiState];
 
@@ -31450,6 +31461,7 @@ export interface HarnessEnvironmentOverviewApi {
   evaluations_count: number;
   run: HarnessEnvironmentRunLinkApi;
   agent: HarnessEnvironmentAgentApi;
+  container_image?: HarnessReleaseContainerImageApi;
   connect: HarnessEnvironmentConnectApi;
 }
 
@@ -39419,6 +39431,131 @@ export interface HarnessHostedAgentResponseApi {
   agent_version_id: string;
 }
 
+export type HarnessImageWorldResponseApiTablesItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiToolsItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiPersonalDataItem = {
+  [key: string]: string;
+};
+
+export type HarnessImageWorldResponseApiRelationshipsItem = {
+  [key: string]: string;
+};
+
+export type HarnessImageWorldResponseApiStagesItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiNotReadItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiReviews = { [key: string]: boolean };
+
+export type HarnessImageWorldResponseApiChecks = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiCheckDetails = {
+  [key: string]: string;
+};
+
+export interface HarnessImageWorldResponseApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  image_ref: string;
+  /** @minLength 1 */
+  runtime: string;
+  probe_source: string;
+  resolved_image_digest: string;
+  /** @minLength 1 */
+  status: string;
+  tables: HarnessImageWorldResponseApiTablesItem[];
+  tools: HarnessImageWorldResponseApiToolsItem[];
+  personal_data: HarnessImageWorldResponseApiPersonalDataItem[];
+  relationships: HarnessImageWorldResponseApiRelationshipsItem[];
+  stages: HarnessImageWorldResponseApiStagesItem[];
+  not_read: HarnessImageWorldResponseApiNotReadItem[];
+  reviews: HarnessImageWorldResponseApiReviews;
+  checks: HarnessImageWorldResponseApiChecks;
+  check_details: HarnessImageWorldResponseApiCheckDetails;
+  release_digest: string;
+  suite_digest: string;
+  scenario_count: number;
+  inspected_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HarnessImageWorldListResponseApi {
+  results: HarnessImageWorldResponseApi[];
+}
+
+/**
+ * Optional ephemeral read-only registry credentials.
+ */
+export interface HarnessImageWorldRegistryAuthApi {
+  /** @maxLength 256 */
+  username?: string;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  token: string;
+}
+
+export interface HarnessImageWorldInspectRequestApi {
+  /**
+   * Pinned OCI image reference with lowercase @sha256:<64-hex> digest.
+   * @maxLength 1024
+   */
+  image_ref: string;
+  /**
+   * Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).
+   * @maxLength 64
+   */
+  runtime: string;
+  /**
+   * Optional release slug matching ^[a-z][a-z0-9_]*$.
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[a-z][a-z0-9_]*$
+   */
+  name?: string;
+  registry_auth?: HarnessImageWorldRegistryAuthApi;
+}
+
+export interface HarnessImageWorldPublishRequestApi {
+  /**
+   * Optional release slug matching ^[a-z][a-z0-9_]*$.
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[a-z][a-z0-9_]*$
+   */
+  name?: string;
+}
+
+export type HarnessImageWorldReviewRequestApiSection =
+  (typeof HarnessImageWorldReviewRequestApiSection)[keyof typeof HarnessImageWorldReviewRequestApiSection];
+
+export const HarnessImageWorldReviewRequestApiSection = {
+  tables: "tables",
+  tools: "tools",
+  personal_data: "personal_data",
+  relationships: "relationships",
+} as const;
+
+/**
+ * Optional per-column personal data action overrides keyed by 'table.column'.
+ */
+export type HarnessImageWorldReviewRequestApiPersonalDataActions = {
+  [key: string]: "replace_with_generated_data" | "drop_column";
+};
+
+export interface HarnessImageWorldReviewRequestApi {
+  section: HarnessImageWorldReviewRequestApiSection;
+  approved: boolean;
+  /** Optional per-column personal data action overrides keyed by 'table.column'. */
+  personal_data_actions?: HarnessImageWorldReviewRequestApiPersonalDataActions;
+}
+
 export type HarnessJobCreateApiSchemaVersion =
   (typeof HarnessJobCreateApiSchemaVersion)[keyof typeof HarnessJobCreateApiSchemaVersion];
 
@@ -40567,6 +40704,7 @@ export interface HarnessReleaseApi {
   suites: HarnessSuiteSummaryApi[];
   catalogue: HarnessReleaseCatalogueApi;
   derived_from: HarnessReleaseSourceApi;
+  container_image?: HarnessReleaseContainerImageApi;
   benchmark_release?: HarnessReleaseApiBenchmarkRelease;
 }
 
