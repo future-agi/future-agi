@@ -199,14 +199,15 @@ def test_a_cancelled_activity_keeps_counting_until_its_thread_ends():
     assert drained
 
 
-def test_every_pooled_name_is_a_registered_tasks_s_activity():
+def test_every_pooled_name_is_a_registered_activity():
     from temporalio import activity
 
     from tfc.temporal.common import registry
 
     registered = {
         activity._Definition.must_from_callable(fn).name
-        for fn in registry.get_activities_for_queue("tasks_s")
+        for queue in ("tasks_s", "tasks_l")
+        for fn in registry.get_activities_for_queue(queue)
     }
     # A rename must fail here rather than silently leave its pool.
     assert sorted(set(ap.ACTIVITY_POOL) - registered) == []
@@ -571,3 +572,55 @@ def test_a_pool_full_at_capacity_with_nothing_waiting_is_not_warned_about():
     assert snapshots[0]["in_flight"] == snapshots[0]["threads"] == 1
     assert snapshots[0]["queued"] == 0
     assert [r["event"] for r in records] == ["activity_pool_occupancy"]
+
+
+def test_blind_test_trials_hold_their_own_threads_and_leave_advance_running():
+    """A test trial holds its thread for a whole episode. With an org's trials
+    all running on one worker, and more queued, the advance and sweep steps
+    on the default pool still start at once, and no trial is rejected."""
+    release = threading.Event()
+    trials = ap.POOLS["rl_test_trials"].threads
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        # Default pool as small as one org's trials: shared, they would fill it.
+        interceptor = ap.install(
+            loop, specs=dict(ap.POOLS), default_max_workers=trials
+        )
+        pool = interceptor.pools["rl_test_trials"]
+        inbound = interceptor.intercept_activity(_AsgirefNext())
+        held = [
+            asyncio.ensure_future(
+                inbound.execute_activity(_call("play_rl_test_trial", release.wait))
+            )
+            for _ in range(trials + 2)
+        ]
+        try:
+            assert await _until(lambda: pool.in_flight == trials + 2)
+            started = time.perf_counter()
+            result = await asyncio.wait_for(
+                inbound.execute_activity(
+                    _call("advance_rl_test_evaluations", _thread_name)
+                ),
+                timeout=5,
+            )
+            return result, time.perf_counter() - started, pool.rejected_total
+        finally:
+            release.set()
+            await asyncio.gather(*held)
+
+    try:
+        thread, elapsed, rejected = asyncio.run(run())
+    finally:
+        release.set()
+    assert thread.startswith("asyncio")
+    assert elapsed < 1
+    assert rejected == 0
+    assert ap.ACTIVITY_POOL["play_rl_test_trial"] == "rl_test_trials"
+    assert ap.POOLS["rl_test_trials"].admission_cap is None
+
+
+def test_the_trial_pool_is_sized_to_one_orgs_test_trial_cap():
+    from django.conf import settings
+
+    assert ap.POOLS["rl_test_trials"].threads == settings.RL_TEST_EVALUATION_ORG_SANDBOXES
