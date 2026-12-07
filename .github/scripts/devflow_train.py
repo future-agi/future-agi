@@ -1384,6 +1384,19 @@ def plan(
             solo.append(
                 solo_entry(m, f"waited {cfg.max_wait_min} min for a batch of {cfg.min_batch}")
             )
+    # Two pull requests that add a migration to one app never reach the queue
+    # in one tick: the batches go first, then solos in order. A later one
+    # waits a tick, when migration_claims sees the first in the queue.
+    taken = {app for b in batches for m in b for app in m["migration_apps"]}
+    sent = []
+    for entry in solo:
+        mine = live[entry["pr"]]["migration_apps"]
+        if mine & taken:
+            excluded[entry["pr"]] = "adds a migration to an app another pull request takes this tick: waits a tick"
+            continue
+        taken |= mine
+        sent.append(entry)
+    solo = sent
     return {
         "paused_by": paused,
         "no_queue": no_queue,

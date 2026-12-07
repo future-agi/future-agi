@@ -1485,6 +1485,23 @@ class Batching(unittest.TestCase):
             "two rollups would land two tracer leaves: #2 waits for a later tick",
         )
 
+    def test_a_solo_never_shares_a_migration_app_with_this_ticks_batches_or_solos(self):
+        def tracer(n, num, **over):
+            return pr_node(n, files=((f"futureagi/tracer/migrations/{num}_x{n}.py", "ADDED"),), **over)
+
+        # A batch member and a revert (goes alone) both add a tracer migration.
+        out = train.plan(data([tracer(1, "0147"), tracer(2, "0148", title='Revert "y"')]), REQUIRED, cfg())
+        self.assertEqual(out["batches"], [[1]])
+        self.assertEqual(out["solo"], [])
+        self.assertIn("waits a tick", out["excluded"][2])
+        # Two reverts: the first goes alone, the second waits a tick.
+        out = train.plan(
+            data([tracer(3, "0147", title='Revert "a"'), tracer(4, "0148", title='Revert "b"'), pr_node(5, title='Revert "c"')]),
+            REQUIRED, cfg(),
+        )
+        self.assertEqual([s["pr"] for s in out["solo"]], [3, 5])
+        self.assertIn("waits a tick", out["excluded"][4])
+
     def test_slots_are_free_rollups_whatever_the_queue_depth(self):
         # B1: the queue's depth never gates a rollup, which runs its own CI
         # for an hour before it enqueues.
