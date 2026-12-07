@@ -12,6 +12,9 @@ import EvalCreatePage from "../EvalCreatePage";
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   axiosGet: vi.fn(),
+  axiosPost: vi.fn(),
+  useParams: vi.fn(() => ({ draftId: "draft-1" })),
+  useAuthContext: vi.fn(() => ({ role: "Owner" })),
   updateMutate: vi.fn(),
   updateMutateAsync: vi.fn(),
 }));
@@ -21,7 +24,7 @@ vi.mock("react-router", async (importActual) => {
   return {
     ...actual,
     useNavigate: () => mocks.navigate,
-    useParams: () => ({ draftId: "draft-1" }),
+    useParams: mocks.useParams,
   };
 });
 
@@ -30,7 +33,7 @@ vi.mock("notistack", () => ({
 }));
 
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "owner" }),
+  useAuthContext: mocks.useAuthContext,
 }));
 
 vi.mock("src/hooks/useDeploymentMode", () => ({
@@ -53,15 +56,10 @@ vi.mock("src/hooks/useErrorLocalization", () => ({
   useErrorLocalizationAvailable: () => true,
 }));
 
-vi.mock("src/utils/rolePermissionMapping", () => ({
-  PERMISSIONS: { EDIT_CREATE_DELETE_EVALS: "edit" },
-  RolePermission: { EVALS: { edit: { owner: true } } },
-}));
-
 vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => mocks.axiosGet(...args),
-    post: vi.fn(),
+    post: mocks.axiosPost,
   },
   endpoints: {
     develop: {
@@ -146,9 +144,27 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
   ),
 }));
 
+describe("EvalCreatePage permissions", () => {
+  it.each(["Viewer", "workspace_viewer"])(
+    "shows a permission message without creating a draft for %s",
+    (role) => {
+      mocks.useParams.mockReturnValue({});
+      mocks.useAuthContext.mockReturnValue({ role });
+      render(<EvalCreatePage />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "You don't have permission to create or edit evaluations.",
+      );
+      expect(mocks.axiosPost).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("Unit: EvalCreatePage custom tags", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useParams.mockReturnValue({ draftId: "draft-1" });
     mocks.updateMutateAsync.mockReset().mockResolvedValue({});
     mocks.axiosGet.mockResolvedValue({
       data: {

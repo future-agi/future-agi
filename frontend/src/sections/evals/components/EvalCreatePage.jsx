@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Breadcrumbs,
   Button,
@@ -211,11 +212,23 @@ const withoutJevFields = (payload) => {
 };
 
 const EvalCreatePage = () => {
-  const { draftId: urlDraftId } = useParams();
-  const navigate = useNavigate();
-  const { role } = useAuthContext();
+  const { role, loading } = useAuthContext();
+  if (loading) return null;
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  if (canEditEvals !== true) {
+    return (
+      <Alert severity="info">
+        You don&apos;t have permission to create or edit evaluations.
+      </Alert>
+    );
+  }
+  return <EvalCreateForm />;
+};
+
+function EvalCreateForm() {
+  const { draftId: urlDraftId } = useParams();
+  const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
   // Turing models or agent evals as available before the fetch resolves.
@@ -839,8 +852,7 @@ const EvalCreatePage = () => {
   // Single evals require a successful test run before save. Composites
   // don't have a test flow in the create page — their children already exist
   // and can be tested individually.
-  const canSave =
-    canEditEvals && (mode === "single" ? canSaveSingle : canSaveComposite);
+  const canSave = mode === "single" ? canSaveSingle : canSaveComposite;
 
   if (capabilitiesLoading) {
     return null;
@@ -1504,14 +1516,10 @@ const EvalCreatePage = () => {
                   const testDisabled =
                     isTesting ||
                     !hasTestInput ||
-                    !canEditEvals ||
                     (mode !== "composite" && !!jevBlockedReason);
 
                   let testDisabledReason = "";
-                  if (!canEditEvals) {
-                    testDisabledReason =
-                      "You don't have permission to create or edit evaluations.";
-                  } else if (mode !== "composite" && jevBlockedReason) {
+                  if (mode !== "composite" && jevBlockedReason) {
                     testDisabledReason = jevBlockedReason;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
@@ -1576,10 +1584,7 @@ const EvalCreatePage = () => {
                 {(() => {
                   const saveDisabled = isLoading || !canSave;
                   let saveDisabledReason = "";
-                  if (!canEditEvals) {
-                    saveDisabledReason =
-                      "You don't have permission to create or edit evaluations.";
-                  } else if (isLoading) {
+                  if (isLoading) {
                     saveDisabledReason = "Save is already in progress.";
                   } else if (mode === "composite") {
                     if (!compositeName.trim()) {
@@ -1669,6 +1674,6 @@ const EvalCreatePage = () => {
       />
     </Box>
   );
-};
+}
 
 export default EvalCreatePage;
