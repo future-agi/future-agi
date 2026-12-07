@@ -820,13 +820,17 @@ def answer(
         )
     from ee.agenthub.insights.llm import THINKING, chat_json
 
+    # A call has no user: for calls the prompt names calls and no users.
+    of_calls = getattr(run, "unit", "") == "calls"
     lines = []
     for c in result["categories"]:
         st = c["stats"]
         indent = "  " if c.get("level") == 2 else ""
         lines.append(
-            f"{indent}[{c['id']}] {c['name']}: {st['count']} ({round(st['share'] * 100)}%), "
-            f"{st.get('users', 0)} users, failure {round((st.get('failure_rate') or 0) * 100)}%, "
+            f"{indent}[{c['id']}] {c['name']}: {st['count']}{' calls' if of_calls else ''} "
+            f"({round(st['share'] * 100)}%), "
+            f"{'' if of_calls else str(st.get('users', 0)) + ' users, '}"
+            f"failure {round((st.get('failure_rate') or 0) * 100)}%, "
             f"unresolved {round((st.get('unresolved_rate') or 0) * 100)}%"
         )
     examples = [
@@ -838,8 +842,13 @@ def answer(
     )
     prompt = (
         f"Report question: {run.settings.get('question', '')}\n"
-        f"Totals: {result['totals'].get('count')} analysed, {result['totals'].get('users')} users.\n"
-        "Categories:\n"
+        f"Totals: {result['totals'].get('count')} "
+        + (
+            "calls analysed.\n"
+            if of_calls
+            else f"analysed, {result['totals'].get('users')} users.\n"
+        )
+        + "Categories:\n"
         + "\n".join(lines)
         + "\n\nExamples:\n"
         + "\n".join(examples)

@@ -1353,6 +1353,11 @@ import type {
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
   RunExportV3RequestApi,
+  RunInsightConfigApi,
+  RunInsightEstimateResponseApi,
+  RunInsightLaunchApi,
+  RunInsightPreviewApi,
+  RunInsightRunResponseApi,
   RunLimitRefusalApi,
   RunNewEvalsOnTestExecutionApi,
   RunNewEvalsResponseApi,
@@ -1567,6 +1572,7 @@ import type {
   SimulateV3TestExecutionSandboxLogsParams,
   SimulateV3TestExecutionTracesParams,
   SimulateV3TestExecutionTrialRoutesParams,
+  SimulateV3TestExecutionsInsightsRunsUnitsListParams,
   SimulationEvidenceRequestApi,
   SimulationEvidenceResponseApi,
   SimulationPreviewErrorApi,
@@ -101520,6 +101526,989 @@ export const simulateV3TestExecutionExport = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(runExportV3RequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse200 = {
+  data: InsightConfigListResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponseSuccess =
+  simulateV3TestExecutionsInsightsConfigsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsConfigsListResponseError = (
+  | simulateV3TestExecutionsInsightsConfigsListResponse400
+  | simulateV3TestExecutionsInsightsConfigsListResponse402
+  | simulateV3TestExecutionsInsightsConfigsListResponse403
+  | simulateV3TestExecutionsInsightsConfigsListResponse404
+  | simulateV3TestExecutionsInsightsConfigsListResponse429
+  | simulateV3TestExecutionsInsightsConfigsListResponse500
+  | simulateV3TestExecutionsInsightsConfigsListResponse503
+  | simulateV3TestExecutionsInsightsConfigsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsListResponse =
+  | simulateV3TestExecutionsInsightsConfigsListResponseSuccess
+  | simulateV3TestExecutionsInsightsConfigsListResponseError;
+
+export const getSimulateV3TestExecutionsInsightsConfigsListUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/`;
+};
+
+/**
+ * The run's saved reports, newest first, with their latest report.
+ */
+export const simulateV3TestExecutionsInsightsConfigsList = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsConfigsListResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsConfigsListResponse>(
+    getSimulateV3TestExecutionsInsightsConfigsListUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse200 = {
+  data: InsightConfigResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponseSuccess =
+  simulateV3TestExecutionsInsightsConfigsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsConfigsCreateResponseError = (
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse400
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse402
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse403
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse404
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse409
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse429
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse500
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse503
+  | simulateV3TestExecutionsInsightsConfigsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse =
+  | simulateV3TestExecutionsInsightsConfigsCreateResponseSuccess
+  | simulateV3TestExecutionsInsightsConfigsCreateResponseError;
+
+export const getSimulateV3TestExecutionsInsightsConfigsCreateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/`;
+};
+
+/**
+ * Save a report's setup over this run's calls, without running it.
+ */
+export const simulateV3TestExecutionsInsightsConfigsCreate = async (
+  testExecutionId: string,
+  runInsightConfigApi: RunInsightConfigApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsConfigsCreateResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsConfigsCreateResponse>(
+    getSimulateV3TestExecutionsInsightsConfigsCreateUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runInsightConfigApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse200 = {
+  data: InsightConfigResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponseSuccess =
+  simulateV3TestExecutionsInsightsConfigsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsConfigsReadResponseError = (
+  | simulateV3TestExecutionsInsightsConfigsReadResponse400
+  | simulateV3TestExecutionsInsightsConfigsReadResponse402
+  | simulateV3TestExecutionsInsightsConfigsReadResponse403
+  | simulateV3TestExecutionsInsightsConfigsReadResponse404
+  | simulateV3TestExecutionsInsightsConfigsReadResponse429
+  | simulateV3TestExecutionsInsightsConfigsReadResponse500
+  | simulateV3TestExecutionsInsightsConfigsReadResponse503
+  | simulateV3TestExecutionsInsightsConfigsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse =
+  | simulateV3TestExecutionsInsightsConfigsReadResponseSuccess
+  | simulateV3TestExecutionsInsightsConfigsReadResponseError;
+
+export const getSimulateV3TestExecutionsInsightsConfigsReadUrl = (
+  testExecutionId: string,
+  configId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/${configId}/`;
+};
+
+export const simulateV3TestExecutionsInsightsConfigsRead = async (
+  testExecutionId: string,
+  configId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsConfigsReadResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsConfigsReadResponse>(
+    getSimulateV3TestExecutionsInsightsConfigsReadUrl(
+      testExecutionId,
+      configId,
+    ),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse200 = {
+  data: InsightConfigResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponseSuccess =
+  simulateV3TestExecutionsInsightsConfigsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponseError = (
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse400
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse402
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse403
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse404
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse429
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse500
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponse503
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsDeleteResponse =
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponseSuccess
+  | simulateV3TestExecutionsInsightsConfigsDeleteResponseError;
+
+export const getSimulateV3TestExecutionsInsightsConfigsDeleteUrl = (
+  testExecutionId: string,
+  configId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/${configId}/`;
+};
+
+/**
+ * Delete a saved report and hide its runs.
+ */
+export const simulateV3TestExecutionsInsightsConfigsDelete = async (
+  testExecutionId: string,
+  configId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsConfigsDeleteResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsConfigsDeleteResponse>(
+    getSimulateV3TestExecutionsInsightsConfigsDeleteUrl(
+      testExecutionId,
+      configId,
+    ),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse200 = {
+  data: RunInsightEstimateResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponseSuccess =
+  simulateV3TestExecutionsInsightsEstimateCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsEstimateCreateResponseError = (
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse400
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse402
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse403
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse404
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse409
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse429
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse500
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse503
+  | simulateV3TestExecutionsInsightsEstimateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse =
+  | simulateV3TestExecutionsInsightsEstimateCreateResponseSuccess
+  | simulateV3TestExecutionsInsightsEstimateCreateResponseError;
+
+export const getSimulateV3TestExecutionsInsightsEstimateCreateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/estimate/`;
+};
+
+/**
+ * How many calls a report reads (all of them) and what it costs, for
+the engine a launch would use.
+ */
+export const simulateV3TestExecutionsInsightsEstimateCreate = async (
+  testExecutionId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsEstimateCreateResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsEstimateCreateResponse>(
+    getSimulateV3TestExecutionsInsightsEstimateCreateUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse200 = {
+  data: InsightPreviewResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponseSuccess =
+  simulateV3TestExecutionsInsightsPreviewCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsPreviewCreateResponseError = (
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse400
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse402
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse403
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse404
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse409
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse429
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse500
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse503
+  | simulateV3TestExecutionsInsightsPreviewCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse =
+  | simulateV3TestExecutionsInsightsPreviewCreateResponseSuccess
+  | simulateV3TestExecutionsInsightsPreviewCreateResponseError;
+
+export const getSimulateV3TestExecutionsInsightsPreviewCreateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/preview/`;
+};
+
+/**
+ * What a report reads from up to three of the run's calls, on the
+built-in engine whether or not an agent is configured.
+ */
+export const simulateV3TestExecutionsInsightsPreviewCreate = async (
+  testExecutionId: string,
+  runInsightPreviewApi: RunInsightPreviewApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsPreviewCreateResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsPreviewCreateResponse>(
+    getSimulateV3TestExecutionsInsightsPreviewCreateUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runInsightPreviewApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse200 = {
+  data: InsightRunCreatedResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponseSuccess =
+  simulateV3TestExecutionsInsightsRunsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsRunsCreateResponseError = (
+  | simulateV3TestExecutionsInsightsRunsCreateResponse400
+  | simulateV3TestExecutionsInsightsRunsCreateResponse402
+  | simulateV3TestExecutionsInsightsRunsCreateResponse403
+  | simulateV3TestExecutionsInsightsRunsCreateResponse404
+  | simulateV3TestExecutionsInsightsRunsCreateResponse409
+  | simulateV3TestExecutionsInsightsRunsCreateResponse429
+  | simulateV3TestExecutionsInsightsRunsCreateResponse500
+  | simulateV3TestExecutionsInsightsRunsCreateResponse503
+  | simulateV3TestExecutionsInsightsRunsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsRunsCreateResponse =
+  | simulateV3TestExecutionsInsightsRunsCreateResponseSuccess
+  | simulateV3TestExecutionsInsightsRunsCreateResponseError;
+
+export const getSimulateV3TestExecutionsInsightsRunsCreateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/runs/`;
+};
+
+/**
+ * Start a report over every finished call of the run.
+ */
+export const simulateV3TestExecutionsInsightsRunsCreate = async (
+  testExecutionId: string,
+  runInsightLaunchApi: RunInsightLaunchApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsRunsCreateResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsRunsCreateResponse>(
+    getSimulateV3TestExecutionsInsightsRunsCreateUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runInsightLaunchApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse200 = {
+  data: RunInsightRunResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponseSuccess =
+  simulateV3TestExecutionsInsightsRunsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsRunsReadResponseError = (
+  | simulateV3TestExecutionsInsightsRunsReadResponse400
+  | simulateV3TestExecutionsInsightsRunsReadResponse402
+  | simulateV3TestExecutionsInsightsRunsReadResponse403
+  | simulateV3TestExecutionsInsightsRunsReadResponse404
+  | simulateV3TestExecutionsInsightsRunsReadResponse429
+  | simulateV3TestExecutionsInsightsRunsReadResponse500
+  | simulateV3TestExecutionsInsightsRunsReadResponse503
+  | simulateV3TestExecutionsInsightsRunsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsRunsReadResponse =
+  | simulateV3TestExecutionsInsightsRunsReadResponseSuccess
+  | simulateV3TestExecutionsInsightsRunsReadResponseError;
+
+export const getSimulateV3TestExecutionsInsightsRunsReadUrl = (
+  testExecutionId: string,
+  runId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/runs/${runId}/`;
+};
+
+/**
+ * A report's progress while it works, and its findings once done.
+ */
+export const simulateV3TestExecutionsInsightsRunsRead = async (
+  testExecutionId: string,
+  runId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsRunsReadResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsRunsReadResponse>(
+    getSimulateV3TestExecutionsInsightsRunsReadUrl(testExecutionId, runId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse200 = {
+  data: InsightAskResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponseSuccess =
+  simulateV3TestExecutionsInsightsRunsAskCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponseError = (
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse400
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse402
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse403
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse404
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse429
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse500
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponse503
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsRunsAskCreateResponse =
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponseSuccess
+  | simulateV3TestExecutionsInsightsRunsAskCreateResponseError;
+
+export const getSimulateV3TestExecutionsInsightsRunsAskCreateUrl = (
+  testExecutionId: string,
+  runId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/runs/${runId}/ask/`;
+};
+
+/**
+ * A question about a finished report: the same sequence as Observe's.
+ */
+export const simulateV3TestExecutionsInsightsRunsAskCreate = async (
+  testExecutionId: string,
+  runId: string,
+  insightAskApi: InsightAskApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsRunsAskCreateResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsRunsAskCreateResponse>(
+    getSimulateV3TestExecutionsInsightsRunsAskCreateUrl(testExecutionId, runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(insightAskApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse200 = {
+  data: InsightUnitsResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponseSuccess =
+  simulateV3TestExecutionsInsightsRunsUnitsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponseError = (
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse400
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse402
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse403
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse404
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse429
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse500
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponse503
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsRunsUnitsListResponse =
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponseSuccess
+  | simulateV3TestExecutionsInsightsRunsUnitsListResponseError;
+
+export const getSimulateV3TestExecutionsInsightsRunsUnitsListUrl = (
+  testExecutionId: string,
+  runId: string,
+  params?: SimulateV3TestExecutionsInsightsRunsUnitsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/v3/test-executions/${testExecutionId}/insights/runs/${runId}/units/?${stringifiedParams}`
+    : `/simulate/v3/test-executions/${testExecutionId}/insights/runs/${runId}/units/`;
+};
+
+export const simulateV3TestExecutionsInsightsRunsUnitsList = async (
+  testExecutionId: string,
+  runId: string,
+  params?: SimulateV3TestExecutionsInsightsRunsUnitsListParams,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsRunsUnitsListResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsRunsUnitsListResponse>(
+    getSimulateV3TestExecutionsInsightsRunsUnitsListUrl(
+      testExecutionId,
+      runId,
+      params,
+    ),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

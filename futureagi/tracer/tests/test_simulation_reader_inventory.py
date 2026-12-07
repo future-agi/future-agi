@@ -2945,10 +2945,16 @@ ENTRY_POINTS = {
     "simulation_project_of": (None, frozenset({"simulate/services/run_traces_v3.py"})),
     # The launcher makes or reads the hidden project of the agent one run is bound
     # to, in that run's organisation, so it can send the project's name and find the
-    # agent's key by the project's workspace. It reads no span.
+    # agent's key by the project's workspace. It reads no span. A report over a
+    # run's calls is kept in that project and takes it here, reading no span.
     "ensure_simulation_project": (
         None,
-        frozenset({"simulate/services/hosted_harness_gateway.py"}),
+        frozenset(
+            {
+                "simulate/services/hosted_harness_gateway.py",
+                "tracer/services/run_insights.py",
+            }
+        ),
     ),
 }
 
