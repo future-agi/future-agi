@@ -31,10 +31,10 @@ def test_release_archive_preserves_empty_and_nested_files():
 
 
 def test_world_tables_reads_a_table_whose_name_needs_quoting(tmp_path):
-    name = 'x"; DROP TABLE y; --'
+    name = 'x" y; z'
     path = tmp_path / "world.sqlite"
     connection = sqlite3.connect(path)
-    quoted = '"x""; DROP TABLE y; --"'
+    quoted = '"x"" y; z"'
     connection.execute(f"CREATE TABLE {quoted} (id INTEGER, label TEXT)")
     connection.execute(f"INSERT INTO {quoted} VALUES (1, 'one')")
     connection.execute("CREATE TABLE y (id INTEGER)")
@@ -64,8 +64,8 @@ def test_world_tables_reads_a_table_whose_name_needs_quoting(tmp_path):
 def test_world_table_identifiers_are_quoted_and_must_be_non_empty_without_nul():
     assert releases._sqlite_identifier("plain") == '"plain"'
     assert releases._sqlite_identifier('a "b"') == '"a ""b"""'
-    hostile = 'x"; DROP TABLE y; --'
-    assert releases._sqlite_identifier(hostile) == '"x""; DROP TABLE y; --"'
+    quoted_name = 'x" y; z'
+    assert releases._sqlite_identifier(quoted_name) == '"x"" y; z"'
     for name in ("", "a\x00b"):
         with pytest.raises(HostedHarnessError) as error:
             releases._sqlite_identifier(name)
