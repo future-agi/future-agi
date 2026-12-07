@@ -316,9 +316,7 @@ class TestLogIngestionOwnerConflict:
         ]
         if quarantined:
             assert count == 0
-            assert [r["reason"] for r in _conflicts(records)] == [
-                "key_only_counter_id"
-            ]
+            assert [r["reason"] for r in _conflicts(records)] == ["key_only_counter_id"]
             assert not key_only
         else:
             assert count == 1

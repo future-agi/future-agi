@@ -574,7 +574,7 @@ def _group_by_org(logs):
     key_ids = {
         entry.get("auth_key_id") or entry.get("api_key_id") for entry in entries
     } - {None, ""}
-    key_orgs = {}
+    key_orgs: dict[str, dict[str, Organization]] = {}
     # The orgs of every live (not deleted) key with each id. Live ids are
     # unique, so more than one org for an id is ambiguous and never used.
     for api_key in AgentccAPIKey.no_workspace_objects.filter(
@@ -628,7 +628,7 @@ def _group_by_org(logs):
             )
             continue
         if owners:
-            org = next(iter(owners.values()))
+            org: Organization | None = next(iter(owners.values()))
             if not claims:
                 # Nothing on the entry confirms the key's org: stored, counted.
                 key_only += 1
