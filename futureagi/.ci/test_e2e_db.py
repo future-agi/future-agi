@@ -1057,8 +1057,48 @@ if pathlib.Path("applied").exists():
 """
 
 
+# A manage.py that leaves through the process-exit helper after a normal
+# return, as the real one does: os._exit, so nothing after run_path runs.
+FAKE_PROCESS_EXIT = """
+import os, sys
+def exit_without_finalization(code=0):
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+"""
+FAKE_MANAGE_WITH_EXIT_HELPER = (
+    FAKE_MANAGE
+    + """
+from tfc.process_exit import exit_without_finalization
+exit_without_finalization(0)
+"""
+)
+
+
 class BoundaryTest(Workspace):
     """The scratch migrate stops where post_migrate would be sent."""
+
+    def use_exit_helper(self):
+        (self.dir / "tfc").mkdir()
+        (self.dir / "tfc/__init__.py").write_text("")
+        (self.dir / "tfc/process_exit.py").write_text(FAKE_PROCESS_EXIT)
+        (self.dir / "manage.py").write_text(FAKE_MANAGE_WITH_EXIT_HELPER)
+
+    def test_with_the_exit_helper_a_migrate_that_reaches_post_migrate_exits_0(self):
+        self.use_exit_helper()
+        (self.dir / "applied").write_text("")
+        result = self.run_boundary()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.dir / "sent").exists())
+
+    def test_with_the_exit_helper_a_migrate_that_never_reaches_post_migrate_fails(
+        self,
+    ):
+        # Without the check before the helper's exit, this would leave 0.
+        self.use_exit_helper()
+        result = self.run_boundary()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("without reaching post_migrate", result.stderr)
 
     def setUp(self):
         super().setUp()
