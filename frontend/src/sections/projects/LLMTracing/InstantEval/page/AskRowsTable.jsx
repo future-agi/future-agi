@@ -203,26 +203,34 @@ export default function AskRowsTable({
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
   const { inHub } = useInsightsHub();
-  // Hub only: how many rows are shown, back to the first page for each new
-  // selection (`resetKey`), in the same render.
+  // Hub only: how many rows are shown, back to the first page on every
+  // change of selection (`resetKey`), clearing it included, in the same
+  // render.
   const pageKey = resetKey ?? filterLabel;
   const [shown, setShown] = useState({ key: pageKey, rows: FIRST_ROWS });
+  if (shown.key !== pageKey) setShown({ key: pageKey, rows: FIRST_ROWS });
   const visible = shown.key === pageKey ? shown.rows : FIRST_ROWS;
   const limit = inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS;
+  // The rows on screen: fewer than `limit` while (or after failing) to read
+  // the next page.
+  const onScreen = Math.min(limit, records.length);
   const canShowMore =
-    inHub && limit < TABLE_MAX_ROWS && (limit < records.length || hasMore);
+    inHub &&
+    onScreen < TABLE_MAX_ROWS &&
+    (onScreen < records.length || hasMore);
   // "Show 25 more", or fewer when fewer are left.
   const left =
-    (hasMore ? Math.max(count, records.length) : records.length) - limit;
+    (hasMore ? Math.max(count, records.length) : records.length) - onScreen;
   const moreCount = Math.min(
     MORE_ROWS,
-    TABLE_MAX_ROWS - limit,
+    TABLE_MAX_ROWS - onScreen,
     left > 0 ? left : MORE_ROWS,
   );
   const showMore = () => {
-    const next = limit + MORE_ROWS;
+    const next = Math.min(onScreen + MORE_ROWS, TABLE_MAX_ROWS);
     setShown({ key: pageKey, rows: next });
-    // Past the rows loaded so far, read the server's next page.
+    // Past the rows loaded so far, read the server's next page (again, if
+    // it failed).
     if (next > records.length && hasMore) onLoadMore?.();
   };
 

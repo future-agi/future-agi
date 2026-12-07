@@ -38,7 +38,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 
 import AskRunView from "../AskRunView";
-import { FIRST_ROWS, MORE_ROWS } from "../AskRowsTable";
+import AskRowsTable, { FIRST_ROWS, MORE_ROWS } from "../AskRowsTable";
 import { ROWS_PAGE } from "../useAskRows";
 import { summarizeRecords } from "../viz/askSummary";
 import {
@@ -192,7 +192,41 @@ describe("the hub's answers table", () => {
     expect(shownRows()).toBe(40);
   });
 
-  it("goes back to 10 rows for a new selection", async () => {
+  it("shows 25 more of the rows on screen after a next page fails", () => {
+    // The next page is asked for and never arrives.
+    const loadMore = vi.fn();
+    const rowsOf = (n) => Array.from({ length: n }, (_, i) => row(i));
+    const view = (records) => (
+      <InsightsHubContext.Provider value={HUB}>
+        <ThemeProvider theme={theme}>
+          <AskRowsTable
+            records={records}
+            questions={[QUESTION]}
+            unit="sessions"
+            onOpen={() => {}}
+            total={120}
+            hasMore
+            onLoadMore={loadMore}
+          />
+        </ThemeProvider>
+      </InsightsHubContext.Provider>
+    );
+    const { rerender } = render(view(rowsOf(50)));
+    const more = () =>
+      within(table()).getByRole("button", { name: "Show 25 more" });
+    fireEvent.click(more());
+    expect(shownRows()).toBe(35);
+    fireEvent.click(more());
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    expect(shownRows()).toBe(50);
+    // Show again asks for the page again, for 25 more than are shown.
+    fireEvent.click(more());
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    rerender(view(rowsOf(100)));
+    expect(shownRows()).toBe(75);
+  });
+
+  it("goes back to 10 rows for a new selection, and when it is cleared", async () => {
     http.get.mockImplementation((url, { params }) =>
       Promise.resolve(
         params.answer === "No"
@@ -204,19 +238,33 @@ describe("the hub's answers table", () => {
             ),
       ),
     );
+    // What the user sees: 10 → 35 → 10 → 10.
     renderRun(runOf());
-    await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
+    await waitFor(() => expect(shownRows()).toBe(10));
     fireEvent.click(
-      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+      within(table()).getByRole("button", { name: "Show 25 more" }),
     );
-    expect(shownRows()).toBe(FIRST_ROWS + MORE_ROWS);
+    expect(shownRows()).toBe(35);
     fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
     await waitFor(() =>
       expect(
         within(table()).getByText("No · Was the issue resolved?"),
       ).toBeInTheDocument(),
     );
-    await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
+    await waitFor(() => expect(shownRows()).toBe(10));
+    // Clear the selection: the whole run again, from its first 10.
+    fireEvent.click(
+      within(table())
+        .getByText("No · Was the issue resolved?")
+        .closest(".MuiChip-root")
+        .querySelector(".MuiChip-deleteIcon"),
+    );
+    await waitFor(() =>
+      expect(
+        within(table()).queryByText("No · Was the issue resolved?"),
+      ).toBeNull(),
+    );
+    await waitFor(() => expect(shownRows()).toBe(10));
   });
 
   it("keeps the 50-row pages on Observe", async () => {

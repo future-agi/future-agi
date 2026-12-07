@@ -391,7 +391,9 @@ function CountGrid({ grid, onSelect, unit, sample }) {
     seriesColor(theme, COUNT_SERIES),
     theme.palette.mode,
   );
-  const { rows, columns, cells } = grid;
+  const { rows, columns, cells, overall } = grid;
+  // Totals and the scale cover the cells shown (a long run shows its last 31
+  // days), and say so when some are not.
   const stats = useMemo(() => {
     const nAt = (row, col) => cells.get(`${row.key}|${col.key}`)?.n || 0;
     const rowTotals = rows.map((row) =>
@@ -400,14 +402,18 @@ function CountGrid({ grid, onSelect, unit, sample }) {
     const colTotals = columns.map((col) =>
       rows.reduce((sum, row) => sum + nAt(row, col), 0),
     );
+    const all = rowTotals.reduce((sum, n) => sum + n, 0);
     return {
       rowTotals,
       colTotals,
-      all: rowTotals.reduce((sum, n) => sum + n, 0),
-      peak: Math.max(1, ...[...cells.values()].map((cell) => cell.n)),
-      colPeak: Math.max(1, ...colTotals),
+      all,
+      partial: all < overall.n,
+      peak: Math.max(
+        1,
+        ...rows.flatMap((row) => columns.map((col) => nAt(row, col))),
+      ),
     };
-  }, [rows, columns, cells]);
+  }, [rows, columns, cells, overall]);
   const cellW =
     width && columns.length
       ? (width - LABEL_COL - TOTAL_COL - columns.length * GRID_GAP) /
@@ -437,16 +443,16 @@ function CountGrid({ grid, onSelect, unit, sample }) {
           weekdayHour: "All weeks",
           modelDay: "All models",
         }[grid.pivot] || "All days",
+      // Totals are counted, not shaded: the legend's scale is per cell.
       paint: (c) => {
         const n = stats.colTotals[c];
-        if (!n) return { fill: alpha(theme.palette.text.disabled, 0.08) };
-        const fill = ramp[countLevel(n, stats.colPeak)];
-        const text = cellW >= TOTAL_FITS ? formatCount(n) : null;
+        const fill = alpha(theme.palette.text.disabled, 0.08);
+        const text = n && cellW >= TOTAL_FITS ? formatCount(n) : null;
         return { fill, text, ink: text ? inkFor(fill) : null };
       },
       describe: (c) =>
         `${columns[c].title}: ${formatCount(stats.colTotals[c])} ${plural}`,
-      rightText: formatCount(stats.all),
+      rightText: `${formatCount(stats.all)}${stats.partial ? " shown" : ""}`,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [stats, columns, cellW, theme, inkFor, plural],
@@ -483,7 +489,7 @@ function CountGrid({ grid, onSelect, unit, sample }) {
           colLabelAt="top"
           rightText={(r) => formatCount(stats.rowTotals[r])}
           footer={footer}
-          ariaLabel={`${title} by ${byWhatOf(grid)}, ${formatCount(stats.all)} in all`}
+          ariaLabel={`${title} by ${byWhatOf(grid)}, ${formatCount(stats.all)} ${stats.partial ? `shown of ${formatCount(overall.n)}` : "in all"}`}
         />
       )}
       <Stack
@@ -876,40 +882,46 @@ export default function AskHeatmap({
   );
   if (!question) return null;
   const plural = (UNITS[unit] || UNITS.sessions).plural;
-  // Count needs rows, not answers.
-  if (
+  // Count needs rows, not answers: the share grids need a cell with enough
+  // answers.
+  const anyCell = (test) =>
+    grid.rows.some((row) =>
+      grid.columns.some((column) =>
+        test(grid.cells.get(`${row.key}|${column.key}`)),
+      ),
+    );
+  const notEnough =
     pivot === "dayHour" &&
     !counting &&
-    !grid.rows.some((row) =>
-      grid.columns.some(
-        (column) =>
-          (grid.cells.get(`${row.key}|${column.key}`)?.answered || 0) >=
-          SMALL_N,
-      ),
-    )
-  )
+    !anyCell((cell) => (cell?.answered || 0) >= SMALL_N);
+  const notEnoughBody = notEnough ? (
+    <Stack spacing={1} alignItems="flex-start">
+      <Typography variant="subtitle2">
+        Not enough answers for time patterns
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        Each time cell needs at least {SMALL_N} answers. Use the timeline and
+        answer split for now.
+        {!onReadMore &&
+          !running &&
+          " Start a new question with a larger scope to read more."}
+      </Typography>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onReadMore}
+        disabled={!onReadMore || running || readingMore}
+      >
+        Read more
+      </Button>
+    </Stack>
+  ) : null;
+  // In the hub the card keeps its Colour menu while there are rows to count.
+  const countable = notEnough && inHub && anyCell((cell) => cell?.n > 0);
+  if (notEnough && !countable)
     return (
       <VizCard title="Heatmap" label="Heatmap of answers">
-        <Stack spacing={1} alignItems="flex-start">
-          <Typography variant="subtitle2">
-            Not enough answers for time patterns
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Each time cell needs at least {SMALL_N} answers. Use the timeline
-            and answer split for now.
-            {!onReadMore &&
-              !running &&
-              " Start a new question with a larger scope to read more."}
-          </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={onReadMore}
-            disabled={!onReadMore || running || readingMore}
-          >
-            Read more
-          </Button>
-        </Stack>
+        {notEnoughBody}
       </VizCard>
     );
   const run = runTally(summary, question);
@@ -935,7 +947,8 @@ export default function AskHeatmap({
 
   let body;
   if (kind === "time") {
-    if (!grid?.rows.length)
+    if (notEnough) body = notEnoughBody;
+    else if (!grid?.rows.length)
       body = (
         <Typography variant="body1" color="text.secondary">
           No {plural} to place yet.
@@ -995,7 +1008,7 @@ export default function AskHeatmap({
     <VizCard
       title="Heatmap"
       label="Heatmap of answers"
-      caption={caption}
+      caption={notEnough ? undefined : caption}
       action={
         <>
           <TextField

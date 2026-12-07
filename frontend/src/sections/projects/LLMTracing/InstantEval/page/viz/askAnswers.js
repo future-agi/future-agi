@@ -73,11 +73,16 @@ export function defaultAnswer(question, records = []) {
 }
 
 /**
- * The answer you want less of: "No" for a yes/no question. A category
- * question names none, so its answers are never marked as better or worse.
+ * The answer you want less of, only when the question names it
+ * (`problemAnswer`, one of its labels). Otherwise no answer is marked as
+ * better or worse: "No" is not always the bad one ("Is this a repeat
+ * customer?").
  */
 export const problemAnswer = (question) =>
-  question && isYesNo(question) ? "No" : null;
+  question?.problemAnswer &&
+  questionLabels(question).includes(question.problemAnswer)
+    ? question.problemAnswer
+    : null;
 
 /** The question being coloured, and the answer in focus (or the default). */
 export function resolveFocus(focus, questions, records) {

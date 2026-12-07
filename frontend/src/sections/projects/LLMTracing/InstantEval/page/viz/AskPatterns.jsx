@@ -65,7 +65,8 @@ const DIMENSION_ICON = {
 const qText = (q) =>
   q < 0.001 ? "q < 0.001" : `q = ${q.toFixed(q < 0.01 ? 3 : 2)}`;
 
-// The group's share against the rest, on one 0–100% track.
+// The group's share against the rest (in the hub, the whole run), on one
+// 0–100% track.
 function ShareTrack({ rate, restRate, color }) {
   const theme = useTheme();
   return (
@@ -128,16 +129,17 @@ const TONE = {
   flat: { color: "text.secondary", bgcolor: "action.hover" },
 };
 
-// The group's share against the rest's, in points: "+12", "−8".
+// The group's share against the whole run's, in points: "+12", "−8".
 function DeltaChip({ pattern, problem }) {
-  const points = Math.round(Math.abs(pattern.delta) * 100);
-  const text = `${pattern.delta > 0 ? "+" : "−"}${points}`;
-  const tone = deltaTone(pattern.label, pattern.delta, problem);
+  const delta = pattern.rate - pattern.overallRate;
+  const points = Math.round(Math.abs(delta) * 100);
+  const text = points ? `${delta > 0 ? "+" : "−"}${points}` : "0";
+  const tone = deltaTone(pattern.label, points ? delta : 0, problem);
   return (
     <Tooltip
       arrow
       describeChild
-      title={`${text} points vs ${formatShare(pattern.restRate)} ${pattern.restText}${tone === "flat" ? "" : ` (${tone})`}`}
+      title={`${text} points vs ${formatShare(pattern.overallRate)} overall${tone === "flat" ? "" : ` (${tone})`}`}
     >
       <Typography
         component="span"
@@ -224,6 +226,8 @@ function PatternRow({
       >
         <Typography
           variant="body2"
+          // Focusable in the hub, so the margin of error opens by keyboard.
+          tabIndex={hub ? 0 : undefined}
           sx={{
             flex: 1,
             minWidth: 0,
@@ -261,7 +265,7 @@ function PatternRow({
       </Tooltip>
       <ShareTrack
         rate={pattern.rate}
-        restRate={pattern.restRate}
+        restRate={hub ? pattern.overallRate : pattern.restRate}
         color={color}
       />
       {hub && <DeltaChip pattern={pattern} problem={problem} />}

@@ -871,10 +871,20 @@ export function findPatterns({
     t.q = qs[i];
   });
   let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
-  // The groups compared (one per group, whatever the labels tested), and
-  // those with a gap as big as a callout's that could still be chance: too
-  // few rows to tell, where a larger run would.
-  const groupsChecked = new Set(tests.map((t) => t.group.key)).size;
+  // The groups compared, whatever the answers (a run where every row gave
+  // the same answer still has them; a partition split in two is one
+  // comparison), and those with a gap as big as a callout's that could
+  // still be chance: too few rows to tell, where a larger run would.
+  const halves = new Map();
+  groups.forEach((g) => {
+    if (PARTITIONS.has(g.dimension))
+      halves.set(g.partition, [...(halves.get(g.partition) || []), g]);
+  });
+  const splitInTwo = [...halves.values()].filter(
+    (list) =>
+      list.length === 2 && list[0].answered + list[1].answered === total,
+  ).length;
+  const groupsChecked = groups.length - splitInTwo;
   const significant = new Set(passing.map((t) => t.group.key));
   const unclear = new Set(
     tests

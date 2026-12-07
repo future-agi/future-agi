@@ -1,17 +1,21 @@
 import React from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { seriesColor } from "src/theme/data-colors";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { answerColor } from "../../../results/answerColors";
+import { itemFromConfig } from "../../../useInstantEval";
+import { summaryQuestions } from "../../useAskRun";
 import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
 import { countLevel } from "../AskHeatmap";
 import { deltaTone } from "../AskPatterns";
 import { problemAnswer } from "../askAnswers";
 import { findPatterns, marginOfError } from "../askStats";
+import { normalizeQuestion } from "../askSummary";
 import { answerRamp } from "../vizParts";
 import {
   OUTAGE_COUNT,
@@ -86,40 +90,127 @@ function cellReader(svg) {
   };
 }
 
+// One row answering the Yes/No question, with no facets or users.
+const rowAt = (time, id, answer = "Yes") => ({
+  id,
+  unit: "sessions",
+  time: time.toISOString(),
+  user_id: "",
+  end_user_id: "",
+  label: "",
+  excerpt: "",
+  facets: {},
+  answers: { [RESOLVED]: { answer, status: "completed" } },
+});
 // Rows of one Yes/No question at 10 AM on a day of the run's week, with no
 // facets or users, so the only groups are the days.
 const rowsOn = (day, answers) =>
-  answers.map((answer, i) => ({
-    id: `day-${day}-${i}`,
-    unit: "sessions",
-    time: new Date(2026, 9, day, 10, i).toISOString(),
-    user_id: "",
-    end_user_id: "",
-    label: "",
-    excerpt: "",
-    facets: {},
-    answers: { [RESOLVED]: { answer, status: "completed" } },
-  }));
+  answers.map((answer, i) =>
+    rowAt(new Date(2026, 9, day, 10, i), `day-${day}-${i}`, answer),
+  );
 const times = (n, answer) => Array.from({ length: n }, () => answer);
+// The run's questions, the Yes/No one naming the answer you want less of.
+const withProblem = (answer) => [
+  { ...QUESTIONS[0], problemAnswer: answer },
+  QUESTIONS[1],
+];
+const DANGER = theme.palette.status.danger.solid;
+// The run's questions as its summary lists them.
+const SUMMARY = {
+  questions: QUESTIONS.map((q) => ({
+    config_id: q.configId,
+    question: q.question,
+    answer_type: q.answerType,
+    labels: q.labels,
+  })),
+};
+// The Yes/No question as saved, naming the answer you want less of.
+const savedWith = (answer) => ({
+  [RESOLVED]: itemFromConfig({
+    id: RESOLVED,
+    config: {
+      instant_eval: {
+        question: QUESTIONS[0].question,
+        answer_type: "yes_no",
+        labels: ["Yes", "No"],
+        problem_answer: answer,
+      },
+    },
+  }),
+});
 
 describe("the problem answer", () => {
-  it("is No for a Yes/No question and none for categories", () => {
-    expect(problemAnswer(QUESTIONS[0])).toBe("No");
+  it("comes from the run's summary or the saved question", () => {
+    const [fromSaved] = summaryQuestions(SUMMARY, savedWith("No"));
+    expect(problemAnswer(fromSaved)).toBe("No");
+    const named = { ...SUMMARY.questions[0], problem_answer: "Yes" };
+    const [fromRun] = summaryQuestions({ questions: [named] });
+    expect(problemAnswer(fromRun)).toBe("Yes");
+    expect(problemAnswer(normalizeQuestion(named))).toBe("Yes");
+    const [plain] = summaryQuestions(SUMMARY);
+    expect(plain).not.toHaveProperty("problemAnswer");
+    expect(problemAnswer(plain)).toBeNull();
+  });
+
+  it("is the answer the question names, never a guess", () => {
+    // "Did the agent fail?": Yes is the one you want less of.
+    expect(problemAnswer({ ...QUESTIONS[0], problemAnswer: "Yes" })).toBe(
+      "Yes",
+    );
+    expect(problemAnswer({ ...QUESTIONS[0], problemAnswer: "No" })).toBe("No");
+    // "Is this a repeat customer?" names none: neither answer is marked.
+    expect(problemAnswer(QUESTIONS[0])).toBeNull();
+    expect(
+      problemAnswer({ ...QUESTIONS[0], problemAnswer: "Maybe" }),
+    ).toBeNull();
     expect(problemAnswer(QUESTIONS[1])).toBeNull();
     expect(problemAnswer(null)).toBeNull();
   });
 });
 
 describe("AskTimeline in the hub", () => {
-  it("rings the problem answer, keeping each button's name", () => {
-    renderViz(AskTimeline);
-    const no = screen.getByRole("button", { name: /^No \d+% · \d+$/ });
-    const yes = screen.getByRole("button", { name: /^Yes \d+% · \d+$/ });
-    expect(no).toHaveAttribute("data-problem", "true");
-    expect(no.getAttribute("title")).toMatch(
-      /^Problem answer: the one you want less of\./,
-    );
-    expect(yes).not.toHaveAttribute("data-problem");
+  it.each([
+    ["Yes", "No"],
+    ["No", "Yes"],
+  ])(
+    "rings %s when the question names it, keeping each button's name",
+    (problem, other) => {
+      renderViz(AskTimeline, { questions: withProblem(problem) });
+      const ringed = screen.getByRole("button", {
+        name: new RegExp(`^${problem} \\d+% · \\d+$`),
+      });
+      const plain = screen.getByRole("button", {
+        name: new RegExp(`^${other} \\d+% · \\d+$`),
+      });
+      expect(ringed).toHaveAttribute("data-problem", "true");
+      expect(ringed.getAttribute("title")).toMatch(
+        /^Problem answer: the one you want less of\./,
+      );
+      const ring = { outline: `1.5px solid ${DANGER}` };
+      expect(ringed.firstElementChild).toHaveStyle(ring);
+      expect(plain).not.toHaveAttribute("data-problem");
+      expect(plain.firstElementChild).not.toHaveStyle(ring);
+    },
+  );
+
+  it("rings the answer the saved question names", () => {
+    renderViz(AskTimeline, {
+      questions: summaryQuestions(SUMMARY, savedWith("Yes")),
+    });
+    expect(
+      screen.getByRole("button", { name: /^Yes \d+% · \d+$/ }),
+    ).toHaveAttribute("data-problem", "true");
+    expect(
+      screen.getByRole("button", { name: /^No \d+% · \d+$/ }),
+    ).not.toHaveAttribute("data-problem");
+  });
+
+  it("rings nothing when the question names no problem answer", () => {
+    const { container } = renderViz(AskTimeline);
+    expect(container.querySelector("[data-problem]")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^No \d+% · \d+$/ }),
+    ).not.toHaveAttribute("title");
   });
 
   it("rings nothing for a category question", () => {
@@ -130,7 +221,10 @@ describe("AskTimeline in the hub", () => {
   });
 
   it("rings nothing on Observe", () => {
-    const { container } = renderViz(AskTimeline, { hub: false });
+    const { container } = renderViz(AskTimeline, {
+      hub: false,
+      questions: withProblem("No"),
+    });
     expect(container.querySelector("[data-problem]")).toBeNull();
     expect(
       screen.getByRole("button", { name: /^No \d+% · \d+$/ }),
@@ -141,14 +235,51 @@ describe("AskTimeline in the hub", () => {
 describe("AskPatterns in the hub", () => {
   const outageRow = () => screen.getByText(/2–5 PM/).closest("li");
 
-  it("gives each group a delta chip, red where the problem answer rises", () => {
+  // The run's share of "No"; the outage group is 9 "No" of 9.
+  const noShare = () => {
+    const answers = run.records.map((r) => r.answers[RESOLVED].answer);
+    return answers.filter((a) => a === "No").length / answers.length;
+  };
+
+  it("gives each group a delta chip against the whole run", () => {
     renderViz(AskPatterns);
     const chip = outageRow().querySelector("[data-delta]");
-    expect(chip).toHaveTextContent(/^\+\d+$/);
-    expect(chip.dataset.delta).toBe("worse");
-    expect(chip.getAttribute("title")).toMatch(/^\+\d+ points vs \d+% /);
-    // Good or bad is said in words too, not by colour alone.
-    expect(chip.getAttribute("title")).toMatch(/ \(worse\)$/);
+    const points = Math.round((1 - noShare()) * 100);
+    expect(chip).toHaveTextContent(new RegExp(`^\\+${points}$`));
+    expect(chip).toHaveAttribute(
+      "title",
+      `+${points} points vs ${Math.round(noShare() * 100)}% overall`,
+    );
+    // No problem answer named: neither good nor bad.
+    expect(chip.dataset.delta).toBe("flat");
+  });
+
+  it.each([
+    ["No", "worse"],
+    ["Yes", "better"],
+  ])(
+    "with %s as the problem answer, a rise in No reads %s",
+    (problem, tone) => {
+      renderViz(AskPatterns, { questions: withProblem(problem) });
+      const chip = outageRow().querySelector("[data-delta]");
+      expect(chip.dataset.delta).toBe(tone);
+      // Good or bad is said in words too, not by colour alone.
+      const title = chip.getAttribute("title");
+      expect(title).toMatch(new RegExp(` \\(${tone}\\)$`));
+    },
+  );
+
+  it("opens the margin of error from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderViz(AskPatterns);
+    const text = outageRow().querySelector("[title^='Margin of error']");
+    for (let i = 0; i < 40 && document.activeElement !== text; i += 1)
+      // eslint-disable-next-line no-await-in-loop
+      await user.tab();
+    expect(text).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Margin of error ±\d+ points/,
+    );
   });
 
   it("colours the chip by the problem answer and the sign", () => {
@@ -229,6 +360,35 @@ describe("AskPatterns in the hub", () => {
     expect(screen.queryByText(/Nothing stands out/)).toBeNull();
   });
 
+  it.each(["Yes", "No"])(
+    "counts the groups when every row answered %s",
+    (answer) => {
+      // Two days of 12 rows at 10 AM: one group a day (the day, its 10 AM
+      // stretch and its weekday are the same rows), and nothing to test.
+      const records = [
+        ...rowsOn(12, times(12, answer)),
+        ...rowsOn(13, times(12, answer)),
+      ];
+      const result = findPatterns({
+        records,
+        questions: [QUESTIONS[0]],
+        focus: { configId: RESOLVED, answer: null },
+        unit: "sessions",
+        window: run.window,
+      });
+      expect(result.tested).toBe(0);
+      expect(result.groupsChecked).toBe(2);
+      const { container } = renderViz(AskPatterns, {
+        records,
+        questions: [QUESTIONS[0]],
+      });
+      const lines = container.querySelectorAll("[data-quiet]");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toHaveTextContent(/^2 groups: no big difference$/);
+      expect(screen.queryByText("No groups to compare")).toBeNull();
+    },
+  );
+
   it("collapses groups too small to tell to one line", () => {
     // 1 "No" of 6 on one day against 9 of 18 on the next: a gap a callout
     // would have, on too few rows to rule out chance.
@@ -273,6 +433,28 @@ describe("AskPatterns in the hub", () => {
 });
 
 describe("AskHeatmap in the hub", () => {
+  // CellGrid's keyboard help, the end of every grid's name.
+  const KEYS =
+    "Use the arrow keys to move between cells and Enter to select one.";
+  const pickCount = () => {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Colour/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Count" }));
+  };
+  const neutral = answerRamp(seriesColor(theme, 7), "light");
+  const fillsOf = (svg) =>
+    [...svg.querySelectorAll("path[fill]")].map((path) =>
+      path.getAttribute("fill"),
+    );
+  // How many cells one fill paints, and the left edge of the first.
+  const painted = (svg, fill) => {
+    const path = [...svg.querySelectorAll("path[fill]")].find(
+      (p) => p.getAttribute("fill") === fill,
+    );
+    const d = path?.getAttribute("d") || "";
+    const cells = (d.match(/M/g) || []).length;
+    return { cells, x: Number(d.match(/^M([\d.]+)/)?.[1]) };
+  };
+
   it("steps a Count cell from none to the busiest", () => {
     expect(countLevel(0, 10)).toBe(0);
     expect(countLevel(1, 10)).toBe(1);
@@ -288,7 +470,7 @@ describe("AskHeatmap in the hub", () => {
     fireEvent.click(screen.getByRole("option", { name: "Count" }));
     expect(onFocus).not.toHaveBeenCalled();
     const svg = screen.getByRole("img", {
-      name: `Sessions by day and hour, ${run.records.length} in all`,
+      name: `Sessions by day and hour, ${run.records.length} in all. ${KEYS}`,
     });
     expect(screen.getByText(/^Sessions per cell/)).toBeInTheDocument();
     const go = cellReader(svg);
@@ -313,17 +495,99 @@ describe("AskHeatmap in the hub", () => {
 
   it("shades Count cells in the neutral series, not an answer's hue", () => {
     renderViz(AskHeatmap);
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Colour/ }));
-    fireEvent.click(screen.getByRole("option", { name: "Count" }));
+    pickCount();
     const svg = screen.getByRole("img", { name: /^Sessions by day and hour/ });
-    const fills = [...svg.querySelectorAll("path[fill]")].map((path) =>
-      path.getAttribute("fill"),
-    );
-    const neutral = answerRamp(seriesColor(theme, 7), "light");
+    const fills = fillsOf(svg);
     const no = answerRamp(answerColor(QUESTIONS[0], "No", theme), "light");
-    // The busiest cell takes the neutral ramp's deepest step.
+    // The busiest cell takes the neutral ramp's deepest step, quieter cells
+    // a paler one: the count drives the shade.
     expect(fills).toContain(neutral[neutral.length - 1]);
+    const paler = neutral.slice(1, -1);
+    expect(paler.some((step) => fills.includes(step))).toBe(true);
     fills.forEach((fill) => expect(no).not.toContain(fill));
+  });
+
+  it("shades each Count cell by its own count", () => {
+    // 10 rows at 10 AM and 1 at 2 PM on one day.
+    const records = [
+      ...Array.from({ length: 10 }, (_, i) =>
+        rowAt(new Date(2026, 9, 13, 10, i), `busy-${i}`),
+      ),
+      rowAt(new Date(2026, 9, 13, 14), "quiet"),
+    ];
+    renderViz(AskHeatmap, { records, questions: [QUESTIONS[0]] });
+    pickCount();
+    const svg = screen.getByRole("img", { name: /^Sessions by day and hour/ });
+    const busy = painted(svg, neutral[countLevel(10, 10)]);
+    const quiet = painted(svg, neutral[countLevel(1, 10)]);
+    // One cell each: the busy hour the deepest step, the quiet one the
+    // palest, and no cell a step between.
+    expect(busy.cells).toBe(1);
+    expect(quiet.cells).toBe(1);
+    expect(busy.x).toBeLessThan(quiet.x);
+    const fills = fillsOf(svg);
+    neutral
+      .slice(countLevel(1, 10) + 1, countLevel(10, 10))
+      .forEach((step) => expect(fills).not.toContain(step));
+  });
+
+  it("offers Count on a run too sparse for shares", () => {
+    // Four rows, one an hour: no cell has the 3 answers a share needs.
+    const records = [10, 12, 14, 16].map((hour, i) =>
+      rowAt(new Date(2026, 9, 13, hour), `sparse-${i}`),
+    );
+    renderViz(AskHeatmap, { records, questions: [QUESTIONS[0]] });
+    const message = "Not enough answers for time patterns";
+    expect(screen.getByText(message)).toBeInTheDocument();
+    pickCount();
+    expect(
+      screen.getByRole("img", {
+        name: `Sessions by day and hour, 4 in all. ${KEYS}`,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it("keeps the sparse-run message without Count on Observe", () => {
+    const records = [10, 12].map((hour, i) =>
+      rowAt(new Date(2026, 9, 13, hour), `sparse-${i}`),
+    );
+    renderViz(AskHeatmap, { hub: false, records, questions: [QUESTIONS[0]] });
+    expect(
+      screen.getByText("Not enough answers for time patterns"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Colour/ })).toBeNull();
+  });
+
+  it("scales and totals Count over the 31 days it shows", () => {
+    // A row a day for 31 days, and 10 in one hour on a day before them: a
+    // grid of the last 31 days leaves that busy day out.
+    const records = [
+      ...Array.from({ length: 31 }, (_, k) =>
+        rowAt(new Date(2026, 9, 14 - k, 10), `day-${k}`),
+      ),
+      ...Array.from({ length: 10 }, (_, i) =>
+        rowAt(new Date(2026, 8, 10, 10, i), `busy-${i}`),
+      ),
+    ];
+    renderViz(AskHeatmap, {
+      records,
+      questions: [QUESTIONS[0]],
+      window: [
+        new Date(2026, 8, 1).toISOString(),
+        new Date(2026, 9, 15, 18, 0).toISOString(),
+      ],
+    });
+    pickCount();
+    // 31 days of so few rows are drawn in 3-hour blocks.
+    const svg = screen.getByRole("img", {
+      name: `Sessions by day and 3-hour block, 31 shown of 41. ${KEYS}`,
+    });
+    // Each shown cell holds the most any shown cell does: the deepest step,
+    // not a pale one under the hidden day's 10.
+    const fills = fillsOf(svg);
+    expect(fills).toContain(neutral[neutral.length - 1]);
+    expect(fills).not.toContain(neutral[1]);
   });
 
   it("leaves Count when an answer is focused elsewhere", () => {

@@ -154,6 +154,8 @@ export function summaryQuestions(summary, configsById = {}) {
   );
   return items.map((item, index) => {
     const saved = configsById[item.config_id] || {};
+    // The answer you want less of, named by the run or the saved question.
+    const problem = item.problem_answer || saved.problemAnswer;
     return {
       configId: item.config_id,
       question: shown[index],
@@ -163,6 +165,7 @@ export function summaryQuestions(summary, configsById = {}) {
       definitions: saved.definitions || {},
       ...(saved.reads ? { reads: saved.reads } : {}),
       ...(saved.templateId ? { templateId: saved.templateId } : {}),
+      ...(problem ? { problemAnswer: problem } : {}),
     };
   });
 }
@@ -380,6 +383,9 @@ export function useAskRun({
             question: item.question,
             answerType: item.answerType,
             labels: item.labels || [],
+            ...(item.problemAnswer
+              ? { problemAnswer: item.problemAnswer }
+              : {}),
           })),
     [summary, configsById, pendingQuestions],
   );
