@@ -405,10 +405,12 @@ def _build_openai_media_blocks(
     url_media_types: Optional[dict],
     url_to_key: Optional[dict] = None,
     strict_audio: bool = False,
+    kept_media: dict | None = None,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
-    happens downstream inside ``FalconLLMClient``.
+    happens downstream inside ``FalconLLMClient``. A URL whose body is in
+    ``kept_media`` (from ``_sniff_and_keep_url``) is not fetched again.
 
     Block shapes emitted:
         image → ``{"type": "image_url", "image_url": {"url": "data:…"}}``
@@ -449,12 +451,18 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-            resp = _urlopen(req, timeout=30)
-            raw_bytes = resp.read()
+            # Popped so the raw body is not held after its block is built.
+            kept = kept_media.pop(img_url, None) if kept_media else None
+            if kept is not None:
+                raw_bytes, header = kept
+            else:
+                req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
+                resp = _urlopen(req, timeout=30)
+                raw_bytes = resp.read()
+                header = resp.headers.get("Content-Type")
             b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
             content_type = (
-                resp.headers.get("Content-Type", "application/octet-stream")
+                (header if header is not None else "application/octet-stream")
                 .split(";")[0]
                 .strip()
                 .lower()
@@ -473,6 +481,66 @@ def _build_openai_media_blocks(
             )
             raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
+
+
+_KEPT_MEDIA_TYPES = {"image", "audio", "pdf"}
+
+# Most decoded bytes kept from one sniff response. requests decodes
+# Content-Encoding, so a small compressed response can expand far past its
+# size on the wire. A longer body is dropped and fetched by the media blocks
+# as before.
+_KEPT_MEDIA_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
+    """Classify ``url`` exactly as ``detect_input_type`` does, from one GET.
+
+    Same request, byte budget and classification as the shared sniff. When
+    the URL is image, audio or PDF (media the judge downloads anyway), the
+    rest of that response is kept in ``kept_media`` so the media blocks need
+    no second request. Other types still stop at the sniff budget. A body
+    over ``_KEPT_MEDIA_MAX_BYTES`` decoded bytes, or one whose read fails,
+    is not kept; the media blocks fetch that URL as before.
+    """
+    import requests
+
+    from agentic_eval.core.utils.functions import (
+        _URL_SNIFF_BYTES,
+        classify_sniffed_media,
+    )
+
+    try:
+        with requests.get(url, timeout=100, stream=True) as response:
+            if response.status_code != 200:
+                return "file"
+            chunks = response.iter_content(chunk_size=_URL_SNIFF_BYTES)
+            body = bytearray()
+            for chunk in chunks:
+                body.extend(chunk or b"")
+                if len(body) >= _URL_SNIFF_BYTES:
+                    break
+            header = response.headers.get("Content-Type")
+            kind = classify_sniffed_media(
+                bytes(body[:_URL_SNIFF_BYTES]), (header or "").lower()
+            )
+            if kind in _KEPT_MEDIA_TYPES and len(body) <= _KEPT_MEDIA_MAX_BYTES:
+                # Not kept on an over-cap or failed read: the media blocks
+                # fetch the URL as before.
+                try:
+                    for chunk in chunks:
+                        if not chunk:
+                            continue
+                        if len(body) + len(chunk) > _KEPT_MEDIA_MAX_BYTES:
+                            break
+                        body.extend(chunk)
+                    else:
+                        # The buffer itself is kept (no copy); base64 reads it.
+                        kept_media[url] = (body, header)
+                except Exception:
+                    pass
+            return kind
+    except Exception:
+        return "text"
 
 
 def _require_readable_audio(block: dict, key: str | None, strict: bool) -> dict:
@@ -562,11 +630,14 @@ class AgentEvaluator:
         input_dict: dict,
         *,
         raise_on_unfetchable: bool = False,
+        kept_media: dict | None = None,
     ) -> tuple[list[str], dict[str, str], dict[str, str]]:
         """Classify each value in ``input_dict`` as image / audio / pdf via regex then content-sniff.
 
         Returns ``(urls, url_media_types, url_to_key)``. With ``raise_on_unfetchable=True``,
-        raises ``ValueError`` if an HTTP(S) URL is unreachable.
+        raises ``ValueError`` if an HTTP(S) URL is unreachable. With ``kept_media``, a
+        single URL value is sniffed by ``_sniff_and_keep_url`` (same result) and its
+        media body is kept there for ``_build_openai_media_blocks``.
         """
         image_urls: list[str] = []
         url_media_types: dict[str, str] = {}
@@ -606,10 +677,22 @@ class AgentEvaluator:
         if _remaining:
             from agentic_eval.core.utils.functions import detect_input_type
 
+            kept: dict[str, Any] = {}
+            if kept_media is not None:
+                for key, val in _remaining.items():
+                    if isinstance(val, str) and val.startswith(("http://", "https://")):
+                        kept[key] = _sniff_and_keep_url(val, kept_media)
+            rest = {k: v for k, v in _remaining.items() if k not in kept}
             try:
-                detected = detect_input_type(_remaining) or {}
+                others = (detect_input_type(rest) or {}) if rest else {}
             except Exception:
-                detected = {}
+                others = {}
+            # In input order, as one detect_input_type call would return them.
+            detected = {
+                k: kept[k] if k in kept else others[k]
+                for k in _remaining
+                if k in kept or k in others
+            }
             for key, media_type in detected.items():
                 if media_type not in _EVAL_INPUT_SUPPORTED_MEDIA:
                     if raise_on_unfetchable and str(media_type).lower() == "file":
@@ -1376,8 +1459,15 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
+        # The sniff keeps judge media so it is fetched once. Protect never
+        # sends media, so it keeps the sniff-only read.
+        _call_kind = kwargs.get("call_type", "")
+        _protect = self._is_protect or _call_kind in ("protect", "protect_flash")
+        _kept_media: dict | None = None if _protect else {}
         _detected_urls, _url_media_types, _url_to_key = (
-            AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+            AgentEvaluator.detect_eval_media(
+                _input_dict, raise_on_unfetchable=True, kept_media=_kept_media
+            )
         )
         for u in _detected_urls:
             if u not in image_urls:
@@ -1446,6 +1536,7 @@ class AgentEvaluator:
                 url_media_types=_url_media_types,
                 url_to_key=_url_to_key,
                 tool_scaffolding=tool_scaffolding,
+                kept_media=_kept_media,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
@@ -2128,6 +2219,7 @@ class AgentEvaluator:
         url_media_types: dict | None = None,
         url_to_key: dict | None = None,
         tool_scaffolding: str = "",
+        kept_media: dict | None = None,
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -2308,7 +2400,11 @@ class AgentEvaluator:
         # Media is always downloaded and base64-inlined (remote URL
         # fetchers are unreliable against private S3/Vapi buckets).
         file_images = _build_openai_media_blocks(
-            image_urls, url_media_types, url_to_key, strict_audio=True
+            image_urls,
+            url_media_types,
+            url_to_key,
+            strict_audio=True,
+            kept_media=kept_media,
         )
         # Kept separate from file_images so GT lands before the case prompt.
         gt_blocks = getattr(self, "_ground_truth_blocks", None) or []

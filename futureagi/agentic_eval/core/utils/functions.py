@@ -76,6 +76,40 @@ def _read_sniff_prefix(response, limit: int = _URL_SNIFF_BYTES) -> bytes:
     return bytes(buffer[:limit])
 
 
+def classify_sniffed_media(content: bytes, header_type: str) -> str | None:
+    """Media type of a fetched URL from its leading bytes, else its Content-Type.
+
+    ``header_type`` is the lower-cased Content-Type ("" when absent). Shared by
+    ``detect_input_type`` and callers that sniff a URL they then keep.
+    """
+    kind = filetype.guess(content)
+    if kind is not None:
+        if kind.mime.startswith("audio/"):
+            return "audio"
+        elif kind.mime.startswith("image/"):
+            return "image"
+        elif kind.mime.startswith("application/pdf"):
+            return "pdf"
+        elif kind.mime.startswith("video/"):
+            # Video is not an eval modality; retain the URL as text.
+            return "text"
+        else:
+            return "file"
+    elif header_type:
+        if header_type.startswith("audio/"):
+            return "audio"
+        elif header_type.startswith("image/"):
+            return "image"
+        elif header_type.startswith("application/pdf"):
+            return "pdf"
+        elif header_type.startswith("video/"):
+            return "text"
+        else:
+            return "file"
+    logger.info(" ----- KIND IS NONE ----- ")
+    return None
+
+
 def encode_image(image_path):
     with open(image_path, "rb") as image_file:
         return base64.b64encode(image_file.read()).decode("utf-8")
@@ -565,35 +599,10 @@ def detect_input_type(input_item: Any) -> dict:
                 # type (the actual media fetch happens later, once).
                 with requests.get(item, timeout=100, stream=True) as response:
                     if response.status_code == 200:
-                        content = _read_sniff_prefix(response)
-                        kind = filetype.guess(content)
-                        header_type = response.headers.get("Content-Type", "").lower()
-
-                        if kind is not None:
-                            if kind.mime.startswith("audio/"):
-                                return "audio"
-                            elif kind.mime.startswith("image/"):
-                                return "image"
-                            elif kind.mime.startswith("application/pdf"):
-                                return "pdf"
-                            elif kind.mime.startswith("video/"):
-                                # Video is not an eval modality; retain the URL as text.
-                                return "text"
-                            else:
-                                return "file"
-                        elif header_type:
-                            if header_type.startswith("audio/"):
-                                return "audio"
-                            elif header_type.startswith("image/"):
-                                return "image"
-                            elif header_type.startswith("application/pdf"):
-                                return "pdf"
-                            elif header_type.startswith("video/"):
-                                return "text"
-                            else:
-                                return "file"
-                        logger.info(" ----- KIND IS NONE ----- ")
-                        return None
+                        return classify_sniffed_media(
+                            _read_sniff_prefix(response),
+                            response.headers.get("Content-Type", "").lower(),
+                        )
                     else:
                         return "file"
                 # Handle string representation of dictionary
