@@ -76,18 +76,22 @@ const pick = (name) =>
 describe("MyEnvironmentsTab", () => {
   beforeEach(() => useMyEnvironments.mockReset());
 
-  it("shows an error state, not the empty state, when the list request fails", () => {
+  it("shows an error state with a Try again that refetches, when the list request fails", () => {
+    const refetch = vi.fn();
     useMyEnvironments.mockReturnValue({
       data: undefined,
       isLoading: false,
       isPending: false,
       isError: true,
+      refetch,
     });
     renderTab();
     expect(
       screen.getByText(/Couldn't load your environments/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/create your first environment/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
   });
 
   it("shows the empty state when the list is genuinely empty", () => {
