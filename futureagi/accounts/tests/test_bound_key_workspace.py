@@ -91,7 +91,7 @@ def _prefer(user, organization, workspace):
     )
 
 
-def _member_tenant():
+def _member_setup():
     """A Member's key bound to a workspace they belong to, and a second workspace
     they also belong to and have as their current workspace."""
     organization = make_organization()
@@ -138,7 +138,7 @@ UNUSABLE = {
 
 @each_path
 def test_bound_key_acts_in_its_own_workspace_whatever_the_header(authenticate):
-    _, _, key, other = _member_tenant()
+    _, _, key, other = _member_setup()
 
     request = authenticate(key, str(other.id))
 
@@ -151,7 +151,7 @@ def test_bound_key_acts_in_its_own_workspace_whatever_the_header(authenticate):
 def test_bound_key_is_refused_when_its_workspace_cannot_be_used(
     authenticate, make_unusable, with_header
 ):
-    _, member, key, other = _member_tenant()
+    _, member, key, other = _member_setup()
     make_unusable(key, member, other)
     key.refresh_from_db()
     # The member can still use ``other``, their current workspace, which the
@@ -166,7 +166,7 @@ def test_bound_key_is_refused_when_its_workspace_cannot_be_used(
 
 @each_path
 def test_unbound_key_still_uses_the_workspace_header(authenticate):
-    _, _, key, other = _member_tenant()
+    _, _, key, other = _member_setup()
     OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
     key.refresh_from_db()
 

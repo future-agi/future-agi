@@ -136,7 +136,7 @@ def test_bound_key_ignores_the_workspace_header():
     assert context.workspace.id == default.id
 
 
-def _bound_member_tenant():
+def _bound_member_setup():
     """A Member's key bound to a workspace they belong to, and a second workspace
     they also belong to."""
     organization = make_organization()
@@ -165,7 +165,7 @@ BOUND_WORKSPACE_UNUSABLE = ["deactivated", "soft-deleted", "membership removed"]
 
 
 def test_bound_member_key_acts_in_its_own_workspace():
-    member, key, other = _bound_member_tenant()
+    member, key, other = _bound_member_setup()
 
     context = _authenticate(key, str(other.id))
 
@@ -177,7 +177,7 @@ def test_bound_member_key_acts_in_its_own_workspace():
 @pytest.mark.parametrize("how", BOUND_WORKSPACE_UNUSABLE)
 @pytest.mark.parametrize("with_header", [True, False], ids=["header", "no-header"])
 def test_bound_key_is_refused_when_its_workspace_cannot_be_used(how, with_header):
-    member, key, other = _bound_member_tenant()
+    member, key, other = _bound_member_setup()
     _make_bound_workspace_unusable(how, member, key)
     # The member can still use ``other``; the key must still be refused.
     assert member.can_access_workspace(other)
@@ -253,7 +253,7 @@ def _refusals():
     joined_foreign = _joined_foreign_workspace(owner)
     deleted = _soft_deleted_workspace(organization, owner)
     _, _, member_key, member_target = _member_tenant()
-    bound_member, bound_key, bound_other = _bound_member_tenant()
+    bound_member, bound_key, bound_other = _bound_member_setup()
     _make_bound_workspace_unusable("deactivated", bound_member, bound_key)
     return [
         ("foreign organization", key, foreign),
