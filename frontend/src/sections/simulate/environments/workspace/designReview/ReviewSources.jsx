@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import StatusBadge from "src/components/status-badge";
@@ -12,6 +12,7 @@ import {
 } from "src/api/simulate-environments/designReview";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import SourceReviewPanel from "../sources/SourceReviewPanel";
+import useSessionState from "../sources/useSessionState";
 import { ROLES, plural } from "../sources/sources.constants";
 import { REVIEW_COPY } from "./designReview.constants";
 import { Spinner } from "./BuildStrip";
@@ -21,6 +22,7 @@ const COPY = REVIEW_COPY.sources;
 
 const BADGE = {
   reading: { status: "reading", label: COPY.reading },
+  applying: { status: "reading", label: COPY.applying },
   read: { status: "passed", label: COPY.read },
   failed: { status: "failed", label: COPY.failed },
   adding: { status: "building", label: COPY.adding },
@@ -46,8 +48,9 @@ function foundWords(found) {
   return [role, rows].filter(Boolean).join(" · ");
 }
 
-function SourceRow({ row, editable, busy, onRemove }) {
-  const badge = BADGE[row.status];
+function SourceRow({ row, applying, editable, busy, onRemove }) {
+  const badge =
+    BADGE[applying && row.status === "reading" ? "applying" : row.status];
   const detail = row.status === "failed" ? "" : foundWords(row.found);
   return (
     <Stack
@@ -109,6 +112,7 @@ SourceRow.propTypes = {
     status: PropTypes.string.isRequired,
     found: PropTypes.array.isRequired,
   }).isRequired,
+  applying: PropTypes.bool,
   editable: PropTypes.bool,
   busy: PropTypes.bool,
   onRemove: PropTypes.func.isRequired,
@@ -133,13 +137,28 @@ export default function ReviewSources({
   const rows = sourceRows(items, review, isError);
   const showError = (error) =>
     enqueueSnackbar(errorMessage(error), { variant: "error" });
+  const [applyingFrom, setApplyingFrom] = useSessionState(
+    reviewId ? `source-review:${reviewId}:applying` : null,
+    null,
+  );
+  const sawReading = useRef(false);
+  useEffect(() => {
+    if (!review || applyingFrom == null) return;
+    if (review.state === "reading") {
+      sawReading.current = true;
+      return;
+    }
+    if (sawReading.current || review.revision > applyingFrom) {
+      sawReading.current = false;
+      setApplyingFrom(null);
+    }
+  }, [review, applyingFrom, setApplyingFrom]);
+  const onApplying = (byButton, revision) =>
+    setApplyingFrom(byButton ? revision : null);
   const panelShown =
     !listOnly &&
     (isError ||
       (Boolean(review) && !["reading", "cancelled"].includes(review.state)));
-  const listed = panelShown
-    ? rows.filter((row) => !["read", "added"].includes(row.status))
-    : rows;
 
   return (
     <Box sx={{ mt: 3 }}>
@@ -159,7 +178,7 @@ export default function ReviewSources({
           </Button>
         )}
       </Stack>
-      {listed.length > 0 && (
+      {rows.length > 0 && (
         <Box
           sx={{
             border: "1px solid",
@@ -170,10 +189,11 @@ export default function ReviewSources({
             "& > *:last-child": { borderBottom: 0 },
           }}
         >
-          {listed.map((row) => (
+          {rows.map((row) => (
             <SourceRow
               key={row.key}
               row={row}
+              applying={applyingFrom != null}
               editable={editable}
               busy={busy}
               onRemove={setConfirmRemove}
@@ -191,6 +211,7 @@ export default function ReviewSources({
             canEdit={Boolean(choosable)}
             acceptLabel={REVIEW_COPY.approve}
             onAcceptable={onAcceptable}
+            onApplying={onApplying}
           />
         </Box>
       )}

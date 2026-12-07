@@ -33,6 +33,7 @@ import {
   reviewItems,
 } from "./importSourceReview";
 import PersonalDataChoice from "./PersonalDataChoice";
+import { PERSONAL_CHOICES } from "./personalData";
 import ProposalItem from "./ProposalItem";
 import { ProposalGroupHeading } from "./ProposalsDrawer";
 import { groupProposals } from "./proposals";
@@ -41,7 +42,9 @@ import {
   ReviewedRecords,
   SourceRepairs,
 } from "./ReviewedSource";
+import { suggestedRepair } from "./sourceRepairs";
 import SourceScenarioGeneration from "./SourceScenarioGeneration";
+import useSessionState from "./useSessionState";
 
 const diagnosticMessages = {
   source_parse_failed:
@@ -74,6 +77,13 @@ const TEXT_NOTES = {
   keep: "The details stay in the text as they are.",
   replace: "Emails and phone numbers are swapped for made-up ones.",
 };
+const TEXT_CHOICE_NOTES = PERSONAL_CHOICES.filter(
+  (one) => one.id in TEXT_REPAIRS,
+).map((one) => ({
+  id: one.id,
+  label: one.id === "replace" ? "Replace" : one.label,
+  note: TEXT_NOTES[one.id] ?? one.note,
+}));
 const toggled = (items, value, checked) =>
   checked ? [...items, value] : items.filter((item) => item !== value);
 
@@ -176,12 +186,36 @@ function SourceReviewEditor({
   const mappings = preview?.proposals?.field_mappings ?? [];
   const joins = preview?.proposals?.relationships ?? [];
   const suggestedTable = preview?.suggested_target_table;
-  const [table, setTable] = useState(
+  const draftKey = (name) => `source-review:${id}:${revision}:${name}`;
+  const [table, setTable] = useSessionState(
+    draftKey("table"),
     scope.target_table ||
       (tables.includes(suggestedTable) ? suggestedTable : ""),
   );
   const changingTable = tables.includes(table) && table !== scope.target_table;
-  const [repairs, setRepairs] = useState({});
+  const [repairs, setRepairs] = useSessionState(draftKey("repairs"), () =>
+    state === "needs_repair" && inferRepairs && !tables.length
+      ? Object.fromEntries(
+          sources
+            .filter(
+              ({ pin, fields }) =>
+                pin?.role === "seed_records" && fields?.length,
+            )
+            .flatMap((source) => {
+              const sid = source.pin.source_id;
+              const repair = suggestedRepair(
+                source,
+                (preview?.destination_schema?.repair_choices || []).filter(
+                  (c) => c.source_id === sid,
+                ),
+              );
+              return Object.keys(repair).length
+                ? [[sid, { source_id: sid, ...repair }]]
+                : [];
+            }),
+        )
+      : {},
+  );
   const [mappingIndexes, setMappingIndexes] = useState(() =>
     mappings.map((_, index) => index),
   );
@@ -192,17 +226,25 @@ function SourceReviewEditor({
   );
   // An accepted review shows what was accepted; an open one starts with every
   // checkable rule ticked; a cancelled or expired one adds nothing.
-  const [ruleIds, setRuleIds] = useState(() => {
-    if (state === "accepted")
-      return sources.flatMap((source) => source.accepted_rule_ids || []);
-    return unfinished.includes(state) ? checkableRuleIds(preview) : [];
-  });
+  const [ruleIds, setRuleIds] = useSessionState(
+    state === "accepted" ? null : draftKey("rules"),
+    () => {
+      if (state === "accepted")
+        return sources.flatMap((source) => source.accepted_rule_ids || []);
+      return unfinished.includes(state) ? checkableRuleIds(preview) : [];
+    },
+  );
   // A repair remounts the review, so ticks before it are only decided once it's ready.
   const rulesHidden = ["reading", "needs_repair"].includes(state);
   const [joinIndexes, setJoinIndexes] = useState([]);
   // A text choice is one-way, so a pick is only applied on Apply.
-  const [textChoices, setTextChoices] = useState({});
-  const [testedAgent, setTestedAgent] = useState(true);
+  const [textChoices, setTextChoices] = useSessionState(draftKey("text"), () =>
+    Object.fromEntries([...privateText].map((sid) => [sid, "replace"])),
+  );
+  const [testedAgent, setTestedAgent] = useSessionState(
+    draftKey("visible"),
+    true,
+  );
   const [personalDataModes, setPersonalDataModes] = useState(() =>
     Object.fromEntries(
       mappings
@@ -221,22 +263,40 @@ function SourceReviewEditor({
     }
     return action.current.key;
   };
+  const textSources = state === "needs_repair" ? [...privateText] : [];
+  const textBody = textSources.reduce((body, sid) => {
+    const field = TEXT_REPAIRS[textChoices[sid]];
+    return field ? { ...body, [field]: [...(body[field] || []), sid] } : body;
+  }, {});
+  const schemaRepairs = Object.values(repairs).filter(
+    (item) =>
+      item.text_fields?.length ||
+      item.identity_fields?.length ||
+      item.separate_entity ||
+      item.manual_relationships,
+  );
   const repairBody = changingTable
     ? { target_table: table }
     : {
-        schema_repairs: Object.values(repairs).filter(
-          (item) =>
-            item.text_fields?.length ||
-            item.identity_fields?.length ||
-            item.separate_entity ||
-            item.manual_relationships,
-        ),
+        ...(schemaRepairs.length ? { schema_repairs: schemaRepairs } : {}),
+        ...textBody,
       };
-  const canRepair = changingTable || Boolean(repairBody.schema_repairs?.length);
+  const fixCount = changingTable
+    ? 1
+    : schemaRepairs.length + Object.values(textBody).flat().length;
+  const canRepair = fixCount > 0;
   const hasRepairButton =
-    (state === "needs_repair" && hasRepairControls) ||
+    (state === "needs_repair" &&
+      (hasRepairControls || textSources.length > 0)) ||
     (state === "ready" && changingTable) ||
     rereading;
+  const repairLabel = rereading
+    ? "Applying fixes"
+    : changingTable || (tables.length > 0 && !fixCount)
+      ? "Prepare for this table"
+      : fixCount
+        ? `Apply ${fixCount} ${fixCount === 1 ? "fix" : "fixes"}`
+        : "Prepare again";
   const unmappedRecords = sources.filter(
     ({ pin }) =>
       pin?.role === "seed_records" &&
@@ -444,9 +504,6 @@ function SourceReviewEditor({
   };
   const renderPersonal = ({ id: itemId, sourceId: sid, title }) => {
     const mode = personalDataModes[sid];
-    const filename = sources.find(
-      ({ pin }) => pin?.source_id === sid,
-    )?.filename;
     const selectedPersonal = mappings.filter(
       (m, i) =>
         m.source_id === sid &&
@@ -472,15 +529,6 @@ function SourceReviewEditor({
         </Typography>
         {privateText.has(sid) ? (
           <>
-            <Alert severity="warning">
-              An email address or phone number was detected
-              {privacyPages.length
-                ? ` on ${privacyPages.length === 1 ? "page" : "pages"} ${privacyPages.join(", ")}`
-                : ""}
-              . Keep, replace or remove those details, or upload a sanitized
-              file. Once applied, the choice can&apos;t be changed in this
-              review.
-            </Alert>
             <PersonalDataChoice
               compact
               vertical
@@ -492,18 +540,29 @@ function SourceReviewEditor({
                 setTextChoices({ ...textChoices, [sid]: choice })
               }
             />
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={!editable || !textChoices[sid]}
-              aria-label={`Apply personal data choice for ${filename}`}
-              onClick={() =>
-                doRepair({ [TEXT_REPAIRS[textChoices[sid]]]: [sid] })
-              }
-              sx={{ alignSelf: "flex-start" }}
-            >
-              Apply
-            </Button>
+            <ShowMore label="About these choices">
+              <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                  An email address or phone number was detected
+                  {privacyPages.length
+                    ? ` on ${privacyPages.length === 1 ? "page" : "pages"} ${privacyPages.join(", ")}`
+                    : ""}
+                  . Keep, replace or remove those details, or upload a sanitized
+                  file.
+                </Typography>
+                {TEXT_CHOICE_NOTES.map((one) => (
+                  <Typography
+                    key={one.id}
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    <Box component="span" sx={{ color: "text.primary" }}>
+                      {one.label}:
+                    </Box>{" "}
+                    {one.note}
+                  </Typography>
+                ))}
+              </Stack>
+            </ShowMore>
           </>
         ) : (
           <>
@@ -832,17 +891,23 @@ function SourceReviewEditor({
                 {scope.kind === "environment" ? "Reject" : "Cancel review"}
               </Button>
             )}
+            {textSources.length > 0 && (
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+              >
+                Applied choices can&apos;t be changed in this review.
+              </Typography>
+            )}
             {hasRepairButton && (
               <LoadingButton
                 variant="contained"
+                color="primary"
                 size="small"
                 loading={rereading}
                 disabled={!editable || !canRepair}
                 onClick={() => doRepair(repairBody, true)}
               >
-                {changingTable || tables.length > 0
-                  ? "Prepare for this table"
-                  : "Prepare again"}
+                {repairLabel}
               </LoadingButton>
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
@@ -904,6 +969,7 @@ export default function SourceReviewPanel({
   environmentBasis,
   onDismiss,
   onAccepted,
+  onApplying,
   ...editor
 }) {
   const [repairNotice, setRepairNotice] = useState(null);
@@ -963,7 +1029,10 @@ export default function SourceReviewPanel({
       <SourceReviewEditor
         onRepair={(message) => setRepairNotice({ id: reviewId, message })}
         rereadByButton={rereadBy === reviewId}
-        onReprepare={(byButton) => setRereadBy(byButton ? reviewId : null)}
+        onReprepare={(byButton) => {
+          setRereadBy(byButton ? reviewId : null);
+          onApplying?.(byButton, review.revision);
+        }}
         key={`${review.id}:${review.revision}`}
         review={review}
         stale={stale}
@@ -998,4 +1067,5 @@ SourceReviewPanel.propTypes = {
   inlineActions: PropTypes.bool,
   onShown: PropTypes.func,
   onAcceptable: PropTypes.func,
+  onApplying: PropTypes.func,
 };

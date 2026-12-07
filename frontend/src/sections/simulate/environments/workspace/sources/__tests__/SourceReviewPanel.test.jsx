@@ -87,6 +87,7 @@ const policyPreview = {
 let serverReview;
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   serverReview = repair;
   api.get.mockReset().mockImplementation(async () => ({ data: serverReview }));
   api.post.mockReset();
@@ -145,7 +146,9 @@ describe("Prebuild source review", () => {
     expect(
       screen.queryByRole("combobox", { name: "Identify records by" }),
     ).toBeNull();
-    expect(screen.queryByRole("button", { name: "Prepare again" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Prepare again|Apply/ }),
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Cancel review" })).toBeEnabled();
   });
 
@@ -194,7 +197,7 @@ describe("Prebuild source review", () => {
     fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
       key: "Escape",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     const approve = await screen.findByRole("button", {
       name: "Approve sources and start build",
     });
@@ -521,15 +524,10 @@ describe("Prebuild source review", () => {
       data: { ...serverReview, state: "ready", revision: 3 },
     });
     mount();
-    expect(await screen.findByText(/detected on page 3/)).toBeVisible();
-    expect(screen.getByText("Personal data, your choice")).toBeVisible();
+    expect(await screen.findByText("Personal data, your choice")).toBeVisible();
     fireEvent.click(screen.getByRole("radio", { name: label }));
     expect(api.post).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Apply personal data choice for Requests.txt",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     await screen.findByRole("button", {
       name: "Approve sources and start build",
     });
@@ -540,7 +538,84 @@ describe("Prebuild source review", () => {
     });
   });
 
-  it("keeps Prepare again busy and the old preview on screen while the sources are read again", async () => {
+  it("picks the suggested choice for every flagged file and applies them all with one button", async () => {
+    serverReview = {
+      ...privateText,
+      preview: {
+        ...privateText.preview,
+        sources: [
+          ...privateText.preview.sources,
+          {
+            pin: { source_id: "faq", role: "reference" },
+            filename: "FAQ.txt",
+          },
+        ],
+        diagnostics: [
+          ...privateText.preview.diagnostics,
+          {
+            code: "source_privacy_unresolved",
+            severity: "blocking",
+            span: { source_id: "faq", page: 1 },
+          },
+        ],
+      },
+    };
+    api.post.mockResolvedValue({
+      data: { ...serverReview, state: "ready", revision: 3 },
+    });
+    mount();
+    const replaced = await screen.findAllByRole("radio", {
+      name: "Replace (suggested)",
+    });
+    expect(replaced).toHaveLength(2);
+    replaced.forEach((radio) => expect(radio).toBeChecked());
+    expect(
+      screen.queryByRole("button", { name: /Apply personal data choice/ }),
+    ).toBeNull();
+    fireEvent.click(screen.getAllByRole("radio", { name: "Keep" })[1]);
+    const apply = screen.getByRole("button", { name: "Apply 2 fixes" });
+    expect(screen.getByText(/can't be changed in this review/)).toBeVisible();
+    fireEvent.click(apply);
+    await vi.waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(`${path}reprepare/`, {
+        expected_revision: 2,
+        idempotency_key: expect.any(String),
+        synthetic_text_sources: ["private"],
+        keep_text_sources: ["faq"],
+      }),
+    );
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what was detected and what each choice does folded away until asked", async () => {
+    serverReview = privateText;
+    mount();
+    const about = await screen.findByRole("button", {
+      name: "About these choices",
+    });
+    expect(screen.queryByText(/detected on page 3/)).toBeNull();
+    fireEvent.click(about);
+    expect(await screen.findByText(/detected on page 3/)).toBeVisible();
+    expect(
+      screen.getByText(
+        "Emails and phone numbers are swapped for made-up ones.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("brings back a changed choice after a reload", async () => {
+    serverReview = privateText;
+    const first = mount();
+    fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
+    first.unmount();
+    mount();
+    expect(await screen.findByRole("radio", { name: "Keep" })).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: "Replace (suggested)" }),
+    ).not.toBeChecked();
+  });
+
+  it("keeps Apply busy and the old preview on screen while the sources are read again", async () => {
     let answer;
     api.post.mockImplementationOnce(
       () => new Promise((resolve) => (answer = resolve)),
@@ -553,10 +628,10 @@ describe("Prebuild source review", () => {
     fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
       key: "Escape",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     const busy = () => {
       expect(
-        screen.getByRole("button", { name: /Prepare again/ }),
+        screen.getByRole("button", { name: /Applying fixes/ }),
       ).toBeDisabled();
       expect(screen.getByText("orders.csv")).toBeInTheDocument();
       expect(
@@ -578,7 +653,7 @@ describe("Prebuild source review", () => {
     busy();
   });
 
-  it("forgets Prepare again once its answer skips reading, so a later read isn't the button's", async () => {
+  it("forgets Apply once its answer skips reading, so a later read isn't the button's", async () => {
     api.post.mockImplementationOnce(async () => {
       serverReview = { ...repair, revision: 3 };
       return { data: serverReview };
@@ -591,7 +666,7 @@ describe("Prebuild source review", () => {
     fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
       key: "Escape",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
     try {
       act(() => focusManager.setFocused(false));
@@ -599,15 +674,13 @@ describe("Prebuild source review", () => {
       // Coming back to the tab refetches; the review is now being read for another reason.
       act(() => focusManager.setFocused(true));
       expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: /Prepare again/ }),
-      ).toBeNull();
+      expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
     } finally {
       focusManager.setFocused(undefined);
     }
   });
 
-  it("a personal data Apply re-reads without bringing up Prepare again", async () => {
+  it("a personal data Apply keeps its button busy while the files are read again", async () => {
     serverReview = privateText;
     api.post.mockImplementationOnce(async () => {
       serverReview = { ...privateText, state: "reading", revision: 3 };
@@ -615,13 +688,14 @@ describe("Prebuild source review", () => {
     });
     mount();
     fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Apply personal data choice for Requests.txt",
-      }),
-    );
-    expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Prepare again/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    expect(
+      await screen.findByText("Reading the sources again with your changes…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Applying fixes/ }),
+    ).toBeDisabled();
+    expect(screen.queryByText("Reading sources…")).toBeNull();
   });
 
   it("groups empty columns and shows the identity suggestion next to its repair", async () => {
@@ -674,8 +748,21 @@ describe("Prebuild source review", () => {
     expect(await screen.findByText(/3 empty columns/)).toBeVisible();
     expect(screen.getByText(/Suggested: order_id/)).toBeVisible();
     expect(screen.queryByText("source schema needs repair")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Treat all 3/ }));
-    expect(screen.getByRole("button", { name: "Prepare again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Apply 1 fix" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    await vi.waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(`${path}reprepare/`, {
+        expected_revision: 2,
+        idempotency_key: expect.any(String),
+        schema_repairs: [
+          {
+            source_id: "orders",
+            text_fields: dates,
+            identity_fields: ["order_id"],
+          },
+        ],
+      }),
+    );
   });
   it("changes the destination of the same ready review without allowing acceptance of old mappings", async () => {
     serverReview = {

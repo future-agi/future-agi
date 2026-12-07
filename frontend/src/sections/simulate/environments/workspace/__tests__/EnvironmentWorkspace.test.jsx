@@ -1075,6 +1075,17 @@ describe("EnvironmentWorkspace route shell", () => {
 
   const SOURCED_REVIEWS = {
     reading: { state: "reading", draft_digest: null, preview: {} },
+    adding: {
+      state: "accepting",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
+    addFailed: {
+      state: "ready",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      acceptance_error: "source_acceptance_failed",
+      preview: { sources: [], diagnostics: [] },
+    },
     read: {
       state: "ready",
       draft_digest: `sha256:${"b".repeat(64)}`,
@@ -1100,7 +1111,11 @@ describe("EnvironmentWorkspace route shell", () => {
     failed: "Couldn't read",
   };
 
-  const mockSourcedBuild = (agentReading, sourceState, { pending } = {}) => {
+  const mockSourcedBuild = (
+    agentReading,
+    sourceState,
+    { pending, approved } = {},
+  ) => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -1108,7 +1123,11 @@ describe("EnvironmentWorkspace route shell", () => {
         metadata: {
           ...BUILDING_JOB.job.metadata,
           design_review: {
-            status: agentReading ? "reading" : "awaiting_approval",
+            status: approved
+              ? "approved"
+              : agentReading
+                ? "reading"
+                : "awaiting_approval",
           },
           source_review: {
             id: "review-1",
@@ -1121,7 +1140,11 @@ describe("EnvironmentWorkspace route shell", () => {
         },
       },
       status: {
-        stage: agentReading ? "understanding_agent" : "awaiting_approval",
+        stage: approved
+          ? "awaiting_source_review"
+          : agentReading
+            ? "understanding_agent"
+            : "awaiting_approval",
         created_at: NOW,
       },
     });
@@ -1192,17 +1215,10 @@ describe("EnvironmentWorkspace route shell", () => {
       renderWorkspace("/dashboard/simulate/environments/job-build");
       expect(await screen.findByText("Review the design")).toBeInTheDocument();
       expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
-      if (sourceState === "read") {
-        expect((await screen.findAllByText("Sources")).length).toBeGreaterThan(
-          0,
-        );
-        expect(screen.queryByText(SOURCED_BADGE.read)).toBeNull();
-      } else {
-        expect(
-          await screen.findByText(SOURCED_BADGE[sourceState]),
-        ).toBeInTheDocument();
-        expect(screen.getByText("policy.pdf")).toBeInTheDocument();
-      }
+      expect(
+        await screen.findByText(SOURCED_BADGE[sourceState]),
+      ).toBeInTheDocument();
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
       expect(screen.getAllByText("Awaiting approval").length).toBeGreaterThan(
         0,
       );
@@ -1212,6 +1228,26 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     },
   );
+
+  it("goes straight to the build view once the design is approved, with the sources being added", async () => {
+    mockSourcedBuild(false, "adding", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Adding")).toBeInTheDocument();
+    expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+  });
+
+  it("brings the review back with its retry when the approved sources couldn't be added", async () => {
+    mockSourcedBuild(false, "addFailed", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Approve and build" }),
+    ).toBeInTheDocument();
+  });
 
   it("shows the same loading as a build without sources while the review loads", async () => {
     mockSourcedBuild(false, "read", { pending: true });

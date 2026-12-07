@@ -757,6 +757,28 @@ def test_reprepare_accepts_keeping_text_personal_data_as_one_repair():
     assert not both.is_valid()
 
 
+def test_reprepare_takes_every_text_choice_and_field_mapping_in_one_request():
+    from simulate.serializers.harness_source_review import (
+        HarnessSourceReviewReprepareSerializer as Reprepare,
+    )
+
+    base = {"expected_revision": 2, "idempotency_key": "k"}
+    repair = [{"source_id": "orders", "identity_fields": ["order_id"]}]
+    assert Reprepare(
+        data={
+            **base,
+            "keep_text_sources": ["a"],
+            "synthetic_text_sources": ["b"],
+            "redact_text_sources": ["c"],
+            "schema_repairs": repair,
+        }
+    ).is_valid()
+    assert not Reprepare(
+        data={**base, "target_table": "orders", "keep_text_sources": ["a"]}
+    ).is_valid()
+    assert not Reprepare(data=base).is_valid()
+
+
 @pytest.mark.django_db
 def test_existing_reference_can_keep_text_personal_data_with_consent(
     user, workspace, request, settings, alk_source_cli

@@ -76,11 +76,18 @@ vi.mock("src/api/simulate-environments/sourceImports", () => ({
   }),
 }));
 vi.mock("../../sources/SourceReviewPanel", () => ({
-  default: function Panel({ onAcceptable }) {
+  default: function Panel({ onAcceptable, onApplying }) {
     useEffect(() => {
       onAcceptable(acceptable);
     }, [onAcceptable]);
-    return <div>Source details</div>;
+    return (
+      <div>
+        Source details
+        <button type="button" onClick={() => onApplying(true, 3)}>
+          Apply fixes in the panel
+        </button>
+      </div>
+    );
   },
 }));
 vi.mock("../../../hooks/useSimulationAccess", () => ({
@@ -96,6 +103,7 @@ const approveButton = () =>
   screen.getByRole("button", { name: REVIEW_COPY.approve });
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   approve.mutate.mockClear();
   retry.mutate.mockClear();
   remove.mutate.mockClear();
@@ -110,14 +118,39 @@ beforeEach(() => {
 });
 
 describe("DesignReviewStage with sources", () => {
-  it("lists the files under Sources, below the Brief", () => {
+  it("lists the files under Sources, below the Brief, and keeps them listed beside the source details", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(
       screen.getByText(REVIEW_COPY.sourcesWithFiles(items.length)),
     ).toBeInTheDocument();
     expect(screen.getAllByText(REVIEW_COPY.sources.label)).toHaveLength(2);
-    expect(screen.queryByText(REVIEW_COPY.sources.read)).toBeNull();
+    expect(screen.getByText("guest-policy.pdf")).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.sources.read)).toBeInTheDocument();
     expect(screen.getByText("Source details")).toBeInTheDocument();
+  });
+
+  it("says Applying, not Reading, while an Apply reads the files again, and drops it once they are read", () => {
+    sourceReview = { ...sourceReview, revision: 3 };
+    const { rerender } = render(
+      <DesignReviewStage envId="e1" sources={sources} />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply fixes in the panel" }),
+    );
+    sourceReview = { state: "reading", revision: 3, preview: {} };
+    rerender(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.getByText(REVIEW_COPY.sources.applying)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
+
+    sourceReview = {
+      state: "ready",
+      revision: 4,
+      draft_digest: acceptBody.expected_draft_digest,
+      preview: { sources: [readPolicy], diagnostics: [] },
+    };
+    rerender(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.queryByText(REVIEW_COPY.sources.applying)).toBeNull();
+    expect(screen.getByText(REVIEW_COPY.sources.read)).toBeInTheDocument();
   });
 
   it("approves the design and the sources with one button", () => {
