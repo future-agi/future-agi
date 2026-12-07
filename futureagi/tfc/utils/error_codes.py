@@ -1104,6 +1104,14 @@ err_dict = {
         "You cannot reactivate a user at or above your own level."
     ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
+    "INVITE_MEMBERSHIP_REMOVED": [
+        "This user is no longer a member of this organization. Reactivate them "
+        "or send them a new organization invite instead."
+    ],
+    "INVITE_PENDING_EXPIRED": [
+        "This person's invitation has expired. Resend their organization invite, "
+        "then add them to workspaces."
+    ],
     "WS_ADMIN_REQUIRED": ["Workspace admin or organization admin access required."],
     "WS_ROLE_MODIFY_ORG_ADMIN": [
         "Cannot change workspace role for organization admins or owners. "
