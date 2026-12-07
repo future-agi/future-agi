@@ -104,10 +104,21 @@ END;
 """
 
 
-def _run(args: list[str], cwd: Path, stdin: str | None = None) -> str:
-    done = subprocess.run(
-        args, cwd=cwd, input=stdin, capture_output=True, text=True, check=False
-    )
+def _run(
+    args: list[str], cwd: Path, stdin: str | None = None, timeout: int = 60
+) -> str:
+    try:
+        done = subprocess.run(
+            args,
+            cwd=cwd,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as expired:
+        pytest.fail(f"{' '.join(args)} timed out after {timeout}s: {expired}")
     if done.returncode != 0:
         pytest.fail(
             f"{' '.join(args)} exited {done.returncode}\n"
@@ -123,11 +134,15 @@ def helper(tmp_path_factory: pytest.TempPathFactory) -> Path:
     src.mkdir()
     _run(["git", "init", "-q"], src)
     _run(["git", "remote", "add", "origin", LIBPG_QUERY_REPO], src)
-    _run(["git", "fetch", "-q", "--depth", "1", "origin", LIBPG_QUERY_COMMIT], src)
+    _run(
+        ["git", "fetch", "-q", "--depth", "1", "origin", LIBPG_QUERY_COMMIT],
+        src,
+        timeout=120,
+    )
     _run(["git", "checkout", "-q", "FETCH_HEAD"], src)
     head = _run(["git", "rev-parse", "HEAD"], src).strip()
     assert head == LIBPG_QUERY_COMMIT
-    _run(["make", "-j4", "build"], src)
+    _run(["make", "-j4", "build"], src, timeout=300)
     (src / "proof_helper.c").write_text(HELPER_C)
     _run(
         [
@@ -146,11 +161,13 @@ def helper(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _parse(helper: Path, sql: str) -> dict[str, Any]:
-    return json.loads(_run([str(helper), "parse"], helper.parent, stdin=sql))
+    out = _run([str(helper), "parse"], helper.parent, stdin=sql, timeout=10)
+    return json.loads(out)
 
 
 def _plpgsql(helper: Path, sql: str) -> list[Any]:
-    return json.loads(_run([str(helper), "plpgsql"], helper.parent, stdin=sql))
+    out = _run([str(helper), "plpgsql"], helper.parent, stdin=sql, timeout=10)
+    return json.loads(out)
 
 
 def _walk(node: Any) -> Iterator[Any]:
