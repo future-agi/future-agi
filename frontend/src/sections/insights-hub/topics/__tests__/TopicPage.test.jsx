@@ -14,10 +14,14 @@ const state = vi.hoisted(() => ({
   rows: [],
   denied: new Set(),
   explorer: null,
+  project: undefined,
 }));
 vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: {} }),
   useTopicsOverview: () => state.query,
+}));
+vi.mock("src/api/project/project-detail", () => ({
+  useGetProjectDetails: () => ({ data: state.project }),
 }));
 vi.mock(
   "src/sections/projects/Insights/insightsApi",
@@ -97,6 +101,13 @@ const renderAt = (topicId = TOPIC, lens = "short", search = "") =>
 const landed = () =>
   new URL(screen.getByTestId("location").textContent, "http://x");
 
+const LENS_PATH = "/dashboard/insights/p1/topics?lens=short";
+const crumbs = () =>
+  Array.from(
+    document.querySelectorAll(".MuiBreadcrumbs-li"),
+    (li) => li.textContent,
+  );
+
 beforeEach(() => {
   state.query = {
     source: { config, run },
@@ -108,6 +119,7 @@ beforeEach(() => {
   state.rows = ["u1", "u2", "u3"].map((id) => ({ unit_id: id, time: "t" }));
   state.denied = new Set();
   state.explorer = null;
+  state.project = { id: "p1", name: "Support bot" };
   vi.mocked(trackEvent).mockClear();
   vi.mocked(collectRunUnits).mockClear();
   vi.mocked(collectRunUnits).mockImplementation(async () => state.rows);
@@ -123,6 +135,26 @@ describe("TopicPage", () => {
     expect(screen.getByText(`explorer ${TOPIC}`)).toBeInTheDocument();
     expect(LABEL).toMatch(/^From report · sample of 108 · as of /);
     expect(screen.getByRole("link", { name: LABEL })).toBeInTheDocument();
+  });
+
+  it("roots the breadcrumb at Topics, on the topic's lens", () => {
+    renderAt();
+    expect(crumbs()).toEqual(["Topics", "Where it falls short", NAME]);
+    expect(screen.getByRole("link", { name: "Topics" })).toHaveAttribute(
+      "href",
+      LENS_PATH,
+    );
+    expect(screen.getByText(NAME)).toHaveAttribute("aria-current", "page");
+  });
+
+  it("gives the sampled count and share in the title tooltip, label still shown", () => {
+    renderAt();
+    // 30 of the 108 sampled sessions.
+    expect(screen.getByText(NAME)).toHaveAttribute(
+      "title",
+      `30 sessions · 28% of the sample · ${LABEL}`,
+    );
+    expect(screen.getByRole("link", { name: LABEL })).toBeVisible();
   });
 
   it("mounts the category view without its own back button and actions", () => {
@@ -219,24 +251,54 @@ describe("TopicPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("says so when the topic is not in the latest report", () => {
+  it("names the project when the topic is not in it, still labelled", () => {
+    renderAt("gone");
+    expect(crumbs()).toEqual(["Topics", "Not found"]);
+    expect(
+      screen.getByText("This topic is not in Support bot"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("It may belong to another project, or it was removed."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: LABEL })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Back to Topics" }),
+    ).toHaveAttribute("href", LENS_PATH);
+  });
+
+  it("says this project while the project name is not cached", () => {
+    state.project = undefined;
     renderAt("gone");
     expect(
-      screen.getByText("Topic not in the latest report"),
+      screen.getByText("This topic is not in this project"),
     ).toBeInTheDocument();
-    expect(screen.getByText(/^From report · sample of 108/)).toBeInTheDocument();
+  });
+
+  it("keeps the no-such-lens title, labelled, with a way back", () => {
+    state.query = { ...state.query, source: null, run: null };
+    renderAt(TOPIC, "nope");
+    expect(crumbs()).toEqual(["Topics", "Not found"]);
+    expect(screen.getByText("No such lens")).toBeInTheDocument();
+    expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Back to topics" }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/topics?lens=short");
+      screen.queryByText("It may belong to another project, or it was removed."),
+    ).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Back to Topics" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
   });
 
   it("says when the lens has no finished report, still labelled", () => {
     state.query = { ...state.query, source: null, run: null };
     renderAt();
+    expect(crumbs()).toEqual(["Topics", "Not found"]);
     expect(
       screen.getByText("No finished report for this lens"),
     ).toBeInTheDocument();
     expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Back to Topics" }),
+    ).toHaveAttribute("href", LENS_PATH);
   });
 
   it("shows a loader while loading and a retry on error", () => {
@@ -244,12 +306,51 @@ describe("TopicPage", () => {
     const { unmount } = renderAt();
     expect(screen.getByText("loading")).toBeInTheDocument();
     expect(screen.queryByText(NAME)).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Where it falls short" }),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
     unmount();
 
     state.query = { ...state.query, isLoading: false, isError: true };
     renderAt();
     expect(screen.getByText("Could not load topic")).toBeInTheDocument();
+    expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(state.query.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "loading",
+      () => {
+        screen.getByText("loading");
+        expect(screen.queryByText(NAME)).toBeNull();
+        screen.getByRole("link", { name: "Where it falls short" });
+        expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
+      },
+    ],
+    [
+      "error",
+      () => {
+        screen.getByText("Could not load topic");
+        screen.getByText("From report · no sample yet");
+      },
+    ],
+    [
+      "empty",
+      () => {
+        screen.getByText("No finished report for this lens");
+        screen.getByText("From report · no sample yet");
+        screen.getByRole("link", { name: "Back to Topics" });
+      },
+    ],
+  ])("previews the %s state under the Topics breadcrumb", (preview, check) => {
+    renderAt(TOPIC, "short", `?state=${preview}`);
+    expect(screen.getByRole("link", { name: "Topics" })).toHaveAttribute(
+      "href",
+      LENS_PATH,
+    );
+    check();
   });
 });
