@@ -751,7 +751,9 @@ def _processing_row(config=None):
 
     return Mock(
         status=APICallStatusChoices.PROCESSING.value,
-        config=json.dumps(config if config is not None else {"source": "standalone_v2"}),
+        config=json.dumps(
+            config if config is not None else {"source": "standalone_v2"}
+        ),
     )
 
 
@@ -839,7 +841,12 @@ class TestStandaloneEvalV2ErrorMapping:
         ],
     )
     def test_metering_server_faults_stay_a_logged_500(
-        self, sdk_client, eval_template, standalone_billing_unavailable, monkeypatch, row
+        self,
+        sdk_client,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+        row,
     ):
         from sdk.utils import evaluations
 
@@ -1085,7 +1092,11 @@ class TestStandaloneEvalV2ErrorMapping:
 def _make_template(name, eval_id, organization=None, workspace=None):
     """A template in an exact org/workspace scope. bulk_create skips save(), so
     neither the name checks in clean() nor the create-time signal that fills
-    nullable scope fields run; the scope is then set explicitly."""
+    nullable scope fields run; the scope is then set explicitly.
+
+    The update goes through no_workspace_objects: all_objects is filtered by
+    the workspace context the user fixture sets, which hides the new unscoped
+    row, so the update would match nothing and leave it global."""
     from model_hub.models.evals_metric import EvalTemplate
 
     (template,) = EvalTemplate.all_objects.bulk_create(
@@ -1104,9 +1115,10 @@ def _make_template(name, eval_id, organization=None, workspace=None):
             )
         ]
     )
-    EvalTemplate.all_objects.filter(pk=template.pk).update(
+    updated = EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
         organization=organization, workspace=workspace
     )
+    assert updated == 1
     template.refresh_from_db()
     return template
 
@@ -1130,9 +1142,7 @@ class TestStandaloneEvalV2OrganizationScope:
             original(self, request, user)
             request.organization = org_b
 
-        monkeypatch.setattr(
-            APIKeyAuthentication, "_set_workspace_context", scoped_to_b
-        )
+        monkeypatch.setattr(APIKeyAuthentication, "_set_workspace_context", scoped_to_b)
         return org_b
 
     def _post(self, sdk_client, name):

@@ -30,9 +30,7 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         if eval_template is None:
             # Same organization order as the SDK views: the membership-checked
             # request organization first, then the user's own.
-            organization = (
-                getattr(request, "organization", None) or user.organization
-            )
+            organization = getattr(request, "organization", None) or user.organization
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
                     Q(name=eval_templates)

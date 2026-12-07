@@ -364,7 +364,9 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             api_call_log_row.save()
     except Exception as e:
         logger.exception(
-            f"Standalone Eval | Failed recording result: user: {user.id}, error: {e}"
+            "standalone_eval_result_record_failed",
+            user_id=str(user.id),
+            error=str(e),
         )
         _mark_log_row_error(
             api_call_log_row, "The evaluation result could not be recorded."

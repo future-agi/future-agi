@@ -27,9 +27,7 @@ class EvaluationDenied(Exception):
         # Default for a bare EvaluationDenied (raise_if_evaluation_denied),
         # which has no subclass-specific response: a generic typed refusal
         # carrying the denial's own code and message.
-        return general_methods.custom_error_response(
-            403, str(self), code=self.code
-        )
+        return general_methods.custom_error_response(403, str(self), code=self.code)
 
     def response(self, general_methods):
         response = self._response(general_methods)

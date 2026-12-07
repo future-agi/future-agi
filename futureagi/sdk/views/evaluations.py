@@ -605,9 +605,7 @@ class StandaloneEvalView_v2(APIView):
             # Typed refusal or configuration error from outside the engine
             # run: fixed code and generic message only.
             logger.warning("sdk_standalone_eval_request_error", code=e.code)
-            return self._gm.custom_error_response(
-                e.status_code, e.message, code=e.code
-            )
+            return self._gm.custom_error_response(e.status_code, e.message, code=e.code)
 
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
