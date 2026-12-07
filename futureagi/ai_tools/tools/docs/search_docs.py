@@ -18,15 +18,21 @@ class SearchDocsInput(PydanticBaseModel):
     limit: int = Field(default=5, description="Maximum number of results to return")
 
 
-def _format_results(raw: str) -> str:
-    """Convert raw JSON results into clean markdown for the LLM."""
+def _format_results(raw: str) -> str | None:
+    """Convert raw JSON results into clean markdown for the LLM.
+
+    Returns None for JSON that has no ``results`` list, so the caller can
+    report it as a failure instead of as a search with no matches.
+    """
     try:
         data = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
         # Already markdown or plain text
         return raw
 
-    results = data.get("results", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        return None
+    results = data["results"]
     if not results:
         return "No documentation pages found for this query."
 
@@ -86,6 +92,15 @@ class SearchDocsTool(BaseTool):
                     error_code="SERVICE_UNAVAILABLE",
                 )
             formatted = _format_results(result)
+            if formatted is None:
+                return ToolResult(
+                    content=(
+                        "Documentation search returned an unexpected reply. "
+                        "Visit https://docs.futureagi.com for help."
+                    ),
+                    is_error=True,
+                    error_code="UPSTREAM_ERROR",
+                )
             return ToolResult(content=formatted, data={"source": "docs-agent"})
         except Exception as e:
             logger.error("search_docs_error", error=str(e))
