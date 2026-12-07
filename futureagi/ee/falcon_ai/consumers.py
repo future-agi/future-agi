@@ -519,6 +519,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await self.send_json(event)
             await database_sync_to_async(stream_buffer.append_event)(event)
 
+        async def live_only_send(event):
+            """Send to this WebSocket only; never buffered for replay."""
+            if (
+                isinstance(event, dict)
+                and "data" in event
+                and isinstance(event["data"], dict)
+            ):
+                event["data"]["conversation_id"] = str(conversation_id)
+            await self.send_json(event)
+
         agent = None
         try:
             # Build ToolContext
@@ -592,7 +602,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
 
-            # Run agent with buffered_send so events go to both WS and Redis
+            # Run agent with buffered_send so events go to both WS and Redis.
+            # One-time tool output (a new credential) goes to this socket only.
             result = await agent.run(
                 user_message=agent_message,
                 history_messages=history,
@@ -601,6 +612,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 context_info=context_info or {},
                 file_images=file_images or [],
                 skill=skill,
+                one_time_callback=live_only_send,
             )
 
             # Save assistant message to DB (includes mode update in same transaction)

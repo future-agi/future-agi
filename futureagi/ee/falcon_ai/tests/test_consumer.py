@@ -407,6 +407,113 @@ class TestFalconAIConsumer:
         assert event.properties["gateway_cost_usd"] == "0.07"
         assert event.properties["pricing_source"] == "gateway"
 
+    @patch("ee.falcon_ai.consumers.check_usage")
+    @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")
+    @patch("ee.falcon_ai.consumers.StreamBuffer")
+    @patch("ee.falcon_ai.consumers.AgentLoop")
+    @patch.object(
+        FalconAIConsumer, "_update_conversation_tokens", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_assistant_message", new_callable=AsyncMock)
+    @patch.object(
+        FalconAIConsumer, "_get_conversation_and_history", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_user_message", new_callable=AsyncMock)
+    @patch("ee.falcon_ai.consumers.emit")
+    @patch("ee.falcon_ai.consumers.BillingConfig")
+    @patch("agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost")
+    async def test_one_time_tool_output_reaches_socket_but_not_replay_buffer(
+        self,
+        mock_cost,
+        mock_billing_config,
+        mock_emit,
+        mock_save_user_message,
+        mock_get_history,
+        mock_save_assistant,
+        mock_update_tokens,
+        mock_agent_loop,
+        mock_stream_buffer,
+        mock_fetch_urls,
+        mock_check_usage,
+    ):
+        mock_fetch_urls.return_value = ""
+        mock_check_usage.return_value = SimpleNamespace(allowed=True, reason="")
+        mock_cost.return_value = {
+            "total_cost": 0.0,
+            "pricing_source": "available_models",
+        }
+        mock_billing_config.get.return_value.calculate_ai_credits.return_value = 0
+        stream_buffer = mock_stream_buffer.return_value
+        one_time_text = f"synthetic-one-time-{uuid.uuid4().hex}"
+        message_id = str(uuid.uuid4())
+
+        async def run(**kwargs):
+            await kwargs["send_callback"](
+                {
+                    "type": "tool_call_result",
+                    "data": {"call_id": "tc_1", "result_full": "Key ID only"},
+                }
+            )
+            await kwargs["one_time_callback"](
+                {
+                    "type": "tool_call_result",
+                    "data": {"call_id": "tc_1", "result_full": one_time_text},
+                }
+            )
+            return {
+                "id": message_id,
+                "content": "Done.",
+                "tool_calls": [],
+                "completion_card": None,
+                "model_used": "turing_large",
+                "mode": "admin",
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
+
+        agent = mock_agent_loop.return_value
+        agent.partial_content = None
+        agent.llm_client = SimpleNamespace(_gateway_cost=0)
+        agent.run = AsyncMock(side_effect=run)
+        mock_save_user_message.return_value = MagicMock(id=uuid.uuid4())
+        mock_get_history.return_value = (MagicMock(id=uuid.uuid4()), [])
+
+        org = _make_org()
+        workspace = MagicMock(id=uuid.uuid4())
+        consumer = _make_consumer(
+            query_string=f"workspace_id={workspace.id}",
+            user=_make_user(organization=org),
+        )
+        consumer.organization = org
+        consumer.organization_id = str(org.id)
+        consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
+        # connect() sets the user; this test drives receive_json directly.
+        consumer.user = consumer.scope["user"]
+        # Conversation scoping has its own tests (test_workspace_memories.py).
+        consumer._owns_conversation = AsyncMock(return_value=True)
+
+        conversation_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {
+                "type": "chat",
+                "conversation_id": conversation_id,
+                "message": "Create a user API key named qa-key",
+                "context": {"page": "usage"},
+            }
+        )
+        task = consumer._agent_task
+        assert task is not None
+        await task
+
+        sent = [c.args[0] for c in consumer.send_json.call_args_list]
+        [live] = [e for e in sent if one_time_text in repr(e)]
+        assert live["data"]["result_full"] == one_time_text
+        assert live["data"]["conversation_id"] == conversation_id
+        buffered = [c.args[0] for c in stream_buffer.append_event.call_args_list]
+        assert any(e["type"] == "tool_call_result" for e in buffered)
+        assert one_time_text not in repr(buffered)
+
 
 def _member_with_legacy_fk(*, membership_active):
     """Synthetic user whose legacy FK points at a new organization.
