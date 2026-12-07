@@ -230,7 +230,7 @@ def find_composite_children(
 
 def _name_for_failed_pin(error_text: str, recorded_names: dict[str, str]) -> str:
     for child_id, child_name in recorded_names.items():
-        if f"child template {child_id}" in error_text:
+        if error_text.endswith(f"for child template {child_id}."):
             return child_name
     return next(iter(recorded_names.values()), "unknown")
 

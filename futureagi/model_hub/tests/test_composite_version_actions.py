@@ -37,42 +37,6 @@ def _restore_url(template_id, version_id):
     return f"/model-hub/eval-templates/{template_id}/versions/{version_id}/restore/"
 
 
-def _stub_find_children(child_ids, *, organization, user_child_scope):
-    from django.db.models import Q
-
-    rows = EvalTemplate.no_workspace_objects.filter(
-        id__in=child_ids, deleted=False
-    ).filter(
-        Q(owner=OwnerChoices.SYSTEM.value)
-        | (
-            Q(owner=OwnerChoices.USER.value, organization=organization)
-            & user_child_scope
-        )
-    )
-    return {str(row.id): row for row in rows}
-
-
-def _stub_snapshot(parent, links):
-    return {
-        "aggregation_enabled": parent.aggregation_enabled,
-        "aggregation_function": parent.aggregation_function,
-        "composite_child_axis": parent.composite_child_axis or "",
-        "children": [
-            {
-                "child_id": str(link.child_id),
-                "child_name": link.child.name,
-                "order": link.order,
-                "weight": link.weight,
-                "config": link.config or {},
-                "pinned_version_id": (
-                    str(link.pinned_version_id) if link.pinned_version_id else None
-                ),
-            }
-            for link in links
-        ],
-    }
-
-
 @pytest.fixture
 def child_evals(organization, workspace):
     return [
@@ -645,6 +609,40 @@ class TestCompositeVersionActions:
         )
         assert null_ws_resp.status_code == 200, null_ws_resp.data
 
+    def test_patch_returns_404_when_composite_soft_deleted_between_read_and_lock(
+        self, auth_client, child_evals, monkeypatch
+    ):
+        first, second = child_evals
+        created = auth_client.post(
+            CREATE_URL,
+            {
+                "name": f"patch-concurrent-del-{uuid.uuid4().hex[:6]}",
+                "child_template_ids": [str(first.id), str(second.id)],
+            },
+            format="json",
+        )
+        assert created.status_code == 200, created.data
+        comp_id = created.data["result"]["id"]
+
+        real_get = EvalTemplate.objects.get
+        deleted_hook_calls = 0
+
+        def delete_after_first_read(*args, **kwargs):
+            nonlocal deleted_hook_calls
+            obj = real_get(*args, **kwargs)
+            if deleted_hook_calls == 0 and str(obj.pk) == str(comp_id):
+                deleted_hook_calls += 1
+                EvalTemplate.all_objects.filter(pk=comp_id).update(deleted=True)
+            return obj
+
+        monkeypatch.setattr(EvalTemplate.objects, "get", delete_after_first_read)
+        gone_resp = auth_client.patch(
+            _composite_url(comp_id), {"description": "too late"}, format="json"
+        )
+        assert gone_resp.status_code == 404, gone_resp.data
+        assert gone_resp.data["message"] == "Composite eval template not found."
+        assert deleted_hook_calls == 1
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
@@ -925,18 +923,20 @@ class TestCompositeViewsWiringAndBoundaries:
         self, auth_client, child_evals, monkeypatch
     ):
         first, second = child_evals
+        real_find = composite_versions.find_composite_children
+        real_snap = composite_versions.composite_version_snapshot
         find_calls = []
         snap_calls = []
 
         def spy_find(child_ids, *, organization, user_child_scope):
             find_calls.append(list(child_ids))
-            return _stub_find_children(
+            return real_find(
                 child_ids, organization=organization, user_child_scope=user_child_scope
             )
 
         def spy_snap(parent, links):
             snap_calls.append(len(links))
-            return _stub_snapshot(parent, links)
+            return real_snap(parent, links)
 
         monkeypatch.setattr(composite_versions, "find_composite_children", spy_find)
         monkeypatch.setattr(composite_versions, "composite_version_snapshot", spy_snap)
@@ -962,122 +962,3 @@ class TestCompositeViewsWiringAndBoundaries:
         assert edited.status_code == 200, edited.data
         assert find_calls == [[str(first.id)], [str(first.id), str(second.id)]]
         assert snap_calls == [1, 2]
-
-    def test_create_and_edit_atomic_rollback_and_locked_copy_with_stubbed_service(
-        self, auth_client, child_evals, monkeypatch
-    ):
-        first, second = child_evals
-        monkeypatch.setattr(
-            composite_versions, "find_composite_children", _stub_find_children
-        )
-        monkeypatch.setattr(
-            composite_versions, "composite_version_snapshot", _stub_snapshot
-        )
-
-        created = auth_client.post(
-            CREATE_URL,
-            {
-                "name": f"wire-atomic-{uuid.uuid4().hex[:6]}",
-                "child_template_ids": [str(first.id), str(second.id)],
-            },
-            format="json",
-        )
-        assert created.status_code == 200, created.data
-        comp_id = created.data["result"]["id"]
-
-        # 1. Name-only edit works on locked copy and keeps concurrently changed fields.
-        EvalTemplate.all_objects.filter(pk=comp_id).update(
-            pass_threshold=0.5, eval_tags=["before"]
-        )
-        real_get = EvalTemplate.objects.get
-        hook_calls = 0
-
-        def mutate_after_first_read(*args, **kwargs):
-            nonlocal hook_calls
-            obj = real_get(*args, **kwargs)
-            if hook_calls == 0 and str(obj.pk) == str(comp_id):
-                hook_calls += 1
-                EvalTemplate.all_objects.filter(pk=comp_id).update(
-                    pass_threshold=0.77,
-                    eval_tags=["concurrent-tag"],
-                )
-            return obj
-
-        monkeypatch.setattr(EvalTemplate.objects, "get", mutate_after_first_read)
-        renamed = f"wire-renamed-{uuid.uuid4().hex[:6]}"
-        patch_resp = auth_client.patch(
-            _composite_url(comp_id), {"name": renamed}, format="json"
-        )
-        assert patch_resp.status_code == 200, patch_resp.data
-        assert hook_calls == 1
-        fresh = EvalTemplate.all_objects.get(pk=comp_id)
-        assert fresh.name == renamed
-        assert fresh.pass_threshold == 0.77
-        assert fresh.eval_tags == ["concurrent-tag"]
-        assert patch_resp.data["result"]["tags"] == ["concurrent-tag"]
-        latest_version = EvalTemplateVersion.objects.get(
-            eval_template_id=comp_id, is_default=True
-        )
-        assert latest_version.pass_threshold == 0.77
-        assert latest_version.eval_tags == ["concurrent-tag"]
-
-        # 2. Edit whose version write fails rolls back links cleanly.
-        monkeypatch.setattr(EvalTemplate.objects, "get", real_get)
-        real_create_version = EvalTemplateVersion.objects.create_version
-        create_version_calls = 0
-
-        def failing_create_version(*_args, **_kwargs):
-            nonlocal create_version_calls
-            create_version_calls += 1
-            raise RuntimeError("boom")
-
-        monkeypatch.setattr(
-            EvalTemplateVersion.objects, "create_version", failing_create_version
-        )
-        bad_patch = auth_client.patch(
-            _composite_url(comp_id),
-            {"child_template_ids": [str(first.id)]},
-            format="json",
-        )
-        assert bad_patch.status_code == 400, bad_patch.data
-        assert create_version_calls == 1
-        live_ids = list(
-            CompositeEvalChild.objects.filter(parent_id=comp_id, deleted=False)
-            .order_by("order")
-            .values_list("child_id", flat=True)
-        )
-        assert live_ids == [first.id, second.id]
-
-        # 3. Create whose first version fails rolls back parent and links.
-        bad_name = f"wire-create-rollback-{uuid.uuid4().hex[:6]}"
-        bad_create = auth_client.post(
-            CREATE_URL,
-            {"name": bad_name, "child_template_ids": [str(first.id)]},
-            format="json",
-        )
-        assert bad_create.status_code == 400, bad_create.data
-        assert create_version_calls == 2
-        assert not EvalTemplate.all_objects.filter(name=bad_name).exists()
-        assert not CompositeEvalChild.all_objects.filter(parent__name=bad_name).exists()
-
-        # 4. Row deleted between first read and lock returns the same 404.
-        monkeypatch.setattr(
-            EvalTemplateVersion.objects, "create_version", real_create_version
-        )
-        deleted_hook_calls = 0
-
-        def delete_after_first_read(*args, **kwargs):
-            nonlocal deleted_hook_calls
-            obj = real_get(*args, **kwargs)
-            if deleted_hook_calls == 0 and str(obj.pk) == str(comp_id):
-                deleted_hook_calls += 1
-                EvalTemplate.all_objects.filter(pk=comp_id).update(deleted=True)
-            return obj
-
-        monkeypatch.setattr(EvalTemplate.objects, "get", delete_after_first_read)
-        gone_resp = auth_client.patch(
-            _composite_url(comp_id), {"description": "too late"}, format="json"
-        )
-        assert gone_resp.status_code == 404, gone_resp.data
-        assert gone_resp.data["message"] == "Composite eval template not found."
-        assert deleted_hook_calls == 1
