@@ -6,6 +6,7 @@ import logging
 from django.conf import settings
 from httpx import HTTPError
 
+from simulate.services import harness_capacity
 from simulate.services import hosted_harness_gateway as gateway
 from simulate.services.harness_versioning import archives
 from simulate.services.hosted_harness import HostedHarnessError
@@ -47,11 +48,13 @@ def author_additions(owner, files, pin, cases):
         domains, max_domains=provider.max_egress_domains
     )
     ttl = gateway._authoring_ttl_seconds(provider.name)
-    runtime = owner.payload["runtime"]
+    cpu_units, memory_mb, disk_gb = harness_capacity.resolve_fixed_runtime_resources(
+        owner.payload["runtime"]
+    )
     spec = gateway.SandboxLaunchSpec(
-        cpu_units=runtime["cpu_units"],
-        memory_mb=runtime["memory_mb"],
-        disk_gb=10,
+        cpu_units=cpu_units,
+        memory_mb=memory_mb,
+        disk_gb=disk_gb,
         ttl_seconds=ttl,
         os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
         labels={

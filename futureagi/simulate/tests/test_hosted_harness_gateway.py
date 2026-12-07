@@ -1993,6 +1993,60 @@ def test_authoring_launch_uses_requested_resources(monkeypatch):
         gateway.author(job)
 
 
+def test_authoring_launch_clamps_legacy_8cpu_resources_to_e2b_template(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox.e2b import E2BSandboxRuntimeProvider
+
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["runtime"].update(cpu_units=8, memory_mb=16384, disk_gb=20)
+    job = SimpleNamespace(id="job-legacy-8cpu", payload=payload)
+    client = _Daytona()
+    client.name = "e2b"
+    client.max_egress_domains = None
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._mark_stage", lambda *_: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        lambda *_: (b"source", None),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._provider_import_authoring_material",
+        lambda *_: ({}, ""),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {},
+    )
+
+    def capture_launch(spec, **_kwargs):
+        assert (spec.cpu_units, spec.memory_mb, spec.disk_gb) == (4, 8192, 10)
+        E2BSandboxRuntimeProvider.validate_requested_resources(
+            spec.cpu_units, spec.memory_mb, spec.disk_gb
+        )
+        raise RuntimeError("stop after resource admission")
+
+    client.create = capture_launch
+    with pytest.raises(RuntimeError, match="stop after resource admission"):
+        gateway.author(job)
+
+
 class _FailingDaytonaCreate(_Daytona):
     def create(self, params, **kwargs):
         self.params = params
@@ -3097,6 +3151,80 @@ def test_e2b_standard_resources_reach_guest_admission(organization, settings):
 
     assert job.payload["runtime"]["parallelism"] == 2
     assert dispatched["runtime"]["parallelism"] == 2
+
+
+@pytest.mark.django_db
+def test_e2b_launch_clamps_legacy_oversized_stored_job(organization, settings):
+    from simulate.services.hosted_sandbox.e2b import E2BSandboxRuntimeProvider
+
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    settings.HARNESS_PARALLELISM_ENABLED = True
+    settings.HARNESS_RESOURCE_PROFILES = []
+    settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-123"]
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["scenario_count"] = 8
+    payload["runtime"].update(
+        parallelism=8,
+        cpu_units=8,
+        memory_mb=16384,
+        disk_gb=20,
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="legacy-8cpu-e2b-clamp"
+    )
+    client = _Daytona()
+    client.name = "e2b"
+    client.runtime_name = settings.ALK_E2B_TEMPLATE_REFERENCE
+    client.runtime_digest = settings.ALK_E2B_TEMPLATE_BUILD_ID
+    client.max_egress_domains = None
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:good"
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    simulator_values = {
+        "ALK_HARNESS": "vertex-gemini",
+        "ALK_HARNESS_MODEL": "gemini-2.5-flash",
+    }
+    with patch(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        return_value=simulator_values,
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    job.refresh_from_db()
+    spec = client.params
+    assert (spec.cpu_units, spec.memory_mb, spec.disk_gb) == (4, 8192, 10)
+    E2BSandboxRuntimeProvider.validate_requested_resources(
+        spec.cpu_units, spec.memory_mb, spec.disk_gb
+    )
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    assert (
+        dispatched["runtime"]["cpu_units"],
+        dispatched["runtime"]["memory_mb"],
+        dispatched["runtime"]["disk_gb"],
+        dispatched["runtime"]["parallelism"],
+    ) == (4, 8192, 10, 4)
+    assert (
+        job.payload["runtime"]["cpu_units"],
+        job.payload["runtime"]["memory_mb"],
+        job.payload["runtime"]["disk_gb"],
+        job.payload["runtime"]["parallelism"],
+    ) == (8, 16384, 20, 8)
 
 
 @pytest.mark.django_db
