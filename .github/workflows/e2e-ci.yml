@@ -49,10 +49,15 @@ permissions:
   contents: read
 
 concurrency:
-  # Every landing needs its own verdict, even if several arrive while one runs.
-  # Only the independent cache publisher coalesces pending pushes.
-  group: e2e-ci-${{ github.event_name == 'push' && github.sha || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Pull requests: one active run per PR, cancel stale. Push to dev: one group,
+  # a newer push cancels the run before it, because the newest dev commit holds
+  # every earlier merge and every landing was already tested in the merge
+  # queue. Merge queue and push to main: per-SHA, never cancelled (a cancelled
+  # queue run fails the required check; main runs gate releases).
+  # Only the independent cache publisher (e2e-cache.yml) coalesces pending
+  # pushes.
+  group: e2e-ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev-push' || github.event_name == 'push' && github.sha || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
 env:
   # The suite runs as this many matrix legs per stack, split by measured time
@@ -1574,17 +1579,17 @@ jobs:
       max-parallel: ${{ github.event_name == 'merge_group' && 9 || 5 }}
       matrix:
         include:
-          - {cohort: host, stack: distributed}
-          - {cohort: application, stack: distributed}
-          - {cohort: typescript, stack: standalone}
-          - {cohort: install-turn, stack: standalone}
-          - {cohort: native, stack: standalone}
+          - { cohort: host, stack: distributed }
+          - { cohort: application, stack: distributed }
+          - { cohort: typescript, stack: standalone }
+          - { cohort: install-turn, stack: standalone }
+          - { cohort: native, stack: standalone }
           # SKILLS-E2E-052 and 053 each have their own leg (they shared one
           # stack and set the queue's E2E wall time); 054 is one test.
-          - {cohort: campaign-sdk, stack: distributed}
-          - {cohort: campaign-installation-only, stack: distributed}
-          - {cohort: campaign-cold, stack: distributed}
-          - {cohort: campaign-configured, stack: distributed}
+          - { cohort: campaign-sdk, stack: distributed }
+          - { cohort: campaign-installation-only, stack: distributed }
+          - { cohort: campaign-cold, stack: distributed }
+          - { cohort: campaign-configured, stack: distributed }
     env:
       # The shared bake step builds the frontend with the Skills trace UI (docker-bake.hcl).
       VITE_SKILL_TRACES: "on"
@@ -1980,7 +1985,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - {cohort: campaign-executor, stack: distributed}
+          - { cohort: campaign-executor, stack: distributed }
     env:
       # The shared bake step builds the frontend with the Skills trace UI (docker-bake.hcl).
       VITE_SKILL_TRACES: "on"
@@ -2382,7 +2387,16 @@ jobs:
   # run on this commit, with the package pair this run built.
   skills-receipts:
     name: Skills E2E receipts
-    needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys, queue-pool]
+    needs:
+      [
+        changes,
+        skill-packages,
+        application-wheels,
+        skills,
+        campaign-executor,
+        skills-journeys,
+        queue-pool,
+      ]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
@@ -2450,9 +2464,9 @@ jobs:
         leg: [1, 2, 3]
     env:
       E2E_STACK: error-feed
-      E2E_ERROR_FEED_ONLY: '1'
+      E2E_ERROR_FEED_ONLY: "1"
       E2E_ERROR_FEED_LEG: ${{ matrix.leg }}/3
-      E2E_INCLUDE_QUARANTINED: '1' # Every case in this profile must actually pass.
+      E2E_INCLUDE_QUARANTINED: "1" # Every case in this profile must actually pass.
       IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Set the latest suite start time
