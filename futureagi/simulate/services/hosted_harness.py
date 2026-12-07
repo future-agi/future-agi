@@ -1581,7 +1581,7 @@ def resolve_run_pins(
 
     chosen = picks is not None and picks.chosen
     if not pins_runs(environment):
-        if chosen:
+        if chosen and not release_defaults_picked(environment, picks):
             raise HostedHarnessError(
                 "version_not_pickable",
                 "Versions can't be picked for this environment",
@@ -1689,6 +1689,38 @@ def resolve_run_pins(
         unsealed=unsealed,
         assembly_key=kept.assembly_key if kept is not None else None,
     )
+
+
+def release_defaults_picked(
+    environment: HostedHarnessJob, picks: VersionPicks | None
+) -> bool:
+    """Whether every version picked for a run of an environment started from a prebuilt
+    one is its default: the release-backed pair of the releases it runs, and the agent
+    version its release is bound to. Its runs play those releases, so no other version
+    can be picked, but the run dialog's picks of the defaults still run."""
+    from simulate.services.harness_releases import composition_of
+    from simulate.services.harness_versioning.versions import (
+        default_pair,
+        versioning_enabled,
+    )
+
+    if not versioning_enabled() or picks is None or composition_of(environment) is None:
+        return False
+    pair = default_pair(environment)
+    if pair is None:
+        return False
+    bound = (
+        environment.agent_version_id,
+        getattr(environment.run_test, "agent_version_id", None),
+    )
+    for piece, requested, allowed in (
+        ("agent", picks.agent_version_id, {str(one) for one in bound if one}),
+        ("environment", picks.environment_version_id, {str(pair.environment.id)}),
+        ("suite", picks.suite_version_id, {str(pair.suite.id)}),
+    ):
+        if requested is not None and str(requested) not in allowed:
+            raise not_pickable(piece)
+    return True
 
 
 def default_pair_unsealed(environment: HostedHarnessJob) -> bool:

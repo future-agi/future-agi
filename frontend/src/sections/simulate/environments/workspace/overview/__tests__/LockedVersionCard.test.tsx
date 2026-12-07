@@ -112,6 +112,8 @@ const LOCKED_VERSION: HarnessLockedVersionApi = {
   unlocked_by: null,
   train: 54,
   test: 14,
+  ready_release: null,
+  comparable_with_ready: null,
 };
 const answer = ({
   lockedVersions = [],
@@ -144,6 +146,8 @@ const answer = ({
     train: 54,
     test: 14,
     test_target: 14,
+    ready_release: null,
+    comparable_with_ready: null,
     ...lock,
   },
 });
@@ -487,6 +491,64 @@ describe("LockedVersionCard", () => {
   });
 });
 
+describe("an environment built from a ready one", () => {
+  const READY = { id: "ready-1", name: "Retail returns" };
+
+  it("says a lock of the ready scenarios unchanged compares with the ready environment", () => {
+    state.server = answer({
+      lockedVersions: [
+        {
+          ...LOCKED_VERSION,
+          ready_release: READY,
+          comparable_with_ready: true,
+        },
+      ],
+    });
+
+    render(<LockedVersionCard envId="env" />);
+
+    const line = screen.getByTestId("lock-comparison");
+    expect(within(line).getByText("Comparable")).toBeInTheDocument();
+    expect(line).toHaveTextContent(
+      "Same Test scenarios, split and scorer as the ready environment Retail returns",
+    );
+  });
+
+  it("marks a copy or an edit as not comparable before and after it is locked", () => {
+    state.server = answer({
+      lock: { ready_release: READY, comparable_with_ready: false },
+    });
+
+    const { unmount } = render(<LockedVersionCard envId="env" />);
+
+    expect(
+      within(screen.getByTestId("lock-comparison")).getByText("Not comparable"),
+    ).toBeInTheDocument();
+    unmount();
+
+    state.server = answer({
+      lockedVersions: [
+        {
+          ...LOCKED_VERSION,
+          ready_release: READY,
+          comparable_with_ready: false,
+        },
+      ],
+    });
+    render(<LockedVersionCard envId="env" />);
+
+    expect(screen.getByTestId("lock-comparison")).toHaveTextContent(
+      "Scores do not represent the full ready benchmark",
+    );
+  });
+
+  it("shows no comparison line for an authored environment", () => {
+    render(<LockedVersionCard envId="env" />);
+
+    expect(screen.queryByTestId("lock-comparison")).not.toBeInTheDocument();
+  });
+});
+
 describe("versionLine", () => {
   it("leaves out what an agent without a repository doesn't have", () => {
     expect(
@@ -497,4 +559,22 @@ describe("versionLine", () => {
       }),
     ).toBe("agent v2 · environment v1 · scenarios v3");
   });
+});
+
+it("shows partial Test coverage without claiming comparable scores, including old inherited locks", () => {
+  state.server = answer({
+    lockedVersions: [
+      {
+        ...LOCKED_VERSION,
+        train: 45,
+        test: 18,
+        ready_release: { id: "ready-1", name: "Banking", train: 70, test: 30 },
+        comparable_with_ready: true,
+      },
+    ],
+  });
+  render(<LockedVersionCard envId="env" />);
+  const line = screen.getByTestId("lock-comparison");
+  expect(line).toHaveTextContent("45/70 Train · 18/30 Test scenarios runnable");
+  expect(within(line).getByText("Not comparable")).toBeInTheDocument();
 });

@@ -333,3 +333,132 @@ describe("Review the design", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 });
+
+const RECOVERY = {
+  ...DESIGN,
+  state: "needs_input",
+  ready_environment_id: "ready-bank",
+  recovery: {
+    reason: "The combined tool cannot lock a card without opening a dispute.",
+    proved: 10,
+    unscorable: 88,
+    failed: [
+      {
+        scenario_key: "lock-only",
+        reason: "No transaction belongs to this customer.",
+      },
+    ],
+  },
+};
+
+it("shows real proof blockers and opens the ready picker only after cancelling the old attempt", async () => {
+  useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
+  cancelHarnessJob.mockResolvedValue({});
+  render();
+  expect(
+    screen.getByText("The adaptation needs your input"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "10 proved · 1 failed · 88 outside this agent's tool scope",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Lock only: No transaction/)).toBeInTheDocument();
+  expect(approve()).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  );
+  await waitFor(() =>
+    expect(cancelHarnessJob).toHaveBeenCalledWith("adapt-job"),
+  );
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith(
+      expect.stringContaining("?build=world%3Aready-bank%3Astart"),
+    ),
+  );
+  expect(approveHarnessAdaptation).not.toHaveBeenCalled();
+});
+
+it("does not show zero proof counts for an unproved revised binding", () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      recovery: {
+        ...RECOVERY.recovery,
+        proof_checked: false,
+        proved: 0,
+        unscorable: 0,
+        failed: [],
+      },
+    },
+  });
+  render();
+  expect(screen.getByText("This binding has no completed proof yet.")).toBeInTheDocument();
+  expect(screen.queryByText(/0 proved/)).not.toBeInTheDocument();
+  expect(approve()).toBeDisabled();
+});
+
+it("does not navigate or reuse an active attempt if cancelling fails", async () => {
+  useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
+  cancelHarnessJob.mockRejectedValue(new Error("Cannot cancel"));
+  render();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  );
+  await waitFor(() => expect(cancelHarnessJob).toHaveBeenCalled());
+  expect(navigate).not.toHaveBeenCalled();
+  expect(approve()).toBeDisabled();
+});
+
+it("allows a new attempt after the person chose to revise in chat", async () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      state: "failed",
+      recovery: null,
+      failure: {
+        code: "adaptation_revision_requested",
+        message: "Start a fresh adaptation.",
+      },
+    },
+  });
+  render();
+  expect(
+    screen.getByText("Ready to revise the mapping or agent"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  );
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(cancelHarnessJob).not.toHaveBeenCalled();
+});
+
+it("does not let viewers restart an adaptation", () => {
+  vi.mocked(useSimulationAccess).mockReturnValue({
+    canEdit: false,
+    canRun: false,
+  });
+  useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
+  render();
+  expect(
+    screen.getByRole("button", { name: "Change mapping or agent" }),
+  ).toBeDisabled();
+});
+
+it("describes a user's cancellation as stopped rather than a builder failure", () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      state: "failed",
+      recovery: null,
+      failure: {
+        code: "adaptation_declined",
+        message: "The person cancelled.",
+      },
+    },
+  });
+  render();
+  expect(screen.getByText("Adaptation cancelled")).toBeInTheDocument();
+  expect(screen.getByText("Stopped at your request")).toBeInTheDocument();
+  expect(screen.queryByText("Failed")).not.toBeInTheDocument();
+});

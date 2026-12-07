@@ -7,6 +7,7 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { useRecheck } from "src/api/simulate-environments/readiness";
 import {
+  isReadinessNotApplicable,
   isVersioningDisabled,
   useRetryAgentVersion,
 } from "src/api/simulate-environments/versions";
@@ -187,6 +188,8 @@ export default function ReadyToRunSection({
     );
   }
   if (!view) {
+    // A ready release has nothing to check: its run plays what was sealed.
+    if (isReadinessNotApplicable(readiness.error)) return null;
     // No saved version yet: nothing to check, and the run still goes.
     if (isVersioningDisabled(readiness.error)) {
       return onlyRow(

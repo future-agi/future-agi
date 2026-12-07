@@ -1162,6 +1162,78 @@ registered, recomputes both digests, checks every file and registers them again 
 releases. A design never publishes itself. The release list (§7.6) shows only the newest
 release of each name per owner; an older one stays usable by the compositions bound to it.
 
+### 7.10 Published ready-release locks
+
+`HarnessReleaseLock` publishes a system suite as an immutable benchmark. Its
+content-addressed document (`futureagi.ready-release-lock.v1`) records the exact
+environment and suite digests, scenario-key train/test assignments, counts, sealed
+suite scorer/policy identity, and the proof-file checksum. It owns no agent or
+credentials. The suite includes the scoring checks; runtime and additional evaluator
+versions remain frozen separately in each run manifest and still affect comparability.
+
+Publication rechecks both stored archives against their manifests. Every scenario
+must have a matching PostgreSQL proof and a complete reference proof, with ready,
+solvable and non-vacuous gates passing and no assumed, broken or weak checks.
+Expected permission-denied steps in an otherwise passing reference are valid.
+Missing, mismatched or failed proofs cannot produce a lock. At least four test tasks
+and one train task are required. New ALK packages seal `suite/splits.json`
+(`futureagi.ready-splits.v1`): the reviewed current roster plus an append-only
+assignment history. FutureAGI verifies and uses that roster, without resplitting it.
+Older unmarked packages use the deterministic legacy planner or their existing cached
+baseline. Historical assignments cannot change when a later release is published.
+Publication and the first legacy workspace split read are serialized.
+
+Both installation bootstrap paths run the following after migrations, automatically
+publishing/backfilling the pinned catalogue. Operators can also rerun it:
+
+```sh
+python manage.py seed_ready_environments --lock
+```
+
+This is idempotent: already registered packages use their stored archives, and already
+locked suites keep their original lock. Failures are reported per environment and the
+command exits unsuccessfully; the UI never labels a failed publication as locked.
+The command publishes locks by default, including when called by installation
+bootstrap. Operators can explicitly use `--register-only` to defer publication;
+`--lock` remains an explicit alias for the default.
+For a new sealed package, use `register_harness_release --environment DIR/environment
+--suite DIR/suite --lock`, or `register_harness_release --from-design JOB_ID --lock`.
+Only system releases can be published this way.
+Direct `register_harness_release --lock` requires a canonical ALK split declaration.
+Pin entries carrying `split_schema: futureagi.ready-splits.v1` also require it; a
+missing, malformed or inconsistent declaration is reported as a publication failure.
+
+To add a ready environment, define it and register its name in ALK's `READY_ENVIRONMENTS`,
+run `python -m fi.alk.environments.splits --write --world NAME`, and commit its
+`suite/splits.json`. ALK CI checks the roster against the scenarios and prevents
+assignment changes relative to the PR base. Its release workflow seals/proves the
+package and opens the FutureAGI pin PR. Merging and deploying that pin registers
+the package and publishes its verified lock; no environment-specific platform code
+or manual UI counts are required.
+
+The release-list API adds nullable `suites[].lock`, exposing only the lock ID/digest,
+publication timestamp, train/test counts, scorer digest and `rl_access: false`.
+It does not return split rosters, proofs, reference solutions or hidden answers.
+The catalogue displays these real counts and **Locked**; publication alone does not
+implement the separate RL endpoints.
+
+An unchanged adoption inherits the published assignments into its workspace lock,
+linked through `source_release_lock`. Existing split execution and test-answer
+protection apply. Explicitly unlocking that workspace lock does not change the source
+and is not silently reversed on subsequent reads. Run records retain their workspace
+lock/split, whose source link identifies the published benchmark.
+
+**Customize** creates an organization-private release with changed digests. It gets
+no catalogue lock or inherited benchmark status. The original release and split remain
+unchanged. Once used with an agent, the copy can be validated and locked through the
+workspace locking flow, establishing a separate baseline. Its scores are not directly
+comparable with the original published benchmark.
+Retained source scenarios keep their published assignments, added scenarios are
+Train, and the copy must still have at least four scorable Test cases and one Train
+case to lock. Relocking preserves existing assignments; unchanged relocks retain
+the source-publication link. Environment changes, suite changes, or older differing
+assignments never acquire the ready-comparable badge.
+
 ## 8. Pinned later
 
 | Item | Where | Step |

@@ -30343,18 +30343,22 @@ export type HarnessAdaptationDesignApiState =
 
 export const HarnessAdaptationDesignApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
   failed: "failed",
 } as const;
 
-export type HarnessAdaptationDesignApiFailure = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiFailure = {
+  [key: string]: unknown;
+} | null;
 
-/**
- * What checking the mapping on every case found, once it has: the approval's data.
- */
-export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiRecovery = {
+  [key: string]: unknown;
+} | null;
+
+export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown } | null;
 
 export interface HarnessReleaseFitAgentApi {
   /** @minLength 1 */
@@ -30404,6 +30408,16 @@ export interface HarnessAdaptationCaseApi {
   title: string;
 }
 
+export interface HarnessReleaseSplitCountApi {
+  runnable: number;
+  total: number;
+}
+
+export interface HarnessReleaseSplitCoverageApi {
+  train: HarnessReleaseSplitCountApi;
+  test: HarnessReleaseSplitCountApi;
+}
+
 export type HarnessReleaseFitRowApiKind =
   (typeof HarnessReleaseFitRowApiKind)[keyof typeof HarnessReleaseFitRowApiKind];
 
@@ -30429,6 +30443,7 @@ export interface HarnessReleaseFitCaseApi {
 }
 
 export interface HarnessReleaseFitResponseApi {
+  split_coverage: HarnessReleaseSplitCoverageApi;
   agent: HarnessReleaseFitAgentApi;
   agent_tools: HarnessReleaseFitToolApi[];
   rows: HarnessReleaseFitRowApi[];
@@ -30462,7 +30477,10 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
-  composition_id: string;
+  composition_id: string | null;
+  recovery?: HarnessAdaptationDesignApiRecovery;
+  /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
+  ready_environment_id?: string;
   agent: HarnessReleaseFitAgentApi;
   world: HarnessAdaptationWorldApi;
   /** @minLength 1 */
@@ -30470,7 +30488,6 @@ export interface HarnessAdaptationDesignApi {
   scenarios: HarnessAdaptationCaseApi[];
   fit: HarnessReleaseFitResponseApi;
   conflicts: HarnessReleaseConflictsResponseApi;
-  /** What checking the mapping on every case found, once it has: the approval's data. */
   check: HarnessAdaptationDesignApiCheck;
 }
 
@@ -31395,6 +31412,7 @@ export type HarnessEnvironmentConnectApiState =
 
 export const HarnessEnvironmentConnectApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
@@ -32744,7 +32762,7 @@ export interface HarnessEnvironmentRenameApi {
 
 export interface HarnessLockRefusalApi {
   /**
-   * lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.
+   * lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.
    * @minLength 1
    */
   error: string;
@@ -36402,6 +36420,14 @@ export type HarnessDraftSaveResponseApiNotActiveItem = {
   [key: string]: string;
 };
 
+export interface HarnessReadyReleaseApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  train: number;
+  test: number;
+}
+
 export interface HarnessLockedVersionApi {
   id: string;
   /** @minLength 1 */
@@ -36416,6 +36442,8 @@ export interface HarnessLockedVersionApi {
   unlocked_by: HarnessVersionPersonApi | null;
   train: number;
   test: number;
+  ready_release: HarnessReadyReleaseApi | null;
+  comparable_with_ready: boolean | null;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
@@ -38931,6 +38959,8 @@ export interface HarnessLockPreviewApi {
   train: number | null;
   test: number | null;
   test_target: number | null;
+  ready_release: HarnessReadyReleaseApi | null;
+  comparable_with_ready: boolean | null;
 }
 
 export type HarnessSplitBoardTaskApiSplit =
@@ -40329,6 +40359,20 @@ export interface HarnessSuiteOriginsApi {
   custom: number;
 }
 
+export interface HarnessReleaseLockApi {
+  id: string;
+  /** @minLength 1 */
+  digest: string;
+  locked_at: string;
+  /** @minimum 0 */
+  train: number;
+  /** @minimum 0 */
+  test: number;
+  /** @minLength 1 */
+  scorer_digest: string;
+  rl_access: boolean;
+}
+
 export type HarnessSuiteSummaryApiPolicyProfile = { [key: string]: unknown };
 
 export interface HarnessSuiteSummaryApi {
@@ -40340,6 +40384,7 @@ export interface HarnessSuiteSummaryApi {
   scenario_count: number;
   origins: HarnessSuiteOriginsApi;
   policy_profile: HarnessSuiteSummaryApiPolicyProfile;
+  lock: HarnessReleaseLockApi;
 }
 
 export type HarnessReleaseCatalogueApiChannel =
