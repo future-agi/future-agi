@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db.models import Exists, F, JSONField, OuterRef, Q
 from django.db.models.expressions import RawSQL
 
@@ -33,6 +34,32 @@ class CallExecutionRepository:
             "ended_reason": ce.ended_reason or "",
             "duration_seconds": ce.duration_seconds,
         }
+
+    @staticmethod
+    async def get_call_binding(call_id: UUID | str) -> tuple[str, str] | None:
+        """Return ``(organization_id, workflow_id)`` for a call execution.
+
+        ``workflow_id`` is the one stored at dispatch, or "" when none was.
+        Returns None if the call execution doesn't exist.
+        """
+        try:
+            rows = CallExecution.objects.filter(id=call_id).values_list(
+                "test_execution__run_test__organization_id",
+                "provider_call_data",
+            )
+            row = await rows.afirst()
+        except (ValueError, ValidationError):
+            return None
+        if row is None:
+            return None
+        org_id, provider_call_data = row
+        if not isinstance(provider_call_data, dict):
+            provider_call_data = {}
+        livekit = provider_call_data.get("livekit")
+        workflow_id = livekit.get("workflow_id") if isinstance(livekit, dict) else ""
+        if not isinstance(workflow_id, str):
+            workflow_id = ""
+        return str(org_id), workflow_id
 
     @staticmethod
     async def get_call_id_by_room_name(room_name: str) -> str | None:

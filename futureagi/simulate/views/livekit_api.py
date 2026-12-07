@@ -1,8 +1,10 @@
 """LiveKit agent worker internal API and webhook handler.
 
 Two authentication modes:
-1. **Internal API** (agent worker → backend): Shared secret via
-   ``Authorization: Bearer <INTERNAL_API_SECRET>``.
+1. **Internal API** (agent worker → backend): a per-call token minted at
+   dispatch (``Authorization: Bearer vct1.…``), bound to one call and its
+   organization; or the shared ``INTERNAL_API_SECRET`` while
+   ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
 2. **Webhook** (LiveKit server → backend): JWT-signed by LiveKit using
    API key/secret, verified via ``livekit.api.WebhookReceiver``.
 """
@@ -14,6 +16,7 @@ import re
 import secrets
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import structlog
 from asgiref.sync import async_to_sync
@@ -36,6 +39,11 @@ from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     is_masked,
     refuse_moved_secrets,
+)
+from simulate.services.voice_call_tokens import (
+    CALL_TOKEN_PREFIX,
+    CallTokenError,
+    verify_call_token,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -168,6 +176,7 @@ class AsyncAPIView(APIView):
 
         try:
             self.initial(request, *args, **kwargs)
+            await self.initial_async(request, *args, **kwargs)
 
             if request.method.lower() in self.http_method_names:
                 handler = getattr(
@@ -186,45 +195,104 @@ class AsyncAPIView(APIView):
         self.response = self.finalize_response(request, response, *args, **kwargs)
         return self.response
 
+    async def initial_async(self, request: Request, *args, **kwargs) -> None:
+        """Checks that need the database, run after ``initial()``."""
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
 
+_CALL_TOKEN_REFUSED = "The token is not valid for this call"
+
 
 class InternalAPIView(AsyncAPIView):
-    """Base view that authenticates via shared secret.
+    """Base view for the agent worker's requests.
 
-    Skips DRF's default authentication/permission classes — the agent
-    worker is a service, not a user.
+    Accepts a per-call token on routes that opt in through
+    ``call_token_scope``, and the shared ``INTERNAL_API_SECRET`` while
+    ``VOICE_INTERNAL_LEGACY_SECRET`` is on. Skips DRF's default
+    authentication/permission classes — the agent worker is a service, not
+    a user.
     """
 
     authentication_classes = []
     permission_classes = []
+    # How a call token is bound on this route: "url" to the call_id in the
+    # path, "workflow" to the workflow stored on the token's call. None
+    # refuses call tokens.
+    call_token_scope: str | None = None
+    # Per request (DRF builds a view instance per request): the verified
+    # token's (call_id, organization_id), and the workflow stored on that call.
+    voice_call: tuple[str, str] | None = None
+    voice_call_workflow_id = ""
 
     def get_authenticate_header(self, request: Request) -> str:
         return "Bearer"
 
     def initial(self, request: Request, *args, **kwargs) -> None:
         super().initial(request, *args, **kwargs)
+        self.voice_call = None
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         if not auth_header.startswith("Bearer "):
             raise _forbidden("Missing Bearer token")
+
+        token = auth_header[7:]
+        if token.startswith(CALL_TOKEN_PREFIX):
+            if self.call_token_scope is None:
+                raise _denied("A call token is not accepted on this route")
+            try:
+                self.voice_call = verify_call_token(token)
+            except CallTokenError:
+                raise _forbidden("Invalid token") from None
+            return
+
+        if not getattr(settings, "VOICE_INTERNAL_LEGACY_SECRET", True):
+            raise _forbidden("Invalid token")
 
         secret = settings.INTERNAL_API_SECRET
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
         # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
-        token = auth_header[7:]
         if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
             raise _forbidden("Invalid token")
+        logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
+
+    async def initial_async(self, request: Request, *args, **kwargs) -> None:
+        """Bind a call token to the call named in the path and its organization."""
+        if self.voice_call is None or self.call_token_scope != "url":
+            return
+        call_id, org_id = self.voice_call
+        if not _same_id(kwargs.get("call_id"), call_id):
+            raise _denied(_CALL_TOKEN_REFUSED)
+        binding = await CallExecutionRepository.get_call_binding(call_id)
+        if binding is None or not _same_id(binding[0], org_id):
+            raise _denied(_CALL_TOKEN_REFUSED)
+        self.voice_call_workflow_id = binding[1]
 
 
 def _forbidden(detail: str):
     from rest_framework.exceptions import AuthenticationFailed
 
     return AuthenticationFailed(detail)
+
+
+def _denied(detail: str):
+    from rest_framework.exceptions import PermissionDenied
+
+    return PermissionDenied(detail)
+
+
+def _same_id(left: object, right: object) -> bool:
+    """Compare two ids as UUIDs when both parse, otherwise as exact strings."""
+    if left is None or right is None:
+        return False
+    try:
+        return uuid.UUID(str(left)) == uuid.UUID(str(right))
+    except ValueError:
+        return str(left) == str(right)
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +302,8 @@ def _forbidden(detail: str):
 
 class CallConfigView(InternalAPIView):
     """Return call config for a given call execution."""
+
+    call_token_scope = "url"
 
     @swagger_auto_schema(
         responses={
@@ -255,6 +325,8 @@ class CallConfigView(InternalAPIView):
 
 class TranscriptsView(InternalAPIView):
     """Create transcript row(s) for a call execution."""
+
+    call_token_scope = "url"
 
     @validated_request(
         request_serializer=LiveKitTranscriptsRequestSerializer,
@@ -306,6 +378,10 @@ class TranscriptsView(InternalAPIView):
 class PhoneResolutionView(InternalAPIView):
     """Resolve a phone number to its linked call config."""
 
+    # Inbound resolution happens before a call exists, so there is no call
+    # token to bind; this route takes the shared secret only.
+    call_token_scope = None
+
     @swagger_auto_schema(
         responses={
             200: LiveKitPhoneResolutionResponseSerializer,
@@ -326,6 +402,8 @@ class PhoneResolutionView(InternalAPIView):
 
 class CallExecutionUpdateView(InternalAPIView):
     """Update lifecycle fields on a call execution."""
+
+    call_token_scope = "url"
 
     @validated_request(
         request_serializer=LiveKitCallExecutionUpdateRequestSerializer,
@@ -350,11 +428,26 @@ class CallExecutionUpdateView(InternalAPIView):
         kwargs = {k: v for k, v in data.items() if k in allowed_fields}
         if not kwargs:
             return _gm.bad_request("No valid fields provided")
+        if self.voice_call is not None:
+            _keep_stored_workflow(
+                self.voice_call_workflow_id, kwargs.get("provider_call_data")
+            )
 
         updated = await CallExecutionRepository.update_lifecycle(call_id, **kwargs)
         if not updated:
             return _gm.not_found("CallExecution not found")
         return Response({"ok": True})
+
+
+def _keep_stored_workflow(stored: str, provider_call_data: Any) -> None:
+    """Under a call token, the workflow stored on the call stays as dispatched."""
+    if not provider_call_data or ProviderChoices.LIVEKIT not in provider_call_data:
+        return
+    livekit = provider_call_data[ProviderChoices.LIVEKIT]
+    if not isinstance(livekit, dict):
+        raise _denied(_CALL_TOKEN_REFUSED)
+    if "workflow_id" in livekit and livekit["workflow_id"] != stored:
+        raise _denied(_CALL_TOKEN_REFUSED)
 
 
 # ---------------------------------------------------------------------------
@@ -382,8 +475,25 @@ def _temporal_unavailable(call_id, workflow_id) -> Response:
     return response
 
 
+async def _require_own_workflow(
+    voice_call: tuple[str, str] | None, workflow_id: str
+) -> None:
+    """Under a call token, only the workflow stored on that call is signalled."""
+    if voice_call is None:
+        return
+    call_id, org_id = voice_call
+    binding = await CallExecutionRepository.get_call_binding(call_id)
+    if binding is None or not _same_id(binding[0], org_id):
+        raise _denied(_CALL_TOKEN_REFUSED)
+    stored = binding[1]
+    if not stored or stored != workflow_id:
+        raise _denied("The token is not valid for this workflow")
+
+
 class TemporalSignalView(InternalAPIView):
     """Send a call_ended signal to a Temporal workflow."""
+
+    call_token_scope = "workflow"
 
     @validated_request(
         request_serializer=LiveKitTemporalSignalRequestSerializer,
@@ -416,6 +526,7 @@ class TemporalSignalView(InternalAPIView):
                 call_id=call_id,
                 workflow_id=workflow_id,
             )
+        await _require_own_workflow(self.voice_call, workflow_id)
 
         from temporalio.service import RPCError, RPCStatusCode
 

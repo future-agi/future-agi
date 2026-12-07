@@ -54,10 +54,51 @@ _THREAD_POOL_TIMEOUT = 120  # seconds
 AGENT_NAME = "voice-simulator"
 PROVIDER_KEY = ProviderChoices.LIVEKIT.value  # "livekit"
 
+# The worker's per-call token lives for the call's maximum length (capped at
+# the longest call the workflow monitors) plus a buffer for closing requests.
+_CALL_TOKEN_DEFAULT_SECONDS = 2 * 60 * 60
+_CALL_TOKEN_MAX_CALL_SECONDS = 4 * 60 * 60
+_CALL_TOKEN_BUFFER_SECONDS = 30 * 60
+
 
 def _room_name(call_id: str) -> str:
     """Deterministic room name from call execution ID."""
     return f"call_{call_id}"
+
+
+def _call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
+    """Seconds the worker's call token stays valid."""
+    minutes = (voice_settings or {}).get("max_call_duration_in_minutes")
+    try:
+        seconds = int(float(minutes) * 60)
+    except (TypeError, ValueError, OverflowError):
+        return _CALL_TOKEN_DEFAULT_SECONDS
+    if isinstance(minutes, bool) or seconds <= 0:
+        return _CALL_TOKEN_DEFAULT_SECONDS
+    return min(seconds, _CALL_TOKEN_MAX_CALL_SECONDS) + _CALL_TOKEN_BUFFER_SECONDS
+
+
+async def _call_organization_id(call_id: str) -> str:
+    """The organization that owns the call execution."""
+    from simulate.models.test_execution import CallExecution
+
+    rows = CallExecution.objects.filter(id=call_id).values_list(
+        "test_execution__run_test__organization_id", flat=True
+    )
+    org_id = await rows.afirst()
+    if org_id is None:
+        raise CallExecution.DoesNotExist(f"CallExecution {call_id} not found")
+    return str(org_id)
+
+
+async def _dispatch_call_token(
+    call_id: str, voice_settings: dict[str, Any] | None
+) -> str:
+    """Mint the agent worker's credential for this call."""
+    from simulate.services.voice_call_tokens import mint_call_token
+
+    org_id = await _call_organization_id(call_id)
+    return mint_call_token(call_id, org_id, _call_token_ttl(voice_settings))
 
 
 def _run_async(coro):
@@ -155,7 +196,9 @@ class LivekitService(VoiceServiceBlueprint):
             # The agent worker starts egress in its entrypoint so recording
             # begins when the agent is ready, keeping timestamp alignment simple.
 
-            # 2. Dispatch agent with persona metadata
+            # 2. Dispatch agent with persona metadata. The call token goes in
+            #    the dispatch metadata, which only the dispatched agent gets.
+            call_token = await _dispatch_call_token(input.call_id, input.voice_settings)
             metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
@@ -163,6 +206,7 @@ class LivekitService(VoiceServiceBlueprint):
                     "call_id": input.call_id,
                     "backend_url": self.config.backend_callback_url,
                     **(input.metadata or {}),
+                    "call_token": call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(
@@ -294,6 +338,9 @@ class LivekitService(VoiceServiceBlueprint):
             await call_execution.asave(update_fields=["provider_call_data"])
 
             # 4. Dispatch agent with full config (same as inbound)
+            call_token = await _dispatch_call_token(
+                input.call_execution_id, input.voice_settings
+            )
             dispatch_metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
@@ -302,6 +349,7 @@ class LivekitService(VoiceServiceBlueprint):
                     "backend_url": self.config.backend_callback_url,
                     "outbound_sip": True,
                     **(input.metadata or {}),
+                    "call_token": call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(

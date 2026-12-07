@@ -41,6 +41,17 @@ MOCK_CONFIG = LiveKitConfig(
 )
 
 
+@pytest.fixture(autouse=True)
+def call_organization():
+    """Resolve every call's organization without a database."""
+    with patch(
+        "ee.voice.services.livekit.service._call_organization_id",
+        new_callable=AsyncMock,
+        return_value="00000000-0000-4000-8000-0000000000aa",
+    ) as lookup:
+        yield lookup
+
+
 @pytest.fixture
 def livekit_service():
     """Create a LivekitService with mocked config."""

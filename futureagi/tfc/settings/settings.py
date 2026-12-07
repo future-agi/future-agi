@@ -1012,6 +1012,11 @@ VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+# Signing key for per-call voice worker tokens; empty derives one from SECRET_KEY.
+VOICE_CALL_TOKEN_KEY = os.getenv("VOICE_CALL_TOKEN_KEY", "")
+# Whether the LiveKit worker routes still accept INTERNAL_API_SECRET.
+_voice_legacy_flag = os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true").strip().lower()
+VOICE_INTERNAL_LEGACY_SECRET = _voice_legacy_flag not in ("0", "false", "no", "off")
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
     os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
