@@ -205,11 +205,21 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config.default_timeout).toBe(30);
   });
 
-  it.each([0, -1])(
-    "keeps a saved timeout of %i on an edit that leaves it alone",
-    async (stored) => {
-      renderEditDialog({ default_timeout: stored, models: ["gpt-4o"] });
+  const legacyConfig = {
+    default_timeout: -1,
+    conn_pool_size: 8,
+    display_name: "Support models",
+    models: ["gpt-4o"],
+  };
 
+  it.each([0, -1])(
+    "keeps a saved timeout of %i, pool size and display name on a model-only edit",
+    async (stored) => {
+      renderEditDialog({ ...legacyConfig, default_timeout: stored });
+      await userEvent.type(
+        await screen.findByPlaceholderText(/Select models/i),
+        "new-model",
+      );
       await userEvent.click(
         screen.getByRole("button", { name: "Save Changes" }),
       );
@@ -217,10 +227,44 @@ describe("AddProviderDialog validation", () => {
       expect(screen.queryAllByText(/whole number of seconds/)).toHaveLength(0);
       expect(updateMutate).toHaveBeenCalledTimes(1);
       expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+        ...legacyConfig,
         default_timeout: stored,
+        models: ["gpt-4o", "new-model"],
       });
     },
   );
+
+  it("saves a positive replacement for a legacy timeout", async () => {
+    renderEditDialog(legacyConfig);
+    fireEvent.change(screen.getByLabelText("Timeout"), {
+      target: { value: "30" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      ...legacyConfig,
+      default_timeout: 30,
+    });
+  });
+
+  it("rejects a different negative timeout but lets the user restore the saved value", async () => {
+    renderEditDialog(legacyConfig);
+    const timeout = screen.getByLabelText("Timeout");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    fireEvent.change(timeout, { target: { value: "-2" } });
+    await userEvent.click(save);
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/whole number of seconds.*got "-2"/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(timeout, { target: { value: "-1" } });
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject(legacyConfig);
+  });
 
   it.each([
     [-1, 0],

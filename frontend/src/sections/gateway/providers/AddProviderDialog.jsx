@@ -1081,6 +1081,12 @@ const AddProviderDialog = ({
       // carried to the new endpoint.
       config.api_key = "";
     }
+    // These settings have no inputs, but update-provider resets them if omitted.
+    for (const field of ["conn_pool_size", "display_name"]) {
+      if (provider?.config?.[field] != null) {
+        config[field] = provider.config[field];
+      }
+    }
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
