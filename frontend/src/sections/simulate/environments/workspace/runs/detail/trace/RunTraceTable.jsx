@@ -29,6 +29,7 @@ import {
   listMatchingCalls,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
+import { MAX_ASK_CALLS } from "src/api/simulate-environments/runAsks";
 
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
@@ -83,6 +84,8 @@ export default function RunTraceTable({
   runTrials = 1,
   trialsInPlan = false,
   rerunDisabledReason = null,
+  onAskCalls = null,
+  askDisabledReason = null,
   onTickableChange,
   onLoadErrorChange,
 }) {
@@ -315,6 +318,21 @@ export default function RunTraceTable({
       keys: uniqueScenarioKeys(calls),
       callIds: calls.map((call) => call.id),
     };
+  };
+  // The ticked calls' ids, for a question about them. "All matching" reads the
+  // calls the table never loaded. Past the ask's limit it is held back here,
+  // with nothing read.
+  const askLimitReason =
+    selection.count > MAX_ASK_CALLS
+      ? `A question reads up to ${MAX_ASK_CALLS} calls; ${selection.count.toLocaleString()} are selected.`
+      : null;
+  const askCalls = async () => {
+    const callIds = allMatching
+      ? (
+          await listMatchingCalls(executionId, serverFilters, selection.idList)
+        ).map((call) => call.id)
+      : selection.idList;
+    onAskCalls(callIds);
   };
   const banner = !hasSelection ? null : allMatching ? (
     <>
@@ -635,6 +653,8 @@ export default function RunTraceTable({
                   onRerunInRun(callIds, { onSuccess: selection.clear })
               : null
           }
+          onAsk={onAskCalls ? askCalls : null}
+          askDisabledReason={askDisabledReason || askLimitReason}
           onClear={selection.clear}
         />
       )}
@@ -856,6 +876,9 @@ RunTraceTable.propTypes = {
   // A new simulation opens the run plan, which sets its trials.
   trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
+  // Given, ticked calls can be asked about: called with their ids.
+  onAskCalls: PropTypes.func,
+  askDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
   // Told the calls request's error, or null once it loads or the table unmounts.

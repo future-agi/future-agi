@@ -997,6 +997,8 @@ def _check_chat_calls(calls, chat_eval):
 def _check_chat_options(chat_calls, chat_eval, trial, scenario_count):
     """seed_environment's chat options, checked before it builds anything: a refused seed leaves no half-built
     Environment in the worker's org."""
+    if chat_calls is not None and not chat_calls:
+        raise ValueError("chat_calls needs at least one call; leave it out for no run")
     if chat_eval is not None and not chat_calls:
         raise ValueError("chat_eval grades the chat_calls run; give chat_calls too")
     if not chat_calls:

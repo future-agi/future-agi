@@ -8,6 +8,7 @@
 - **simulate:** New setting `TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED`, off by default. With it on, a run's critical issues summary or Fix My Agent job whose worker dies (it never started, stopped heartbeating, or ran past its time limit) is marked `failed` then, instead of reading `running` until two hours after it was asked for. Turn it on only once every `tasks_l` worker runs this release. Before rolling those workers back past it, turn it off and wait out the longest job, about two hours.
 - **simulate:** Reuse an organisation workspace's existing `instant-eval` template when a typed run question grades identically to it, instead of creating a duplicate library copy on every ask.
 - **simulate:** An eval whose input is empty on a call (say the call has no summary) is stored as skipped with the reason "input missing" and the empty field names, not as an evaluator error, and the eval is no longer marked failed for it. The run's eval table counts these calls in a new "Input missing" column (`input_missing` on each eval row of run analytics), apart from "Could not run". The call's outcome is unchanged: a call one of whose evals never ran stays "inconclusive", even when its other evals passed.
+- **simulate:** On a run's page, calls ticked in the calls table can be asked about: **Ask a question** opens the Evaluate tab with those calls offered as "Selected trials". Asking an earlier selected-calls question again no longer falls back to all trials; it asks the person to pick which trials to read.
 
 ### Bug Fixes
 

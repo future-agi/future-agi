@@ -46,6 +46,8 @@ export default function EvaluateTab({
   disabledReason = null,
   canStop = !disabledReason,
   onOpenCall,
+  askFor = null,
+  onAskCallsUsed,
 }) {
   const queryClient = useQueryClient();
   const {
@@ -82,6 +84,16 @@ export default function EvaluateTab({
     setMode(next);
     setComposing(true);
   };
+  // Calls ticked in the run's table and handed over: a fresh composer on them,
+  // in the mode the tab is in.
+  useEffect(() => {
+    if (askFor?.callIds?.length) {
+      setSeed(null);
+      setComposing(true);
+    }
+  }, [askFor]);
+  // "Ask again" (a seed) never gets the handed-over calls.
+  const selectedIds = seed ? null : askFor?.callIds ?? null;
   const launched = (id) => {
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
     setSeed(null);
@@ -267,13 +279,15 @@ export default function EvaluateTab({
             />
           ) : (
             <AskTrialsComposer
-              key={`ask-${seed?.id || "new"}`}
+              key={`ask-${seed?.id || "new"}-${askFor?.seq ?? 0}`}
               executionId={executionId}
               runLabel={runLabel}
               calls={calls}
               initial={seed}
               disabledReason={disabledReason}
               onCancel={asks.length ? () => setComposing(false) : undefined}
+              selectedIds={selectedIds}
+              onSelectionUsed={onAskCallsUsed}
               onLaunched={launched}
               onMaybeLaunched={maybeLaunched}
             />
@@ -314,4 +328,11 @@ EvaluateTab.propTypes = {
   // Whether the person may stop an ask. Stopping doesn't wait for the run.
   canStop: PropTypes.bool,
   onOpenCall: PropTypes.func,
+  // Calls ticked in the run's table ({ callIds, seq }); a new seq opens a fresh composer.
+  askFor: PropTypes.shape({
+    callIds: PropTypes.arrayOf(PropTypes.string).isRequired,
+    seq: PropTypes.number.isRequired,
+  }),
+  // Called once an ask on the handed-over calls has launched.
+  onAskCallsUsed: PropTypes.func,
 };

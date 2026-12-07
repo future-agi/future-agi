@@ -236,6 +236,10 @@ export const SCOPES = [
   { value: "passed", label: "Passed trials" },
 ];
 
+// The calls ticked in the run's table and handed to the Evaluate tab. Its label
+// is the note the ask is saved with, which askScopeLabelOf then shows.
+export const SELECTED_SCOPE = { value: "selected", label: "Selected trials" };
+
 // What a question or an evaluation can read of a call (the backend's evidence
 // kinds), by the one name the Evaluate tab gives each, and why a call's part was
 // not captured (its causes).

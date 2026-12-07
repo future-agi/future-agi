@@ -30,7 +30,7 @@ import {
 } from "src/api/simulate-environments/runAsks";
 
 import AskFooter, { AskFailure, AskRefusal } from "./AskFooter";
-import { READS, SCOPES, readsOfKinds } from "./askModel";
+import { READS, SCOPES, SELECTED_SCOPE, readsOfKinds } from "./askModel";
 import { DOCS_HREF } from "./resultStatus";
 import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
 import useAskCheck from "./useAskCheck";
@@ -61,8 +61,13 @@ const errorOf = (one) =>
   typed(one) ? validateInstantEval(one, "trial") : null;
 
 /** The composer's starting draft: blank, or an earlier ask asked again. */
-function draftOf(initial) {
+function draftOf(initial, selectedIds) {
   const asked = initial?.questions || [];
+  // An earlier ask about ticked calls doesn't keep their ids, so asking it
+  // again chooses no scope (never All in its place).
+  const selectionLost =
+    initial?.selection_kind === "calls" &&
+    !SCOPES.some((one) => one.label === initial?.note);
   return {
     // A saved result keeps its categories but not their definitions.
     definitionsDropped: asked.some(
@@ -79,9 +84,12 @@ function draftOf(initial) {
         )
       : [blank()],
     reads: readsOfKinds(asked[0]?.kinds) || READS[0].value,
-    scope:
-      SCOPES.find((one) => one.label === initial?.note)?.value ||
-      SCOPES[0].value,
+    scope: selectedIds?.length
+      ? SELECTED_SCOPE.value
+      : selectionLost
+        ? ""
+        : SCOPES.find((one) => one.label === initial?.note)?.value ||
+          SCOPES[0].value,
   };
 }
 
@@ -90,26 +98,37 @@ export default function AskTrialsComposer({
   runLabel,
   calls,
   initial = null,
+  selectedIds = null,
+  onSelectionUsed,
   disabledReason = null,
   onCancel,
   onLaunched,
   onMaybeLaunched,
 }) {
-  const [start] = useState(() => draftOf(initial));
+  const [start] = useState(() => draftOf(initial, selectedIds));
   const [questions, setQuestions] = useState(start.questions);
   const [reads, setReads] = useState(start.reads);
   const [scope, setScope] = useState(start.scope);
 
-  const scopeIds = { failed: calls.failedIds, passed: calls.passedIds };
-  const options = SCOPES.map((one) => ({
-    ...one,
-    n: one.value === "all" ? calls.count : scopeIds[one.value].length,
-  })).filter(
-    (one) =>
-      one.value === "all" ||
-      one.value === scope ||
-      (calls.complete && one.n > 0),
-  );
+  const scopeIds = {
+    failed: calls.failedIds,
+    passed: calls.passedIds,
+    selected: selectedIds || [],
+  };
+  // Ticked calls handed over from the table come first, as their own scope.
+  const scopes = selectedIds?.length ? [SELECTED_SCOPE, ...SCOPES] : SCOPES;
+  const options = scopes
+    .map((one) => ({
+      ...one,
+      n: one.value === "all" ? calls.count : scopeIds[one.value].length,
+    }))
+    .filter(
+      (one) =>
+        one.value === "all" ||
+        one.value === SELECTED_SCOPE.value ||
+        one.value === scope ||
+        (calls.complete && one.n > 0),
+    );
   const requested = options.find((one) => one.value === scope)?.n ?? 0;
   const overLimit = requested > MAX_ASK_CALLS;
   // The questions the answer cap leaves for this many trials (5 up to 200).
@@ -124,7 +143,7 @@ export default function AskTrialsComposer({
   const ready = questions.filter(typed);
   const invalid = questions.some((one) => !!errorOf(one));
   const kinds = READS.find((one) => one.value === reads)?.kinds;
-  const label = SCOPES.find((one) => one.value === scope)?.label;
+  const label = scopes.find((one) => one.value === scope)?.label;
   const bodyKey = JSON.stringify(
     askBody(
       scope === "all"
@@ -176,7 +195,10 @@ export default function AskTrialsComposer({
     stale: STALE,
     checkFailed: "Couldn't check these trials",
     launchFailed: "Couldn't start the ask",
-    onLaunched,
+    onLaunched: (askId) => {
+      if (scope === SELECTED_SCOPE.value) onSelectionUsed?.();
+      onLaunched(askId);
+    },
     onMaybeLaunched,
   });
 
@@ -232,6 +254,12 @@ export default function AskTrialsComposer({
           }}
           runLabel={runLabel}
         />
+        {scope === "" && (
+          <Alert severity="info" data-testid="ask-scope-lost">
+            Pick which trials to read. The earlier ask&apos;s selection
+            isn&apos;t kept.
+          </Alert>
+        )}
 
         {questions.map((one, index) => (
           <QuestionEditor
@@ -391,6 +419,10 @@ AskTrialsComposer.propTypes = {
   }).isRequired,
   // An earlier ask's summary, to ask again.
   initial: PropTypes.object,
+  // Calls ticked in the run's table, offered as "Selected trials".
+  selectedIds: PropTypes.arrayOf(PropTypes.string),
+  // Called just before onLaunched when the launch used those calls.
+  onSelectionUsed: PropTypes.func,
   disabledReason: PropTypes.string,
   onCancel: PropTypes.func,
   onLaunched: PropTypes.func.isRequired,

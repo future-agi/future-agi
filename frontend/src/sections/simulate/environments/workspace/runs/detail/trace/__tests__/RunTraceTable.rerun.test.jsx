@@ -767,3 +767,121 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     expect(screen.getByRole("button", { name: /^Re-run/ })).toBeDisabled();
   });
 });
+
+describe("RunTraceTable — asking a question about ticked calls", () => {
+  const askButton = () =>
+    screen.getByRole("button", { name: "Ask a question" });
+
+  // A1
+  it("hands the ticked calls' ids to the question", async () => {
+    const user = userEvent.setup();
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+    await user.click(rowBox("escalate · Trial 2"));
+
+    await user.click(askButton());
+
+    await waitFor(() => expect(onAskCalls).toHaveBeenCalledWith(["r1", "e2"]));
+    expect(listMatchingCalls).not.toHaveBeenCalled();
+  });
+
+  // A2
+  it("reads every matching call the table never loaded, less the unticked", async () => {
+    const user = userEvent.setup();
+    total = 120;
+    listMatchingCalls.mockResolvedValue(matching("refund", "escalate"));
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+    );
+    await user.click(rowBox("refund · Trial 1"));
+
+    await user.click(askButton());
+
+    await waitFor(() => expect(onAskCalls).toHaveBeenCalledWith(["m0", "m1"]));
+    expect(listMatchingCalls).toHaveBeenCalledWith("ex1", {}, ["r1"]);
+  });
+
+  // A3
+  it("holds the question back past 500 calls, reading nothing", async () => {
+    const user = userEvent.setup();
+    total = 600;
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 600 matching calls" }),
+    );
+
+    expect(askButton()).toBeDisabled();
+    expect(listMatchingCalls).not.toHaveBeenCalled();
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
+  // A4
+  it("says so when the selected calls can't be read", async () => {
+    const user = userEvent.setup();
+    total = 120;
+    listMatchingCalls.mockRejectedValue(new Error("network"));
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+    );
+
+    await user.click(askButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't read the selected calls",
+    );
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
+  // A5
+  it("keeps its own reason, apart from re-run's", async () => {
+    const user = userEvent.setup();
+    renderTable({
+      onAskCalls: vi.fn(),
+      askDisabledReason: "You don't have permission to ask about this run.",
+    });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+
+    expect(askButton()).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Re-run/ })).toBeEnabled();
+  });
+
+  // A6 (guard: passes on the base)
+  it("offers no question when the page gives no way to ask", async () => {
+    const user = userEvent.setup();
+    renderTable();
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+
+    expect(
+      screen.queryByRole("button", { name: "Ask a question" }),
+    ).not.toBeInTheDocument();
+  });
+
+  // A7 (guard: passes on the base). The real check-run gate: no re-run, no tick boxes, no question.
+  it("offers no question without re-run, even when asking is wired", async () => {
+    const user = userEvent.setup();
+    renderTable({ onRerunScenarios: null, onAskCalls: vi.fn() });
+    await openRows(user);
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Select refund · Trial 1" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Ask a question" }),
+    ).not.toBeInTheDocument();
+  });
+});
