@@ -366,9 +366,7 @@ class AddVectorDBColumnView(APIView):
 
             # The client resolves the host again when it connects, so this
             # narrows but does not fully close a DNS change in between.
-            qdrant_url = check_client_address(
-                normalise_saved_client_url(config["url"])
-            )
+            qdrant_url = check_client_address(normalise_saved_client_url(config["url"]))
             client = QdrantClient(
                 url=qdrant_url,
                 api_key=self._secret_key(config["api_key"], dataset),
