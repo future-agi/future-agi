@@ -207,3 +207,77 @@ func TestBudgetLifetime(t *testing.T) {
 		t.Fatal("lost ledger and witness with surviving epoch must not bootstrap")
 	}
 }
+
+// The cap refuses a shared write once the reservations reach it, and admits
+// the same write again once the UTC day that released the first reservation
+// has begun. The store clock and Redis TIME (which reserve uses) both move.
+func TestBudgetCapRefusesThenReadmitsAfterExpiryDay(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	x := Item{ProjectID: seenV2Pid, ScopeID: seenV2Sess, ItemHash: seenV2HashA}
+	y := Item{ProjectID: seenV2Pid, ScopeID: seenV2Sess, ItemHash: seenV2HashB}
+
+	// Create the epoch and the empty ledger, then size the cap from the
+	// admission formula in reserve: 2048 plus MEMORY USAGE of the epoch key
+	// as fixed overhead, 256 + 2*(field+value) per field, 512 + 2*len(key)
+	// per new key. The cap admits x (a new key) with 100 bytes to spare, less
+	// than the 352 bytes y's field costs in the same key.
+	env.pod().Check(ctx, []Item{x}, seenV2TokA)
+	em, err := env.rdb.MemoryUsage(ctx, SeenEpochKey).Result()
+	if err != nil || em <= 0 {
+		t.Fatalf("MEMORY USAGE %s = %d, %v", SeenEpochKey, em, err)
+	}
+	keyCost := func(key string) int64 { return 512 + 2*int64(len(key)) }
+	fieldCost := int64(256 + 2*(len(seenV2HashA)+len(seenV2TokA)))
+	g := seenGen(seenV2T0, seenV2Rlen)
+	key := seenKey(seenV2Pid, env.epoch(), seenV2Sess, g, seenV2Rlen)
+	first := fieldCost + keyCost(key)
+	s := env.store(SeenOptions{RedisMaxBytes: 2048 + em + first + 100, RedisMaxFraction: -1})
+	witness := func() int64 {
+		t.Helper()
+		n, err := env.rdb.Get(ctx, seenBudgetWitness).Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	s.Commit(ctx, []Item{x}, SeenStamp{Committer: seenV2TokA})
+	if v := env.mr.HGet(key, x.ItemHash); v != seenV2TokA {
+		t.Fatalf("first commit not admitted: %q", v)
+	}
+	if w := witness(); w != first {
+		t.Fatalf("first reservation %d, want %d", w, first)
+	}
+	if st := s.Stats(); st.BudgetSkips != 0 || st.RedisErrors != 0 {
+		t.Fatalf("first commit: %+v", st)
+	}
+
+	s.Commit(ctx, []Item{y}, SeenStamp{Committer: seenV2TokA})
+	if v := env.mr.HGet(key, y.ItemHash); v != "" {
+		t.Fatalf("commit over the cap reached Redis: %q", v)
+	}
+	if w := witness(); w != first {
+		t.Fatalf("refused commit changed the reservations: %d, want %d", w, first)
+	}
+	if st := s.Stats(); st.BudgetSkips != 1 || st.RedisErrors != 0 {
+		t.Fatalf("refusal must count one budget skip and no Redis error: %+v", st)
+	}
+
+	// reserve files a field under the UTC day ceil(expiry/86400), and
+	// parseLedger drops that day once Redis TIME reaches it.
+	exp := seenExpireAt(g, seenV2Rlen).Unix()
+	release := time.Unix((exp+86399)/86400*86400, 0)
+	env.advance(release.Sub(seenV2T0))
+	s.Commit(ctx, []Item{y}, SeenStamp{Committer: seenV2TokA})
+	key2 := seenKey(seenV2Pid, env.epoch(), seenV2Sess, seenGen(release, seenV2Rlen), seenV2Rlen)
+	if v := env.mr.HGet(key2, y.ItemHash); v != seenV2TokA {
+		t.Fatalf("commit after the expiry day not admitted: %q", v)
+	}
+	if w, want := witness(), fieldCost+keyCost(key2); w != want {
+		t.Fatalf("reservations after the expiry day %d, want only the new %d", w, want)
+	}
+	if st := s.Stats(); st.BudgetSkips != 1 || st.RedisErrors != 0 {
+		t.Fatalf("readmitted commit: %+v", st)
+	}
+}
