@@ -465,7 +465,8 @@ class ImageWiringTest(unittest.TestCase):
         self.assertIn("\n    needs: queue-pool\n", fetch)
         self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
-        self.assertIn("\n    needs: [changes, lock-wheels]\n", shard)
+        # queue-forks: the cache login's fork answer, not the wheels' path.
+        self.assertIn("\n    needs: [changes, lock-wheels, queue-forks]\n", shard)
         # Required only when the plan has a Distributed stack.
         self.assertIn("needs.lock-wheels.result == 'success'", shard)
         self.assertIn(

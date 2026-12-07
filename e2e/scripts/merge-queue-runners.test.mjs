@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
   contexts, evaluate, HOSTED, inner, OFF_POOL, OPT_IN, optedIn, POOL, poolSaysPaid, SELECTION, STEP_HOSTED, STEP_PAID,
-  wantsOffPool,
+  UPSTREAM, wantsOffPool,
 } from './queue-runner-test-helpers.mjs';
 
 const root = new URL('../../', import.meta.url);
@@ -68,6 +68,27 @@ const EXPLICIT_SUCCESS = {
 // failure, so neither is accepted, including as a later && term
 // (`!cancelled() && success()` re-applies success() over every ancestor).
 const SURVIVES_SKIPPED = /^(?:\$\{\{ (?:!cancelled\(\)(?: && (?![\s\S]*\b(?:success|failure)\(\))[\s\S]+)?|always\(\)) \}\}|always\(\))$/;
+// E2E CI's merge-group fork answer for the read-only registry cache login. Like
+// queue-pool it is skipped outside merge groups, so no condition names its result.
+const FORK_SIGNAL_JOB = 'queue-forks';
+const FORK_SIGNAL_IF = `\${{ !cancelled() && github.event_name == 'merge_group' && github.repository == '${UPSTREAM}' }}`;
+// forks=false only on the fork check's proof (its pool=blacksmith answer).
+const FORKS_OUTPUT = "${{ steps.forks.outputs.pool == 'blacksmith' && 'false' || 'true' }}";
+// Today's same-repository pull request, push, nightly and dispatch logins, plus
+// a merge group proved fork-free. Never a fork pull request.
+const CACHE_LOGIN = [
+  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)",
+  "|| (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')",
+  "|| github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+].join(' ');
+const PRIVATE_CONFIG = '${{ runner.temp }}/ghcr-ro';
+// Each image-building E2E job and its bake step, the only step after the login that reads the config.
+const CACHE_LOGIN_JOBS = {
+  e2e: 'Build the stack images from PR code',
+  skills: 'Build the stack images from PR code',
+  'campaign-executor': 'Build the stack images from PR code',
+  'error-feed': 'Build the five profile images from the tested commit',
+};
 // Every first job of a called workflow, since it inherits the calling job's ancestors.
 const assertCalledRootsSurvive = (uses, label) => {
   const called = parse(read(uses.replace(/^\.\//, ''))).jobs;
@@ -205,9 +226,32 @@ test('a skipped or failed queue-pool never skips a job', () => {
     for (const id of EXPLICIT_SUCCESS[name] ?? []) {
       const condition = jobs[id].if;
       assert.ok(condition.startsWith('${{ !cancelled()'), `${name}/${id}: ${condition}`);
-      for (const need of needsOf(jobs[id]).filter(need => need !== 'queue-pool'))
+      for (const need of needsOf(jobs[id]).filter(need => need !== 'queue-pool' && need !== FORK_SIGNAL_JOB))
         assert.ok(condition.includes(`needs.${need}.result == 'success'`), `${name}/${id}: ${need}`);
     }
+  }
+  // The same for E2E CI's fork answer, skipped on every run but a merge group:
+  // no verdict reads its result, and every job below it survives it skipped.
+  {
+    const text = read(workflowFile('e2e-ci'));
+    assert.doesNotMatch(text, /needs\.queue-forks\.result|\[\s*['"]queue-forks['"]\s*\]|\.\s*"queue-forks"/);
+    const { jobs } = parse(text);
+    const below = new Set([FORK_SIGNAL_JOB]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [id, job] of Object.entries(jobs))
+        if (!below.has(id) && needsOf(job).some(need => below.has(need))) { below.add(id); grew = true; }
+    }
+    below.delete(FORK_SIGNAL_JOB);
+    assert.deepEqual([...Object.keys(CACHE_LOGIN_JOBS)].filter(id => !below.has(id)), []);
+    for (const id of below) {
+      const condition = String(jobs[id].if ?? '');
+      assert.match(condition, SURVIVES_SKIPPED, `e2e-ci/${id}: ${condition}`);
+      assert.doesNotMatch(condition, /queue-forks/, `e2e-ci/${id}`);
+    }
+    // Only the four image-building jobs wait for it.
+    assert.deepEqual(Object.keys(jobs).filter(id => needsOf(jobs[id]).includes(FORK_SIGNAL_JOB)).sort(),
+      Object.keys(CACHE_LOGIN_JOBS).sort());
   }
   // The queue wrapper's backend call sits below route (skipped unless the GCE
   // switch is on): backend-ci's first jobs (queue-pool, shard-runner) must
@@ -253,6 +297,8 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
     'backend-ci/gce-records': "${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_id != '' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' }}",
     'backend-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.backend-tests.result == 'success' && needs.changes.outputs.backend == 'true' }}",
     'e2e-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}",
+    // The cache login's fork answer: every merge group, never under the plain opt-in.
+    [`e2e-ci/${FORK_SIGNAL_JOB}`]: FORK_SIGNAL_IF,
   };
   const pinnedUbuntu = new Set(['backend-ci/plan', 'backend-ci/test', 'backend-ci/saml-multiworker', 'backend-ci/agentic-eval']);
   // Only the report job's harness install changes its Yarn cache off pool.
@@ -365,4 +411,157 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
     }
   }
   assert.deepEqual(moved, MOVED);
+});
+
+test('E2E CI asks the fork check on every merge group, and any doubt answers forks=true', () => {
+  const { jobs } = parse(read(workflowFile('e2e-ci')));
+  const job = jobs[FORK_SIGNAL_JOB];
+  const pool = jobs['queue-pool'];
+  assert.equal(job.name, 'Queue fork check');
+  // Every merge group here, whatever BACKEND_QUEUE_RUNNER says; never a pull request or push.
+  assert.equal(job.if, FORK_SIGNAL_IF);
+  assert.match(job.if, SURVIVES_SKIPPED);
+  for (const event_name of ['merge_group', 'pull_request', 'push', 'workflow_dispatch', 'schedule'])
+    for (const repository of [UPSTREAM, 'someone/future-agi'])
+      for (const cancelled of [false, true])
+        assert.equal(evaluate(inner(job.if), { github: { event_name, repository }, cancelled: () => cancelled }),
+          !cancelled && event_name === 'merge_group' && repository === UPSTREAM, `${event_name} ${repository} ${cancelled}`);
+  // Hosted, failing soft and asking for no more than queue-pool does.
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.equal(job['timeout-minutes'], pool['timeout-minutes']);
+  assert.equal(job['continue-on-error'], true);
+  assert.equal(job.needs, undefined);
+  assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(job.outputs, { forks: FORKS_OUTPUT });
+  // The same checkout of the landed target branch and the same unweakened fork check.
+  assert.equal(job.steps.length, 2);
+  assert.deepEqual(job.steps[0], pool.steps[0]);
+  const check = job.steps[1];
+  assert.equal(check.id, 'forks');
+  for (const key of ['continue-on-error', 'timeout-minutes', 'env', 'run'])
+    assert.deepEqual(check[key], pool.steps[1][key], key);
+  assert.ok(check.run.includes(`python3 -I ${FORK_CHECK}\n`));
+  // forks=false only on the check's proof; no output (a failed, killed or
+  // skipped step) and every hosted answer read forks=true.
+  const forksFor = outputs => evaluate(inner(FORKS_OUTPUT), { steps: { forks: { outputs } } });
+  assert.equal(forksFor({ pool: 'blacksmith' }), 'false');
+  for (const outputs of [{}, { pool: '' }, { pool: 'hosted' }, { pool: 'unknown' }])
+    assert.equal(forksFor(outputs), 'true', JSON.stringify(outputs));
+  // The error paths write pool=hosted, so forks=true: a target branch without
+  // the script, and the script itself when it cannot establish the facts
+  // (no event file, or no API token; neither reaches the network).
+  const dir = mkdtempSync(path.join(tmpdir(), 'queue-forks-'));
+  try {
+    const output = path.join(dir, 'output');
+    const event = path.join(dir, 'event.json');
+    const head = 'b'.repeat(40);
+    writeFileSync(event, JSON.stringify({ merge_group: { base_sha: 'a'.repeat(40), head_sha: head,
+      base_ref: 'refs/heads/dev', head_ref: `refs/heads/gh-readonly-queue/dev/pr-1-${head}` } }));
+    const empty = path.join(dir, 'empty');
+    mkdirSync(empty);
+    const group = { GITHUB_EVENT_NAME: 'merge_group', GITHUB_REPOSITORY: UPSTREAM };
+    for (const [cwd, env] of [[empty, {}], [fileURLToPath(root), group], [fileURLToPath(root), { ...group, GITHUB_EVENT_PATH: event }]]) {
+      writeFileSync(output, '');
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', check.run],
+        { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...env } });
+      assert.equal(result.status, 0, result.stderr);
+      const written = readFileSync(output, 'utf8');
+      assert.equal(written, 'pool=hosted\n', JSON.stringify(env));
+      assert.equal(forksFor({ pool: written.trim().split('=')[1] }), 'true', JSON.stringify(env));
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a fork pull request and a merge group not proved fork-free never log in to the layer cache', () => {
+  const text = read(workflowFile('e2e-ci'));
+  const workflow = parse(text);
+  // Read only: nothing in E2E CI pushes an image or writes a layer cache
+  // (e2e-cache.yml, on pushes, is the only writer; docker-bake.hcl is checked
+  // in host-update-fallibility.test.mjs), and no job can write packages.
+  assert.doesNotMatch(text, /--push|cache-to|docker push|build-push-action|packages: write/);
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  assert.doesNotMatch(JSON.stringify(workflow.env), /DOCKER_CONFIG|BUILDX_CONFIG/);
+  // Only these jobs log in, each once.
+  assert.deepEqual(Object.keys(workflow.jobs).filter(id =>
+    (workflow.jobs[id].steps ?? []).some(step => step.uses?.startsWith('docker/login-action@'))).sort(),
+  Object.keys(CACHE_LOGIN_JOBS).sort());
+  const forkContext = (event_name, head, forks) => ({
+    github: { event_name, repository: UPSTREAM,
+      event: event_name === 'pull_request' ? { pull_request: { head: { repo: head === undefined ? {} : { full_name: head } } } } : {} },
+    needs: { [FORK_SIGNAL_JOB]: { outputs: forks === undefined ? {} : { forks } } },
+  });
+  for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
+    const job = workflow.jobs[id];
+    // The same hosted label and package read as before: nothing added.
+    assert.equal(job['runs-on'], 'ubuntu-latest', id);
+    assert.deepEqual(job.permissions, { contents: 'read', packages: 'read' }, id);
+    assert.ok(needsOf(job).includes(FORK_SIGNAL_JOB), id);
+    assert.doesNotMatch(JSON.stringify(job.env ?? {}), /DOCKER_CONFIG|BUILDX_CONFIG/, id);
+    const logins = job.steps.filter(step => step.uses?.startsWith('docker/login-action@'));
+    assert.equal(logins.length, 1, id);
+    const [login] = logins;
+    assert.equal(login.if, CACHE_LOGIN, id);
+    // This job's own token (packages: read only): no PAT, no other secret.
+    assert.ok(['${{ secrets.GITHUB_TOKEN }}', '${{ github.token }}'].includes(login.with.password), id);
+    assert.deepEqual(Object.keys(login.with).sort(), ['logout', 'password', 'registry', 'username'], id);
+    assert.equal(login.with.registry, 'ghcr.io', id);
+    assert.equal(login.with.logout, false, id);
+    assert.deepEqual(login.env, { DOCKER_CONFIG: PRIVATE_CONFIG }, id);
+    for (const event_name of ['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch'])
+      for (const head of [UPSTREAM, 'someone/future-agi', undefined])
+        for (const forks of [undefined, '', 'true', 'false', 'unknown']) {
+          const expected = (event_name === 'pull_request' && head === UPSTREAM)
+            || (event_name === 'merge_group' && forks === 'false')
+            || ['push', 'schedule', 'workflow_dispatch'].includes(event_name);
+          assert.equal(evaluate(login.if, forkContext(event_name, head, forks)), expected,
+            `${id}: ${event_name} ${head} ${forks}`);
+        }
+    // The cases the gate names: a fork pull request never logs in, whatever the
+    // fork job says; a merge group with a fork, an error or no answer does not either.
+    assert.equal(evaluate(login.if, forkContext('pull_request', 'someone/future-agi', undefined)), false, id);
+    assert.equal(evaluate(login.if, forkContext('pull_request', 'someone/future-agi', 'false')), false, id);
+    assert.equal(evaluate(login.if, forkContext('pull_request', undefined, 'false')), false, id);
+    assert.equal(evaluate(login.if, forkContext('merge_group', undefined, 'true')), false, id);
+    assert.equal(evaluate(login.if, forkContext('merge_group', undefined, undefined)), false, id);
+    assert.equal(evaluate(login.if, forkContext('merge_group', undefined, '')), false, id);
+    assert.equal(evaluate(login.if, forkContext('merge_group', undefined, 'false')), true, id);
+    // End to end from the fork check's answer: only its proof logs a group in.
+    for (const pool of ['', 'hosted', 'blacksmith']) {
+      const forks = evaluate(inner(FORKS_OUTPUT), { steps: { forks: { outputs: { pool } } } });
+      assert.equal(evaluate(login.if, forkContext('merge_group', undefined, forks)), pool === 'blacksmith', `${id}: ${pool}`);
+    }
+    // The login and the bake share a private Docker config; buildx keeps the
+    // builder setup-buildx made; the next step deletes the config, pass or fail.
+    const at = job.steps.indexOf(login);
+    const bake = job.steps.findIndex(step => step.name === bakeName);
+    assert.ok(at < bake, id);
+    assert.equal(job.steps[bake].if, undefined, id);
+    assert.deepEqual(job.steps[bake].env, { DOCKER_CONFIG: PRIVATE_CONFIG }, id);
+    assert.ok(job.steps[bake].run.startsWith('mkdir -p -m 0700 "$DOCKER_CONFIG"\nexport BUILDX_CONFIG="$HOME/.docker/buildx"\n'), id);
+    const cleanup = job.steps[bake + 1];
+    assert.equal(cleanup.name, 'Delete the private registry config', id);
+    assert.equal(cleanup.if, 'always()', id);
+    assert.equal(cleanup.run, 'rm -rf -- "$RUNNER_TEMP/ghcr-ro"', id);
+    // No other step (the later ones run the candidate's harness and stack)
+    // names the config or moves Docker's config.
+    job.steps.forEach((step, index) => {
+      if (![at, bake, bake + 1].includes(index))
+        assert.doesNotMatch(JSON.stringify(step), /ghcr-ro|DOCKER_CONFIG|BUILDX_CONFIG/, `${id}: ${step.name ?? step.uses}`);
+    });
+  }
+  // The deletion works whether or not the login ran.
+  const dir = mkdtempSync(path.join(tmpdir(), 'ghcr-ro-'));
+  try {
+    const cleanup = workflow.jobs.e2e.steps.find(step => step.name === 'Delete the private registry config');
+    for (const loggedIn of [true, false]) {
+      if (loggedIn) {
+        mkdirSync(path.join(dir, 'ghcr-ro'), { mode: 0o700 });
+        writeFileSync(path.join(dir, 'ghcr-ro', 'config.json'), '{"auths":{"ghcr.io":{}}}');
+      }
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', cleanup.run],
+        { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, RUNNER_TEMP: dir } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(existsSync(path.join(dir, 'ghcr-ro')), false, String(loggedIn));
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

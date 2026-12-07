@@ -22,6 +22,7 @@ const SHARED = [
   "Prepare public host status directory",
   "Prefetch vendor images",
   "Build the stack images from PR code",
+  "Delete the private registry config",
   "Add E2E-only fixtures and telemetry isolation to backend image",
   "Select the source-built executor in both stacks",
   "Add local editor assets to the E2E frontend",

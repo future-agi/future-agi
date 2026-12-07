@@ -2459,10 +2459,14 @@ class WorkflowTest(unittest.TestCase):
         )
 
     def test_no_job_gained_a_permission_or_a_dependency(self):
-        self.assertIn("    needs: [changes, lock-wheels]\n", self.job("e2e"))
+        # queue-forks: a merge group's fork answer for the read-only cache
+        # login (merge-queue-runners.test.mjs); it reads no database state.
+        self.assertIn(
+            "    needs: [changes, lock-wheels, queue-forks]\n", self.job("e2e")
+        )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "    needs: [changes, lock-wheels, skill-packages, application-wheels]\n",
+            "    needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]\n",
             self.job("skills"),
         )
         self.assertNotIn("actions: read", self.job("skills"))

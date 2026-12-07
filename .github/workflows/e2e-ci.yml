@@ -121,6 +121,54 @@ jobs:
             echo "pool=hosted" >> "$GITHUB_OUTPUT"
           fi
 
+  queue-forks:
+    # Whether a merge group may read the registry layer cache with this run's
+    # read-only token: forks=false only when the same fork check as queue-pool
+    # proves every queued pull request comes from this repository (its
+    # pool=blacksmith answer). It runs on every merge group here, whatever
+    # BACKEND_QUEUE_RUNNER says, and picks no runner. Any other answer (a fork
+    # member, an error, a timeout, a target branch without the script) is
+    # forks=true, and a skipped, failed or lost job leaves no output: the
+    # image builds read forks == 'false' only, so all of those build cold
+    # without logging in. Only the four image-building jobs need it. It runs
+    # beside changes and lock-wheels, which they wait for too, so it delays
+    # them only if it outlasts both (at most its 5-minute timeout). No
+    # verdict reads its result. !cancelled() first, as for queue-pool.
+    name: Queue fork check
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read # each queued pull request's head repository
+    outputs:
+      forks: ${{ steps.forks.outputs.pool == 'blacksmith' && 'false' || 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # A failed checkout leaves no script, and the next step answers forks.
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Cache login only when no queued pull request comes from a fork
+        id: forks
+        # The script stops itself after 90 s. Killed or failed, it writes no
+        # output, which the job output reads as forks=true.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .github/scripts/merge_group_forks.py ]]; then
+            python3 -I .github/scripts/merge_group_forks.py
+          else
+            echo "::notice title=Queue runner pool::hosted: the target branch has no fork check yet"
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+          fi
+
   changes:
     needs: queue-pool
     if: ${{ !cancelled() }}
@@ -780,8 +828,9 @@ jobs:
     # build installs. A plan with a Distributed stack needs it: if it failed,
     # every leg is skipped and E2E Tests Pass fails closed. A Standalone-only
     # plan builds the slim variant, which installs no extras, so it never
-    # waits on it.
-    needs: [changes, lock-wheels]
+    # waits on it. queue-forks: whether a merge group may log in for the
+    # read-only layer cache (the login step); skipped outside merge groups.
+    needs: [changes, lock-wheels, queue-forks]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.any == 'true'
       && (needs.lock-wheels.result == 'success'
@@ -886,16 +935,26 @@ jobs:
               mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login for read-only cache imports
-        # Fork PRs and queue groups do not log in; they build cold if the
-        # cache package cannot be read anonymously.
+        # Fork PRs do not log in, and neither does a merge group unless the
+        # queue-forks job proved that no queued pull request comes from a
+        # fork (forks == 'false'; a fork, an error or no answer leaves it
+        # out). They build cold if the cache package cannot be read
+        # anonymously. The token is this job's (packages: read). It goes to a
+        # private Docker config under RUNNER_TEMP that only this step and the
+        # bake read; the step after the bake deletes it, pass or fail.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@v3
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
         # Distributed only: the slim (Standalone) build installs no extras and,
@@ -967,14 +1026,27 @@ jobs:
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
       # serial steps: 504 to 595 s per leg, the backend and frontend about
       # 220 s each.
+      # It reads the registry login (if any) from the private Docker config;
+      # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
+      # default one. With no login the same empty config builds cold.
       - name: Build the stack images from PR code
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           targets=(code-executor)
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
           docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -1554,7 +1626,8 @@ jobs:
   # incompatible topologies. Each cohort runs exactly its own cases
   # (scripts/skills-coverage.py) and uploads a receipt the gate reconciles.
   skills:
-    needs: [changes, lock-wheels, skill-packages, application-wheels]
+    # queue-forks: the cache login's fork answer, as for the ordinary legs.
+    needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' }}
@@ -1649,16 +1722,26 @@ jobs:
               mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login for read-only cache imports
-        # Fork PRs and queue groups do not log in; they build cold if the
-        # cache package cannot be read anonymously.
+        # Fork PRs do not log in, and neither does a merge group unless the
+        # queue-forks job proved that no queued pull request comes from a
+        # fork (forks == 'false'; a fork, an error or no answer leaves it
+        # out). They build cold if the cache package cannot be read
+        # anonymously. The token is this job's (packages: read). It goes to a
+        # private Docker config under RUNNER_TEMP that only this step and the
+        # bake read; the step after the bake deletes it, pass or fail.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@v3
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
         # Distributed only: the slim (Standalone) build installs no extras and,
@@ -1730,14 +1813,27 @@ jobs:
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
       # serial steps: 504 to 595 s per leg, the backend and frontend about
       # 220 s each.
+      # It reads the registry login (if any) from the private Docker config;
+      # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
+      # default one. With no login the same empty config builds cold.
       - name: Build the stack images from PR code
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           targets=(code-executor)
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
           docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -1969,7 +2065,8 @@ jobs:
 
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
-    needs: [changes, lock-wheels]
+    # queue-forks: the cache login's fork answer, as for the ordinary legs.
+    needs: [changes, lock-wheels, queue-forks]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.any == 'true' }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
@@ -2041,16 +2138,26 @@ jobs:
               mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login for read-only cache imports
-        # Fork PRs and queue groups do not log in; they build cold if the
-        # cache package cannot be read anonymously.
+        # Fork PRs do not log in, and neither does a merge group unless the
+        # queue-forks job proved that no queued pull request comes from a
+        # fork (forks == 'false'; a fork, an error or no answer leaves it
+        # out). They build cold if the cache package cannot be read
+        # anonymously. The token is this job's (packages: read). It goes to a
+        # private Docker config under RUNNER_TEMP that only this step and the
+        # bake read; the step after the bake deletes it, pass or fail.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@v3
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
         # Distributed only: the slim (Standalone) build installs no extras and,
@@ -2122,14 +2229,27 @@ jobs:
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
       # serial steps: 504 to 595 s per leg, the backend and frontend about
       # 220 s each.
+      # It reads the registry login (if any) from the private Docker config;
+      # BUILDX_CONFIG keeps buildx on the builder setup-buildx made in the
+      # default one. With no login the same empty config builds cold.
       - name: Build the stack images from PR code
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           targets=(code-executor)
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
           docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
+
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -2429,7 +2549,8 @@ jobs:
 
   error-feed:
     name: Error Feed E2E (${{ matrix.leg }}/3)
-    needs: [changes, lock-wheels]
+    # queue-forks: the cache login's fork answer, as for the ordinary legs.
+    needs: [changes, lock-wheels, queue-forks]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' }}
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
@@ -2477,14 +2598,22 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - name: ghcr login for read-only cache imports
+        # As in the ordinary legs: fork PRs never log in, a merge group only
+        # on the queue-forks proof (forks == 'false'), and the read-only
+        # token goes to a private Docker config deleted right after the bake.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
       - name: Place this run's verified lock wheels in the backend build context
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -2492,7 +2621,13 @@ jobs:
           path: futureagi/docker/lock-wheels
       - name: Build the five profile images from the tested commit
         # Use the standard backend as built: this profile mounts its fixtures.
+        # The registry login (if any) is in the private Docker config;
+        # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard \
             --set frontend.args.VITE_HOST_API=http://localhost:28113 default
@@ -2501,6 +2636,11 @@ jobs:
               AGENTCC_GATEWAY_VERSION CODE_EXECUTOR_VERSION E2E_GOOGLE_IMAGE_TAG; do
             echo "$var=$IMAGE_TAG" >> "$GITHUB_ENV"
           done
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's harness and stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22.18"
