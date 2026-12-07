@@ -344,6 +344,9 @@ type lruEntry struct {
 	// confirmed is false when the shared Redis admission was denied. Such an
 	// entry remains a local, unconfirmed hint, but Redis must win if it has state.
 	confirmed bool
+	// unconf is this entry's element in SeenStore.unconf while it is
+	// unconfirmed, nil while it is confirmed. setConfirmedLocked maintains it.
+	unconf *list.Element
 }
 
 // SeenStore provides 2-tier (pod-local LRU + optional shared Redis) seen
@@ -372,6 +375,15 @@ type SeenStore struct {
 	// forgotten (InvalidateProject, EraseProject, Forget). A Redis read or
 	// shared write that started before the change must not refill the LRU.
 	projFence map[string]uint64
+
+	// unconf links the unconfirmed entries only, in the same recency order
+	// they have in ll (front = most recent). Its values are the entries' ll
+	// elements, so eviction finds the least recently used unconfirmed entry
+	// in O(1) instead of walking ll.
+	unconf *list.List
+	// evictVisits counts the list nodes examined to choose eviction victims.
+	// Tests read it to check that each eviction costs O(1).
+	evictVisits uint64
 
 	epochGate   chan struct{}
 	epoch       string
@@ -463,6 +475,7 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		projEpoch: make(map[string]uint32),
 		projCount: make(map[string]int),
 		projFence: make(map[string]uint64),
+		unconf:    list.New(),
 		lastLog:   make(map[string]time.Time),
 	}
 	if s.memProbe == nil && rdb != nil {
@@ -757,11 +770,11 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			}
 			switch {
 			case ent.gen >= g-1:
-				s.ll.MoveToFront(elem)
+				s.touchLocked(elem)
 				d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
 				continue
 			case ent.gen >= g-3 && lruAuthoritative:
-				s.ll.MoveToFront(elem)
+				s.touchLocked(elem)
 				d.Class, d.Write = classifySeen(caller, nil, []string{ent.value})
 				continue
 			}
@@ -871,7 +884,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 				// Redis had no state: a denied local entry may classify the
 				// item, but it is never promoted without fresh admission.
 				if elem, ent := s.liveEntryLocked(items[i].Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
-					s.ll.MoveToFront(elem)
+					s.touchLocked(elem)
 					if ent.gen >= gens[gi]-1 {
 						d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
 					} else {
@@ -1000,45 +1013,77 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 			if ent.projEpoch != pe {
 				s.projCount[k.ProjectID]++
 			}
-			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch, ent.confirmed = gen, value, storeEpoch, pe, s.rdb == nil || authoritative
-			s.ll.MoveToFront(elem)
+			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch = gen, value, storeEpoch, pe
+			s.setConfirmedLocked(elem, s.rdb == nil || authoritative)
+			s.touchLocked(elem)
 			return
 		}
 		switch {
 		case gen > ent.gen:
 			// A newer local-only commit is a fresh decision: it is confirmed
 			// only if this commit was admitted (or the store is local-only).
-			ent.gen, ent.value, ent.confirmed = gen, value, s.rdb == nil || authoritative
+			ent.gen, ent.value = gen, value
+			s.setConfirmedLocked(elem, s.rdb == nil || authoritative)
 		case gen == ent.gen && authoritative:
-			ent.value, ent.confirmed = value, true
+			ent.value = value
+			s.setConfirmedLocked(elem, true)
 		}
-		s.ll.MoveToFront(elem)
+		s.touchLocked(elem)
 		return
 	}
 	if s.ll.Len() >= s.cap {
 		// Unconfirmed local fallbacks are evicted before confirmed entries, so
 		// denied admissions cannot displace durable shared state indefinitely.
-		var victim *list.Element
-		for elem := s.ll.Back(); elem != nil; elem = elem.Prev() {
-			if !elem.Value.(*lruEntry).confirmed {
-				victim = elem
-				break
-			}
-		}
-		if victim == nil {
-			victim = s.ll.Back()
+		// unconf holds exactly the unconfirmed entries in ll order, so its
+		// back is the least recently used unconfirmed entry; without one the
+		// victim is the back of ll. Either way one node is examined.
+		victim := s.ll.Back()
+		if u := s.unconf.Back(); u != nil {
+			victim = u.Value.(*list.Element)
 		}
 		if victim != nil {
+			s.evictVisits++
 			s.removeLocked(victim)
 		}
 	}
-	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe, confirmed: s.rdb == nil || authoritative})
+	elem := s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe})
+	s.entries[k] = elem
+	s.setConfirmedLocked(elem, s.rdb == nil || authoritative)
 	s.projCount[k.ProjectID]++
+}
+
+// setConfirmedLocked sets the confirmed flag of elem's entry and keeps
+// s.unconf in step. An entry that becomes unconfirmed is linked at the front
+// of s.unconf; every caller also moves it to the front of s.ll (touchLocked or
+// PushFront), so both lists keep the same order.
+func (s *SeenStore) setConfirmedLocked(elem *list.Element, confirmed bool) {
+	ent := elem.Value.(*lruEntry)
+	ent.confirmed = confirmed
+	switch {
+	case confirmed && ent.unconf != nil:
+		s.unconf.Remove(ent.unconf)
+		ent.unconf = nil
+	case !confirmed && ent.unconf == nil:
+		ent.unconf = s.unconf.PushFront(elem)
+	}
+}
+
+// touchLocked marks elem as the most recently used entry, in s.ll and, for an
+// unconfirmed entry, in s.unconf.
+func (s *SeenStore) touchLocked(elem *list.Element) {
+	s.ll.MoveToFront(elem)
+	if u := elem.Value.(*lruEntry).unconf; u != nil {
+		s.unconf.MoveToFront(u)
+	}
 }
 
 func (s *SeenStore) removeLocked(elem *list.Element) {
 	ent := elem.Value.(*lruEntry)
 	s.ll.Remove(elem)
+	if ent.unconf != nil {
+		s.unconf.Remove(ent.unconf)
+		ent.unconf = nil
+	}
 	delete(s.entries, ent.key)
 	if ent.projEpoch == s.projEpoch[ent.key.ProjectID] {
 		if n := s.projCount[ent.key.ProjectID] - 1; n > 0 {
