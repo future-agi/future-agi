@@ -6891,6 +6891,12 @@
                             "$ref": "#/definitions/AgentPlaygroundErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -89519,7 +89525,7 @@
         "/simulate/test-executions/{test_execution_id}/eval-explanation-summary/": {
             "get": {
                 "operationId": "simulate_test-executions_eval-explanation-summary_list",
-                "description": "Fetch the evaluation explanation summary from the database.\nIf not present, trigger async calculation and return empty response.",
+                "description": "Return the stored summary and its status; write and queue nothing.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -89587,7 +89593,19 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -121055,6 +121073,11 @@
             "properties": {
                 "trace_id": {
                     "title": "Trace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid"
                 }
@@ -184800,6 +184823,10 @@
                     "title": "Eval explanation summary status",
                     "type": "string",
                     "x-nullable": true
+                },
+                "eval_explanation_summary_requested": {
+                    "title": "Eval explanation summary requested",
+                    "type": "boolean"
                 }
             }
         },
@@ -185152,6 +185179,10 @@
                     "title": "Eval explanation summary status",
                     "type": "string",
                     "x-nullable": true
+                },
+                "eval_explanation_summary_requested": {
+                    "title": "Eval explanation summary requested",
+                    "type": "boolean"
                 },
                 "total_pages": {
                     "title": "Total pages",
@@ -193391,6 +193422,7 @@
                 "linked_agent",
                 "agent_editable",
                 "diagnosis",
+                "rca_fix",
                 "fit_warnings"
             ],
             "type": "object",
@@ -193435,6 +193467,12 @@
                 },
                 "diagnosis": {
                     "$ref": "#/definitions/AgentFixIssueDiagnosis"
+                },
+                "rca_fix": {
+                    "title": "Rca fix",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "fit_warnings": {
                     "type": "array",
