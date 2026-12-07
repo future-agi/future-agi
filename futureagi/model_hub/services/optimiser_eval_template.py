@@ -71,7 +71,12 @@ def template_for_optimiser_eval(held_template) -> OptimiserEvalTemplate:
 def model_for_optimiser_eval(
     *, binding_model, template, fallback_model=None
 ) -> str | None:
-    template_model = getattr(template, "model", None)
+    if eval_template_as_of_module.is_template_version_copy(template):
+        template_model = (getattr(template, "config", None) or {}).get(
+            "model"
+        ) or getattr(template, "model", None)
+    else:
+        template_model = getattr(template, "model", None)
     for candidate in (binding_model, template_model, fallback_model):
         if candidate not in (None, ""):
             return candidate

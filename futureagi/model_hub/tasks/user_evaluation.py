@@ -587,11 +587,18 @@ def execute_evaluation():
 def process_evaluation_single_task(evaluation):
     close_old_connections()
 
-    # select_related avoids an N+1 when resolve_for_metric touches
-    # pinned_version/template during version stamping.
-    eval_obj = UserEvalMetric.objects.select_related(
-        "dataset", "template", "pinned_version"
-    ).get(id=evaluation["eval_id"])
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    # Only join pinned_version when building from saved versions is enabled so
+    # switch-off version-table outages stay inside resolve_version_for_tracking.
+    metric_related = (
+        ("dataset", "template", "pinned_version")
+        if build_from_version_enabled()
+        else ("dataset", "template")
+    )
+    eval_obj = UserEvalMetric.objects.select_related(*metric_related).get(
+        id=evaluation["eval_id"]
+    )
     logger.info(f"Processing evaluation {eval_obj.id}")
 
     if evaluation["type"] == "single":

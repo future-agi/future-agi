@@ -1079,9 +1079,15 @@ class EvaluationRunner:
 
     def _initialize_eval_metric(self, *, update_status=True):
         """Load metric metadata; batch row runners leave status to their task."""
-        self.user_eval_metric = UserEvalMetric.objects.select_related(
-            "pinned_version",
-        ).get(id=self.user_eval_metric_id)
+        from evaluations.engine.version_switch import (
+            build_from_version_enabled,
+            resolve_version_for_tracking,
+        )
+
+        metric_qs = UserEvalMetric.objects.all()
+        if build_from_version_enabled():
+            metric_qs = metric_qs.select_related("pinned_version")
+        self.user_eval_metric = metric_qs.get(id=self.user_eval_metric_id)
         self.dataset = self.user_eval_metric.dataset
 
         if not self.organization_id and self.dataset:
@@ -1091,8 +1097,6 @@ class EvaluationRunner:
             )
 
         if not self.use_working_copy and self.version_number is None:
-            from evaluations.engine.version_switch import resolve_version_for_tracking
-
             # Resolve the version that will actually run (pinned wins, else
             # template default) so run records and usage logs agree.
             self._resolved_version = resolve_version_for_tracking(
@@ -1107,7 +1111,9 @@ class EvaluationRunner:
 
         if update_status:
             self.user_eval_metric.status = StatusType.RUNNING.value
-            self.user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=self.user_eval_metric.id).update(
+                status=StatusType.RUNNING.value
+            )
 
     def _prepare_template(self, template):
         """Return an unsaveable versioned template copy when the rollout switch is on."""
