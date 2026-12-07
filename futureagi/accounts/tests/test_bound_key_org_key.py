@@ -51,6 +51,9 @@ def test_a_workspace_bound_key_cannot_read_the_organization_key():
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
     assert response.data["detail"] == "This API key can act only in its own workspace."
     assert "secret_key" not in str(response.data)
+    assert not OrgApiKey.no_workspace_objects.filter(
+        organization_id=key.organization_id, type="system"
+    ).exists()
 
 
 def test_a_key_without_a_workspace_reads_the_organization_key():
@@ -68,5 +71,16 @@ def test_the_system_key_reads_the_organization_key():
     assert key.workspace_id is not None
 
     response = _read_organization_key(key)
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def test_a_signed_in_admin_reads_the_organization_key():
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    response = client.get(ORGANIZATION_KEY)
 
     assert response.status_code == status.HTTP_200_OK, response.data
