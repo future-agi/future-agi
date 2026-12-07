@@ -101,9 +101,10 @@ class RunTestNameView(APIView):
             )
 
             qs = RunTest.no_workspace_objects.filter(
+                run_test_workspace_filter(request),
                 name=run_test_name,
                 organization=organization,
-            )
+            ).order_by("-created_at")
             count = qs.count()
             if count > 1:
                 logger.warning(
@@ -252,10 +253,19 @@ class TestExecutionChatBatchView(APIView):
         hasMore is true until ALL row_ids of ALL scenarios have CallExecution objects created.
         """
         try:
+            # Scoped to the caller's organization and workspace, as send-message
+            # is: another workspace's run reads exactly like a missing one, and
+            # nothing below (the hosted-run refusal included) sees it.
             try:
                 test_execution = TestExecution.objects.select_related(
                     "run_test", "run_test__agent_definition", "agent_version"
-                ).get(id=test_execution_id, deleted=False)
+                ).get(
+                    run_test_workspace_filter(request, "run_test"),
+                    id=test_execution_id,
+                    deleted=False,
+                    run_test__organization=get_request_organization(request),
+                    run_test__deleted=False,
+                )
             except TestExecution.DoesNotExist:
                 return self.gm.bad_request("Test execution not found")
 

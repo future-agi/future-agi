@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -169,6 +170,20 @@ class DefaultPair(NamedTuple):
 
     environment: HarnessEnvironmentVersion
     suite: HarnessSuiteVersion
+
+
+def default_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    """The agent version ``job`` runs: its pin, else, for one with a composition
+    (released parts, or a Build from scratch environment an agent was connected onto),
+    the version its binding was sealed for. Like its other defaults, that is read from
+    its composition, never written as a pointer."""
+    if job.agent_version_id is not None:
+        return job.agent_version_id
+    from simulate.services.harness_releases import composition_of
+
+    binding = (composition_of(job) or {}).get("binding") or {}
+    bound = (binding.get("agent") or {}).get("agent_version_id")
+    return uuid.UUID(bound) if bound else None
 
 
 def default_pair(job: HostedHarnessJob) -> DefaultPair | None:
@@ -1633,53 +1648,53 @@ def _cached_sealed(
     return (files, bundle.object_key) if files is not None else (None, "")
 
 
-def pair_archive(
+def _kept_pair(
     job: HostedHarnessJob,
     metadata: Mapping[str, Any],
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
-    piece: str,
-) -> _Pair:
-    """The archive a run of this pair replays: one kept from when it was the default,
-    else composed with a cached bundle, else composed bare for runs to certify.
-    """
-    from simulate.services.harness_versioning import assembly
-    from simulate.services.hosted_harness_gateway import authoring_content_digest
-
+) -> _Pair | None:
+    """The archive kept from when this pair was the default, when it is this agent's to
+    replay and is still stored."""
     found = (metadata.get("default_pairs") or {}).get(
         _pair_name(environment_version, suite_version)
     )
     kept: dict[str, Any] = found if isinstance(found, dict) else {}
     # Only an archive under this job's own prefix is kept for it.
     kept_key = archives.own_key(job, kept.get("key"), archives.AUTHORING_KEY_ROOTS)
-    pair = None
-    if (
+    if not (
         kept_key
         # A bundle sealed for another agent is not this agent's to replay.
         and (kept.get("sealed") is False or _kept_agent_matches(kept, job))
         and archives.archive_exists(kept_key)
     ):
-        sealed_key = archives.own_key(
-            job, kept.get("sealed_key"), archives.SEALED_KEY_ROOTS
-        )
-        if sealed_key and not archives.archive_exists(sealed_key):
-            # The pair still holds its bundle; only the copy an edit carries is gone.
-            sealed_key = ""
-        pair = _Pair(
-            key=kept_key,
-            revision=str(kept.get("revision") or ""),
-            sealed=kept.get("sealed") is not False,
-            sealed_key=sealed_key,
-        )
-        if pair.sealed:
-            return pair
-    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
-    if sealed is None:
-        # A bare pair is certified by a run, which needs the default agent's side row.
-        if not assembly.certify_enabled() or _default_runtime(job) is None:
-            raise _rollback_unavailable(piece)
-        if pair is not None:
-            return pair
+        return None
+    sealed_key = archives.own_key(
+        job, kept.get("sealed_key"), archives.SEALED_KEY_ROOTS
+    )
+    if sealed_key and not archives.archive_exists(sealed_key):
+        # The pair still holds its bundle; only the copy an edit carries is gone.
+        sealed_key = ""
+    return _Pair(
+        key=kept_key,
+        revision=str(kept.get("revision") or ""),
+        sealed=kept.get("sealed") is not False,
+        sealed_key=sealed_key,
+    )
+
+
+def _composed_pair(
+    job: HostedHarnessJob,
+    environment_version: HarnessEnvironmentVersion,
+    suite_version: HarnessSuiteVersion,
+    sealed: dict[str, bytes] | None,
+    sealed_key: str,
+) -> _Pair | None:
+    """The pair's two archives composed with ``sealed`` (none: bare, for runs to certify)
+    and stored. ``None`` when an archive of the pair is gone; a storage outage raises."""
+    from simulate.services.harness_versioning import assembly
+    from simulate.services.hosted_harness_gateway import authoring_content_digest
+
     try:
         # A backfilled combined archive may be gone.
         tree = archives.compose(
@@ -1694,9 +1709,9 @@ def pair_archive(
     except S3Error as exc:
         if assembly.is_transient(exc):
             raise
-        raise _rollback_unavailable(piece) from exc
-    except HostedHarnessError as exc:
-        raise _rollback_unavailable(piece) from exc
+        return None
+    except HostedHarnessError:
+        return None
     body = archives.pack_archive(tree)
     key = archives.pair_key(job.organization_id, job.id, body)
     archives.put_archive(key, body)
@@ -1706,6 +1721,54 @@ def pair_archive(
         sealed=sealed is not None,
         sealed_key=sealed_key,
     )
+
+
+def sealed_pair(
+    job: HostedHarnessJob,
+    metadata: Mapping[str, Any],
+    environment_version: HarnessEnvironmentVersion,
+    suite_version: HarnessSuiteVersion,
+) -> _Pair | None:
+    """The archive of this pair that holds a sealed bundle the default agent replays, as a
+    rollback finds it: the one kept from when it was the default, else composed with a
+    cached bundle. ``None`` when the pair has none for this agent."""
+    pair = _kept_pair(job, metadata, environment_version, suite_version)
+    if pair is not None and pair.sealed:
+        return pair
+    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
+    if sealed is None:
+        return None
+    return _composed_pair(job, environment_version, suite_version, sealed, sealed_key)
+
+
+def pair_archive(
+    job: HostedHarnessJob,
+    metadata: Mapping[str, Any],
+    environment_version: HarnessEnvironmentVersion,
+    suite_version: HarnessSuiteVersion,
+    piece: str,
+) -> _Pair:
+    """The archive a run of this pair replays: one kept from when it was the default,
+    else composed with a cached bundle, else composed bare for runs to certify.
+    """
+    from simulate.services.harness_versioning import assembly
+
+    pair = _kept_pair(job, metadata, environment_version, suite_version)
+    if pair is not None and pair.sealed:
+        return pair
+    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
+    if sealed is None:
+        # A bare pair is certified by a run, which needs the default agent's side row.
+        if not assembly.certify_enabled() or _default_runtime(job) is None:
+            raise _rollback_unavailable(piece)
+        if pair is not None:
+            return pair
+    composed = _composed_pair(
+        job, environment_version, suite_version, sealed, sealed_key
+    )
+    if composed is None:
+        raise _rollback_unavailable(piece)
+    return composed
 
 
 def _default_outputs(
@@ -2071,8 +2134,19 @@ def move_agent_default(
     not yet, nothing moves now: the validation is returned and moves the default once
     it passes. Refusals are ``move_default``'s.
     """
+    from simulate.services.harness_releases import composition_of
+
     with transaction.atomic():
         locked = lock_environment(environment)
+        if composition_of(locked) is not None:
+            # Its agent is the version its binding was sealed for, which its runs use.
+            raise HostedHarnessError(
+                "version_not_pickable",
+                "This environment runs the agent version that was connected to it;"
+                " to change it, connect that version.",
+                status_code=422,
+                details={"piece": "agent"},
+            )
         require_not_busy(locked, "agent")
         return _move_agent_default(locked, version_id, expected_default_id, user)
 

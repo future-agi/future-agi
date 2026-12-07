@@ -178,7 +178,7 @@ export default function LinkTracingProjectPanel({
           },
           onError: (err) => {
             setSubmitError(
-              errorMessage(err) || "Couldn't create that tracing project.",
+              errorMessage(err, "Couldn't create that tracing project."),
             );
           },
         },
@@ -201,7 +201,7 @@ export default function LinkTracingProjectPanel({
             return;
           }
           setSubmitError(
-            errorMessage(err) || "Couldn't link that tracing project.",
+            errorMessage(err, "Couldn't link that tracing project."),
           );
         },
       },

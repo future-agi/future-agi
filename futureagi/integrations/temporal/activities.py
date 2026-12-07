@@ -20,6 +20,18 @@ logger = structlog.get_logger(__name__)
 # Contrast with pull-based platforms that import data INTO Agentcc.
 EXPORT_PLATFORMS = {"datadog", "posthog", "mixpanel", "cloud_storage", "message_queue"}
 
+# A SYNCING or BACKFILLING row that has not been saved for this long is offered
+# to Temporal again by the poller. If its workflow is still queued or running
+# the start is refused and nothing changes; if the dispatch was lost (the
+# process stopped between the claim and the start, or the workflow timed out
+# in the queue), the start runs the sync and the worker clears the row.
+STALE_SYNC_CLAIM_SECONDS = 10 * 60
+
+# A running sync saves its row only when it ends, so while it runs it moves the
+# row's updated_at: after every page or export batch, and in the per-trace
+# passes at most this often. The poller then never sees a live run as stale.
+_SYNC_HEARTBEAT_SECONDS = 60
+
 # A run with a new trace that failed PII redaction keeps the sync window so the
 # next run fetches that trace again. At most this many runs in a row fetch a
 # held window; the last of them moves it on. The poller dispatches a held
@@ -37,40 +49,63 @@ def poll_active_integrations():
         IntegrationConnection,
         IntegrationPlatform,
     )
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
 
     now = datetime.now(UTC)
+    action_only = [IntegrationPlatform.SLACK, IntegrationPlatform.GITHUB]
 
     connections = (
         IntegrationConnection.no_workspace_objects.filter(
             status=ConnectionStatus.ACTIVE,
             deleted=False,
         )
-        .exclude(platform__in=[IntegrationPlatform.SLACK, IntegrationPlatform.GITHUB])
+        .exclude(platform__in=action_only)
         .filter(
             Q(last_synced_at__isnull=True)
             | Q(last_synced_at__lte=now - timedelta(seconds=60))
         )
     )
 
-    dispatched = 0
+    due_ids = []
     for conn in connections:
         # Check if enough time has passed since last sync
         if conn.last_synced_at:
             elapsed = (now - conn.last_synced_at).total_seconds()
             if elapsed < conn.sync_interval_seconds:
                 continue
+        due_ids.append(str(conn.id))
 
+    stale_claim_ids = [
+        str(pk)
+        for pk in IntegrationConnection.no_workspace_objects.filter(
+            status__in=[ConnectionStatus.SYNCING, ConnectionStatus.BACKFILLING],
+            deleted=False,
+            updated_at__lte=now - timedelta(seconds=STALE_SYNC_CLAIM_SECONDS),
+        )
+        .exclude(platform__in=action_only)
+        .values_list("id", flat=True)
+    ]
+
+    dispatched = 0
+    for connection_id in due_ids + stale_claim_ids:
         try:
-            sync_integration_connection.delay(str(conn.id))
+            dispatch_connection_sync(connection_id)
             dispatched += 1
         except Exception as e:
+            if is_workflow_already_started(e):
+                # A manual or previous scheduled sync is still queued or running.
+                continue
             logger.warning(
                 "Failed to dispatch sync for connection",
-                connection_id=str(conn.id),
+                connection_id=connection_id,
                 error=str(e),
             )
 
-    logger.info("poll_active_integrations_complete", dispatched=dispatched)
+    logger.info(
+        "poll_active_integrations_complete",
+        dispatched=dispatched,
+        stale_claims=len(stale_claim_ids),
+    )
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l", max_retries=2, retry_delay=60)
@@ -91,7 +126,10 @@ def sync_integration_connection(connection_id: str):
     from integrations.transformers.base import get_transformer
 
     try:
-        connection = IntegrationConnection.no_workspace_objects.get(
+        # Read on primary: Sync Now writes its SYNCING claim there just before
+        # starting this workflow, and a lagging replica could still show the
+        # ERROR row, which the check below would skip while the claim stays.
+        connection = IntegrationConnection.no_workspace_objects.using("default").get(
             id=connection_id,
             deleted=False,
         )
@@ -99,6 +137,10 @@ def sync_integration_connection(connection_id: str):
         logger.warning("Connection not found or deleted", connection_id=connection_id)
         return
 
+    # SYNCING is accepted because sync_now claims the row before dispatching
+    # and Temporal retries re-enter here. It cannot be a second concurrent
+    # run: every dispatch shares one workflow id per connection (see
+    # dispatch_connection_sync).
     if connection.status not in (
         ConnectionStatus.ACTIVE,
         ConnectionStatus.SYNCING,
@@ -159,6 +201,9 @@ def sync_integration_connection(connection_id: str):
     total_traces_fetched = 0
     total_traces_created = 0
     total_traces_updated = 0
+    # Traces of which nothing was written: every span id is held by another
+    # project.  Counted as neither created nor updated.
+    total_traces_skipped = 0
     total_spans = 0
     total_scores = 0
     failed_trace_ids: list = []  # Track rate-limited traces for retry
@@ -211,6 +256,7 @@ def sync_integration_connection(connection_id: str):
                 sync_log.save()
                 return
 
+        heartbeat = _SyncHeartbeat(connection_id)
         page = 1
         has_more = True
 
@@ -291,7 +337,9 @@ def sync_integration_connection(connection_id: str):
                     )
 
                     total_traces_fetched += 1
-                    if created:
+                    if created is None:
+                        total_traces_skipped += 1
+                    elif created:
                         total_traces_created += 1
                     else:
                         total_traces_updated += 1
@@ -315,6 +363,9 @@ def sync_integration_connection(connection_id: str):
 
                 # Rate limit courtesy: 500ms between trace detail fetches
                 time.sleep(0.5)
+                heartbeat.beat_if_due()
+
+            heartbeat.beat()
 
             # Rate limit courtesy: 1s between pages
             if has_more:
@@ -351,7 +402,9 @@ def sync_integration_connection(connection_id: str):
                         source_project_id=full_trace.get("projectId"),
                     )
                     total_traces_fetched += 1
-                    if created:
+                    if created is None:
+                        total_traces_skipped += 1
+                    elif created:
                         total_traces_created += 1
                     else:
                         total_traces_updated += 1
@@ -367,6 +420,7 @@ def sync_integration_connection(connection_id: str):
                         error=str(e),
                     )
                 time.sleep(1)  # 1s between retries
+                heartbeat.beat_if_due()
 
         # Backfill incomplete traces (detail fetched before observations were ready)
         from tracer.models.observation_span import ObservationSpan as ObsSpan
@@ -436,6 +490,7 @@ def sync_integration_connection(connection_id: str):
                         trace_id=inc_trace.external_id,
                         error=str(e),
                     )
+                heartbeat.beat_if_due()
 
         # A new trace that failed redaction keeps the sync time and the backfill
         # flag, so the next run pulls this window again; upserts are idempotent.
@@ -495,6 +550,7 @@ def sync_integration_connection(connection_id: str):
             "sync_complete",
             connection_id=connection_id,
             traces=total_traces_fetched,
+            traces_skipped=total_traces_skipped,
             spans=total_spans,
             scores=total_scores,
             redaction_failed=redaction_failed,
@@ -671,6 +727,43 @@ def _log_redaction_failure(connection_id, trace_id, exc, *, stage):
         stage=stage,
         error_type=type(exc).__name__,
     )
+
+
+def _heartbeat_sync_claim(connection_id) -> None:
+    """Move ``updated_at`` of a row this run holds as SYNCING to now.
+
+    One UPDATE of ``updated_at`` alone, limited to the row while it is still
+    SYNCING and not deleted, so a pause, delete or other write made meanwhile
+    is left as it is. A failed update is logged and the sync goes on.
+    """
+    from integrations.models import ConnectionStatus, IntegrationConnection
+
+    try:
+        IntegrationConnection.no_workspace_objects.filter(
+            id=connection_id, status=ConnectionStatus.SYNCING, deleted=False
+        ).update(updated_at=datetime.now(UTC))
+    except DatabaseError:
+        logger.warning(
+            "Failed to refresh sync claim",
+            connection_id=str(connection_id),
+            exc_info=True,
+        )
+
+
+class _SyncHeartbeat:
+    """Keeps a running sync's row fresh for the poller's stale-claim check."""
+
+    def __init__(self, connection_id):
+        self._connection_id = connection_id
+        self._last_beat = time.monotonic()
+
+    def beat(self) -> None:
+        _heartbeat_sync_claim(self._connection_id)
+        self._last_beat = time.monotonic()
+
+    def beat_if_due(self) -> None:
+        if time.monotonic() - self._last_beat >= _SYNC_HEARTBEAT_SECONDS:
+            self.beat()
 
 
 def _sync_export_integration(connection):
@@ -905,6 +998,7 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         result = service.export_logs(credentials, dd_logs)
         total_logs_sent += result.get("sent", 0)
         offset += BATCH_SIZE
+        _heartbeat_sync_claim(connection.id)
 
         logger.debug(
             "datadog_batch_sent",
@@ -1022,8 +1116,11 @@ def _get_export_queryset(connection, sync_from, sync_to):
     return qs
 
 
-def _batch_export(qs, transform_fn, send_fn, batch_size=500):
-    """Generic batched export loop. Returns total items sent."""
+def _batch_export(qs, transform_fn, send_fn, batch_size=500, on_batch=None):
+    """Generic batched export loop. Returns total items sent.
+
+    ``on_batch``, when given, is called after each batch is sent.
+    """
     total_sent = 0
     offset = 0
 
@@ -1036,6 +1133,8 @@ def _batch_export(qs, transform_fn, send_fn, batch_size=500):
         result = send_fn(payload)
         total_sent += result.get("sent", 0)
         offset += batch_size
+        if on_batch is not None:
+            on_batch()
 
     return total_sent
 
@@ -1049,6 +1148,7 @@ def _export_posthog(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportEvent.from_request_log(log).model_dump(),
         lambda events: service.export_events(connection.host_url, credentials, events),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1062,6 +1162,7 @@ def _export_mixpanel(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportEvent.from_request_log(log).model_dump(),
         lambda events: service.export_events(credentials, events),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1075,6 +1176,7 @@ def _export_cloud_storage(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportLogRecord.from_request_log(log).model_dump(),
         lambda logs: service.export_logs(credentials, logs),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1088,6 +1190,7 @@ def _export_message_queue(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportLogRecord.from_request_log(log).model_dump(),
         lambda logs: service.publish_logs(credentials, logs),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1248,8 +1351,26 @@ def _send_error_notification(connection, recipient_emails=None):
     )
 
 
+def dispatch_connection_sync(connection_id: str):
+    """Start the sync workflow for a connection, at most one at a time.
+
+    Manual sync, the scheduled poller and the initial backfill all use the
+    fixed ``integration-sync-{connection_id}`` workflow id. Temporal's default
+    reuse policy lets a new run start once the previous one has closed, and
+    the FAIL conflict policy makes a start raise ``WorkflowAlreadyStartedError``
+    while one is still running, so overlapping dispatches cannot run twice.
+    """
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    return sync_integration_connection.apply_async(
+        args=(connection_id,),
+        task_id=f"integration-sync-{connection_id}",
+        id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+    )
+
+
 def start_backfill_workflow(connection_id: str):
     """Start a backfill by dispatching the sync activity for the full time range."""
     # For v1, we reuse the sync activity for backfill.
     # A proper Temporal workflow with chunked processing can be added later.
-    sync_integration_connection.delay(connection_id)
+    dispatch_connection_sync(connection_id)

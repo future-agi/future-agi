@@ -345,12 +345,25 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- range $key, $name := dict "ingestBudgetMiB" "FI_INGEST_BUDGET_MIB" "maxBodyMiB" "FI_OTLP_MAX_BODY_MIB" "grpcMaxRecvMiB" "FI_GRPC_MAX_RECV_MIB" "maxConnections" "FI_OTLP_MAX_CONNECTIONS" -}}
 {{- with get $v.fiCollector $key -}}{{- $_ := set $plain $name (toString .) -}}{{- end -}}
 {{- end -}}
+{{- /* The drain deadline at shutdown leaves 15 s of the grace period, after the
+preStop sleep, for dead-letter writes and the Error Feed shutdown; at least 5 s.
+fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
+{{- $grace := $v.fiCollector.terminationGracePeriodSeconds | default 45 | int -}}
+{{- $preStop := $v.fiCollector.preStopSleepSeconds | default 0 | int -}}
+{{- $_ := set $plain "FI_SHUTDOWN_DRAIN_TIMEOUT" (printf "%ds" (max 5 (sub (sub $grace $preStop) 15))) -}}
 {{- if eq $observedMode "direct" -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_URL" (get $plain "FI_CH_URL") -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_DATABASE" $v.clickhouse.propertyCatalogDatabase -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
 {{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
+{{- /* With fiCollector.persistence the volume outlives the pod: each pod keeps its
+files in a directory named after itself (POD_NAME, set in the Deployment), which
+the collector creates. */ -}}
+{{- if ($v.fiCollector.persistence | default dict).enabled -}}
+{{- $_ := set $plain "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/$(POD_NAME)/dead_letter.jsonl" -}}
+{{- $_ := set $plain "FI_OBSERVED_CATALOG_SPOOL_DIR" "/var/lib/fi-collector/$(POD_NAME)/observed-catalog" -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}

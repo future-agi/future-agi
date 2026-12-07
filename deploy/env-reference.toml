@@ -315,9 +315,9 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
 
     [[part.section.row]]
     keys = ["BASE_URL"]
-    default = "`http://localhost:8000`"
+    default = { S = "`http://localhost:8000`", D = "`http://localhost:8000`; required in the production overlay", H = "`urls.api`, else the ingress or Gateway API address, else `http://localhost:8000`" }
     setups = ["S", "D", "H"]
-    text = "The API's own public URL: SSO and OAuth callbacks, the MCP and SDK endpoints shown in the UI (the SDK snippet's `FI_BASE_URL`, which falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`, while this is unset), trusted CSRF origins. Wrong: SSO sign-in redirects fail and copied snippets point at localhost."
+    text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the MCP and SDK endpoints shown in the UI. When unset, the SDK snippet's `FI_BASE_URL` falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
 
     [[part.section.row]]
     keys = ["FRONTEND_URL"]
@@ -626,7 +626,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PUBLIC_BASE_URL"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Public `https://` URL sandboxes use to call back into the platform. Hosted harness starts, environment runs, retries, reruns, preflight checks and design starts are refused while it is empty or not HTTPS; the address a request arrives on is never used instead. For local development, set it to an HTTPS tunnel that forwards to the backend."
+    text = "Public `https://` URL sandboxes use to call back into the platform. Hosted harness starts, environment runs, retries, reruns, preflight checks and design starts are refused while it is empty or not HTTPS; the address a request arrives on is never used instead. Agent-fix runs (Epochs) also require it: their engine sandbox calls back to it, and while it is empty the engine's launch stops with `public_base_url_missing`. For local development, set it to an HTTPS tunnel that forwards to the backend."
 
     [[part.section.row]]
     keys = ["ALK_HARNESS"]
@@ -776,7 +776,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_HARNESS_SANDBOX_URL"]
     default = "Empty"
     setups = ["S", "D"]
-    text = "Base URL of the ALK harness HTTP service. When empty, environment source processing uses the configured hosted sandbox provider."
+    text = "Base URL of the ALK harness HTTP service. When empty, environment source processing uses the configured hosted sandbox provider. With `HARNESS_PROVIDER=sandbox`, harness jobs also go to this URL, and an empty value means `http://host.docker.internal:8788` for them."
 
     [[part.section.row]]
     keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
@@ -830,7 +830,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` stops a build from a GitHub or upload agent at its design: the rules, use cases and tools it proposes wait on the environment page until someone edits and approves them, and nothing is built before that. Takes effect only while `HARNESS_SEED_CONTRACT_ENABLED` is `true`. Turn it on once the sandbox template carries an agent-learning-kit release that takes `design_edits`."
+    text = "`true` stops a build from a GitHub or upload agent at its design: the rules, use cases and tools it proposes wait on the environment page until someone edits and approves them, and nothing is built before that. Takes effect only while `HARNESS_SEED_CONTRACT_ENABLED` and `ALK_HOSTED_BUILDER_SESSION` are both `true`. Turn it on once the sandbox template carries an agent-learning-kit release that takes `design_edits`."
 
     [[part.section.row]]
     keys = ["HARNESS_HOSTED_DESIGN_REVIEW_ENABLED"]
@@ -839,10 +839,16 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` also stops builds from Vapi, Retell, LiveKit and phone agents at their design for review and approval. Takes effect only while `HARNESS_DESIGN_REVIEW_ENABLED` is `true`."
 
     [[part.section.row]]
+    keys = ["ALK_HOSTED_BUILDER_SESSION"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "`true` hands a fresh build to the job's harness conversation (the builder session), which starts it from the agent version's stored reading while `HARNESS_SEED_CONTRACT_ENABLED` is `true`. `false` sends a fresh build through the staged authoring pipeline instead: it never starts from a stored reading, and design review stays off whatever `HARNESS_DESIGN_REVIEW_ENABLED` and `HARNESS_HOSTED_DESIGN_REVIEW_ENABLED` say. Only `0`, `false`, `no` or `off` (any case) turn it off."
+
+    [[part.section.row]]
     keys = ["HARNESS_EVAL_SUGGESTIONS_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
+    text = "`true` offers the build's suggested evals for review, lets each be marked required, and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A required eval with a score fails when that score is below its pass threshold (from 0 to 1, set per eval, else the eval template's own, else 0.5); a pass/fail eval is decided by its verdict. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
@@ -887,6 +893,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "While `HARNESS_ACTORS_ENABLED` is `true`, the default share of an environment's scenarios that include an actor, as `<min>-<max>`, each from 0 to 1 with min not above max; a request that names its own share wins. Any other value stops the backend at startup. Ignored while actors are off."
 
     [[part.section.row]]
+    keys = ["RL_ADMISSIONS_OPEN"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "The RL front door's switch for new work: `false` refuses new trainer sessions, first episodes and runs with a retryable 503, while sessions already running finish. Anything other than true or false stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["RL_MAX_LIVE_SANDBOXES"]
+    default = "`20`"
+    setups = ["S", "D", "H"]
+    text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
+
+    [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]
@@ -903,6 +921,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`1000`"
     setups = ["S", "D", "H"]
     text = "Most scenarios × trials one simulation Run may submit; a larger Run is refused with `run_too_large`."
+
+    [[part.section.row]]
+    keys = ["AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` lets a person's own coding agent submit a fix for a finished run, which a short Epoch then checks: it turns on the coding agent brief, the attempt submissions (a file tree, or the changed files as JSON through the MCP tool `submit_epoch_attempt`) and an attempt's verdict under `/simulate/api/agent-fix-runs/`, and the capabilities response reports it as `coding_agent_attempts_enabled`. `false` answers each of those requests with 404. Only `true`, `1` or `yes` (any case) turn it on. Turn it on together with a fix engine template (`AGENT_FIX_E2B_TEMPLATE_REFERENCE`) that runs verify mode."
+
+    [[part.section.row]]
+    keys = ["AGENT_FIX_MAX_CHANGES_BYTES"]
+    default = "`8388608` (8 MiB)"
+    setups = ["S", "D", "H"]
+    text = "Largest body, in bytes, a coding agent may send when it submits an epoch attempt as its changed files (the MCP tool `submit_epoch_attempt`). A request that declares a larger body is refused with `413 fix_changes_too_large` before the body is parsed; the error says to send a large or binary change with `fagi epoch submit` instead. Applies only while `AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED` is `true`: otherwise that request gets 404 first."
 
     [[part.section.row]]
     keys = ["HARNESS_VALIDATION_CHECK_SECONDS"]
@@ -1075,6 +1105,12 @@ Distributed's `backend` read them too.
     default = "`vapi`"
     setups = ["S", "D", "H"]
     text = "Provider of the simulator side of a voice call. Calls to LiveKit agents always use LiveKit."
+
+    [[part.section.row]]
+    keys = ["VOICE_CREDENTIAL_REENTRY_ENFORCED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` (`1` and `yes` also work) makes a voice agent's key saved before keys were tied to an agent version, with no provider or version recorded on it, have to be entered again with its provider and assistant before it is used. `false` keeps such a key working as before on a Save or Version Sync that keeps its destination, and when call logs are read with it; changing the provider, assistant, LiveKit server or dispatch name needs the key entered again either way."
 
   [[part.section]]
   heading = "Deployment telemetry"
@@ -1255,10 +1291,34 @@ matters in an image built with a PostHog key.
     text = "Lowest reCAPTCHA v3 score a sign-up accepts, when sign-up should ask for more than login and token refresh. Unset, sign-up uses `RECAPTCHA_MIN_SCORE`."
 
     [[part.section.row]]
+    keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
+    default = "`5`"
+    setups = ["S", "D", "H"]
+    text = "Maximum successful email sign-ups for one domain in a 24-hour window. Listed free-mail domains use `SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY` instead. Set to `0` to disable the cap for other domains. OSS and local installs do not apply these caps."
+
+    [[part.section.row]]
+    keys = ["SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY"]
+    default = "`500`"
+    setups = ["S", "D", "H"]
+    text = "Maximum successful email sign-ups in a 24-hour window for each listed large shared mail provider domain, such as `gmail.com` or `icloud.com`; disposable and test domains keep the general cap. Set to `0` to disable this domain cap. The per-IP cap is independent."
+
+    [[part.section.row]]
     keys = ["RECAPTCHA_HOSTNAMES"]
     default = "empty: not checked"
     setups = ["S", "D", "H"]
     text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
+
+    [[part.section.row]]
+    keys = ["SIGNUP_MAX_PER_IP_PER_DAY"]
+    default = "`3`"
+    setups = ["S", "D", "H"]
+    text = "Most accounts public sign-up may create from one client address in a 24-hour window, which starts at the first counted sign-up; only sign-ups that create an account count, and an IPv6 client counts per /64. Past it, sign-up answers `403` with `SIGNUP_IP_RATE_LIMITED`. `0` turns the cap off. Applied only with an Enterprise license or on Future AGI Cloud, and never with `ENV_TYPE=local`. A sign-up from a loopback, link-local or private IPv4 address, or one that cannot be read, is not counted against it (the domain cap still applies), so the cap needs the real client address: behind a reverse proxy, see `AUTH_TRUSTED_PROXY_CIDRS`. With the cache unreachable, sign-up answers `503`. A value that is not a whole number stops the app at start."
+
+    [[part.section.row]]
+    keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
+    default = "`5`"
+    setups = ["S", "D", "H"]
+    text = "Most accounts public sign-up may create for one email domain in a 24-hour window, counted as `SIGNUP_MAX_PER_IP_PER_DAY` is. Past it, sign-up answers `403` with `SIGNUP_DOMAIN_RATE_LIMITED`. `0` turns the cap off. Applied under the same conditions as `SIGNUP_MAX_PER_IP_PER_DAY`."
 
     [[part.section.row]]
     keys = ["AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET"]
@@ -2037,7 +2097,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]
-    text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, `127.0.0.1` and `::1` count as the same host."
+    text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, every `127.x.x.x` address and `::1` count as the same host."
 
     [[part.section.row]]
     keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]
@@ -2170,6 +2230,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`true`"
     setups = ["S", "D", "H"]
     text = "Run test executions as Temporal workflows."
+
+    [[part.section.row]]
+    keys = ["TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
 
     [[part.section.row]]
     keys = ["ERROR_LOCALIZER_BACKEND"]

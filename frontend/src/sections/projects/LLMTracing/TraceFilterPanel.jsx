@@ -69,6 +69,7 @@ import {
   getPickerOptionValue,
   getPickerValueIdentity,
   normalizePickerValues,
+  readsRemoteFilterValues,
   usesFreeTextValue,
 } from "./filterValuePickerUtils";
 import { ID_ONLY_FIELDS } from "./idFields";
@@ -1970,6 +1971,16 @@ export function PropertyPickerPaginationControl({
   );
 }
 
+// Enter/Space on a focusable non-button control clicks it, as on a native
+// button, so keyboard and pointer share one handler. Keys from nested
+// controls (e.g. a deletable chip) are left to those controls.
+const clickOnActivationKey = (event) => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  event.currentTarget.click();
+};
+
 function PropertyPicker({
   anchorEl,
   open,
@@ -3057,12 +3068,17 @@ function PropertyPicker({
                   data-filter-property-option={prop.id}
                   data-filter-property-category={prop.category}
                   data-filter-property-label={prop.name}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
+                    // The Popper unmounts this row; keep focus on its trigger.
+                    anchorEl?.focus?.();
                     onSelect(prop);
                     onClose();
                     setSearch("");
                     setCategory("all");
                   }}
+                  onKeyDown={clickOnActivationKey}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3368,6 +3384,7 @@ function ValuePicker({
           : undefined
         : undefined,
     enabled:
+      readsRemoteFilterValues(source) &&
       !hasStaticChoices &&
       !isSkillField &&
       !isSessionFreeTextField &&
@@ -3553,7 +3570,11 @@ function ValuePicker({
       )}
       <Box
         data-filter-value-trigger={property?.id || ""}
+        role="button"
+        tabIndex={0}
+        aria-expanded={Boolean(anchorEl)}
         onClick={(e) => setAnchorEl(e.currentTarget)}
+        onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -3841,7 +3862,13 @@ function ValuePicker({
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
+                tabIndex={0}
+                // A pointer press keeps focus where it was (the search
+                // field), so Escape still reaches the popover after the
+                // list re-renders; Tab still reaches the row.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => toggleValue(opt)}
+                onKeyDown={clickOnActivationKey}
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -5211,7 +5238,8 @@ const TraceFilterPanel = ({
     source: queryValueSource,
   });
   const shouldFetchQueryValues = Boolean(
-    open &&
+    readsRemoteFilterValues(source) &&
+      open &&
       activeTab === "query" &&
       activeQueryField &&
       !isQuerySessionFreeTextField &&

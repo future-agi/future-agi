@@ -172,7 +172,11 @@ export default function AgentDetailHeader({
     ? source
       ? sourceLabel(source)
       : null
-    : agent.assistantId;
+    : agent.assistantId ||
+      agent.contactNumber ||
+      agent.livekitAgentName ||
+      agent.livekitUrl ||
+      null;
   const envs = environmentsText(agent.environmentCount);
   const pieces = [
     where && (
