@@ -989,15 +989,17 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
 
 
 @pytest.mark.parametrize(
-    ("agent_secrets", "closed"),
+    ("agent_secrets", "customer_domains", "closed", "kept"),
     [
         (
             {"OPENAI_API_KEY": "o", "ANTHROPIC_API_KEY": "a", "GEMINI_API_KEY": "g"},
+            [],
             {
                 "api.openai.com",
                 "api.anthropic.com",
                 "generativelanguage.googleapis.com",
             },
+            set(),
         ),
         # The agent's own base URL is the trainer's host, or our gateway: both stay open.
         (
@@ -1005,6 +1007,8 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
                 "OPENAI_API_KEY": "o",
                 "OPENAI_BASE_URL": "https://trainer.example.com/v1",
             },
+            [],
+            set(),
             set(),
         ),
         (
@@ -1012,12 +1016,45 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
                 "OPENAI_API_KEY": "o",
                 "OPENAI_BASE_URL": "https://gateway.example.test/v1",
             },
+            [],
             set(),
+            set(),
+        ),
+        # A model base URL closes; a tool's base URL stays open.
+        (
+            {
+                "LLM_API_KEY": "l",
+                "LLM_BASE_URL": "https://llm.example.test/v1",
+                "CRM_BASE_URL": "https://crm.example.test",
+                "ORDERS_API_BASE_URL": "https://orders.example.test",
+            },
+            [],
+            {"llm.example.test"},
+            {"crm.example.test", "orders.example.test"},
+        ),
+        # A model host closes even when the customer lists it; a listed tool host stays open.
+        (
+            {
+                "OPENAI_API_KEY": "o",
+                "LLM_BASE_URL": "https://llm.example.test/v1",
+                "CRM_BASE_URL": "https://crm.example.test",
+            },
+            ["llm.example.test", "api.openai.com", "crm.example.test"],
+            {"llm.example.test", "api.openai.com"},
+            {"crm.example.test"},
         ),
     ],
 )
 def test_a_path_b_agent_cannot_reach_its_own_model_provider(
-    trainer, chat_agent, started, settings, monkeypatch, agent_secrets, closed
+    trainer,
+    chat_agent,
+    started,
+    settings,
+    monkeypatch,
+    agent_secrets,
+    customer_domains,
+    closed,
+    kept,
 ):
     """Path B plan, decision 1: an agent that ignores the relay must not answer without the trainer."""
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
@@ -1030,6 +1067,10 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
             "kind": "remote",
             "endpoint": "https://agent.example.com",
             "visibility": "public",
+        },
+        "security": {
+            **(run.payload.get("security") or {}),
+            "allowed_egress_domains": customer_domains,
         },
     }
     run.save(update_fields=["payload", "updated_at"])
@@ -1057,6 +1098,7 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
     allowed = set(client.params.allowed_domains)
     assert "trainer.example.com" in allowed
     assert not allowed & closed
+    assert kept <= allowed
     assert "gateway.example.test" in allowed  # the simulator's model stays reachable
     assert "platform.example.com" in allowed
 
