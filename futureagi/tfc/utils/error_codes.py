@@ -104,6 +104,10 @@ err_dict = {
     "FILTER_VALUE_INVENTORY_TOO_BROAD": [
         "Too many values to browse exactly. Enter a more specific search."
     ],
+    "TRACE_NAME_FILTER_TOO_BROAD": [
+        "This Trace Name filter matches more than 2,048 traces in the selected "
+        "time range. Narrow the time range or the trace name and retry."
+    ],
     "FILTER_VALUES_UNAVAILABLE": [
         "Filter values are temporarily unavailable. Please retry."
     ],

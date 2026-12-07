@@ -29,6 +29,10 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     filters_compare_empty_text,
     latest_span_membership_source_sql,
 )
+from tracer.services.clickhouse.trace_name_sql import (
+    TRACE_NAME_ROOT_TRACES_MARKER,
+    tagged_trace_name_root_lookups,
+)
 from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
     EvalMetricsQueryBuilderV2,
 )
@@ -905,6 +909,85 @@ def test_annotation_graph_binds_every_placeholder(
     assert analytics.calls
     for query, params in analytics.calls:
         assert set(re.findall(r"%\((\w+)\)s", query)) <= set(params)
+
+
+def _user_annotation_on_browse(analytics, monkeypatch, *, trace_id=None):
+    _stub_annotation_metadata(
+        monkeypatch,
+        [
+            {
+                "trace_id": trace_id,
+                "observation_span_id": "browse-root",
+                "created_at": T.replace(tzinfo=None),
+                "value": {"rating": 4},
+            }
+        ],
+    )
+    trace_name_filter = {
+        "column_id": "trace_name",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "checkout",
+        },
+    }
+    return exact_graph_reads.read_exact_annotation_graph(
+        analytics=analytics,
+        project_id=PROJECT,
+        filters=[_window_filter(T, T + timedelta(seconds=1)), trace_name_filter],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "float"},
+        observe_type="trace",
+        aggregation_context="user",
+    )
+
+
+@pytest.mark.unit
+def test_user_annotation_span_and_trace_queries_share_the_full_window_selector(
+    monkeypatch,
+):
+    analytics = _CapturingAnalytics()
+    _user_annotation_on_browse(analytics, monkeypatch, trace_id=_trace("browse"))
+    (trace_sql, trace_params), (span_sql, span_params) = analytics.calls
+    assert trace_params["candidate_trace_ids"] == (_trace("browse"),)
+    assert span_params["candidate_span_ids"] == ("browse-root",)
+
+    ((_, _, _, lookup),) = tagged_trace_name_root_lookups(span_sql)
+    assert "AND (1 = 1)" in lookup
+    assert TRACE_NAME_ROOT_TRACES_MARKER not in span_sql
+
+    # Account for the two ways to seed candidate traces. Only the outer span
+    # identity check should still reference the batch, never the root lookup.
+    span_sql = span_sql.replace(
+        f"({exact_graph_reads._span_batch_trace_ids_sql()})", "%(candidate_trace_ids)s"
+    )
+    assert span_sql.count("id IN %(candidate_span_ids)s") == 1
+
+    def user_selector(sql):
+        tail = sql.split("toUInt8(trace_id IN (", 1)[1]
+        return tail.rsplit("))) AS membership_state", 1)[0]
+
+    assert user_selector(span_sql) == user_selector(trace_sql).replace(
+        TRACE_NAME_ROOT_TRACES_MARKER, "(1 = 1)"
+    )
+
+
+@pytest.mark.integration
+def test_user_span_only_annotation_counts_when_sibling_trace_matches(
+    native_graph_db, monkeypatch
+):
+    for name in ("browse", "checkout"):
+        insert_span(
+            native_graph_db,
+            trace=_trace(name),
+            span_id=f"{name}-root",
+            name=name,
+            start=T,
+        )
+    graph = _user_annotation_on_browse(NativeAnalytics(native_graph_db), monkeypatch)
+    assert graph["query_status"] == "complete"
+    assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == [(1, 4)]
 
 
 def _setup_eval_logger(client, settings, monkeypatch, output_type):

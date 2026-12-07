@@ -2411,7 +2411,17 @@ class ClusterAnalysisAgent:
         ]
         roots.sort(key=lambda s: s.get("start_time") or "")
         root = roots[0] if roots else spans_list[0]
-        ctx = spans_list[0]  # denormalized trace_* fields are identical per span
+        ctx = spans_list[0]  # denormalized session/tags context
+        # An orphan can supply display I/O, but its stored name may belong to
+        # another project. Only a span with an empty parent can name the trace.
+        trace_name = next(
+            (
+                s.get("trace_name")
+                for s in roots
+                if "parent_span_id" in s and s["parent_span_id"] in (None, "")
+            ),
+            None,
+        )
 
         # depth='full' implies expanding root I/O by default.
         full_default_expand = depth == "full"
@@ -2551,7 +2561,7 @@ class ClusterAnalysisAgent:
         payload: dict[str, Any] = {
             "trace_id": self._mint_alias("trace", trace_uuid),
             "_uuid": str(trace_uuid),
-            "name": ctx.get("trace_name"),
+            "name": trace_name,
             "session_id": self._mint_alias("session", ctx.get("trace_session_id")),
             "tags": _parse_json_list(ctx.get("tags")),
             "root": root_block,
