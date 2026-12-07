@@ -832,7 +832,7 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
     )
     admitted = min(admitted, capacity.parallelism)
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
-        admitted = min(admitted, runtime["cpu_units"])
+        admitted = min(admitted, capacity.cpu_units)
     return max(1, admitted)
 
 
