@@ -960,6 +960,10 @@ const EvalDetailPage = () => {
       // Composite evals: save an edited form before testing, so the execute
       // endpoint runs what the person sees. An unedited Test saves nothing:
       // each save rewrites the links and makes a new default version.
+      // Known case: a composite whose default mark was set before its
+      // versions put evaluators back can show that version's evaluators
+      // while an unedited Test runs the live ones. Nothing is written; the
+      // data migration after this change removes the case.
       if (isComposite && !isSystemEval && isDirty) {
         await updateComposite.mutateAsync(
           buildCompositeUpdatePayload({
@@ -1866,6 +1870,7 @@ const EvalDetailPage = () => {
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onVersionSelect={handleVersionSelect}
+                    unsavedChanges={isDirty}
                     isComposite={isComposite}
                     templateFormat={templateFormat}
                     functionParamsSchema={

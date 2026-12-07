@@ -674,6 +674,9 @@ const TestPlayground = React.forwardRef(
       isSystemEval = false,
       onReadyChange,
       useWorkingCopy = false,
+      // The page's form has changes not saved yet: setting a composite's
+      // version as default would load it over them.
+      unsavedChanges = false,
     },
     ref,
   ) => {
@@ -742,8 +745,17 @@ const TestPlayground = React.forwardRef(
         enqueueSnackbar(`V${menuVersion.version_number} set as default`, {
           variant: "success",
         });
-      } catch {
-        enqueueSnackbar("Failed to set default version", { variant: "error" });
+        // A composite's default version is what grades: its evaluators are
+        // put back, so the page views that version, as Restore does.
+        if (isComposite) {
+          setSelectedVersionId(menuVersion.id);
+          onVersionSelect?.(menuVersion);
+        }
+      } catch (error) {
+        enqueueSnackbar(
+          getSafeActionErrorMessage(error, "Failed to set default version"),
+          { variant: "error" },
+        );
       }
       handleVersionMenuClose();
     }, [
@@ -751,6 +763,8 @@ const TestPlayground = React.forwardRef(
       setDefaultVersion,
       enqueueSnackbar,
       handleVersionMenuClose,
+      isComposite,
+      onVersionSelect,
     ]);
 
     const handleRestore = useCallback(() => {
@@ -1812,16 +1826,35 @@ const TestPlayground = React.forwardRef(
                     },
                   }}
                 >
-                  {/* A composite grades with its current children, which a
-                      version cannot put back, so it has no Set as Default. */}
-                  {!menuVersion?.is_default && !isComposite && (
-                    <MenuItem onClick={handleSetDefault} sx={{ gap: 1, py: 1 }}>
+                  {/* On a composite, Set as Default loads the version's
+                      evaluators into the form, so it waits for unsaved
+                      changes to be saved or discarded. */}
+                  {!menuVersion?.is_default && (
+                    <MenuItem
+                      onClick={handleSetDefault}
+                      disabled={isComposite && unsavedChanges}
+                      sx={{ gap: 1, py: 1 }}
+                    >
                       <Iconify
                         icon="solar:star-bold"
                         width={16}
                         sx={{ color: "status.warning.fg" }}
                       />
-                      Set as Default
+                      <Box>
+                        Set as Default
+                        {isComposite && unsavedChanges && (
+                          <Typography
+                            component="span"
+                            sx={{
+                              display: "block",
+                              typography: "s3",
+                              color: "text.secondary",
+                            }}
+                          >
+                            Save or discard your changes first
+                          </Typography>
+                        )}
+                      </Box>
                     </MenuItem>
                   )}
                   <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
@@ -1854,6 +1887,7 @@ TestPlayground.propTypes = {
   onTestResult: PropTypes.func,
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
+  unsavedChanges: PropTypes.bool,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
