@@ -6,6 +6,8 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import { Events } from "src/utils/Mixpanel/EventNames";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -13,6 +15,43 @@ import {
 } from "./organizationFlags";
 
 let initialized = false;
+
+const API_ERROR_SDK_PROPERTIES = [
+  // PostHog project routing and actor/group attribution.
+  "token",
+  "distinct_id",
+  "$groups",
+  // Correlate the event with its device, session and browser tab.
+  "$device_id",
+  "$session_id",
+  "$window_id",
+  // Identify the emitting SDK/build, the insertion and its capture time.
+  "$lib",
+  "$lib_version",
+  "$insert_id",
+  "$time",
+];
+
+export const filterApiErrorPayload = (event) => {
+  if (event?.event !== Events.apiError) return event;
+  const source = event.properties ?? {};
+  const properties = apiErrorEventProperties(source);
+  for (const key of API_ERROR_SDK_PROPERTIES) {
+    if (Object.hasOwn(source, key)) properties[key] = source[key];
+  }
+  const processPersonProfile = source.$process_person_profile;
+  if (typeof processPersonProfile === "boolean") {
+    properties.$process_person_profile = processPersonProfile;
+  }
+  // Keep person updates off api_error. The SDK marks initial properties as sent
+  // before this hook, so dropping $set_once on the first event can lose attribution.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties,
+  };
+};
 
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
@@ -62,6 +101,7 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
+      before_send: filterApiErrorPayload,
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");
@@ -164,11 +204,20 @@ export const resetPostHogUser = () => {
  * Track custom event (for the few events you do want to track explicitly)
  */
 export const trackPostHogEvent = (eventName, properties = {}) => {
-  if (!initialized) return;
+  if (!initialized || !POSTHOG_KEY) return false;
   try {
-    posthog.capture(eventName, properties);
+    // The SDK consumes person and identity properties before before_send.
+    // Give it only application fields; attribution comes from the SDK itself.
+    posthog.capture(
+      eventName,
+      eventName === Events.apiError
+        ? apiErrorEventProperties(properties)
+        : properties,
+    );
+    return true;
   } catch (error) {
     logger.error("PostHog track error:", error);
+    return false;
   }
 };
 

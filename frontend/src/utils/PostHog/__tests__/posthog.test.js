@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  config: {
+    CURRENT_ENVIRONMENT: "test",
+    POSTHOG_KEY: "phc_test",
+    POSTHOG_HOST: "https://posthog.example.test",
+  },
   posthog: {
     init: vi.fn(),
+    capture: vi.fn(),
     identify: vi.fn(),
     group: vi.fn(),
     getGroups: vi.fn(),
@@ -13,11 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("posthog-js", () => ({ default: mocks.posthog }));
-vi.mock("src/config-global", () => ({
-  CURRENT_ENVIRONMENT: "test",
-  POSTHOG_KEY: "phc_test",
-  POSTHOG_HOST: "https://posthog.example.test",
-}));
+vi.mock("src/config-global", () => mocks.config);
 vi.mock("src/utils/sessionReplayPolicy", () => ({
   SESSION_REPLAY_URL_BLOCKLIST: [],
 }));
@@ -35,9 +37,49 @@ const organizationGroupCalls = () =>
 
 beforeEach(() => {
   vi.resetModules();
+  mocks.config.CURRENT_ENVIRONMENT = "test";
+  mocks.config.POSTHOG_KEY = "phc_test";
   Object.values(mocks.posthog).forEach((fn) => fn.mockReset());
   mocks.logger.debug.mockReset();
   mocks.logger.error.mockReset();
+});
+
+describe("PostHog event initialization", () => {
+  it("does not capture before initialization or when no key is configured", async () => {
+    const { initPostHog, trackPostHogEvent } = await import("../posthog");
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+
+    mocks.config.POSTHOG_KEY = "";
+    initPostHog();
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("returns true only when the SDK capture completes without throwing", async () => {
+    const { initPostHog, trackPostHogEvent } = await import("../posthog");
+    initPostHog();
+    mocks.posthog.capture.mockImplementationOnce(() => {
+      throw new Error("synthetic capture failure");
+    });
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(trackPostHogEvent("api_error")).toBe(true);
+    expect(mocks.posthog.capture).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["production", true], ["local", false]])(
+    "sets respect_dnt for %s to %s",
+    async (environment, expected) => {
+      mocks.config.CURRENT_ENVIRONMENT = environment;
+      const { initPostHog } = await import("../posthog");
+      initPostHog();
+      expect(mocks.posthog.init).toHaveBeenCalledWith(
+        mocks.config.POSTHOG_KEY,
+        expect.objectContaining({ respect_dnt: expected }),
+      );
+    },
+  );
 });
 
 describe("PostHog organization group name", () => {
