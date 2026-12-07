@@ -2,12 +2,22 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class HostedHarnessGatewayCheckpoint:
+    """State between polls. Attempt numbers and retry limits live on the job."""
+
+    attempt_id: str
+    backoff_seconds: float
+    cancel_requested: bool
+
+
+@dataclass(frozen=True)
 class HostedHarnessGatewayInput:
     job_id: str
     endpoint_base_url: str
     max_infrastructure_attempts: int
     initial_backoff_seconds: float
     max_backoff_seconds: float
+    checkpoint: HostedHarnessGatewayCheckpoint | None = None
 
 
 @dataclass(frozen=True)

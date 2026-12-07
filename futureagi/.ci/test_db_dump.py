@@ -804,7 +804,10 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets:", queue)
         self.assertNotIn("secrets.", queue)
         self.assertIn("name: Backend Tests Pass", queue)
-        self.assertIn("needs: backend", queue)
+        self.assertIn("needs: backend\n", queue)
+        # The queue-pool answer comes from the called workflow, not a second check.
+        self.assertNotIn("  queue-pool:", queue)
+        self.assertIn("value: ${{ jobs.queue-pool.outputs.pool }}", self.workflow)
         self.assertIn("actions: read", queue)
         self.assertIn("\n    name: backend\n", queue)
         self.assertIn("VERDICT: ${{ needs.backend.outputs.verdict }}", queue)
@@ -871,8 +874,11 @@ class BackendWorkflowTest(unittest.TestCase):
 
     def test_shards_restore_only_this_runs_copy_of_a_dev_push_dump(self):
         plan = self.workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
-        # shard-runner only picks the runner pool (hosted unless opted in).
-        self.assertIn("needs: [changes, plan, shard-runner]", self.shard)
+        # shard-runner and queue-pool only pick the runner pool (hosted unless opted in).
+        # gce is the GCE watchdog; the shards also wait for it.
+        self.assertIn(
+            "needs: [changes, plan, shard-runner, queue-pool, gce]", self.shard
+        )
         # One store: a dev-push artifact the plan job reads once per run.
         # actions/cache is not readable from queue refs and evicts at 10 GB.
         for text in (self.shard, self.control, plan):

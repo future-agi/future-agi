@@ -585,6 +585,8 @@ class EvalTemplateVersionManager(models.Manager):
         eval_tags=_UNSET,
         choices=_UNSET,
         multi_choice=_UNSET,
+        *,
+        make_default: bool = True,
     ):
         """
         Create a new version for an eval template.
@@ -595,7 +597,9 @@ class EvalTemplateVersionManager(models.Manager):
         error_localizer_enabled, eval_tags, choices, multi_choice) default to
         capturing the current template value at version-creation time. Pass an
         explicit value to override (e.g. composite versions that don't carry
-        these fields).
+        these fields). Pass make_default=False when saving a dataset column's
+        own pinned version so the template's active default version is left
+        unchanged.
         """
         from django.db import transaction
 
@@ -640,9 +644,10 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
-            self.filter(eval_template=eval_template, is_default=True).update(
-                is_default=False
-            )
+            if make_default:
+                self.filter(eval_template=eval_template, is_default=True).update(
+                    is_default=False
+                )
 
             version = self.create(
                 eval_template=eval_template,
@@ -651,7 +656,7 @@ class EvalTemplateVersionManager(models.Manager):
                 config_snapshot=config_snapshot or {},
                 criteria=criteria or "",
                 model=model or "",
-                is_default=True,
+                is_default=make_default,
                 created_by=user,
                 organization=organization,
                 workspace=workspace,

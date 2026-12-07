@@ -842,6 +842,7 @@ def _persist_question_template(
         user=user,
         organization=organization,
         workspace=_workspace(workspace_id),
+        make_default=True,
     )
     return built, version.version_number
 
