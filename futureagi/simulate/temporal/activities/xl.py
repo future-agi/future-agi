@@ -1084,6 +1084,19 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                 if call_execution.overall_score is not None
                 else None,
             }
+        # A hosted call adds its scenario for an eval that reads it; any other eval keeps the block above.
+        from simulate.services.harness_call_context import (
+            call_context_for,
+            is_harness_call,
+        )
+
+        if is_harness_call(call_execution):
+            _call_context = (
+                call_context_for(
+                    call_execution, config, eval_template, eval_config.model
+                )
+                or _call_context
+            )
 
         source = eval_source(call_execution.test_execution_id)
         # A fix's check run counts what its evals bill, and nobody reads its localizer.

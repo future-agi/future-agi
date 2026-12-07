@@ -370,6 +370,16 @@ def _ensure_workflows_registered() -> None:
 
         get_logger(__name__).warning("could_not_load_dropin_workflow", error=str(e))
 
+    # Jobs whose dead runs are marked failed by a local marker.
+    from tfc.temporal.drop_in.marks_failed import (
+        MARKS_FAILED_QUEUES,
+        MarksFailedTaskWorkflow,
+    )
+
+    register_for_queues(
+        queues=list(MARKS_FAILED_QUEUES), workflows=[MarksFailedTaskWorkflow]
+    )
+
     from tfc.temporal.sql_workbench import SQLExecutionWorkflow, SQLRetentionWorkflow
 
     register_for_queues(
@@ -725,6 +735,13 @@ def _ensure_activities_registered() -> None:
             queues=["tasks_xl"],
             activities=tasks_xl_drop_in_activities,
         )
+
+        # Each marker runs as a local activity of the worker that runs its
+        # job's MarksFailedTaskWorkflow, so it is registered on the job's queue.
+        from tfc.temporal.drop_in.marks_failed import markers_by_queue
+
+        for marker_queue, markers in markers_by_queue(_ACTIVITY_REGISTRY).items():
+            register_activities(marker_queue, markers)
 
         # Exact graph reads have their own single-slot production worker.  Keep
         # this queue intentionally narrow: the generic workflow plus only the

@@ -185,6 +185,36 @@ class TerminalTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.check_terminals(expected, rows)
 
+    def test_a_retry_replaces_only_a_failed_row_once(self):
+        expected = [["a", "test_a", "pass"], ["b", "test_b", "pass"]]
+        passed = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        failed = [["setup", "passed"], ["call", "failed"], ["teardown", "passed"]]
+        rows = [["a", "test_a", failed], ["b", "test_b", passed]]
+        retry = ["a", "test_a", passed]
+        checker.check_terminals(expected, checker.apply_retries(rows, [retry]))
+        # Without its retry, or failing again, the failed row stays and fails.
+        for retries in ([], [["a", "test_a", failed]]):
+            with self.assertRaises(ValueError):
+                checker.check_terminals(expected, checker.apply_retries(rows, retries))
+        # A run-time skip alone passes check_terminals, so a failed test that
+        # skips on its retry must be refused before it.
+        skipped = [
+            ["setup", "passed"],
+            ["call", "runtime-skip", "no key"],
+            ["teardown", "passed"],
+        ]
+        checker.check_terminals(expected, [["a", "test_a", skipped], rows[1]])
+        # A retry of a test that passed, of an unknown test, a second retry, or
+        # a retry that skipped at run time.
+        for retries in (
+            [["b", "test_b", passed]],
+            [["c", "test_c", passed]],
+            [retry, retry],
+            [["a", "test_a", skipped]],
+        ):
+            with self.assertRaises(ValueError):
+                checker.apply_retries(rows, retries)
+
     def test_runtime_skip_reporting_never_waives_parity(self):
         expected = [["a", "test_a", "pass"]]
         row = [
@@ -2262,6 +2292,49 @@ class PluginProtocolTest(unittest.TestCase):
                 ]
                 self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
 
+    def test_failed_ids_are_full_and_written_only_when_the_session_ends(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            long = "x" * (plugin.SHOWN_ID_LENGTH + 50)
+            (root / "test_mixed.py").write_text(
+                "import pytest\n\n"
+                f"@pytest.mark.parametrize('v', ['ok', 'a b', {long!r}])\n"
+                "def test_value(v):\n    assert v == 'ok'\n\n"
+                "@pytest.fixture\ndef broken():\n    yield\n    raise RuntimeError\n\n"
+                "def test_teardown(broken): pass\n"
+            )
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root, f"--ci-failed-ids={failed}", "test_mixed.py", check=False
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(
+                failed.read_text().splitlines(),
+                [
+                    "test_mixed.py::test_value[a b]",
+                    f"test_mixed.py::test_value[{long}]",
+                    "test_mixed.py::test_teardown",
+                ],
+            )
+            # The retry reads the same file as its arguments (pytest's @file).
+            retry = self.pytest_run(root, f"@{failed}", check=False)
+            # Exactly those three: the teardown error counts its passed call too.
+            self.assertIn("2 failed, 1 passed, 1 error", retry.stdout)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            failed.unlink()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-failed-ids={failed}",
+                "test_hang.py",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(failed.exists())
+
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -2597,6 +2670,79 @@ class WorkflowTest(unittest.TestCase):
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
             shard,
         )
+        # Failed tests are re-run once, with a receipt of their own.
+        self.assertIn('--ci-failed-ids="$retry/failed-ids.txt"', shard)
+        self.assertIn('"@$retry/failed-ids.txt"', shard)
+        self.assertIn("retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl", shard)
+        self.assertIn(
+            "            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json\n",
+            shard,
+        )
+
+    @staticmethod
+    def evaluate(expression, event, test="success", leg=""):
+        """A GitHub `if:` or strategy expression over the contexts these use."""
+        values = {
+            "github.event_name": event,
+            "needs.test.result": test,
+            "needs.gce.outputs.leg": leg,
+        }
+        # An unknown context raises KeyError, so a new term fails the test.
+        python = re.sub(
+            r"\b[a-z_]+(?:\.[a-z_-]+)+", lambda m: repr(values[m.group(0)]), expression
+        )
+        python = python.replace("!cancelled()", "True")
+        python = python.replace("&&", " and ").replace("||", " or ")
+        return eval(re.sub(r"!(?!=)", " not ", python))  # noqa: S307
+
+    def test_a_merge_group_stops_at_its_first_red_shard(self):
+        # Both matrices run the shard steps (backend_shard_steps), whose Run
+        # shard exits red only after the failed tests' one retry. Pull requests
+        # and pushes run every shard, for the full list of failures.
+        jobs = {
+            "test": WORKFLOW.split("\n  test:\n", 1)[1].split(
+                "\n  saml-multiworker:\n"
+            )[0],
+            "gce-rerun": WORKFLOW.split("\n  gce-rerun:\n", 1)[1].split(
+                "\n  gce-records:\n"
+            )[0],
+        }
+        self.assertEqual(WORKFLOW.count("fail-fast:"), len(jobs))
+        for name, job in jobs.items():
+            with self.subTest(name):
+                self.assertIn("    steps: ", job)
+                found = re.search(r"^      fail-fast: \$\{\{ (.*) \}\}$", job, re.M)
+                self.assertIsNotNone(found)
+                for event, stops in (
+                    ("merge_group", True),
+                    ("pull_request", False),
+                    ("push", False),
+                    ("workflow_dispatch", False),
+                ):
+                    self.assertIs(self.evaluate(found.group(1), event), stops, event)
+
+    def test_the_comparison_is_skipped_only_for_a_red_merge_group(self):
+        # Collection and terminal parity run whenever the shards ran, except in
+        # a merge group whose hosted shards failed or were cancelled: fail-fast
+        # left records missing, and the gate is red without them (it needs
+        # both to succeed). The GCE leg (hosted test skipped) always runs them.
+        cases = [
+            (event, test, leg, ran)
+            for event in ("pull_request", "push", "merge_group")
+            for test, leg, ran in (
+                ("success", "", True),
+                ("failure", "", event != "merge_group"),
+                ("cancelled", "", event != "merge_group"),
+                ("skipped", "gce", True),
+                ("skipped", "", False),
+            )
+        ]
+        for name in ("collection", "terminal-parity"):
+            job = WORKFLOW.split(f"\n  {name}:\n", 1)[1]
+            found = re.search(r"^    if: \$\{\{ (.*) \}\}$", job, re.M)
+            for event, test, leg, ran in cases:
+                with self.subTest(name, event=event, test=test, leg=leg):
+                    self.assertIs(self.evaluate(found.group(1), event, test, leg), ran)
 
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
@@ -2616,12 +2762,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("\n    permissions:", collection)
         self.assertNotIn("run-id:", collection)
         self.assertNotIn("github-token:", collection)
-        # Never skipped while the shards ran: the gate passes a skipped job.
-        self.assertIn(
-            "    if: ${{ !cancelled() && (needs.test.result != 'skipped'"
-            " || needs.gce.outputs.leg == 'gce') }}\n",
-            job,
-        )
+        # When it runs: test_the_comparison_is_skipped_only_for_a_red_merge_group.
         # The GCE leg's records come from the GCE shard run, and only then.
         self.assertIn("        if: needs.gce.outputs.leg != 'gce'\n", collection)
         self.assertIn("        if: needs.gce.outputs.leg == 'gce'\n", collection)
@@ -2639,11 +2780,6 @@ class WorkflowTest(unittest.TestCase):
         strict_job = job.split("  terminal-parity:\n", 1)[1]
         self.assertIn(
             "    needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]\n",
-            strict_job,
-        )
-        self.assertIn(
-            "    if: ${{ !cancelled() && (needs.test.result != 'skipped'"
-            " || needs.gce.outputs.leg == 'gce') }}\n",
             strict_job,
         )
         self.assertIn('"$RUNNER_TEMP"/collected/*/collected-ids.txt', job)
@@ -2718,6 +2854,13 @@ class WorkflowTest(unittest.TestCase):
                 )
 
             self.assertTrue(passed())
+            if selected:
+                # A red merge group skips both comparisons: still red.
+                red = json.loads(json.dumps(needs))
+                red["test"]["result"] = "failure"
+                red["collection"]["result"] = "skipped"
+                red["terminal-parity"]["result"] = "skipped"
+                self.assertFalse(passed(red))
             for job in list(needs):
                 previous = needs[job]["result"]
                 for wrong in {"skipped", "cancelled", "success", "failure"} - {
