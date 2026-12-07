@@ -1,11 +1,13 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { CitedText } from "./Citation";
 import { categoriesFor } from "./insightsDistribution";
 import {
+  bySeverity,
   citationBudget,
   normalizeFindings,
   verificationNote,
@@ -56,9 +58,17 @@ SeverityDot.propTypes = { severity: PropTypes.string };
 
 const MAX_CHIPS = 2;
 
-function Finding({ finding, index }) {
+function Finding({ finding, index, expandable = false }) {
   const report = useReport();
+  const [open, setOpen] = useState(false);
   const categories = categoriesFor(finding.categoryIds, report.categoriesById);
+  const hasMore = Boolean(
+    finding.detail || finding.trailingRefs.length > 0 || finding.action,
+  );
+  // In the hub a finding is its one bold line; the detail and the fix open
+  // from the chevron.
+  const toggle = expandable && hasMore;
+  const showMore = !expandable || open;
   // Past four citations, the rest fold into one "+N".
   const budget = citationBudget(finding, (n) => report.refIndex.has(n));
   const fold = (place) => ({
@@ -73,7 +83,9 @@ function Finding({ finding, index }) {
       component="li"
       sx={{
         display: "grid",
-        gridTemplateColumns: "20px minmax(0, 1fr) auto",
+        gridTemplateColumns: expandable
+          ? "20px minmax(0, 1fr) auto 28px"
+          : "20px minmax(0, 1fr) auto",
         columnGap: 1.25,
         py: 1.5,
         "&:not(:last-of-type)": {
@@ -106,7 +118,7 @@ function Finding({ finding, index }) {
             }}
           />
         </Stack>
-        {(finding.detail || finding.trailingRefs.length > 0) && (
+        {showMore && (finding.detail || finding.trailingRefs.length > 0) && (
           <CitedText
             text={finding.detail}
             extraRefs={finding.trailingRefs}
@@ -121,7 +133,7 @@ function Finding({ finding, index }) {
             }}
           />
         )}
-        {finding.action && (
+        {showMore && finding.action && (
           <Stack
             direction="row"
             spacing={0.75}
@@ -174,6 +186,29 @@ function Finding({ finding, index }) {
           </Tooltip>
         )}
       </Stack>
+      {expandable && (
+        <Box sx={{ height: 22, display: "flex", alignItems: "center" }}>
+          {toggle && (
+            <Tooltip title={open ? "Hide details" : "Show details"} arrow>
+              <IconButton
+                size="small"
+                aria-label={open ? "Hide details" : "Show details"}
+                aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+              >
+                <Iconify
+                  icon={
+                    open
+                      ? "solar:alt-arrow-down-linear"
+                      : "solar:alt-arrow-right-linear"
+                  }
+                  width={14}
+                />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -181,10 +216,12 @@ function Finding({ finding, index }) {
 Finding.propTypes = {
   finding: PropTypes.object.isRequired,
   index: PropTypes.number.isRequired,
+  expandable: PropTypes.bool,
 };
 
 /** The executive summary: numbered, scannable findings with their citations. */
 export default function Findings({ summary }) {
+  const { inHub } = useInsightsHub();
   if (!summary || summary.error)
     return (
       <Typography variant="body2" color="text.secondary">
@@ -193,7 +230,9 @@ export default function Findings({ summary }) {
         available.
       </Typography>
     );
-  const findings = normalizeFindings(summary);
+  // In the hub the most severe come first; elsewhere, in the summary's order.
+  const normalized = normalizeFindings(summary);
+  const findings = inHub ? bySeverity(normalized) : normalized;
   if (!findings.length)
     return (
       <Typography variant="body2" color="text.secondary">
@@ -206,33 +245,48 @@ export default function Findings({ summary }) {
     <Box component="section" aria-label="Findings">
       <Box component="ol" sx={{ m: 0, p: 0, listStyle: "none" }}>
         {findings.map((finding, index) => (
-          <Finding key={index} finding={finding} index={index} />
+          <Finding
+            key={`${finding.headline}-${index}`}
+            finding={finding}
+            index={index}
+            expandable={inHub}
+          />
         ))}
       </Box>
-      <Stack
-        direction="row"
-        spacing={0.75}
-        alignItems="center"
-        sx={{
-          mt: 0.5,
-          color: note.checked ? "text.secondary" : "status.warning.fg",
-        }}
-      >
-        <Iconify
-          icon={
-            !note.checked
-              ? "solar:danger-triangle-linear"
-              : note.verifier
-                ? "solar:shield-check-linear"
-                : "solar:check-circle-linear"
-          }
-          width={14}
-          sx={{ color: note.checked ? "status.success.fg" : "inherit" }}
-        />
-        <Typography variant="caption" color="inherit">
-          {note.text}. Hover <b>#n</b> to preview an example.
-        </Typography>
-      </Stack>
+      {/* In the hub the checks sit in "How this report was made"; only a
+          warning stays under the findings. */}
+      {(!inHub || !note.checked) && (
+        <Stack
+          direction="row"
+          spacing={0.75}
+          alignItems="center"
+          sx={{
+            mt: 0.5,
+            color: note.checked ? "text.secondary" : "status.warning.fg",
+          }}
+        >
+          <Iconify
+            icon={
+              !note.checked
+                ? "solar:danger-triangle-linear"
+                : note.verifier
+                  ? "solar:shield-check-linear"
+                  : "solar:check-circle-linear"
+            }
+            width={14}
+            sx={{ color: note.checked ? "status.success.fg" : "inherit" }}
+          />
+          <Typography variant="caption" color="inherit">
+            {note.text}.
+            {!inHub && (
+              <>
+                {" "}
+                Hover <b>#n</b> to preview an example.
+              </>
+            )}
+          </Typography>
+        </Stack>
+      )}
     </Box>
   );
 }

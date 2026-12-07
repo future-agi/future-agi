@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildRefIndex, parseCitations } from "../insightsCitations";
+import {
+  buildRefIndex,
+  citedInCategory,
+  citedLine,
+  parseCitations,
+  refForUnit,
+} from "../insightsCitations";
 import runFixture from "./fixtures/run_sessions_failures.json";
 
 const summary = runFixture.result.result.summary;
@@ -74,5 +80,67 @@ describe("parseCitations", () => {
         .join("");
       expect(text).not.toMatch(/#\d/);
     });
+  });
+});
+
+describe("refForUnit", () => {
+  it("finds the lowest number a unit is cited by", () => {
+    const index = new Map([
+      [4, { unitId: "a" }],
+      [2, { unitId: "a" }],
+      [3, { unitId: "b" }],
+    ]);
+    expect(refForUnit(index, "a")).toBe(2);
+    expect(refForUnit(index, "b")).toBe(3);
+    expect(refForUnit(index, "z")).toBeNull();
+    expect(refForUnit(undefined, "a")).toBeNull();
+  });
+});
+
+describe("citedInCategory", () => {
+  const index = new Map([
+    [5, { unitId: "u5", categoryId: "top" }],
+    [1, { unitId: "u1", categoryId: "sub" }],
+    [2, { unitId: "u2", categoryId: "" }],
+    [3, { unitId: "u3", categoryId: "other" }],
+    [4, { unitId: "u1", categoryId: "sub" }],
+    [6, { unitId: "u6", categoryId: "top" }],
+    [7, { unitId: "u7", categoryId: "top" }],
+  ]);
+  const previews = new Map([["u2", { categoryId: "top" }]]);
+  const topOf = (id) => (id === "sub" ? "top" : id);
+
+  it("lists other cited units in the same top category, in citation order", () => {
+    expect(
+      citedInCategory(index, previews, {
+        unitId: "u5",
+        categoryIds: ["top", ""],
+        topOf,
+      }),
+    ).toEqual([
+      { n: 1, unitId: "u1" },
+      { n: 2, unitId: "u2" },
+      { n: 6, unitId: "u6" },
+    ]);
+  });
+
+  it("is empty for a unit with no category", () => {
+    expect(
+      citedInCategory(index, previews, { unitId: "u5", categoryIds: [] }),
+    ).toEqual([]);
+  });
+});
+
+describe("citedLine", () => {
+  it("prefers the title, then the summary, then the quote, then the id", () => {
+    const previews = new Map([
+      ["a", { title: "Refund claimed", quote: "q" }],
+      ["b", { summary: "It looped. Then stopped." }],
+      ["c", { quote: "Yes, done." }],
+    ]);
+    expect(citedLine(previews, "a")).toBe("Refund claimed");
+    expect(citedLine(previews, "b")).toBe("It looped.");
+    expect(citedLine(previews, "c")).toBe("Yes, done.");
+    expect(citedLine(previews, "d")).toBe("d");
   });
 });

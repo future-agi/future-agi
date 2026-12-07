@@ -1,9 +1,19 @@
 import Section from "src/components/section";
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Popper, Skeleton, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  ListSubheader,
+  Menu,
+  MenuItem,
+  Popper,
+  Skeleton,
+  Stack,
+  Typography,
+} from "@mui/material";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { useRunUnit } from "./insightsApi";
-import { parseCitations } from "./insightsCitations";
+import { citedLine, parseCitations } from "./insightsCitations";
 import { highlightTitle } from "./insightsFindings";
 import { useReport } from "./reportContext";
 import { Swatch } from "./parts";
@@ -60,6 +70,7 @@ EvidenceQuote.propTypes = {
 // summary or quote; anything missing is read from the unit itself.
 function CitationCard({ n, unitId }) {
   const report = useReport();
+  const { inHub } = useInsightsHub();
   const known = report?.previews?.get(unitId) || {};
   const needsUnit = !known.summary;
   const unit = useRunUnit(report?.runId, unitId, { enabled: needsUnit });
@@ -99,6 +110,18 @@ function CitationCard({ n, unitId }) {
           </Stack>
         )}
       </Stack>
+      {inHub && unitId && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          data-testid="citation-unit-id"
+          title={unitId}
+          noWrap
+          sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
+        >
+          {unitId}
+        </Typography>
+      )}
       {needsUnit && unit.isLoading ? (
         <Stack spacing={0.5}>
           <Skeleton variant="text" width="80%" />
@@ -263,12 +286,19 @@ CitationChip.propTypes = {
   unitId: PropTypes.string,
 };
 
+// What the "+N" list calls the units it cites; sessions read as conversations.
+const LIST_NOUN = { traces: "traces", spans: "spans", users: "users" };
+
 /**
  * "+N": citations folded away. Clicking it sets them out in its place, in
- * the line, so they wrap with the text instead of floating over it.
+ * the line, so they wrap with the text instead of floating over it. In the
+ * Insights hub it opens a list of them instead, each opening its example.
  */
 export function MoreRefs({ refs }) {
+  const report = useReport();
+  const { inHub } = useInsightsHub();
   const [open, setOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState(null);
   const shown = useRef(null);
   const byKeyboard = useRef(false);
 
@@ -280,6 +310,11 @@ export function MoreRefs({ refs }) {
   }, [open]);
 
   if (!refs?.length) return null;
+  const listed = inHub
+    ? refs
+        .map((n) => ({ n, unitId: report?.refIndex?.get(n)?.unitId }))
+        .filter((ref) => ref.unitId)
+    : [];
   if (open)
     return (
       <Box component="span" ref={shown} sx={{ whiteSpace: "normal" }}>
@@ -288,16 +323,23 @@ export function MoreRefs({ refs }) {
         ))}
       </Box>
     );
-  return (
+  const asMenu = inHub && listed.length > 0;
+  const button = (
     <Box
       component="button"
       type="button"
       onClick={(event) => {
         event.stopPropagation();
+        if (asMenu) {
+          setMenuAnchor(event.currentTarget);
+          return;
+        }
         byKeyboard.current = event.detail === 0;
         setOpen(true);
       }}
       aria-label={`Show ${refs.length} more ${refs.length === 1 ? "example" : "examples"}`}
+      aria-haspopup={asMenu ? "menu" : undefined}
+      aria-expanded={asMenu ? Boolean(menuAnchor) : undefined}
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -326,6 +368,58 @@ export function MoreRefs({ refs }) {
     >
       +{refs.length}
     </Box>
+  );
+  if (!asMenu) return button;
+  const close = () => setMenuAnchor(null);
+  const listTitle = `More cited ${LIST_NOUN[report?.unit] || "conversations"}`;
+  return (
+    <>
+      {button}
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={close}
+        onClick={(event) => event.stopPropagation()}
+        MenuListProps={{
+          "aria-label": listTitle,
+          dense: true,
+          subheader: (
+            <ListSubheader
+              component="li"
+              role="presentation"
+              disableSticky
+              sx={{ typography: "s3", lineHeight: "28px" }}
+            >
+              {listTitle}
+            </ListSubheader>
+          ),
+        }}
+        PaperProps={{ sx: { width: 340 } }}
+      >
+        {listed.map(({ n, unitId }) => (
+          <MenuItem
+            key={n}
+            onClick={() => {
+              close();
+              report?.openExample?.(unitId);
+            }}
+            sx={{ gap: 1 }}
+          >
+            <Typography
+              variant="caption"
+              fontWeight={600}
+              color="text.secondary"
+              sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
+            >
+              #{n}
+            </Typography>
+            <Typography variant="body2" noWrap sx={{ typography: "s1" }}>
+              {citedLine(report?.previews, unitId)}
+            </Typography>
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
   );
 }
 

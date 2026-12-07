@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import MethodNote from "../MethodNote";
 import runFixture from "./fixtures/run_sessions_failures.json";
 
@@ -85,6 +86,30 @@ describe("MethodNote", () => {
     });
     expect(screen.getByText("Oct 22–23 · 1 filter")).toBeInTheDocument();
     expect(screen.queryByText(/Custom range/)).toBeNull();
+  });
+
+  it("adds a Checks row from the verifier counts in the hub", () => {
+    render(
+      <InsightsHubContext.Provider
+        value={{ inHub: true, projectId: "project-1", setProject: () => {} }}
+      >
+        <MethodNote
+          run={run}
+          config={{ lens: "failures" }}
+          open
+          onToggle={() => {}}
+        />
+      </InsightsHubContext.Provider>,
+    );
+    expect(screen.getByText("Checks")).toBeInTheDocument();
+    expect(
+      screen.getByText("5 findings checked · 0 dropped"),
+    ).toBeInTheDocument();
+  });
+
+  it("has no Checks row outside the hub", () => {
+    renderNote();
+    expect(screen.queryByText("Checks")).toBeNull();
   });
 
   it("shows no cost a run didn't record", () => {

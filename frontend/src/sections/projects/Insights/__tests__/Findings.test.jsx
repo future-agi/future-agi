@@ -1,0 +1,115 @@
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import Findings from "../Findings";
+import { ReportProvider } from "../reportContext";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("../insightsApi", () => ({ useRunUnit: vi.fn(() => ({})) }));
+
+const theme = createTheme({ palette: palette("light"), typography });
+
+const report = {
+  runId: "run-1",
+  categoriesById: new Map(),
+  refIndex: new Map(),
+  previews: new Map(),
+  colorOf: () => "gray",
+  openCategory: () => {},
+  openExample: () => {},
+};
+
+// In the summary's order: low, high, then medium (no detail to open).
+const summary = {
+  findings: [
+    { headline: "Low one", detail: "Low detail.", severity: "low" },
+    {
+      headline: "High one",
+      detail: "High detail.",
+      action: "Fix the high one.",
+      severity: "high",
+    },
+    { headline: "Medium one", severity: "medium" },
+  ],
+};
+
+const renderFindings = ({ inHub, data = summary }) =>
+  render(
+    <ThemeProvider theme={theme}>
+      <InsightsHubContext.Provider
+        value={{ inHub, projectId: "project-1", setProject: () => {} }}
+      >
+        <ReportProvider value={report}>
+          <Findings summary={data} />
+        </ReportProvider>
+      </InsightsHubContext.Provider>
+    </ThemeProvider>,
+  );
+
+const headlines = () =>
+  within(screen.getByRole("list"))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+
+describe("Findings in the Insights hub", () => {
+  it("puts the most severe finding first", () => {
+    renderFindings({ inHub: true });
+    const rows = headlines();
+    expect(rows[0]).toContain("High one");
+    expect(rows[1]).toContain("Medium one");
+    expect(rows[2]).toContain("Low one");
+    expect(rows[0].startsWith("1")).toBe(true);
+  });
+
+  it("keeps the detail and the fix behind the expander", () => {
+    renderFindings({ inHub: true });
+    expect(screen.queryByText("High detail.")).toBeNull();
+    expect(screen.queryByText("Fix the high one.")).toBeNull();
+    // Only findings with more to say can be opened.
+    const toggles = screen.getAllByRole("button", { name: "Show details" });
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(toggles[0]);
+    expect(screen.getByText("High detail.")).toBeInTheDocument();
+    expect(screen.getByText("Fix the high one.")).toBeInTheDocument();
+    expect(screen.queryByText("Low detail.")).toBeNull();
+    const hide = screen.getByRole("button", { name: "Hide details" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(hide);
+    expect(screen.queryByText("High detail.")).toBeNull();
+  });
+
+  it("leaves the checks line to the method note unless it warns", () => {
+    renderFindings({ inHub: true });
+    expect(screen.queryByText(/findings checked against/)).toBeNull();
+  });
+
+  it("keeps the warning when the findings could not be confirmed", () => {
+    renderFindings({ inHub: true, data: { ...summary, verified: false } });
+    expect(screen.getByText(/could not be confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText(/to preview an example/)).toBeNull();
+  });
+});
+
+describe("Findings outside the hub", () => {
+  it("keeps the summary's order and shows every detail", () => {
+    renderFindings({ inHub: false });
+    const rows = headlines();
+    expect(rows[0]).toContain("Low one");
+    expect(rows[1]).toContain("High one");
+    expect(rows[2]).toContain("Medium one");
+    expect(screen.getByText("Low detail.")).toBeInTheDocument();
+    expect(screen.getByText("High detail.")).toBeInTheDocument();
+    expect(screen.getByText("Fix the high one.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+    expect(
+      screen.getByText(/3 findings checked against the report's statistics/),
+    ).toBeInTheDocument();
+  });
+});

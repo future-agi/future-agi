@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  bySeverity,
+  checksText,
   citationBudget,
   highlightTitle,
   normalizeFindings,
@@ -204,6 +206,56 @@ describe("real Omega summaries", () => {
         6,
       ).text,
     ).toMatch(/· 1 dropped · 2 could not be investigated$/);
+  });
+});
+
+describe("checksText", () => {
+  it("says how many findings were checked and dropped", () => {
+    expect(checksText(legacy)).toBe("5 findings checked · 0 dropped");
+    expect(checksText(enriched)).toBe("5 findings checked · 1 dropped");
+  });
+
+  it("says verified only when the independent verifier passed them", () => {
+    expect(checksText(omega)).toBe("6 findings verified · 0 dropped");
+    expect(
+      checksText({ ...omega, verification: { model_verifier: "failed" } }),
+    ).toBe("6 findings not confirmed · 0 dropped");
+    expect(
+      checksText({
+        ...omega,
+        verification: {
+          model_verifier: "passed",
+          investigations_failed: 2,
+          request_evidence_discarded: 1,
+        },
+      }),
+    ).toBe("6 findings verified · 1 dropped · 2 could not be investigated");
+  });
+
+  it("is empty when there are no findings", () => {
+    expect(checksText({ error: "unavailable" })).toBeNull();
+    expect(checksText(undefined)).toBeNull();
+  });
+});
+
+describe("bySeverity", () => {
+  it("puts high first, then medium, low and none, keeping ties in order", () => {
+    const findings = [
+      { headline: "a", severity: "low" },
+      { headline: "b", severity: null },
+      { headline: "c", severity: "high" },
+      { headline: "d", severity: "medium" },
+      { headline: "e", severity: "high" },
+    ];
+    expect(bySeverity(findings).map((f) => f.headline)).toEqual([
+      "c",
+      "e",
+      "d",
+      "a",
+      "b",
+    ]);
+    // The input is not reordered in place.
+    expect(findings[0].headline).toBe("a");
   });
 });
 

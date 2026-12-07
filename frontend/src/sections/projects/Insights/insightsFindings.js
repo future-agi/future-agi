@@ -112,6 +112,18 @@ const quotesChecked = (summary) =>
         (f) => toEvidence(f?.evidence).length > 0,
       );
 
+// What the checks on a summary left out: findings dropped, and those that
+// could not be investigated.
+const checkCounts = (summary) => {
+  const verification = summary?.verification || {};
+  return {
+    dropped:
+      (Number(summary?.dropped_points) || 0) +
+      (Number(verification.request_evidence_discarded) || 0),
+    unchecked: Number(verification.investigations_failed) || 0,
+  };
+};
+
 /**
  * The line under the findings: what they were checked against and what was
  * left out. {text, checked, verifier} where checked is false when the
@@ -122,10 +134,7 @@ const quotesChecked = (summary) =>
  */
 export function verificationNote(summary, count) {
   const verification = summary?.verification || {};
-  const dropped =
-    (Number(summary?.dropped_points) || 0) +
-    (Number(verification.request_evidence_discarded) || 0);
-  const unchecked = Number(verification.investigations_failed) || 0;
+  const { dropped, unchecked } = checkCounts(summary);
   const tail = [
     dropped > 0 && `${dropped} dropped`,
     unchecked > 0 && `${unchecked} could not be investigated`,
@@ -155,6 +164,45 @@ export function verificationNote(summary, count) {
     verifier: false,
     text: `${count} ${noun} checked against ${against}${tail}`,
   };
+}
+
+/**
+ * The short form of that line, for "How this report was made":
+ * "3 findings verified · 0 dropped". "Verified" only when the independent
+ * verifier passed them. Null when the summary has no findings.
+ */
+export function checksText(summary) {
+  const count = normalizeFindings(summary).length;
+  if (!count) return null;
+  const note = verificationNote(summary, count);
+  const { dropped, unchecked } = checkCounts(summary);
+  const verb = !note.checked
+    ? "not confirmed"
+    : note.verifier
+      ? "verified"
+      : "checked";
+  return [
+    `${count} ${count === 1 ? "finding" : "findings"} ${verb}`,
+    `${dropped} dropped`,
+    unchecked > 0 && `${unchecked} could not be investigated`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Findings most severe first: high, medium, low, then those with no
+ * severity. Findings of the same severity keep their order.
+ */
+export function bySeverity(findings) {
+  const rank = (finding) => {
+    const at = SEVERITIES.indexOf(finding?.severity);
+    return at === -1 ? SEVERITIES.length : at;
+  };
+  return (findings || [])
+    .map((finding, index) => ({ finding, index }))
+    .sort((a, b) => rank(a.finding) - rank(b.finding) || a.index - b.index)
+    .map(({ finding }) => finding);
 }
 
 /** A highlight's card title: its own title, else its summary cut to 90 characters. */
