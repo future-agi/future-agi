@@ -8,6 +8,7 @@ export const ORIGIN_LABEL = {
   prompt: "Prompt edited",
   agent_payload: "Settings changed",
   credentials: "Credentials changed",
+  skills: "Skills changed",
   provider_sync: "Provider synced",
   backfill: "Recorded",
 };
@@ -35,8 +36,13 @@ export const checkLabel = (v) => {
   return CHECK_LABEL[v.check] ?? null;
 };
 
-export const environmentsLabel = (count) =>
-  count ? `Running in ${count} environment${count === 1 ? "" : "s"}` : null;
+export const environmentsLabel = (count, check) => {
+  if (!count) return null;
+  const noun = `environment${count === 1 ? "" : "s"}`;
+  return check === "failed"
+    ? `Linked to ${count} ${noun}`
+    : `Running in ${count} ${noun}`;
+};
 
 // Whether a checked version may be made production, retried or discarded.
 export const canPromote = (v) =>
@@ -85,6 +91,9 @@ export const FAILURE_TEXT = {
   reading_output_not_empty:
     "The reading couldn't start because of a problem on our side.",
 };
+
+export const isReadingFailure = (failure) =>
+  Boolean(failure?.code && Object.hasOwn(FAILURE_TEXT, failure.code));
 
 export const failureText = (failure) => {
   if (!failure) return "";
