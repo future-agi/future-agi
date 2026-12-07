@@ -307,18 +307,27 @@ def process_single_evaluation(user_eval_metric):
         "dataset_id": str(user_eval_metric.dataset.id),
         "source": "dataset",
     }
-    try:
-        version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
-        if version:
-            source_configs["version_id"] = str(version.id)
-            source_configs["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="dataset_eval",
-            eval_id=str(eval_id),
-            exc_info=True,
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+
+    version = resolve_version_for_tracking(
+        lambda: EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric),
+        path="tasks.user_evaluation.process_single_evaluation",
+        eval_id=str(getattr(user_eval_metric, "id", "")),
+    )
+    if version:
+        from model_hub.services.eval_template_as_of import (
+            validate_pinned_version_template,
         )
+
+        if build_from_version_enabled():
+            validate_pinned_version_template(
+                version, getattr(user_eval_metric, "template_id", None)
+            )
+        source_configs["version_id"] = str(version.id)
+        source_configs["version_number"] = version.version_number
 
     runner = EvaluationRunner(
         user_eval_metric_id=user_eval_metric.id,
