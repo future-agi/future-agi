@@ -495,12 +495,12 @@
     {
       "pattern": ".github/scripts/devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "7c062025322fe843f3ed23807ce3461f6ec51bde55c58dde4fc217d012b9b8f2"
+      "sha256": "ba7e05114b8556b9a08c6d0eede7920ed8770e09382d7cb3317f03e6514d7fee"
     },
     {
       "pattern": ".github/scripts/test_devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "d21182d5dea85ef3fa89780b3e81b24a02f173c3908dc5479849bdd086c6c9eb"
+      "sha256": "2c07aeefe647d9f4ce6a53ced6d2ef2eda8234088943123a53e2fef7e788448f"
     }
   ]
 }
