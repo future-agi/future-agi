@@ -5,7 +5,6 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1466,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -3703,6 +3702,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
           500: {
+            $ref: "#/definitions/AgentPlaygroundErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
           default: {
@@ -48148,7 +48150,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            409: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             500: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
+            503: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
             default: {
@@ -67352,6 +67360,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "linked_agent",
         "agent_editable",
         "diagnosis",
+        "rca_fix",
         "fit_warnings",
       ],
       type: "object",
@@ -67396,6 +67405,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         diagnosis: {
           $ref: "#/definitions/AgentFixIssueDiagnosis",
+        },
+        rca_fix: {
+          title: "Rca fix",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         fit_warnings: {
           type: "array",
@@ -119349,6 +119364,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
       },
     },
     TraceToGraphResponse: {
@@ -157854,6 +157874,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
+        },
       },
     },
     SDKSimulationMetricsResult: {
@@ -158041,6 +158065,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Eval explanation summary status",
           type: "string",
           "x-nullable": true,
+        },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
         },
         total_pages: {
           title: "Total pages",

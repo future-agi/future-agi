@@ -179,6 +179,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the ci:full label, read when the run starts
     outputs:
       queue_target: ${{ steps.queue.outputs.target }}
       backend: ${{ steps.filter.outputs.backend }}
@@ -206,12 +209,36 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Read the ci:full label
+        id: label
+        # Read now, not from the event: a re-run replays the event payload,
+        # which predates a label added after it. ci:full keeps the full
+        # backend suite on a pull request into dev whose paths the merge
+        # queue would otherwise test alone. Any failure keeps the suite.
+        # The base too: a retarget starts no run, and main has no merge
+        # queue, so a re-run after a move off dev runs the full suite.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.ref, .labels[].name'); then
+            read -r base <<<"$live"
+            if [[ $base != dev ]] || tail -n +2 <<<"$live" | grep -qxF ci:full; then full=true; else full=false; fi
+          else
+            echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
+            full=true
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
+          CI_FULL_LABEL: ${{ steps.label.outputs.full }}
+          # "on" runs the full backend suite on every pull request again.
+          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
@@ -388,12 +415,16 @@ jobs:
       contents: read
       actions: read # read the dev timing and database dump artifacts
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    # 12, not 5: room for the bounded Temporal (180 s) and lock wheel (4 min
-    # step cap) fetches on a cold cache when GitHub is failing.
-    timeout-minutes: 12
+    # Room for the bounded Temporal (180 s) and lock wheel (4 min step cap)
+    # fetches on a cold cache when GitHub is failing (12 minutes before),
+    # plus the two steps (30 minutes, capped) that migrate this run's own
+    # dump when no saved one matched.
+    timeout-minutes: 45
     outputs:
-      db_artifact: ${{ steps.saved-db.outputs.artifact }}
-      db_recipe: ${{ steps.saved-db.outputs.recipe }}
+      db_artifact: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
+      db_recipe: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
+      # 'true' only when the dump handed out is one an earlier run saved.
+      db_reused: ${{ steps.saved-db.outputs.artifact != '' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
       CH25_DATABASE: test_tfc
@@ -499,8 +530,8 @@ jobs:
           compression-level: 0
       # One read of the saved dump per run, not one per shard: the GITHUB_TOKEN
       # API quota is per repository. Queue and fork runs read it with no
-      # secret; a miss or any error leaves the shards migrating from zero.
-      - name: Fetch the newest dev-push dump for these migrate inputs
+      # secret; a miss or any error leaves the next two steps to migrate once.
+      - name: Fetch the newest saved dump for these migrate inputs
         id: saved-db
         env:
           GH_TOKEN: ${{ github.token }}
@@ -515,11 +546,33 @@ jobs:
               echo '::warning title=Database dump::The saved dump is not a complete record; shards migrate from zero'
             fi
           fi
+      # No saved dump matched (a new migration, or none saved yet): migrate
+      # once here, without the private package, and hand that dump to every
+      # leg instead of each leg migrating from zero. Either step failing or
+      # timing out leaves the outputs empty, so the legs migrate as before.
+      - name: Start the test services for this run's own dump
+        id: seed-env
+        if: steps.saved-db.outputs.artifact == ''
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/backend-test-packages/environment
+        with:
+          profile: ${{ inputs.backend_setup || 'baseline' }}
+          # Off the hosted pool, the caches stay apart as the shards' do.
+          uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
+          apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
+      - name: Migrate once and record this run's own dump
+        id: seeded-db
+        if: steps.seed-env.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: futureagi
+        run: bash ../.github/actions/backend-test-packages/database/seed.sh
       - name: Hand the saved dump to this run's jobs
-        if: steps.saved-db.outputs.artifact != ''
+        if: steps.saved-db.outputs.artifact != '' || steps.seeded-db.outputs.artifact != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.saved-db.outputs.artifact }}
+          name: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
           path: ${{ runner.temp }}/migrated-db/
           if-no-files-found: error
           compression-level: 0
@@ -549,8 +602,8 @@ jobs:
         if: inputs.shard_runner == 'gce' && github.event_name == 'merge_group'
         env:
           SHARDS: ${{ needs.changes.outputs.shards }}
-          DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact }}
-          DB_RECIPE: ${{ steps.saved-db.outputs.recipe }}
+          DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
+          DB_RECIPE: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/shard-plan"
@@ -957,10 +1010,14 @@ jobs:
           pkill -KILL -f 'granian --interface asgi' || true
 
   migrated-database:
-    # The control for every shard that restored the saved dump: it migrates
-    # this checkout from zero and fails the run if the dump differs. It runs
-    # beside the shards, never before them. On dev pushes it saves the next
-    # public dump (.github/actions/backend-test-packages/database).
+    # The control for every shard that restored the plan job's dump, saved or
+    # migrated by the plan itself: it migrates this checkout from zero and
+    # fails the run if the dump differs. It runs beside the shards, never
+    # before them. It saves the next public dump on dev pushes, and on pull
+    # requests from this repository whose plan found no saved one, so the
+    # runs after a new migration restore instead of migrating
+    # (.github/actions/backend-test-packages/database). Never on a merge
+    # group: it can hold a fork's pull request (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
@@ -990,7 +1047,7 @@ jobs:
           profile: ${{ inputs.backend_setup || 'baseline' }}
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1834,7 +1891,21 @@ jobs:
         name: Require exactly the outcomes the change plan selected
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
+        # The summary says what ran and never decides the verdict: the jq
+        # below is the last command, and policy tests read the script from
+        # here to the end of this file.
         run: |
+          {
+            if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
+            elif [[ $BACKEND == true ]]; then
+              echo "Backend suite: full. Every app ran."
+            else
+              echo "Backend suite not selected: $(jq -r '.reason // "unknown"' <<<"$SCOPE" 2> /dev/null)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
           jq -e '
             def flag: if . == "true" then true elif . == "false" then false else error("invalid plan flag") end;
             def status: if . then "success" else "skipped" end;
