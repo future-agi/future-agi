@@ -101,7 +101,7 @@ async function typeAssistantId(value) {
       <CreateVapiForm />
     </Providers>,
   );
-  fireEvent.change(await screen.findByLabelText(/Assistant ID/), {
+  fireEvent.change(await screen.findByLabelText(/^Assistant ID/), {
     target: { value },
   });
 }

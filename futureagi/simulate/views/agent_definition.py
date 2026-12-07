@@ -116,7 +116,7 @@ try:
     from ee.voice.exceptions import VapiApiError
 except ImportError:
 
-    class VapiApiError(Exception):
+    class VapiApiError(Exception):  # type: ignore[no-redef]
         """Placeholder so isinstance checks work when ee/ is absent."""
 
         def __init__(self, message="", status_code=None, **kwargs):
