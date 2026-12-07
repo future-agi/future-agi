@@ -127,6 +127,40 @@ describe("BudgetRBACSection", () => {
     );
   });
 
+  it("shows how many requests are listed and links to the full logs", async () => {
+    mockBudgetTab = "audit";
+    const logs = Array.from({ length: 50 }, (_, i) => ({
+      id: `log-${i}`,
+      model: `model-${i}`,
+      status_code: 200,
+      cost: 0,
+      metadata: {},
+    }));
+    const get = vi.spyOn(axiosInstance, "get").mockResolvedValue({
+      data: { count: 120, results: logs },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BudgetRBACSection />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Showing 25 of 120")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/logs",
+    );
+    expect(screen.queryByText("model-25")).not.toBeInTheDocument();
+    const [url] = get.mock.calls[0];
+    expect(url).toContain("limit=25");
+    expect(validateContractedRequestConfig({ url, method: "get" }).ok).toBe(
+      true,
+    );
+  });
+
   it("renders budget dashboard from canonical budget config fields", () => {
     render(<BudgetRBACSection />);
 

@@ -969,20 +969,28 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		}
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-		if cached := resp.UsageMetadata.CachedContentTokenCount; cached != nil {
-			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-			raw := json.RawMessage(details)
-			result.Usage.PromptTokensDetails = &raw
-		}
-	}
+	result.Usage = translateUsage(resp.UsageMetadata)
 
 	return result
+}
+
+// translateUsage maps Gemini usage metadata to OpenAI usage. Shared by the
+// non-streaming and streaming paths so both report the same counts.
+func translateUsage(meta *geminiUsageMetadata) *models.Usage {
+	if meta == nil {
+		return nil
+	}
+	usage := &models.Usage{
+		PromptTokens:     meta.PromptTokenCount,
+		CompletionTokens: meta.CandidatesTokenCount + meta.ThoughtsTokenCount,
+		TotalTokens:      meta.TotalTokenCount,
+	}
+	if cached := meta.CachedContentTokenCount; cached != nil {
+		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+		raw := json.RawMessage(details)
+		usage.PromptTokensDetails = &raw
+	}
+	return usage
 }
 
 func mapRoleToGemini(role string) string {
