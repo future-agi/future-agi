@@ -7314,7 +7314,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 code="service_unavailable",
             )
         else:
-            query, params = builder.build()
+            # The content replay below needs each page row's root identity.
+            query, params = builder.build(include_root_identity=True)
             result = analytics.execute_ch_query(
                 query,
                 params,

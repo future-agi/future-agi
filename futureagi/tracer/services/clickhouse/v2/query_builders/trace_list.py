@@ -925,6 +925,19 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
     # (end_users, etc.) instead of the dropped legacy CDC tables.
     _FILTER_BUILDER_CLS = ClickHouseFilterBuilderV2
 
+    # The root identity ``_validated_root_identity`` reads, from the same
+    # columns as ``_root_replay_query``. ``build(include_root_identity=True)``
+    # selects it so a legacy page row can key the content replay.
+    _root_replay_projection = ",\n            ".join(
+        (
+            "id AS root_span_id",
+            "observation_type AS _root_observation_type",
+            "service_name AS _root_service_name",
+            "toStartOfHour(start_time) AS _root_start_hour",
+            "_version AS _root_version",
+        )
+    )
+
     def _attribute_coordinate_replay_regime(self) -> str:
         """Which coordinate-replay regime this read is in, or ``""`` for none.
 

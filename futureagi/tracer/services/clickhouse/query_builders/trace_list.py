@@ -237,6 +237,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         "project_id",
     ]
 
+    # Root identity select items that ``build(include_root_identity=True)``
+    # appends. Empty here, so the legacy statement is unchanged.
+    _root_replay_projection: str = ""
+
     def __init__(
         self,
         project_id: str | None = None,
@@ -5228,8 +5232,14 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     # Phase 1: Paginated trace list
     # ------------------------------------------------------------------
 
-    def build(self) -> tuple[str, dict[str, Any]]:
+    def build(
+        self, *, include_root_identity: bool = False
+    ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-1 query for paginated root-span trace data.
+
+        Args:
+            include_root_identity: Also select ``_root_replay_projection``,
+                the root identity a content replay needs.
 
         Returns:
             A ``(query_string, params)`` tuple.  The query returns one row
@@ -5354,6 +5364,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             provider,
             trace_session_id,
             project_id"""
+        if include_root_identity and self._root_replay_projection:
+            select_clause = (
+                f"{select_clause},\n            {self._root_replay_projection}"
+            )
 
         # Phase 1: light columns only (no input/output/attrs/metadata).
         # Heavy columns are fetched in build_content_query() for just the
