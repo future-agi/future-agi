@@ -33,6 +33,8 @@ type TranscriptionResponse struct {
 	Text        string `json:"text"`
 	Body        []byte `json:"-"`
 	ContentType string `json:"-"`
+	// AudioSeconds is the length of the audio as the provider measured it, when it reports one.
+	AudioSeconds float64 `json:"-"`
 }
 
 // NewTranscriptionResponse keeps an upstream body for pass-through. Its text is
