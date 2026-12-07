@@ -5,20 +5,29 @@ import (
 	"time"
 )
 
-// SeedSpend sets the initial spend for a budget level so that counters
-// survive gateway restarts.  Called once at startup with data fetched
-// from the control plane spend-summary endpoint.
+// SeedSpend seeds the level's current window. For a validated snapshot,
+// use SeedSpendAt so a rollover cannot change the target window.
 func (t *Tracker) SeedSpend(level, key string, totalSpend float64, modelSpend map[string]float64) {
+	if lb := t.lookupLevel(level, key); lb != nil {
+		t.SeedSpendAt(level, key, lb.period, time.Now().UTC(), totalSpend, modelSpend)
+	}
+}
+
+// SeedSpendAt restores only the validated window, even if a request has
+// already advanced the counter to the next period.
+func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) {
 	lb := t.lookupLevel(level, key)
-	if lb == nil {
+	if lb == nil || lb.period != period {
 		return
 	}
 
 	lb.counter.mu.Lock()
-	now := time.Now().UTC()
-	start := PeriodStart(lb.period, now)
+	start := PeriodStart(period, at.UTC())
+	if lb.counter.periodStart.After(start) {
+		lb.counter.mu.Unlock()
+		return
+	}
 
-	// Only seed if counter is in the current period (not already populated).
 	if lb.counter.periodStart.Before(start) {
 		lb.counter.periodStart = start
 		lb.counter.totalSpend = 0
@@ -34,14 +43,14 @@ func (t *Tracker) SeedSpend(level, key string, totalSpend float64, modelSpend ma
 	lb.counter.mu.Unlock()
 
 	if backend, ok := t.durable.(interface {
-		SeedSpendFloor(string, string, string, string, float64, map[string]float64) bool
+		SeedSpendFloorAt(string, string, string, string, time.Time, float64, map[string]float64) bool
 	}); ok {
 		if level == "org" {
 			key = ""
 		}
 		// Logs include video costs already in the shared ledger. Seed a floor, not
 		// a second additive balance, and never erase a live reservation/receipt.
-		backend.SeedSpendFloor("", "global_"+level, key, lb.period, totalSpend, modelSpend)
+		backend.SeedSpendFloorAt("", "global_"+level, key, period, at, totalSpend, modelSpend)
 	}
 
 	slog.Info("budget seeded", "level", level, "key", key, "spend", totalSpend)
