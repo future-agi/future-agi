@@ -86,6 +86,25 @@ def _local_host_request(request):
     return "localhost" in request.get_host()
 
 
+def _count_login_failure(attempts_key):
+    """Count one failed sign-in under ``attempts_key``; returns the new count.
+
+    The add and the increment are each a single cache operation, so failures
+    that arrive at the same time each get their own count. Every failure keeps
+    the count for another ``FAILED_ATTEMPTS_TIMEOUT``.
+    """
+    timeout = settings.FAILED_ATTEMPTS_TIMEOUT
+    cache.add(attempts_key, 0, timeout)
+    try:
+        count = cache.incr(attempts_key)
+    except ValueError:
+        # The count expired between the two calls: start a new one.
+        cache.add(attempts_key, 0, timeout)
+        count = cache.incr(attempts_key)
+    cache.touch(attempts_key, timeout)
+    return count
+
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
@@ -123,9 +142,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                         }
                     )
 
-            # Get failed attempts
+            # Failed attempts are counted under this key.
             attempts_key = f"login_attempts_{email}"
-            failed_attempts = cache.get(attempts_key, 0)
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
@@ -151,10 +169,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 user = User.objects.select_related("organization").get(email=email)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
-                failed_attempts += 1
-                cache.set(
-                    attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
-                )
+                failed_attempts = _count_login_failure(attempts_key)
                 if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
                     block_key = f"user_blocked_{email}"
                     block_data = {
@@ -183,10 +198,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # --- Password check (must come before any token issuance) ---
             password_entered = validated_data["password"]
             if password_entered and not check_password(password_entered, user.password):
-                failed_attempts += 1
-                cache.set(
-                    attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
-                )
+                failed_attempts = _count_login_failure(attempts_key)
                 if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
                     block_key = f"user_blocked_{email}"
                     block_data = {
@@ -421,11 +433,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             block_key = f"user_blocked_{email}"
             attempts_key = f"login_attempts_{email}"
-            failed_attempts = cache.get(attempts_key, 0)
-
-            failed_attempts += 1
+            failed_attempts = _count_login_failure(attempts_key)
             remaining_attempts = settings.MAX_LOGIN_ATTEMPTS - failed_attempts
-            cache.set(attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT)
 
             if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
                 block_data = {
@@ -505,10 +514,12 @@ class CustomTokenRefreshView(APIView):
             # refresh is refused) or waits for this commit; a password reset
             # then also retires the new access row.
             with transaction.atomic():
+                # The row must belong to the account the token names.
                 refresh_token_obj = (
                     AuthToken.objects.select_for_update()
                     .filter(
                         id=token_id,
+                        user_id=user_id,
                         auth_type=AuthTokenType.REFRESH.value,
                         is_active=True,
                     )
@@ -535,16 +546,13 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                cached_token = cache.get(token_cache_key)
-                try:
-                    user = cached_token.get("user") if cached_token else None
-                except AttributeError:
-                    user = None
-
-                if not user:
-                    user = User.objects.get(id=user_id)
-
-                if not user or not user.is_active:
+                # The account is read from the database on every refresh, not
+                # from the copy cached at sign-in, so a deactivation since then
+                # is seen here.
+                user = User.objects.filter(
+                    pk=refresh_token_obj.user_id, is_active=True
+                ).first()
+                if user is None:
                     return self._gm.bad_request("User is inactive or not found.")
 
                 # Create new access token

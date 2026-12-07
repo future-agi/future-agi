@@ -318,7 +318,12 @@ USER_WRITE_TOOLS = [
     ),
 ]
 
-TARGET_OWNER_TOOLS = ["update_user_role", "remove_user", "deactivate_user"]
+TARGET_OWNER_TOOLS = [
+    "update_user_role",
+    "remove_user",
+    "deactivate_user",
+    "add_workspace_member",
+]
 
 
 @pytest.mark.parametrize(("tool_name", "params_for"), USER_WRITE_TOOLS)
@@ -627,6 +632,124 @@ def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_cont
         user=target, workspace=tool_context.workspace
     )
     assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+
+
+def _add_to_workspace(actor, workspace, target, role="workspace_member"):
+    return run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(workspace.id),
+            "user_id": str(target.id),
+            "role": role,
+        },
+        actor,
+    )
+
+
+def test_a_workspace_grant_through_the_assistant_moves_its_level(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_to_workspace(
+        actor, tool_context.workspace, target, role="workspace_viewer"
+    )
+
+    assert not result.is_error, result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+
+
+def test_the_assistant_finds_a_member_by_their_membership_here(tool_context):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    # The account points at the organization it signed up in; it belongs to
+    # this one through its membership row.
+    home = Organization.objects.create(name=f"Home Org {uuid.uuid4().hex[:8]}")
+    target = User.objects.create_user(
+        email=f"tool-joined-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Joined Member",
+        organization=home,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=target,
+        organization=tool_context.organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    result = _add_to_workspace(actor, tool_context.workspace, target)
+
+    assert not result.is_error, result.content
+    assert result.data["action"] == "added"
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.level, seat.is_active) == (Level.WORKSPACE_MEMBER, True)
+    assert seat.organization_membership_id == membership.id
+
+
+def test_the_assistant_leaves_a_member_whose_membership_here_ended(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=target, organization=tool_context.organization
+    ).update(is_active=False)
+
+    result = _add_to_workspace(
+        actor, tool_context.workspace, target, role="workspace_admin"
+    )
+
+    assert result.is_error, result.content
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
+
+
+def test_the_assistant_refuses_an_unknown_workspace_role(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_to_workspace(actor, tool_context.workspace, target, role="Owner")
+
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
 
 
 def test_an_unknown_role_is_refused_before_anything_changes(tool_context):

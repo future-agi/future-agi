@@ -15,6 +15,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from rest_framework import status
 
 from accounts.authentication import generate_encrypted_message
+from accounts.models import User
 from accounts.models.auth_token import AuthToken, AuthTokenType
 
 
@@ -224,6 +225,60 @@ class TestTokenRefreshAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_refresh_reads_the_account_not_the_copy_cached_at_sign_in(
+        self, api_client, user
+    ):
+        """An account turned off after sign-in cannot refresh, even while the
+        copy cached at sign-in still reads as active."""
+        auth_token, encrypted = self._make_refresh_token(user)
+        cache.set(
+            f"refresh_token_{auth_token.id}",
+            {"token": encrypted, "user": user},
+            timeout=3600,
+        )
+        access_rows = AuthToken.objects.filter(
+            user=user, auth_type=AuthTokenType.ACCESS.value
+        )
+        access_before = access_rows.count()
+        # A direct row update skips save() and every model signal.
+        User.objects.filter(pk=user.pk).update(is_active=False)
+
+        response = api_client.post(
+            "/accounts/token/refresh/",
+            {"refresh": encrypted},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "access" not in response.json()
+        assert access_rows.count() == access_before
+
+    def test_refresh_row_of_another_account_rejected(self, api_client, user):
+        """A token naming one account cannot use another account's row."""
+        other = User.objects.create_user(
+            email="refresh-other-account@futureagi.com",
+            password="testpassword123",
+            name="Other Account",
+        )
+        auth_token, _ = self._make_refresh_token(user)
+        mismatched = generate_encrypted_message(
+            {"user_id": str(other.id), "id": str(auth_token.id)}
+        )
+
+        response = api_client.post(
+            "/accounts/token/refresh/",
+            {"refresh": mismatched},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "access" not in response.json()
+        assert not AuthToken.objects.filter(
+            user=other, auth_type=AuthTokenType.ACCESS.value
+        ).exists()
+        auth_token.refresh_from_db()
+        assert auth_token.is_active is True
 
     def test_refresh_recaptcha_rejected(self, api_client, user):
         """Refresh fails when reCAPTCHA verification returns False."""
