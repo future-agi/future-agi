@@ -1745,5 +1745,199 @@ class BackendReads(unittest.TestCase):
                 )
 
 
+# A gh stand-in for the label workflow's script: canned API answers from a
+# JSON state file, --jq through the real jq, and every call logged.
+FAKE_GH = r"""
+import json, os, re, subprocess, sys
+
+args = sys.argv[2:]
+method, expr, path = "GET", ".", None
+while args:
+    arg = args.pop(0)
+    if arg == "-X":
+        method = args.pop(0)
+    elif arg == "--jq":
+        expr = args.pop(0)
+    elif arg != "--paginate":
+        path = arg
+state_file = os.environ["FAKE_STATE"]
+state = json.load(open(state_file))
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(f"{method} {path}\n")
+run = re.search(r"/actions/runs/(\d+)/", path)
+if method == "POST":
+    if path.endswith("/rerun") and state.get("rerun_fails"):
+        sys.exit(1)
+    if path.endswith("/cancel"):
+        for item in state["runs"]:
+            if str(item["id"]) == run[1]:
+                item["status"] = "completed"
+        json.dump(state, open(state_file, "w"))
+    sys.exit(0)
+if "/pulls/" in path:
+    body = {"head": {"sha": state["head"]}}
+elif "/workflows/backend-ci.yml/runs" in path:
+    body = {"workflow_runs": state["runs"]}
+else:
+    plans = state["plan"]
+    plan = plans.pop(0) if len(plans) > 1 else plans[0]
+    json.dump(state, open(state_file, "w"))
+    jobs = [{"name": "changes", "status": "completed", "conclusion": "success"}]
+    if plan:
+        status, conclusion = plan.split("/")
+        jobs.append({"name": "plan", "status": status, "conclusion": conclusion or None})
+    body = {"jobs": jobs}
+out = subprocess.run(["jq", "-r", expr], input=json.dumps(body), text=True,
+                     capture_output=True, check=True)
+sys.stdout.write(out.stdout)
+"""
+
+
+class FullLabelRerun(unittest.TestCase):
+    WORKFLOW = SCRIPTS.parent / "workflows/backend-ci-full-label.yml"
+    HEAD = "a" * 40
+
+    def label_script(self, state):
+        """Run the workflow's script against a fake API; return calls, summary."""
+        script = textwrap.dedent(
+            self.WORKFLOW.read_text().split("        run: |\n", 1)[1]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "fake_gh.py").write_text(FAKE_GH)
+            (tmp / "gh").write_text(
+                f'#!/bin/sh\nexec python3 -I {tmp}/fake_gh.py "$@"\n'
+            )
+            (tmp / "sleep").write_text("#!/bin/sh\n")
+            for name in ("gh", "sleep"):
+                (tmp / name).chmod(0o755)
+            (tmp / "state.json").write_text(json.dumps(state))
+            env = {
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "FAKE_STATE": str(tmp / "state.json"),
+                "FAKE_LOG": str(tmp / "calls"),
+                "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+                "GITHUB_REPOSITORY": "o/r",
+                "PR": "7",
+            }
+            result = subprocess.run(
+                ["bash", "-ec", script],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [
+                line
+                for line in (tmp / "calls").read_text().splitlines()
+                if line.startswith("POST")
+            ]
+            summary = (
+                (tmp / "summary").read_text() if (tmp / "summary").exists() else ""
+            )
+            return calls, summary + result.stdout
+
+    def runs(self, status="completed", **extra):
+        old = {"id": 1, "head_sha": "b" * 40, "created_at": "2026-12-07T09:00:00Z"}
+        new = {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z"}
+        return [
+            {**old, "status": status},
+            {**new, "status": status, "run_attempt": 1, **extra},
+        ]
+
+    def test_only_ci_full_on_an_internal_pull_request_runs_it(self):
+        workflow = self.WORKFLOW.read_text()
+        self.assertIn("  pull_request:\n    types: [labeled]\n", workflow)
+        self.assertIn("\npermissions: {}\n", workflow)
+        self.assertIn(
+            "    if: github.event.label.name == 'ci:full' &&"
+            " github.event.pull_request.head.repo.full_name == github.repository\n",
+            workflow,
+        )
+        # No action and no checkout: nothing from the pull request runs.
+        self.assertNotIn("uses:", workflow)
+        # Backend CI itself never starts on a label (its required check).
+        backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        self.assertIn("    types: [opened, synchronize, reopened]\n", backend)
+
+    def test_a_narrowed_run_on_the_current_head_is_re_run(self):
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": self.runs(), "plan": ["completed/skipped"]}
+        )
+        # Run 1 is an older head's: re-running it would cancel the current run.
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Re-ran Backend CI run 2", summary)
+
+    def test_a_run_that_selected_the_suite_is_left_alone(self):
+        for plan in (
+            "completed/success",
+            "in_progress/",
+            "queued/",
+            "completed/failure",
+        ):
+            with self.subTest(plan=plan):
+                calls, summary = self.label_script(
+                    {
+                        "head": self.HEAD,
+                        "runs": self.runs("in_progress"),
+                        "plan": [plan],
+                    }
+                )
+                self.assertEqual(calls, [])
+                self.assertIn("already selected the full backend suite", summary)
+
+    def test_a_running_narrowed_plan_is_cancelled_then_re_run(self):
+        calls, _ = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs("in_progress"),
+                "plan": ["completed/skipped"],
+            }
+        )
+        self.assertEqual(
+            calls,
+            [
+                "POST repos/o/r/actions/runs/2/cancel",
+                "POST repos/o/r/actions/runs/2/rerun",
+            ],
+        )
+
+    def test_a_run_still_planning_reads_the_label_itself(self):
+        # The batch train's own re-run, or a run that started with the label.
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs("in_progress"),
+                "plan": ["", "", "queued/"],
+            }
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("already selected", summary)
+
+    def test_no_run_and_a_refused_re_run_stay_green(self):
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": [], "plan": [""]}
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("No Backend CI run", summary)
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs(),
+                "plan": ["completed/skipped"],
+                "rerun_fails": True,
+            }
+        )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Could not re-run Backend CI run 2", summary)
+        # A run that never plans: a warning after the last poll, no write.
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": self.runs("in_progress"), "plan": [""]}
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("did not settle in 10 minutes", summary)
+
+
 if __name__ == "__main__":
     unittest.main()

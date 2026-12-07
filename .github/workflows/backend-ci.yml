@@ -1866,7 +1866,7 @@ jobs:
         run: |
           {
             if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
-              echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label, then re-run all jobs or push."
+              echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow then re-runs this run (on a fork pull request, re-run all jobs by hand)."
             elif [[ $BACKEND == true ]]; then
               echo "Backend suite: full. Every app ran."
             else
