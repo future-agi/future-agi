@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
@@ -248,7 +254,12 @@ export default function usePanelBuild() {
             return;
           }
           clearBuildDrafts();
-          navigate(paths.dashboard.simulate.environments.detail(envId));
+          // A transition keeps this page, drawer included, until the
+          // environment page has loaded: a plain navigate suspends the page
+          // behind a loader but leaves the portalled drawer on top of it.
+          startTransition(() =>
+            navigate(paths.dashboard.simulate.environments.detail(envId)),
+          );
         },
         // A create failure (e.g. the sandbox is unavailable) must surface, not
         // silently strand the user on the form.
