@@ -7079,6 +7079,79 @@ def _chspan_to_eval_playground_view(ch_span):
     )
 
 
+def _execute_playground_eval(
+    *,
+    runtime_config,
+    mapping,
+    eval_template,
+    org,
+    workspace,
+    model,
+    kb_id,
+    error_localizer,
+    input_data_types,
+    row_context,
+    span_context,
+    trace_context,
+    session_context,
+    call_context,
+):
+    """Run a validated playground evaluation with its resolved contexts."""
+    gm = GeneralMethods()
+    try:
+        response = run_eval_func(
+            runtime_config,
+            mapping,
+            eval_template,
+            org,
+            model=model,
+            error_localizer=error_localizer,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            kb_id=kb_id,
+            workspace=workspace,
+            input_data_types=input_data_types,
+            row_context=row_context,
+            span_context=span_context,
+            trace_context=trace_context,
+            session_context=session_context,
+            call_context=call_context,
+        )
+        return gm.success_response(response or "Evaluation has been updated.")
+    except EvalConfigError as exc:
+        # The runner records the failed call and logs this once at WARNING.
+        return gm.bad_request(str(exc))
+    except UnavailableModelError as exc:
+        # Name the retired model so the caller can pick another.
+        return gm.bad_request(str(exc))
+    except CodeEvalSetupError as exc:
+        logger.warning(
+            "eval_playground_code_eval_setup_error", error_type=type(exc).__name__
+        )
+        return gm.bad_request(str(exc))
+    except MissingProviderKeyError as exc:
+        from model_hub.utils.jev_templates import jev_error_response
+
+        # TypeSafe keys have a typed response; other providers name the key to add.
+        jev_error = jev_error_response(exc)
+        if jev_error is not None:
+            return jev_error
+        return gm.bad_request(exc.user_message)
+    except EvaluationDenied as exc:
+        logger.warning("eval_playground_usage_limit", error_type=type(exc).__name__)
+        return exc.response(gm)
+    except Exception as exc:
+        from model_hub.utils.jev_templates import jev_error_response
+
+        jev_error = jev_error_response(exc)
+        if jev_error is not None:
+            logger.warning("eval_playground_jev_error", code=jev_error.data["code"])
+            return jev_error
+        logger.exception(
+            "eval_playground_execution_failed", error_type=type(exc).__name__
+        )
+        return gm.bad_request("Evaluation could not be completed. Please retry.")
+
+
 class EvalPlayGroundAPIView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -7517,81 +7590,22 @@ class EvalPlayGroundAPIView(APIView):
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
 
-            try:
-                # Run the evaluation with the provided config
-                response = run_eval_func(
-                    runtime_config,
-                    mapping,
-                    eval_template,
-                    org,
-                    model=model,
-                    error_localizer=error_localizer,
-                    source=SourceChoices.EVAL_PLAYGROUND.value,
-                    kb_id=kb_id,
-                    workspace=request.workspace,
-                    input_data_types=input_data_types,
-                    row_context=row_context,
-                    span_context=span_context,
-                    trace_context=trace_context,
-                    session_context=session_context,
-                    call_context=call_context,
-                )
-
-                return self._gm.success_response(
-                    response if response else "Evaluation has been updated."
-                )
-            except EvalConfigError as exc:
-                # The runner records the failed call and logs this once at WARNING.
-                return self._gm.bad_request(str(exc))
-            except UnavailableModelError as exc:
-                # The saved model was retired from the catalog: name it so the
-                # user can pick another; retrying cannot help. The runner logs
-                # this once at WARNING.
-                return self._gm.bad_request(str(exc))
-            except CodeEvalSetupError as exc:
-                # This install cannot run the code eval (no executor, or no
-                # Node.js for JavaScript); the sandbox's message says how to
-                # fix that, e.g. by turning on the sandbox profile.
-                logger.warning(
-                    "eval_playground_code_eval_setup_error",
-                    error_type=type(exc).__name__,
-                )
-                return self._gm.bad_request(str(exc))
-            except MissingProviderKeyError as exc:
-                from model_hub.utils.jev_templates import jev_error_response
-
-                # A missing TypeSafe key is the typed JEV_KEY_MISSING, as on the
-                # SDK path, so the frontend can key off the code.
-                jev_error = jev_error_response(exc)
-                if jev_error is not None:
-                    return jev_error
-                # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text.
-                return self._gm.bad_request(exc.user_message)
-            except Exception as exc:
-                if isinstance(exc, EvaluationDenied):
-                    logger.warning(
-                        "eval_playground_usage_limit",
-                        error_type=type(exc).__name__,
-                    )
-                    return exc.response(self._gm)
-                from model_hub.utils.jev_templates import jev_error_response
-
-                # A failed Jev run says what to fix: a rejected key will never
-                # succeed on retry. The text is fixed per typed code.
-                jev_error = jev_error_response(exc)
-                if jev_error is not None:
-                    logger.warning(
-                        "eval_playground_jev_error", code=jev_error.data["code"]
-                    )
-                    return jev_error
-                logger.exception(
-                    "eval_playground_execution_failed",
-                    error_type=type(exc).__name__,
-                )
-                return self._gm.bad_request(
-                    "Evaluation could not be completed. Please retry."
-                )
+            return _execute_playground_eval(
+                runtime_config=runtime_config,
+                mapping=mapping,
+                eval_template=eval_template,
+                org=org,
+                workspace=request.workspace,
+                model=model,
+                kb_id=kb_id,
+                error_localizer=error_localizer,
+                input_data_types=input_data_types,
+                row_context=row_context,
+                span_context=span_context,
+                trace_context=trace_context,
+                session_context=session_context,
+                call_context=call_context,
+            )
 
         except Exception as exc:
             logger.exception(
