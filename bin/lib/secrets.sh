@@ -78,7 +78,7 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
     # S3_SECRET_KEY must match MINIO_ROOT_PASSWORD (S3 client speaks to MinIO).
     if grep -Eq "^S3_SECRET_KEY=CHANGEME-" .env; then
       minio_pwd=$(env_value MINIO_ROOT_PASSWORD "")
-      sed_inplace -E "s|^S3_SECRET_KEY=CHANGEME-.*|S3_SECRET_KEY=${minio_pwd}|" .env
+      set_env_var S3_SECRET_KEY "$minio_pwd"
       ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
     fi
   else
