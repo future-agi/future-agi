@@ -57,7 +57,7 @@ jobs:
           for _ in $(seq 80); do
             still_current
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backend-ci.yml/runs?event=pull_request&head_sha=$head&per_page=20" \
-              --jq "[.workflow_runs[] | select(.head_sha == \"$head\")] | max_by(.created_at) // {} | \"\(.id // \"-\") \(.status // \"-\") \(.run_attempt // 1)\"") ||
+              --jq "[.workflow_runs[] | select(.head_sha == \"$head\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\")] | max_by(.created_at) // {} | \"\(.id // \"-\") \(.status // \"-\") \(.run_attempt // 1)\"") ||
               give_up "Could not list the Backend CI runs."
             read -r id status attempt <<<"$run"
             if [[ $id == - ]]; then
