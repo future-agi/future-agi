@@ -11,11 +11,15 @@ import { v4 as uuidv4 } from "uuid";
 */
 
 const STORE = "futureagi.simulate.askLaunches";
-// Where the session can't be written (storage off or full), the page keeps them.
+// Where the session can't be written (storage off or full), the page keeps
+// them, and is read until a write succeeds again: the session's copy is then
+// behind the page's.
 let inPage = { keys: {}, unanswered: {} };
+let stored = true;
 const listeners = new Set();
 
 function read() {
+  if (!stored) return inPage;
   try {
     const kept = JSON.parse(window.sessionStorage.getItem(STORE) || "null");
     if (kept?.keys && kept?.unanswered) return kept;
@@ -29,8 +33,10 @@ function write(next, { notify = false } = {}) {
   inPage = next;
   try {
     window.sessionStorage.setItem(STORE, JSON.stringify(next));
+    stored = true;
   } catch {
-    // The page's copy stands in.
+    // The page's copy stands in until a write succeeds.
+    stored = false;
   }
   if (notify) listeners.forEach((listener) => listener());
 }
