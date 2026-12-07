@@ -82,10 +82,10 @@ def update_member_role(
     with transaction.atomic():
         # Lock order, as on every member-changing path: the account rows, then
         # the target's pending invites (pk order), then the membership rows.
-        # The target's account is locked with the organization's legacy Owner
-        # accounts in one statement in id order, as every last-owner path
-        # takes them.
-        lock_owner_accounts(organization, target_user_id)
+        # Read the actor's status while holding the account locks for the edit.
+        active_by_id = _lock_accounts(organization, actor.pk, target_user_id)
+        if not active_by_id.get(actor.pk):
+            raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
         checked_invite_levels = _lock_and_reread_target(
             organization=organization,
             target_user_id=target_user_id,
@@ -507,22 +507,27 @@ def legacy_owner_accounts_q(organization: Organization) -> Q:
     )
 
 
-def lock_owner_accounts(organization: Organization, *also_user_ids) -> list:
+def _lock_accounts(organization: Organization, *user_ids: UUID) -> dict[UUID, bool]:
+    """Lock the named accounts and legacy Owners in pk order and read their status."""
+    return dict(
+        User.objects.select_for_update(no_key=True)
+        .filter(legacy_owner_accounts_q(organization) | Q(pk__in=user_ids))
+        .order_by("pk")
+        .values_list("pk", "is_active")
+    )
+
+
+def lock_owner_accounts(organization: Organization, *also_user_ids: UUID) -> list[UUID]:
     """Lock the legacy Owner accounts of ``organization`` together with the
     accounts in ``also_user_ids``, in one statement in id order, and return
     the legacy Owners' ids. Account rows are always locked before membership
     rows, so a caller takes this before ``_enforce_not_last_owner`` counts
     the membership rows."""
-    locked_ids = list(
-        User.objects.select_for_update(no_key=True)
-        .filter(legacy_owner_accounts_q(organization) | Q(pk__in=also_user_ids))
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
+    active_by_id = _lock_accounts(organization, *also_user_ids)
     # Read again under the locks which of them are legacy Owners.
     return list(
         User.objects.filter(
-            legacy_owner_accounts_q(organization), pk__in=locked_ids
+            legacy_owner_accounts_q(organization), pk__in=active_by_id
         ).values_list("pk", flat=True)
     )
 
