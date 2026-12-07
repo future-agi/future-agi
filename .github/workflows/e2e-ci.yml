@@ -939,14 +939,17 @@ jobs:
         # queue-forks job proved that no queued pull request comes from a
         # fork (forks == 'false'; a fork, an error or no answer leaves it
         # out). They build cold if the cache package cannot be read
-        # anonymously. The token is this job's (packages: read). It goes to a
-        # private Docker config under RUNNER_TEMP that only this step and the
-        # bake read; the step after the bake deletes it, pass or fail.
+        # anonymously. The token is this job's (packages: read only) and
+        # expires with the job. It goes to a private Docker config under
+        # RUNNER_TEMP that the step after the bake deletes, pass or fail.
+        # The login is limited to same-repository candidates, the same
+        # scope as a same-repository pull request. Fork candidates never
+        # receive the token.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
@@ -1726,14 +1729,17 @@ jobs:
         # queue-forks job proved that no queued pull request comes from a
         # fork (forks == 'false'; a fork, an error or no answer leaves it
         # out). They build cold if the cache package cannot be read
-        # anonymously. The token is this job's (packages: read). It goes to a
-        # private Docker config under RUNNER_TEMP that only this step and the
-        # bake read; the step after the bake deletes it, pass or fail.
+        # anonymously. The token is this job's (packages: read only) and
+        # expires with the job. It goes to a private Docker config under
+        # RUNNER_TEMP that the step after the bake deletes, pass or fail.
+        # The login is limited to same-repository candidates, the same
+        # scope as a same-repository pull request. Fork candidates never
+        # receive the token.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
@@ -2142,14 +2148,17 @@ jobs:
         # queue-forks job proved that no queued pull request comes from a
         # fork (forks == 'false'; a fork, an error or no answer leaves it
         # out). They build cold if the cache package cannot be read
-        # anonymously. The token is this job's (packages: read). It goes to a
-        # private Docker config under RUNNER_TEMP that only this step and the
-        # bake read; the step after the bake deletes it, pass or fail.
+        # anonymously. The token is this job's (packages: read only) and
+        # expires with the job. It goes to a private Docker config under
+        # RUNNER_TEMP that the step after the bake deletes, pass or fail.
+        # The login is limited to same-repository candidates, the same
+        # scope as a same-repository pull request. Fork candidates never
+        # receive the token.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
           || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
