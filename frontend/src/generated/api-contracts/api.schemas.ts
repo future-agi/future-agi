@@ -13203,10 +13203,32 @@ export interface ExperimentV2DetailResponseApi {
   result: ExperimentDetailV2Api;
 }
 
+export type EvalMetricUpdateEntryApiConfig = { [key: string]: unknown };
+
+export type EvalMetricUpdateEntryApiCompositeWeightOverrides = {
+  [key: string]: unknown;
+};
+
+export interface EvalMetricUpdateEntryApi {
+  id?: string;
+  template_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  config: EvalMetricUpdateEntryApiConfig;
+  /** @maxLength 255 */
+  model?: string;
+  error_localizer?: boolean;
+  kb_id?: string;
+  composite_weight_overrides?: EvalMetricUpdateEntryApiCompositeWeightOverrides;
+}
+
 export interface ExperimentUpdateV2Api {
   column_id?: string;
   prompt_config?: PromptConfigEntryApi[];
-  user_eval_metrics?: EvalMetricEntryApi[];
+  user_eval_metrics?: EvalMetricUpdateEntryApi[];
 }
 
 export type ExperimentComparisonWeightsRequestApiWeights = {
