@@ -32,11 +32,11 @@ interface InternalTools { result: { tools: { name: string }[] } }
 type DeletedRow = { id: string; deleted: boolean };
 
 test(
-  'AGENT-E2E-011: an MCP client finds the GitHub connection and archives an agent, which leaves the Agents page',
+  'AGENT-E2E-012: an MCP client finds the GitHub connection and archives an agent, which leaves the Agents page',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-011',
+      id: 'AGENT-E2E-012',
       area: 'agents',
       userGoal: 'A developer\'s MCP client finds the workspace\'s GitHub connection and archives an agent it no longer needs, and the agent leaves the Agents page',
       steps: [
