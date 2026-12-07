@@ -85,7 +85,7 @@ def test_an_agent_step_detail_response_body_is_not_captured(
     settings.OTEL_CAPTURE_RESPONSE_BODY = capture_all
     settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = capture_errors
     # The routed "graph-node-execution-detail" path.
-    path =f"/agent-playground/executions/{uuid.uuid4()}/nodes/{uuid.uuid4()}/"
+    path = f"/agent-playground/executions/{uuid.uuid4()}/nodes/{uuid.uuid4()}/"
     marker = "SYNTHETIC_STEP_PAYLOAD"
     response = JsonResponse(
         {

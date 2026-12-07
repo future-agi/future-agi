@@ -3,9 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
+import useExecutionSync from "../../../hooks/useExecutionSync";
 import NodeOutputDetail from "../NodeOutputDetail";
+import RunAgentPanel from "../RunAgentPanel";
 
-// The real detail hook and QueryClient; only the HTTP reads are stubbed.
+// Keep the real query hooks and QueryClient; stub the HTTP reads and grid UI.
+vi.mock("src/components/AgentGraph", () => ({ AgentGraph: () => null }));
+vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
+  default: ({ rightPanel }) => rightPanel,
+}));
 
 vi.mock("ag-grid-react", async () => {
   const React = await import("react");
@@ -55,7 +61,7 @@ const answer = (status, output) => ({
 });
 
 const newClient = () =>
-  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
 
 // A sub-agent's inner step, read through the sub-agent's own execution.
 const InnerStep = ({ client, runStatus }) => (
@@ -67,6 +73,27 @@ const InnerStep = ({ client, runStatus }) => (
     />
   </QueryClientProvider>
 );
+
+function LiveRunPanel() {
+  const { executionData, isExecutionRefused } = useExecutionSync(
+    "graph",
+    "root-exec",
+  );
+  return (
+    <RunAgentPanel
+      executionId="root-exec"
+      executionData={executionData}
+      runRefused={isExecutionRefused}
+      panelHeight={300}
+      onResize={vi.fn()}
+    />
+  );
+}
+
+const advanceTime = (ms) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 
 describe("NodeOutputDetail - step reads through the query cache", () => {
   afterEach(() => {
@@ -130,6 +157,65 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
     }
   });
 
+  it("shows the child's polled final output without rereading it on later ticks or a refused run refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const client = newClient();
+    const rootUrl = endpoints.agentPlayground.executionDetail(
+      "graph",
+      "root-exec",
+    );
+    const root = {
+      status: "running",
+      nodes: [
+        {
+          id: "agent",
+          node_execution: { id: "agent-exec", status: "running" },
+          sub_graph: {
+            id: "sub-exec",
+            nodes: [{ id: "inner", node_execution: { id: "inner-exec" } }],
+          },
+        },
+      ],
+    };
+    const getRoot = vi.fn().mockResolvedValue({ data: { result: root } });
+    const getStep = vi
+      .fn()
+      .mockResolvedValueOnce(answer("pending"))
+      .mockResolvedValue(answer("success", "final answer"));
+    vi.spyOn(axios, "get").mockImplementation((url, options) =>
+      url === rootUrl ? getRoot() : getStep(url, options),
+    );
+    const view = render(
+      <QueryClientProvider client={client}>
+        <LiveRunPanel />
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() =>
+        expect(client.getQueryData(STEP_KEY)).toEqual(answer("pending")),
+      );
+      expect(getStep).toHaveBeenCalledTimes(1);
+      expect(getStep).toHaveBeenCalledWith(STEP_URL, expect.anything());
+
+      await advanceTime(2000);
+      expect(await screen.findByText(/final answer/)).toBeInTheDocument();
+      expect(getStep).toHaveBeenNthCalledWith(2, STEP_URL, expect.anything());
+      await advanceTime(10000);
+      expect(getStep).toHaveBeenCalledTimes(2);
+
+      getRoot.mockRejectedValue({ statusCode: 403 });
+      await advanceTime(4000);
+      expect(
+        await screen.findByText("Failed to load execution details"),
+      ).toBeInTheDocument();
+      expect(getStep).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it("polls a running sub-agent step and stops once a read is refused", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = newClient();
@@ -144,9 +230,7 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
         expect(client.getQueryData(STEP_KEY)).toEqual(answer("running")),
       );
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000);
-      });
+      await advanceTime(2000);
       // The timer sends the second read, for the selected sub-agent step.
       expect(get).toHaveBeenCalledTimes(2);
       expect(get).toHaveBeenLastCalledWith(STEP_URL, expect.anything());
@@ -154,9 +238,7 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
         await screen.findByText("Failed to load node details"),
       ).toBeInTheDocument();
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10000);
-      });
+      await advanceTime(10000);
       expect(get).toHaveBeenCalledTimes(2);
       expect(
         screen.queryByRole("button", { name: "Retry" }),
@@ -167,10 +249,11 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
     }
   });
 
-  it("offers Retry after a failed first read and reads the step again", async () => {
+  it("offers Retry after one automatic retry of a transient failure", async () => {
     const client = newClient();
     const get = vi
       .spyOn(axios, "get")
+      .mockRejectedValueOnce({ statusCode: 503 })
       .mockRejectedValueOnce({ statusCode: 503 })
       .mockImplementation(() =>
         Promise.resolve(answer("success", "final answer")),
@@ -178,10 +261,12 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
     try {
       render(<InnerStep client={client} runStatus="running" />);
 
-      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(get).toHaveBeenCalledTimes(2);
+      fireEvent.click(retry);
 
       expect(await screen.findByText(/final answer/)).toBeInTheDocument();
-      expect(get).toHaveBeenCalledTimes(2);
+      expect(get).toHaveBeenCalledTimes(3);
     } finally {
       client.clear();
     }

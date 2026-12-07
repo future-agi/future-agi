@@ -260,6 +260,7 @@ export default function NodeOutputDetail({
     error,
     refetch,
   } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
+    retry: (failureCount, err) => failureCount < 1 && !isRefusedRead(err),
     refetchInterval: isRunLive ? pollWhileStepInProgress : false,
   });
   const nodeStatus = nodeDetail?.status?.toLowerCase();

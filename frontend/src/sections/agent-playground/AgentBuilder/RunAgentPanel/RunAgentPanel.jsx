@@ -2,6 +2,7 @@ import { Box } from "@mui/material";
 import React, { useCallback, useRef, useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import { AgentGraph } from "src/components/AgentGraph";
+import ErrorState from "src/components/error-state";
 import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
 import { useWorkflowRunStoreShallow } from "../../store";
@@ -66,10 +67,6 @@ export default function RunAgentPanel({
     resolvedExecutionId,
     resolvedRunStatus,
   } = useResolvedExecution({ selectedNodeId, executionData, executionId });
-
-  // A refused run read (access denied, run gone) keeps its last data; that
-  // data is not evidence that the run is still live.
-  const detailRunStatus = runRefused ? undefined : resolvedRunStatus;
 
   // Handle resize
   const handleMouseMove = useCallback(
@@ -172,11 +169,18 @@ export default function RunAgentPanel({
             name="NodeOutputDetail"
             onRetry={() => setSelectedNodeId(null)}
           >
-            <NodeOutputDetail
-              executionId={resolvedExecutionId}
-              nodeExecutionId={selectedNodeExecutionId}
-              runStatus={detailRunStatus}
-            />
+            {runRefused ? (
+              <ErrorState
+                title="Failed to load execution details"
+                sx={{ flex: 1 }}
+              />
+            ) : (
+              <NodeOutputDetail
+                executionId={resolvedExecutionId}
+                nodeExecutionId={selectedNodeExecutionId}
+                runStatus={resolvedRunStatus}
+              />
+            )}
           </PanelErrorBoundary>
         }
       />

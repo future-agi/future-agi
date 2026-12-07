@@ -136,14 +136,10 @@ describe("RunAgentPanel - node detail wiring", () => {
     });
   });
 
-  it("does not show a run as live when its latest read was refused", () => {
+  it("does not mount the step detail when the run read was refused", () => {
     runState.isRunning = true;
     renderPanel(execution("running", "running"), { runRefused: true });
 
-    expect(lastDetailProps()).toMatchObject({
-      executionId: "root-exec",
-      nodeExecutionId: "first-exec",
-    });
-    expect(lastDetailProps().runStatus).toBeUndefined();
+    expect(detailProps).not.toHaveBeenCalled();
   });
 });
