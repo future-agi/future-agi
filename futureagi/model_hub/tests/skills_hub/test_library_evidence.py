@@ -23,17 +23,34 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def evidence(organization, workspace, user):
-    return LibraryEvidence(SkillPrincipal(SkillScope(organization.pk, workspace.pk), user.pk, None, "human"))
+    return LibraryEvidence(
+        SkillPrincipal(
+            SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
+        )
+    )
 
 
-def test_content_rechecks_head_and_quarantine(organization, workspace, evidence, hub_skill, publish_skill, make_skill_files):
-    version = publish_skill(hub_skill, files=make_skill_files(body="Special handoff")).version
+def test_content_rechecks_head_and_quarantine(
+    organization, workspace, evidence, hub_skill, publish_skill, make_skill_files
+):
+    version = publish_skill(
+        hub_skill, files=make_skill_files(body="Special handoff")
+    ).version
+
     def search():
-        return list_skills(organization, workspace, content_search="handoff", evidence=evidence)
+        return list_skills(
+            organization, workspace, content_search="handoff", evidence=evidence
+        )
 
     def quarantine(revision, active):
-        HubSkillContextQuarantine.objects.create(organization=organization, workspace=workspace, version=version,
-                                                 revision=revision, active=active, reason="Test")
+        HubSkillContextQuarantine.objects.create(
+            organization=organization,
+            workspace=workspace,
+            version=version,
+            revision=revision,
+            active=active,
+            reason="Test",
+        )
 
     matched = search()
     assert matched.exists()
@@ -46,30 +63,69 @@ def test_content_rechecks_head_and_quarantine(organization, workspace, evidence,
 
 
 def test_quarantined_and_unavailable_retained_dependency_prevents_matching(
-    organization, workspace, hub_other_workspace, hub_actor, hub_skill, publish_skill, evidence
+    organization,
+    workspace,
+    hub_other_workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    evidence,
 ):
     from model_hub.models.skills_hub import HubSkill
     from model_hub.models.skills_hub_v12 import HubSkillContextDependency
 
     parent = publish_skill(hub_skill).version
-    child = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
-                         name="child", description=hub_skill.description, tags=[])
+    child = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="child",
+        description=hub_skill.description,
+        tags=[],
+    )
     pinned = publish_skill(child).version
-    dependency = HubSkillContextDependency.objects.create(organization=organization, workspace=workspace,
-        parent_version=parent, child_version=pinned, child_skill=child, mount="reference",
-        requested_selector={"version": 1})
+    dependency = HubSkillContextDependency.objects.create(
+        organization=organization,
+        workspace=workspace,
+        parent_version=parent,
+        child_version=pinned,
+        child_skill=child,
+        mount="reference",
+        requested_selector={"version": 1},
+    )
+
     def matches():
-        return list_skills(organization, workspace, evidence=evidence, tag="support", content_search="request")
+        return list_skills(
+            organization,
+            workspace,
+            evidence=evidence,
+            tag="support",
+            content_search="request",
+        )
 
     safe = matches()
     assert safe.exists()
-    HubSkillContextQuarantine.objects.create(organization=organization, workspace=workspace, version=pinned,
-                                             revision=1, active=True, reason="Synthetic")
+    HubSkillContextQuarantine.objects.create(
+        organization=organization,
+        workspace=workspace,
+        version=pinned,
+        revision=1,
+        active=True,
+        reason="Synthetic",
+    )
     assert not safe.exists() and not matches().exists()
-    HubSkillContextQuarantine.objects.create(organization=organization, workspace=workspace, version=pinned,
-                                             revision=2, active=False, reason="Cleared")
+    HubSkillContextQuarantine.objects.create(
+        organization=organization,
+        workspace=workspace,
+        version=pinned,
+        revision=2,
+        active=False,
+        reason="Cleared",
+    )
     assert matches().exists()
-    HubSkillContextDependency.objects.filter(pk=dependency.pk).update(workspace=hub_other_workspace)
+    HubSkillContextDependency.objects.filter(pk=dependency.pk).update(
+        workspace=hub_other_workspace
+    )
     assert not matches().exists()
     dependency.delete()
     assert matches().exists()
@@ -77,15 +133,21 @@ def test_quarantined_and_unavailable_retained_dependency_prevents_matching(
     assert not safe.exists() and not matches().exists()
 
 
-@pytest.mark.parametrize("cap", ["MAX_CONTENT_HEADS", "MAX_CONTENT_FILES", "MAX_CONTENT_BYTES"])
-def test_content_cap_is_an_error_not_a_prefix(cap, monkeypatch, organization, workspace, hub_skill, publish_skill, evidence):
+@pytest.mark.parametrize(
+    "cap", ["MAX_CONTENT_HEADS", "MAX_CONTENT_FILES", "MAX_CONTENT_BYTES"]
+)
+def test_content_cap_is_an_error_not_a_prefix(
+    cap, monkeypatch, organization, workspace, hub_skill, publish_skill, evidence
+):
     version = publish_skill(hub_skill).version
     if cap == "MAX_CONTENT_BYTES":
         HubSkillBlob.objects.filter(files__version=version).update(size_bytes=0)
         version.files.update(size_bytes=0)
     monkeypatch.setattr(limits, cap, 0)
     with pytest.raises(SkillsHubError) as exc:
-        list_skills(organization, workspace, evidence=evidence, content_search="request")
+        list_skills(
+            organization, workspace, evidence=evidence, content_search="request"
+        )
     assert (exc.value.code, exc.value.status) == ("content_search_too_large", 503)
 
 
@@ -165,71 +227,149 @@ def test_content_search_counts_an_unreadable_release_apart_from_credentials(
     assert evidence.content_skipped == 1 and evidence.content_withheld == 0
 
 
-def test_search_only_through_eligible_tenant_files(organization, workspace, hub_other_workspace,
-        hub_other_organization, hub_actor, hub_skill, make_skill_files, publish_skill, evidence):
+def test_search_only_through_eligible_tenant_files(
+    organization,
+    workspace,
+    hub_other_workspace,
+    hub_other_organization,
+    hub_actor,
+    hub_skill,
+    make_skill_files,
+    publish_skill,
+    evidence,
+):
     shared = {"path": "references/shared.md", "content": "shared handoff instructions"}
     version = publish_skill(hub_skill, files=make_skill_files(extra=[shared])).version
-    foreign = create_skill(organization=organization, workspace=hub_other_workspace, actor=hub_actor,
-                           name="foreign-author", description=hub_skill.description, tags=[])
+    foreign = create_skill(
+        organization=organization,
+        workspace=hub_other_workspace,
+        actor=hub_actor,
+        name="foreign-author",
+        description=hub_skill.description,
+        tags=[],
+    )
     publish_skill(foreign, files=make_skill_files(foreign.name, extra=[shared]))
+
     def found():
-        return list(list_skills(organization, workspace, evidence=evidence, content_search="handoff"))
+        return list(
+            list_skills(
+                organization, workspace, evidence=evidence, content_search="handoff"
+            )
+        )
+
     assert found() == [hub_skill]
     # Simulate inconsistent historical data: no file of this version is safe
     # to search if we cannot scan every file for repeated sensitive values.
     blob = version.files.get(path=shared["path"]).blob
     HubSkillBlob.objects.filter(pk=blob.pk).update(organization=hub_other_organization)
     assert found() == []
-    for bad in [None, LibraryEvidence(SkillPrincipal(SkillScope(organization.pk, hub_other_workspace.pk),
-                                                      evidence.principal.user_id, None, "human"))]:
+    for bad in [
+        None,
+        LibraryEvidence(
+            SkillPrincipal(
+                SkillScope(organization.pk, hub_other_workspace.pk),
+                evidence.principal.user_id,
+                None,
+                "human",
+            )
+        ),
+    ]:
         with pytest.raises(SkillsHubError) as exc:
             list_skills(organization, workspace, evidence=bad, used_by_agent_id=uuid4())
         assert exc.value.status == 403
 
 
-def test_ordinary_list_does_not_read_evidence(organization, workspace, hub_skill, publish_skill):
+def test_ordinary_list_does_not_read_evidence(
+    organization, workspace, hub_skill, publish_skill
+):
     from model_hub.models.skills_hub import HubSkillFile, HubSkillDraft
     from model_hub.models.skills_hub_v11 import HubSkillTestRun
 
     publish_skill(hub_skill)
-    with CaptureQueriesContext(connection) as captured, patch(
-        "model_hub.services.skills_hub.runtime_api.library_evidence_ids"
-    ) as runtime:
+    with (
+        CaptureQueriesContext(connection) as captured,
+        patch(
+            "model_hub.services.skills_hub.runtime_api.library_evidence_ids"
+        ) as runtime,
+    ):
         assert list(list_skills(organization, workspace)) == [hub_skill]
     runtime.assert_not_called()
     sql = " ".join(item["sql"] for item in captured)
-    assert HubSkillFile._meta.db_table not in sql and HubSkillTestRun._meta.db_table not in sql
+    assert (
+        HubSkillFile._meta.db_table not in sql
+        and HubSkillTestRun._meta.db_table not in sql
+    )
     assert f'"{HubSkillDraft._meta.db_table}"."files"' not in sql
 
 
-def test_content_search_query_stages_are_page_independent(organization, workspace, evidence, hub_actor,
-                                                          hub_skill, publish_skill, make_skill_files):
+def test_content_search_query_stages_are_page_independent(
+    organization,
+    workspace,
+    evidence,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+):
     def publish(skill):
-        publish_skill(skill, files=make_skill_files(skill.name, extra=[
-            {"path": "references/z.md", "content": "handoff"},
-            {"path": "references/a.md", "content": "α" * 160 + "HANDOFF" + "β" * 160},
-        ]))
+        publish_skill(
+            skill,
+            files=make_skill_files(
+                skill.name,
+                extra=[
+                    {"path": "references/z.md", "content": "handoff"},
+                    {
+                        "path": "references/a.md",
+                        "content": "α" * 160 + "HANDOFF" + "β" * 160,
+                    },
+                ],
+            ),
+        )
 
     def capture(size):
         with CaptureQueriesContext(connection) as captured:
-            qs = list_skills(organization, workspace, evidence=evidence, content_search="handoff", order="asc", sort="name")
+            qs = list_skills(
+                organization,
+                workspace,
+                evidence=evidence,
+                content_search="handoff",
+                order="asc",
+                sort="name",
+            )
             assert qs.count() == size
             page = list(qs[:25])
         assert len(page) == size
-        assert all(hit["path"] == "references/a.md" and len(hit["snippet"]) <= 160 and "HANDOFF" in hit["snippet"]
-                   for hit in evidence.hits.values())
+        assert all(
+            hit["path"] == "references/a.md"
+            and len(hit["snippet"]) <= 160
+            and "HANDOFF" in hit["snippet"]
+            for hit in evidence.hits.values()
+        )
         return len(captured)
 
     publish(hub_skill)
     one = capture(1)
     for index in range(24):
-        skill = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
-                             name=f"a-skill-{index}", description=hub_skill.description, tags=[])
+        skill = create_skill(
+            organization=organization,
+            workspace=workspace,
+            actor=hub_actor,
+            name=f"a-skill-{index}",
+            description=hub_skill.description,
+            tags=[],
+        )
         publish(skill)
     assert capture(25) == one
     # An intersection must not discard a match beyond the first unfiltered page.
-    combined = list_skills(organization, workspace, evidence=evidence, content_search="handoff", tag="support",
-                           sort="name", order="asc")
+    combined = list_skills(
+        organization,
+        workspace,
+        evidence=evidence,
+        content_search="handoff",
+        tag="support",
+        sort="name",
+        order="asc",
+    )
     assert combined.count() == 1 and list(combined[:1]) == [hub_skill]
 
 
@@ -240,16 +380,26 @@ def test_agent_filter_uses_live_definition_and_current_version(
 
     def agent_in(selected):
         return AgentDefinition.no_workspace_objects.create(
-            agent_name=f"text-reader-{selected.pk}", agent_type=AgentDefinition.AgentTypeChoices.TEXT, inbound=True,
-            organization=organization, workspace=selected,
+            agent_name=f"text-reader-{selected.pk}",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=selected,
         )
 
     def version(agent, status):
-        return agent.create_version("Test", "Test", status=status,
-                                    organization_id=organization.pk, workspace=agent.workspace)
+        return agent.create_version(
+            "Test",
+            "Test",
+            status=status,
+            organization_id=organization.pk,
+            workspace=agent.workspace,
+        )
 
     def matches(agent_id):
-        return list_skills(organization, workspace, evidence=evidence, used_by_agent_id=agent_id).exists()
+        return list_skills(
+            organization, workspace, evidence=evidence, used_by_agent_id=agent_id
+        ).exists()
 
     agent = agent_in(workspace)
     active = version(agent, "active")
@@ -261,7 +411,9 @@ def test_agent_filter_uses_live_definition_and_current_version(
     # An active version may reference the local definition but belong to a
     # different workspace. Exclude it before ranking the local draft.
     foreign_head = version(agent, "active")
-    AgentVersion.no_workspace_objects.filter(pk=foreign_head.pk).update(workspace=hub_other_workspace)
+    AgentVersion.no_workspace_objects.filter(pk=foreign_head.pk).update(
+        workspace=hub_other_workspace
+    )
     assert matches(agent.pk)
     AgentVersionSkill.objects.create(agent_version=foreign_head, skill=hub_skill)
     AgentVersion.no_workspace_objects.filter(pk=newer.pk).update(deleted=True)
@@ -271,12 +423,22 @@ def test_agent_filter_uses_live_definition_and_current_version(
     AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(deleted=True)
     assert not matches(agent.pk)
     foreign = agent_in(hub_other_workspace)
-    AgentVersionSkill.objects.create(agent_version=version(foreign, "active"), skill=hub_skill)
+    AgentVersionSkill.objects.create(
+        agent_version=version(foreign, "active"), skill=hub_skill
+    )
     assert not matches(foreign.pk) and not matches(uuid4())
 
 
-def test_runtime_counts_are_batched_and_fail_closed(organization, workspace, hub_skill, publish_skill,
-                                                    hub_actor, evidence, monkeypatch, make_skill_files):
+def test_runtime_counts_are_batched_and_fail_closed(
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    hub_actor,
+    evidence,
+    monkeypatch,
+    make_skill_files,
+):
     from model_hub.models.skills_hub import HubSkillLabelEvent, HubSkillUsageDaily
     from model_hub.services.skills_hub import runtime_api
     from tracer.models.project import Project
@@ -285,20 +447,37 @@ def test_runtime_counts_are_batched_and_fail_closed(organization, workspace, hub
         return list_skills(organization, workspace, evidence=evidence, **params).count()
 
     now = timezone.now() - timedelta(seconds=1)
+
     def publish(skill):
         version = publish_skill(skill).version
         publish_skill(skill, files=make_skill_files(skill.name, body="New release"))
-        HubSkillLabelEvent.objects.create(skill=skill, label="canary", from_version=1, to_version=2)
-        HubSkillUsageDaily.objects.create(skill=skill, version=version, day=now.date(),
-            channel="sdk", consumer_key="synthetic", sdk_language="python", sdk_version="99.0.0",
-            tracing_mode="on", count=1, last_at=now)
+        HubSkillLabelEvent.objects.create(
+            skill=skill, label="canary", from_version=1, to_version=2
+        )
+        HubSkillUsageDaily.objects.create(
+            skill=skill,
+            version=version,
+            day=now.date(),
+            channel="sdk",
+            consumer_key="synthetic",
+            sdk_language="python",
+            sdk_version="99.0.0",
+            tracing_mode="on",
+            count=1,
+            last_at=now,
+        )
 
     publish(hub_skill)
     with patch.object(runtime_api, "read_runtime_statement", return_value=[]) as stage:
         assert found(no_runtime_load_days=7) == 0
         stage.assert_not_called()
-        Project.objects.create(organization=organization, workspace=workspace, trace_type="observe",
-                               name="Synthetic", model_type="GenerativeLLM")
+        Project.objects.create(
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+            name="Synthetic",
+            model_type="GenerativeLLM",
+        )
         assert found() == 1
         assert found(no_runtime_load_days=7, search="missing") == 0
         stage.assert_not_called()
@@ -311,8 +490,14 @@ def test_runtime_counts_are_batched_and_fail_closed(organization, workspace, hub
             assert found(**combined) == 0
         assert stage.call_count == 2
         for index in range(24):
-            skill = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
-                                 name=f"policy-{index}", description=hub_skill.description, tags=[])
+            skill = create_skill(
+                organization=organization,
+                workspace=workspace,
+                actor=hub_actor,
+                name=f"policy-{index}",
+                description=hub_skill.description,
+                tags=[],
+            )
             publish(skill)
         stage.reset_mock()
         with CaptureQueriesContext(connection) as many:
@@ -325,15 +510,22 @@ def test_runtime_counts_are_batched_and_fail_closed(organization, workspace, hub
         assert stage.call_count == 2 and len(many_moves) == len(one_move)
         with monkeypatch.context() as caps:
             caps.setattr(runtime_api, "MAX_PROJECTS", 1)
-            Project.objects.create(organization=organization, workspace=workspace, trace_type="observe",
-                                   name="Second synthetic project", model_type="GenerativeLLM")
+            Project.objects.create(
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                name="Second synthetic project",
+                model_type="GenerativeLLM",
+            )
             # ProjectScope uses its own shared ceiling, so exercise that policy
             # with the same small bound rather than seeding fifty projects.
             caps.setattr("model_hub.services.skills_hub.runtime_usage.MAX_PROJECTS", 1)
             with pytest.raises(SkillsHubError) as exc:
                 found(no_runtime_load_days=7)
             assert exc.value.code == "runtime_read_too_large"
-        stage.side_effect = SkillsHubError("runtime_read_unavailable", "Try again.", status=503)
+        stage.side_effect = SkillsHubError(
+            "runtime_read_unavailable", "Try again.", status=503
+        )
         with pytest.raises(SkillsHubError) as exc:
             found(no_runtime_load_days=7)
         assert exc.value.code == "runtime_read_unavailable" and exc.value.status == 503

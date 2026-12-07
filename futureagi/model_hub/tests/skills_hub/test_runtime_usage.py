@@ -75,7 +75,9 @@ def test_library_sql_scopes_span_candidates_and_winners_to_authorized_projects()
     assert "SETTINGS" in sql
     assert params["project_ids"] == (project,)
     assert sql.count("%(verified_identities)s") == 1
-    assert DIGEST not in sql and params["verified_identities"] == [(SKILL, VERSION, DIGEST)]
+    assert DIGEST not in sql and params["verified_identities"] == [
+        (SKILL, VERSION, DIGEST)
+    ]
 
 
 @pytest.mark.parametrize(

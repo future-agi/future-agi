@@ -37,7 +37,9 @@ def test_library_preflight_export_omits_search_query(settings):
     from opentelemetry.instrumentation.django import DjangoInstrumentor
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
     from opentelemetry.trace import SpanKind
 
     from tfc.settings.settings import MIDDLEWARE
@@ -52,7 +54,9 @@ def test_library_preflight_export_omits_search_query(settings):
     instrumentor = DjangoInstrumentor()
     assert not instrumentor.is_instrumented_by_opentelemetry
     instrumentor.instrument(
-        tracer_provider=provider, request_hook=django_request_hook, response_hook=django_response_hook
+        tracer_provider=provider,
+        request_hook=django_request_hook,
+        response_hook=django_response_hook,
     )
     try:
         path = "/model-hub/skills/"
@@ -65,8 +69,12 @@ def test_library_preflight_export_omits_search_query(settings):
         )
         assert response.status_code == 200
         assert response["Access-Control-Allow-Origin"] in (origin, "*")
-        assert "X-Request-ID" not in response  # CORS returned before context enrichment.
-        (span,) = [s for s in exporter.get_finished_spans() if s.kind == SpanKind.SERVER]
+        assert (
+            "X-Request-ID" not in response
+        )  # CORS returned before context enrichment.
+        (span,) = [
+            s for s in exporter.get_finished_spans() if s.kind == SpanKind.SERVER
+        ]
         for attribute in ("http.target", "http.url", "url.full"):
             assert span.attributes[attribute] == path
         assert span.attributes["url.query"] == "[REDACTED]"

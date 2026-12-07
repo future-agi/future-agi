@@ -131,7 +131,7 @@ class RuntimeFacts:
         evidence = query.get("_library_evidence", False)
         projects = projects_in_scope(principal=principal, workspace=workspace)
         if evidence:
-            projects = projects.only("id", "name")[:MAX_PROJECTS + 1]
+            projects = projects.only("id", "name")[: MAX_PROJECTS + 1]
         all_projects = {str(row.pk): row.name for row in projects}
         requested = query.get("project_ids")
         if query.get("project_id"):
@@ -186,7 +186,9 @@ class RuntimeFacts:
         if evidence:
             version_rows = version_rows.only("id", "skill_id", "number", "digest")
         else:
-            version_rows = version_rows.select_related("skill").prefetch_related("labels")
+            version_rows = version_rows.select_related("skill").prefetch_related(
+                "labels"
+            )
         versions = list(version_rows.order_by("id")[: CATALOG_LIMIT + 1])
         if len(versions) > CATALOG_LIMIT:
             raise SkillsHubError(
@@ -204,12 +206,16 @@ class RuntimeFacts:
                 status=400,
             )
         self.skills = self.selected_skills
-        self.contexts = {} if evidence else {
-            str(row.pk): row
-            for row in resources_for_scope(scope=principal.scope, kind="agent_context")[
-                : CATALOG_LIMIT + 1
-            ]
-        }
+        self.contexts = (
+            {}
+            if evidence
+            else {
+                str(row.pk): row
+                for row in resources_for_scope(
+                    scope=principal.scope, kind="agent_context"
+                )[: CATALOG_LIMIT + 1]
+            }
+        )
         if len(self.contexts) > CATALOG_LIMIT:
             raise SkillsHubError(
                 "runtime_read_too_large", "Too many contexts for this read.", status=503
@@ -339,12 +345,19 @@ class RuntimeFacts:
             ]
             for row in self.spans:
                 self.spans_by_trace[trace_key(row)].append(row)
-            configs = CustomEvalConfig.objects.filter(project_id__in=self.projects, deleted=False)
+            configs = CustomEvalConfig.objects.filter(
+                project_id__in=self.projects, deleted=False
+            )
             if self.query.get("_library_evidence"):
-                configs = configs.only("id", "project_id", "name")[:CATALOG_LIMIT + 1]
+                configs = configs.only("id", "project_id", "name")[: CATALOG_LIMIT + 1]
             self.configs = {str(row.pk): row for row in configs}
-            if self.query.get("_library_evidence") and len(self.configs) > CATALOG_LIMIT:
-                raise SkillsHubError("runtime_read_too_large", "Too many evaluations.", status=503)
+            if (
+                self.query.get("_library_evidence")
+                and len(self.configs) > CATALOG_LIMIT
+            ):
+                raise SkillsHubError(
+                    "runtime_read_too_large", "Too many evaluations.", status=503
+                )
             if self.configs:
                 self.evals = read_runtime_statement(
                     self.session,
@@ -353,7 +366,9 @@ class RuntimeFacts:
                 )
                 for row in self.evals:
                     config = self.configs[row["config_id"]]
-                    self.evals_by_trace[str(config.project_id), row["trace_id"]].append(row)
+                    self.evals_by_trace[str(config.project_id), row["trace_id"]].append(
+                        row
+                    )
 
     def navigation(self, loads):
         if not hasattr(self, "navigation_versions"):
@@ -480,7 +495,9 @@ class RuntimeFacts:
         from tracer.services.clickhouse.eval_expressions import EVAL_TRUTHY_OUTPUTS
 
         for member, row in (
-            (member, row) for member in members for row in self.evals_by_trace.get(member, ())
+            (member, row)
+            for member in members
+            for row in self.evals_by_trace.get(member, ())
         ):
             if row["observation_span_id"] and not any(
                 s["id"] == row["observation_span_id"] for s in traces[member]
@@ -925,7 +942,14 @@ def page_rows(rows, *, principal, query, projection, pin=None):
 
 
 def library_evidence_ids(
-    *, principal, workspace, candidate_ids, as_of, no_runtime_load_days=None, regressed=False, label=""
+    *,
+    principal,
+    workspace,
+    candidate_ids,
+    as_of,
+    no_runtime_load_days=None,
+    regressed=False,
+    label="",
 ):
     """Resolve exact runtime membership before list pagination, under one deadline."""
     if (
@@ -934,7 +958,9 @@ def library_evidence_ids(
         or principal.scope.workspace_id != workspace.pk
         or principal.scope.organization_id != workspace.organization_id
     ):
-        raise SkillsHubError("access_revoked", "A matching workspace is required.", status=403)
+        raise SkillsHubError(
+            "access_revoked", "A matching workspace is required.", status=403
+        )
     require_scope_access(principal=principal, write=False)
     if no_runtime_load_days is not None and (
         type(no_runtime_load_days) is not int or not 1 <= no_runtime_load_days <= 30
@@ -954,10 +980,14 @@ def library_evidence_ids(
         ),
     )
     if facts.truncated:
-        raise SkillsHubError("runtime_read_too_large", "Too many readable projects.", status=503)
+        raise SkillsHubError(
+            "runtime_read_too_large", "Too many readable projects.", status=503
+        )
     if not facts.projects or not facts.versions:
         return set()
-    identities = {(str(v.skill_id), str(v.pk), v.digest) for v in facts.versions.values()}
+    identities = {
+        (str(v.skill_id), str(v.pk), v.digest) for v in facts.versions.values()
+    }
     matched = {skill_id for skill_id, _, _ in identities} & {
         key for key, skill in facts.skills.items() if skill.latest_version_number > 0
     }
@@ -965,12 +995,16 @@ def library_evidence_ids(
         start = as_of - timedelta(days=no_runtime_load_days)
         matched &= _recording_capable_skills(matched, start, as_of)
         if matched:
-            builder = SkillRuntimeQueryBuilder(project_ids=facts.projects, start=start, end=as_of)
+            builder = SkillRuntimeQueryBuilder(
+                project_ids=facts.projects, start=start, end=as_of
+            )
             # Paged existence read: any number of loads stays within the budget.
             loaded = read_runtime_statement(
                 facts.session,
                 builder.build_library_loaded(
-                    verified_identities=sorted(item for item in identities if item[0] in matched)
+                    verified_identities=sorted(
+                        item for item in identities if item[0] in matched
+                    )
                 ),
                 max_rows=CATALOG_LIMIT,
             )
@@ -992,22 +1026,32 @@ def _recording_capable_skills(candidates, start, end):
         )
         .order_by("skill_id", "consumer_key", "channel", "-last_at", "-id")
         .distinct("skill_id", "consumer_key", "channel")
-        .values_list("skill_id", "sdk_version", "tracing_mode", "sdk_language")[: FACT_LIMIT + 1]
+        .values_list("skill_id", "sdk_version", "tracing_mode", "sdk_language")[
+            : FACT_LIMIT + 1
+        ]
     )
     if len(consumers) > FACT_LIMIT:
-        raise SkillsHubError("runtime_read_too_large", "Too many consumers.", status=503)
+        raise SkillsHubError(
+            "runtime_read_too_large", "Too many consumers.", status=503
+        )
     return {str(pk) for pk, sdk, mode, lang in consumers if can_record(sdk, mode, lang)}
 
 
 def _regressed_skills(facts, candidates, as_of, label):
-    events = HubSkillLabelEvent.objects.filter(skill_id__in=candidates, created_at__lte=as_of)
+    events = HubSkillLabelEvent.objects.filter(
+        skill_id__in=candidates, created_at__lte=as_of
+    )
     if label and label != "latest":
         events = events.filter(label=label)
     previous = HubSkillLabelEvent.objects.filter(
-        skill_id=OuterRef("skill_id"), label=OuterRef("label"), created_at__lt=OuterRef("created_at")
+        skill_id=OuterRef("skill_id"),
+        label=OuterRef("label"),
+        created_at__lt=OuterRef("created_at"),
     ).order_by("-created_at", "-id")
     latest = (
-        events.only("id", "skill_id", "label", "created_at", "from_version", "to_version")
+        events.only(
+            "id", "skill_id", "label", "created_at", "from_version", "to_version"
+        )
         .annotate(previous_at=Subquery(previous.values("created_at")[:1]))
         .order_by("skill_id", "-created_at", "-id")
         .distinct("skill_id")
@@ -1022,22 +1066,35 @@ def _regressed_skills(facts, candidates, as_of, label):
         new = versions.get((event.skill_id, event.to_version))
         if old is None or new is None:
             continue
-        windows = move_windows(moved_at=event.created_at, now=as_of, window=timedelta(days=1),
-                               previous_move_at=event.previous_at)
+        windows = move_windows(
+            moved_at=event.created_at,
+            now=as_of,
+            window=timedelta(days=1),
+            previous_move_at=event.previous_at,
+        )
         moves[str(event.skill_id)] = (windows, old[1], new[1])
         for identity, interval in ((old, windows["before"]), (new, windows["after"])):
             if interval["from"] < interval["to"]:
                 bounds.append((identity, interval["from"], interval["to"]))
     if not bounds:
         return set()
-    builder = SkillRuntimeQueryBuilder(project_ids=facts.projects, start=min(b[1] for b in bounds),
-                                       end=max(b[2] for b in bounds))
-    statement = builder.build_usage_loads(
-        identities=[b[0] for b in bounds], skill_names=[],
-        identity_windows=[(identity, _unix_microseconds(start), _unix_microseconds(end))
-                          for identity, start, end in bounds],
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=facts.projects,
+        start=min(b[1] for b in bounds),
+        end=max(b[2] for b in bounds),
     )
-    facts.loads = [utc_row(row) for row in read_runtime_statement(facts.session, statement, max_rows=FACT_LIMIT)]
+    statement = builder.build_usage_loads(
+        identities=[b[0] for b in bounds],
+        skill_names=[],
+        identity_windows=[
+            (identity, _unix_microseconds(start), _unix_microseconds(end))
+            for identity, start, end in bounds
+        ],
+    )
+    facts.loads = [
+        utc_row(row)
+        for row in read_runtime_statement(facts.session, statement, max_rows=FACT_LIMIT)
+    ]
     facts.read_member_metrics(builder)
     by_skill = defaultdict(list)
     for row in facts.loads:
@@ -1045,8 +1102,17 @@ def _regressed_skills(facts, candidates, as_of, label):
     result = set()
     for skill_id, rows in by_skill.items():
         windows, old_id, new_id = moves[skill_id]
-        _, _, verdict = comparison_projection(facts, facts, rows, rows, windows=windows, moved=True,
-                                               version_field="skill_version_id", old_id=old_id, new_id=new_id)
+        _, _, verdict = comparison_projection(
+            facts,
+            facts,
+            rows,
+            rows,
+            windows=windows,
+            moved=True,
+            version_field="skill_version_id",
+            old_id=old_id,
+            new_id=new_id,
+        )
         if verdict["verdict"] in {"worse", "worse_so_far"}:
             result.add(skill_id)
     return result
@@ -1159,8 +1225,14 @@ def usage(*, principal, workspace, query):
                 # Only loads of the moved-to version count on the after side.
                 member_rows = comparison_by_skill[key[0]]
                 _, _, verdict = comparison_projection(
-                    facts, facts, member_rows, member_rows, windows=windows, moved=True,
-                    version_field="skill_version_id", old_id=version_ids.get(event.from_version),
+                    facts,
+                    facts,
+                    member_rows,
+                    member_rows,
+                    windows=windows,
+                    moved=True,
+                    version_field="skill_version_id",
+                    old_id=version_ids.get(event.from_version),
                     new_id=version_ids.get(event.to_version),
                 )
                 # A narrower query cannot certify a completed before-window.
@@ -1659,12 +1731,18 @@ def comparison_snapshots(links, *, event, window):
                 }
 
 
-def comparison_projection(before, after, old_rows, new_rows, *, windows, version_field,
-                          moved, old_id, new_id):
+def comparison_projection(
+    before, after, old_rows, new_rows, *, windows, version_field, moved, old_id, new_id
+):
     """Same-agent verdict for the selected identities and half-open event windows."""
+
     def side(rows, facts, interval, version_id):
-        loads = [row for row in rows if interval["from"] <= row["start_time"] < interval["to"]
-                 and (not moved or str(row[version_field]) == version_id)]
+        loads = [
+            row
+            for row in rows
+            if interval["from"] <= row["start_time"] < interval["to"]
+            and (not moved or str(row[version_field]) == version_id)
+        ]
         agents = defaultdict(list)
         for row in loads:
             agents[agent_key(row)].append(row)
@@ -1767,8 +1845,15 @@ def comparison(*, principal, workspace, query):
         "context_version_id" if resource.kind == "agent_context" else "skill_version_id"
     )
     before_side, after_side, verdict = comparison_projection(
-        before, after, before.loads, after.loads, windows=windows, moved=event is not None,
-        version_field=version_field, old_id=old_id, new_id=new_id,
+        before,
+        after,
+        before.loads,
+        after.loads,
+        windows=windows,
+        moved=event is not None,
+        version_field=version_field,
+        old_id=old_id,
+        new_id=new_id,
     )
     old_loads, before_agents, old_metrics = before_side
     new_loads, moved_agents, new_metrics = after_side

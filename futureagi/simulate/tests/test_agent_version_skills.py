@@ -482,7 +482,12 @@ def test_skills_hub_used_by_agents_list_and_delete_protection(
     after_detach = auth_client.get(f"{SKILLS}{skill.id}/")
     assert after_detach.json()["result"]["used_by"] == 0
     assert after_detach.json()["result"]["agents"] == []
-    assert auth_client.get(SKILLS, {"used_by_agent_id": str(agent.pk)}).json()["result"]["count"] == 0
+    assert (
+        auth_client.get(SKILLS, {"used_by_agent_id": str(agent.pk)}).json()["result"][
+            "count"
+        ]
+        == 0
+    )
     archived = auth_client.delete(f"{SKILLS}{skill.id}/")
     assert archived.status_code == status.HTTP_204_NO_CONTENT
 

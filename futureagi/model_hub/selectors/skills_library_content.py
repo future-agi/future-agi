@@ -62,7 +62,11 @@ def _first_hit(needle, bundle, version, on_withheld=None):
         if whole_file and start == 0 and end == len(span):
             snippet = "Match in file"
         else:
-            snippet = ("…" if start else "") + span[start:end] + ("…" if end < len(span) else "")
+            snippet = (
+                ("…" if start else "")
+                + span[start:end]
+                + ("…" if end < len(span) else "")
+            )
         return {"path": path, "version": version, "snippet": snippet}
     return None
 
@@ -96,7 +100,9 @@ def find_latest_content_hits(candidates, scope, phrase, hits):
         skill_id__in=candidates.values("pk"),
     )
     head_ids = list(
-        eligible.order_by("pk").values_list("id", flat=True)[: limits.MAX_CONTENT_HEADS + 1]
+        eligible.order_by("pk").values_list("id", flat=True)[
+            : limits.MAX_CONTENT_HEADS + 1
+        ]
     )
     if len(head_ids) > limits.MAX_CONTENT_HEADS:
         _overflow()
@@ -108,7 +114,13 @@ def find_latest_content_hits(candidates, scope, phrase, hits):
     rows = (
         files.filter(pk__in=_bounded_file_ids(files))
         .order_by("version_id", "path", "id")
-        .values_list("version_id", "version__skill_id", "version__number", "path", "blob__content")
+        .values_list(
+            "version_id",
+            "version__skill_id",
+            "version__number",
+            "path",
+            "blob__content",
+        )
     )
     needle = re.compile(re.escape(phrase), re.IGNORECASE)
     matched = []

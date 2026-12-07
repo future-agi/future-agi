@@ -190,7 +190,9 @@ class SkillLibraryQuery(LibraryQuery):
     )
     latest_test_failed = s.BooleanField(required=False)
     no_runtime_load_days = s.IntegerField(
-        min_value=1, max_value=30, required=False,
+        min_value=1,
+        max_value=30,
+        required=False,
         help_text="Recording-capable published skills with no verified load in the preceding N days.",
     )
     regressed_after_last_label_move = s.BooleanField(required=False)
@@ -241,8 +243,11 @@ class SkillLibraryQuery(LibraryQuery):
         # DRF treats an explicitly empty optional HTML query parameter as
         # omitted. Evidence selectors must not silently broaden such a query.
         for field in (
-            "content_search", "used_by_agent_id", "no_runtime_load_days",
-            "latest_test_failed", "regressed_after_last_label_move",
+            "content_search",
+            "used_by_agent_id",
+            "no_runtime_load_days",
+            "latest_test_failed",
+            "regressed_after_last_label_move",
         ):
             if field in self.initial_data and self.initial_data[field] == "":
                 raise s.ValidationError({field: "Enter a value or omit this filter."})

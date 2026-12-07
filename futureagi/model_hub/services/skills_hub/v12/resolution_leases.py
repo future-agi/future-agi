@@ -29,11 +29,16 @@ from model_hub.services.skills_hub.v12.types import (
 
 def distribution_status(scope: SkillScope):
     """Retirement is not quarantine. Inspect all retained children, including retired."""
+
     def quarantined(ref):
         latest = HubSkillContextQuarantine.objects.filter(version_id=OuterRef(ref))
-        return Coalesce(Subquery(latest.order_by("-revision").values("active")[:1]), False)
+        return Coalesce(
+            Subquery(latest.order_by("-revision").values("active")[:1]), False
+        )
 
-    dependencies = HubSkillContextDependency.objects.filter(parent_version=OuterRef("pk"))
+    dependencies = HubSkillContextDependency.objects.filter(
+        parent_version=OuterRef("pk")
+    )
     unavailable = dependencies.exclude(
         organization_id=scope.organization_id,
         workspace_id=scope.workspace_id,
@@ -43,7 +48,8 @@ def distribution_status(scope: SkillScope):
         child_skill_id=F("child_version__skill_id"),
     )
     return HubSkillVersion.objects.filter(
-        skill__organization_id=scope.organization_id, skill__workspace_id=scope.workspace_id
+        skill__organization_id=scope.organization_id,
+        skill__workspace_id=scope.workspace_id,
     ).annotate(
         unavailable=Exists(unavailable),
         quarantined=quarantined("pk"),
@@ -52,15 +58,20 @@ def distribution_status(scope: SkillScope):
 
 
 def check_quarantine_closure(*, scope: SkillScope, version: HubSkillVersion) -> None:
-    status = distribution_status(scope).filter(pk=version.pk).values_list(
-        "unavailable", "quarantined", "child_quarantined"
-    ).first()
+    status = (
+        distribution_status(scope)
+        .filter(pk=version.pk)
+        .values_list("unavailable", "quarantined", "child_quarantined")
+        .first()
+    )
     if status is None:
         raise SkillsHubError("resource_not_found", "Resource not found.", status=404)
     unavailable, quarantined, child_quarantined = status
     if unavailable:
         raise SkillsHubError(
-            "dependency_unavailable", "A retained dependency is unavailable.", status=404
+            "dependency_unavailable",
+            "A retained dependency is unavailable.",
+            status=404,
         )
     if quarantined or child_quarantined:
         raise SkillsHubError(

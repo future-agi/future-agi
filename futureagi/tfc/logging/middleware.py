@@ -24,9 +24,9 @@ class CallbackRequestMiddleware(RequestMiddleware):
     @staticmethod
     def format_request(request):
         path = request.get_full_path()
-        if request.path_info.startswith(_QUERY_DROPPED_PREFIXES) or is_skill_content_search(
-            request
-        ):
+        if request.path_info.startswith(
+            _QUERY_DROPPED_PREFIXES
+        ) or is_skill_content_search(request):
             path = path.partition("?")[0]
         return f"{request.method} {path}"
 

@@ -667,32 +667,69 @@ def test_completed_move_flags_same_agent_regression(
 
     # The last actual event need not be production or within the badge horizon.
     HubSkillLabelEvent.objects.filter(pk=event.pk).update(label="canary")
-    for clock, verdict in [(END, "worse_so_far"), (START + timedelta(days=10), "worse")]:
-        detail = get(user, organization, workspace, {
-            "resource_id": str(hub_skill.pk), "label": "canary", "as_of": clock.isoformat()
-        }, "comparison")
+    for clock, verdict in [
+        (END, "worse_so_far"),
+        (START + timedelta(days=10), "worse"),
+    ]:
+        detail = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(hub_skill.pk),
+                "label": "canary",
+                "as_of": clock.isoformat(),
+            },
+            "comparison",
+        )
         assert detail.status_code == 200 and detail.data["result"]["verdict"] == verdict
-        assert evidence_ids(user, organization, workspace, hub_skill, clock, regressed=True) == {str(hub_skill.pk)}
-    removed = HubSkillLabelEvent.objects.create(skill=hub_skill, label="staging", from_version=2, to_version=None)
+        assert evidence_ids(
+            user, organization, workspace, hub_skill, clock, regressed=True
+        ) == {str(hub_skill.pk)}
+    removed = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="staging", from_version=2, to_version=None
+    )
     HubSkillLabelEvent.objects.filter(pk=removed.pk).update(created_at=END)
-    assert not evidence_ids(user, organization, workspace, hub_skill, END, regressed=True)
-    assert evidence_ids(user, organization, workspace, hub_skill, END, regressed=True, label="canary")
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, END, regressed=True
+    )
+    assert evidence_ids(
+        user, organization, workspace, hub_skill, END, regressed=True, label="canary"
+    )
 
 
 def evidence_ids(user, organization, workspace, skill, as_of, **params):
     from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
 
-    principal = SkillPrincipal(SkillScope(organization.pk, workspace.pk), user.pk, None, "human")
-    return runtime_api.library_evidence_ids(principal=principal, workspace=workspace,
-                                            candidate_ids=[skill.pk], as_of=as_of, **params)
+    principal = SkillPrincipal(
+        SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
+    )
+    return runtime_api.library_evidence_ids(
+        principal=principal,
+        workspace=workspace,
+        candidate_ids=[skill.pk],
+        as_of=as_of,
+        **params,
+    )
 
 
-def test_no_recorded_loads_is_verified_across_versions(user, organization, workspace, hub_skill,
-        publish_skill, make_skill_files, project, live_service):
+def test_no_recorded_loads_is_verified_across_versions(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
     old = publish_skill(hub_skill).version
     publish_skill(hub_skill, files=make_skill_files(body="Updated"))
+
     def matched():
-        return evidence_ids(user, organization, workspace, hub_skill, END, no_runtime_load_days=1)
+        return evidence_ids(
+            user, organization, workspace, hub_skill, END, no_runtime_load_days=1
+        )
 
     assert not matched()
     bucket = fetch_bucket(hub_skill, old, "reader", START.date(), START)
@@ -706,14 +743,32 @@ def test_no_recorded_loads_is_verified_across_versions(user, organization, works
     bad = load(project, old)
     bad["span_attributes"]["fi.skill.digest"] = "elsewhere"
     deleted = load(project, old)
-    tombstone = {**deleted, "deleted": True, "created_at": START + timedelta(seconds=1), "span_attributes": {}}
+    tombstone = {
+        **deleted,
+        "deleted": True,
+        "created_at": START + timedelta(seconds=1),
+        "span_attributes": {},
+    }
     foreign = {**load(project, old), "project_id": str(uuid4())}
-    seed_ch_spans([bad, deleted, tombstone, foreign, load(project, old, status="ERROR"), load(project, old, start_time=END),
-                   load(project, old, start_time=END - timedelta(days=1, microseconds=1))],
-                  client=live_service, version_from_created_at=True)
+    seed_ch_spans(
+        [
+            bad,
+            deleted,
+            tombstone,
+            foreign,
+            load(project, old, status="ERROR"),
+            load(project, old, start_time=END),
+            load(project, old, start_time=END - timedelta(days=1, microseconds=1)),
+        ],
+        client=live_service,
+        version_from_created_at=True,
+    )
     assert matched() == {str(hub_skill.pk)}
-    seed_ch_spans([load(project, old, start_time=END - timedelta(days=1))], client=live_service,
-                  version_from_created_at=True)
+    seed_ch_spans(
+        [load(project, old, start_time=END - timedelta(days=1))],
+        client=live_service,
+        version_from_created_at=True,
+    )
     assert not matched()
 
 
@@ -728,7 +783,9 @@ def test_idle_skill_uses_current_consumer_modes_and_ignores_unrelated_loads(
         row.save(update_fields=["sdk_version", "tracing_mode"])
 
     def idle():
-        return evidence_ids(user, organization, workspace, hub_skill, END, no_runtime_load_days=2)
+        return evidence_ids(
+            user, organization, workspace, hub_skill, END, no_runtime_load_days=2
+        )
 
     bucket("reader", START - timedelta(days=1), "on")
     bucket("reader", START, "off")
@@ -890,7 +947,9 @@ def test_move_verdict_excludes_agent_pinned_to_old_version(
     assert runtime["regression"] is False and runtime["move"]["verdict"] == "watching"
     closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
     assert closed["regression"] is False and closed["move"]["verdict"] == "no_change"
-    assert not evidence_ids(user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True)
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True
+    )
 
 
 def test_move_verdict_without_new_version_loads_is_watching(
@@ -944,7 +1003,9 @@ def test_move_verdict_without_new_version_loads_is_watching(
     closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
     assert closed["regression"] is False
     assert closed["move"]["verdict"] not in TOO_FEW_FORBIDDEN
-    assert not evidence_ids(user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True)
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True
+    )
 
 
 def test_move_verdict_counts_only_new_version_loads_of_mixed_agent(
@@ -1047,7 +1108,9 @@ def test_move_verdict_with_too_few_new_version_loads_is_watching(
     closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
     assert closed["regression"] is False
     assert closed["move"]["verdict"] not in TOO_FEW_FORBIDDEN
-    assert not evidence_ids(user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True)
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True
+    )
 
 
 def test_context_usage_and_closure_comparison(
