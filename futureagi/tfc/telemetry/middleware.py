@@ -227,6 +227,12 @@ class OTelContextMiddleware:
             or request.META.get("HTTP_X_CORRELATION_ID")
             or str(uuid.uuid4())
         )
+        if request.META.get("HTTP_X_REQUEST_ID") != request_id:
+            # The request-log middleware further in reads this header and
+            # would otherwise pick its own uuid, so log lines would carry an
+            # id that differs from the X-Request-ID header the client gets.
+            request.META["HTTP_X_REQUEST_ID"] = request_id
+            request.__dict__.pop("headers", None)
 
         # Bind context to structlog (flows through all logs in this request)
         structlog.contextvars.bind_contextvars(
