@@ -85,5 +85,10 @@ export const rlWaysOf = (env, envState) => {
 };
 
 /** The way to start on: the first one this environment can use. */
-export const firstWayOf = (ways) =>
-  (ways.find((w) => w.enabled) || ways[0]).id;
+export const firstWayOf = (ways) => (ways.find((w) => w.enabled) || ways[0]).id;
+
+/** Train tasks a way in can run: "My agent" skips tasks with simulated actors. */
+export const trainableTasksOf = (env, envState, drive) => {
+  const fit = driveFitOf(env, envState);
+  return drive === "whole_agent" && fit.refused > 0 ? fit.runnable : fit.total;
+};

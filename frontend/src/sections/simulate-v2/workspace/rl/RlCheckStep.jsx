@@ -36,7 +36,7 @@ export default function RlCheckStep({
     ? varyTextOf(varyCheckOf(env, envState))
     : null;
   return (
-    <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+    <Box sx={{ mx: -1.5 }}>
       <KvRows
         keyWidth={180}
         rows={[

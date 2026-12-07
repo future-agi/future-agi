@@ -32,7 +32,6 @@ import {
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import {
-  costEstimateOf,
   keyCheckOf,
   nextRunNameOf,
   rlCommandOf,
@@ -55,6 +54,7 @@ import { CopyButton, Gate, KvRows, TextLink } from "./RlParts";
 import RlRunsTable from "./RlRunsTable";
 import RlTestTable from "./RlTestTable";
 import { dateText, earlierLocksText, permReasonsOf, plural } from "./rlFormat";
+import RlCostLine from "./RlCostLine";
 import { useRoleGates } from "../../_mock/previewRole";
 
 const OUTLINE = {
@@ -114,8 +114,7 @@ export default function RlAfterLock({
   const badFormat = !isToolFormat(format);
   const credits = runs.reduce((n, r) => n + r.credits, 0);
   const running = runs.filter((r) => r.status === "Running").length;
-  /* What a run costs before it starts, and each run's test-split score. */
-  const cost = costEstimateOf(envState);
+  /* Each run's test-split score. */
   const tests = testResultsOf(env, envState, runs);
 
   /* Edits since the lock: the lock stays on its version until it is locked again. */
@@ -272,12 +271,6 @@ export default function RlAfterLock({
               k: "Key",
               v: (
                 <Box>
-                  <Typography sx={{ typography: "s2" }}>
-                    RL trainer key
-                    <Box component="span" sx={{ color: "text.tertiary" }}>
-                      {" · works on every RL environment in this workspace"}
-                    </Box>
-                  </Typography>
                   <Typography
                     sx={{
                       typography: "s3",
@@ -285,7 +278,7 @@ export default function RlAfterLock({
                       fontFamily: "monospace",
                     }}
                   >
-                    {key ? key.masked : "No key yet"}
+                    {key ? key.masked : ""}
                     {key?.revokedAt && (
                       <Box
                         component="span"
@@ -404,12 +397,16 @@ export default function RlAfterLock({
             {
               k: "Cost",
               v: (
-                <>
-                  {`≈ ${cost.credits.toLocaleString()} credits per run`}
-                  <Box component="span" sx={{ color: "text.tertiary" }}>
-                    {` · ${cost.tasks} tasks × ${cost.perTask} attempts × ${cost.each} · cancelled attempts are free`}
-                  </Box>
-                </>
+                <RlCostLine
+                  envState={envState}
+                  patch={patch}
+                  disabled={!!perm.key}
+                  tasks={
+                    drive === "whole_agent" && fit.refused > 0
+                      ? fit.runnable
+                      : undefined
+                  }
+                />
               ),
             },
             ...(drive === "whole_agent" && fit.refused > 0

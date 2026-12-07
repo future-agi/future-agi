@@ -38,6 +38,7 @@ import { RlStepSheet } from "./RlBrowserParts";
 import { RlNewKeyDialog, RlSendToEngineerDialog } from "./RlKeyDialogs";
 import { CopyButton, Gate, KvRows, TextLink } from "./RlParts";
 import { permReasonsOf, plural } from "./rlFormat";
+import RlCostLine from "./RlCostLine";
 import { useRoleGates } from "../../_mock/previewRole";
 
 const OUTLINE = {
@@ -133,7 +134,7 @@ export default function RlConnect({
         <Typography
           sx={{ typography: "s2", fontFamily: live ? "monospace" : undefined }}
         >
-          {key ? key.masked : "No key yet"}
+          {key ? key.masked : ""}
           {key?.revokedAt && (
             <Box
               component="span"
@@ -360,12 +361,16 @@ export default function RlConnect({
               {
                 k: "Cost",
                 v: (
-                  <>
-                    {`≈ ${cost.credits.toLocaleString()} credits per run`}
-                    <Box component="span" sx={{ color: "text.tertiary" }}>
-                      {` · ${cost.tasks} tasks × ${cost.perTask} attempts × ${cost.each} · cancelled attempts are free`}
-                    </Box>
-                  </>
+                  <RlCostLine
+                    envState={envState}
+                    patch={patch}
+                    disabled={!!perm.key}
+                    tasks={
+                      drive === "whole_agent" && fit.refused > 0
+                        ? fit.runnable
+                        : undefined
+                    }
+                  />
                 ),
                 action: onOpenGuide ? (
                   <TextLink onClick={onOpenGuide}>Read the guide</TextLink>

@@ -17,13 +17,12 @@ import { CustomTabs } from "src/components/tabs/tabs";
 import SideDrawer from "../../components/SideDrawer";
 import LogViewer from "../../components/logs/LogViewer";
 import { runLogOf, trialLogOf } from "../../_mock/sandboxLogs";
-import { attemptLogInputsOf, replayOf, rewardTextOf } from "../../_mock/rlRuns";
-import { attemptFilesOf, rlControlOf } from "../../_mock/rlBrowser";
-import { RlBrowserReplay } from "./RlBrowserParts";
+import { attemptLogInputsOf, replayOf } from "../../_mock/rlRuns";
+import { attemptFilesOf } from "../../_mock/rlBrowser";
+import RlReplay from "./RlReplay";
 import { CELL_SX, NUM_SX, TABLE_SX } from "./rlFormat";
 import { TextLink } from "./RlParts";
 
-const WHO = { customer: "Customer", tool: "Tool", model: "Model" };
 const MONO = { fontFamily: "monospace", typography: "s3" };
 
 /* One attempt: the replay step by step, its logs, and the files it left
@@ -100,102 +99,14 @@ export default function RlAttemptDrawer({
             )}
           </CustomTabs>
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-            {tab === "replay" && replay.browser && (
-              <RlBrowserReplay
-                key={`${attempt.id}:${stepAt}`}
+            {tab === "replay" && (
+              <RlReplay
+                env={env}
+                envState={envState}
                 replay={replay}
-                control={rlControlOf(env, envState)}
+                keyId={attempt.id}
                 startAt={stepAt ?? undefined}
               />
-            )}
-            {tab === "replay" && !replay.browser && (
-              <Table size="small" sx={TABLE_SX}>
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ width: 32 }}>#</TableCell>
-                    <TableCell sx={{ width: 84 }}>Who</TableCell>
-                    <TableCell>Step</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {replay.steps.map((s) => {
-                    const result = s.who === "result";
-                    const bad = s.failing || (result && s.reward === 0);
-                    return (
-                      <TableRow
-                        key={s.n}
-                        sx={{ "& td": { verticalAlign: "top", py: 0.5 } }}
-                      >
-                        <TableCell
-                          sx={{
-                            typography: "s3",
-                            color: "text.tertiary",
-                            fontVariantNumeric: "tabular-nums",
-                          }}
-                        >
-                          {s.n}
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            typography: "s2",
-                            color: result ? "text.primary" : "text.tertiary",
-                            fontWeight: result ? 600 : 400,
-                          }}
-                        >
-                          {result ? "Result" : WHO[s.who]}
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            typography: "s2",
-                            color: bad ? "status.danger.fg" : "text.secondary",
-                            minWidth: 0,
-                          }}
-                        >
-                          {s.who === "tool" ? (
-                            <>
-                              <Box component="span" sx={MONO}>
-                                {s.text}
-                              </Box>
-                              <Box
-                                component="div"
-                                sx={{
-                                  ...MONO,
-                                  color: s.failing
-                                    ? "status.danger.fg"
-                                    : "text.tertiary",
-                                }}
-                              >
-                                {`→ ${s.result}`}
-                              </Box>
-                            </>
-                          ) : result ? (
-                            <>
-                              <Box component="span" sx={{ fontWeight: 600 }}>
-                                {s.text}
-                              </Box>
-                              <Box
-                                component="span"
-                                sx={{ color: "text.tertiary" }}
-                              >
-                                {s.reward == null
-                                  ? ` · ${rewardTextOf(s.reward)}`
-                                  : ` · reward ${s.reward} · reward v1`}
-                              </Box>
-                              {s.failedCheck && (
-                                <Box component="div" sx={{ typography: "s3" }}>
-                                  {`Not met: ${s.failedCheck}`}
-                                </Box>
-                              )}
-                            </>
-                          ) : (
-                            s.text
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
             )}
             {tab === "logs" &&
               (trialLog ? (

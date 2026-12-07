@@ -61,3 +61,25 @@ describe("an attempt's files", () => {
     ).toBe(true);
   });
 });
+
+describe("cost estimate", () => {
+  it("counts train tasks only and follows the attempts the user sets", async () => {
+    const { costEstimateOf, attemptsPatch } = await import("../rlRuns");
+    const st = {
+      lockedRelease: {
+        version: "v1",
+        at: "2026-12-01T10:00:00.000Z",
+        splits: { train: ["a", "b", "c"], test: ["d"] },
+      },
+    };
+    expect(costEstimateOf(st)).toMatchObject({
+      tasks: 3,
+      perTask: 20,
+      each: 12,
+      credits: 720,
+    });
+    expect(costEstimateOf({ ...st, ...attemptsPatch(5) }).credits).toBe(180);
+    expect(attemptsPatch("x")).toBeNull();
+    expect(attemptsPatch(0)).toBeNull();
+  });
+});

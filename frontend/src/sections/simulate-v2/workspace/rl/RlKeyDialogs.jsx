@@ -65,7 +65,8 @@ export function RlNewKeyDialog({ apiKey, secretKey, onClose }) {
       <DialogContent>
         <Typography sx={{ typography: "s2", color: "text.secondary", mb: 1.5 }}>
           You won&apos;t see the secret again. It&apos;s also filled into the
-          command on this page.
+          command on this page, and it works on every RL environment in this
+          workspace.
         </Typography>
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
           <KeyLine label="API key" value={apiKey} />

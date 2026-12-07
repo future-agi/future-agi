@@ -1058,7 +1058,23 @@ export const testResultsOf = (env, envState, runs, now = Date.now()) => {
 export const STARTING_POINT = "Starting point";
 
 /** What a training run of the train split costs before it starts. */
-export const costEstimateOf = (envState, perTask = ATTEMPTS_PER_TASK) => {
+/** Attempts per task the estimate uses: the user's number, or the default. */
+export const attemptsPerTaskOf = (envState) =>
+  envState?.rlAttemptsPerTask || ATTEMPTS_PER_TASK;
+
+/** Set the attempts per task for the estimate (1–500). Null when not a whole number. */
+export const attemptsPatch = (n) => {
+  const v = Number(n);
+  if (!Number.isInteger(v) || v < 1 || v > 500) return null;
+  return { rlAttemptsPerTask: v };
+};
+
+/* Train tasks only: the test split is never served to the trainer, so it is
+   never part of a training run's cost. */
+export const costEstimateOf = (
+  envState,
+  perTask = attemptsPerTaskOf(envState),
+) => {
   const tasks = trainIdsOf(envState).length;
   const each = RL_SCALE.creditsPerSession;
   return { tasks, perTask, each, credits: tasks * perTask * each };

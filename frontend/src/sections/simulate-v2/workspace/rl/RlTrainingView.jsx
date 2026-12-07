@@ -23,6 +23,7 @@ import {
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import { currentAgentVersion } from "../../_mock/versions";
 import { fairExamOf } from "../../_mock/fairExam";
+import { firstWayOf, rlWaysOf, trainableTasksOf } from "../../_mock/rlWays";
 import { benchGraderOf } from "../../_mock/rlBenchmark";
 import {
   baselineOf,
@@ -33,14 +34,12 @@ import {
   testingOf,
   triesOf,
   triesSummaryOf,
-  tryAttemptOf,
   untaggedRunOf,
   varyCheckOf,
   varyDoneOf,
   varyTextOf,
 } from "../../_mock/rlRuns";
 import RlGuideDrawer from "../RlGuideDrawer";
-import RlAttemptDrawer from "./RlAttemptDrawer";
 import RlCheckStep from "./RlCheckStep";
 import RlCompareView from "./RlCompareView";
 import RlConnect from "./RlConnect";
@@ -53,7 +52,7 @@ import RlLockDialog from "./RlLockDialog";
 import RlRunView from "./RlRunView";
 import RlRunsTable from "./RlRunsTable";
 import RlSplitDrawer from "./RlSplitDrawer";
-import RlTryStep from "./RlTryStep";
+import RlTryDrawer from "./RlTryDrawer";
 import RlUnlockDialog from "./RlUnlockDialog";
 import useRlRuns from "./useRlRuns";
 import { Gate, TextLink } from "./RlParts";
@@ -195,27 +194,26 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   /* Review split opens in a drawer here, so the flow stays on this tab. */
   const [splitOpen, setSplitOpen] = useState(false);
   const [confirm, setConfirm] = useState(null);
-  /* A try's attempt in the drawer, a model checkpoint being scored on test,
-     and whether the Try a task step is open (null = follow the default). */
-  const [tryAttempt, setTryAttempt] = useState(null);
+  /* A model checkpoint being scored on test, and the Try a task drawer. */
   const [exam, setExam] = useState(null);
-  const [tryOpen, setTryOpen] = useState(null);
+  const [tryOpen, setTryOpen] = useState(false);
   /* One drawer at a time. */
   const openHelp = (which) => {
     setSplitOpen(false);
-    setTryAttempt(null);
+    setTryOpen(false);
     setGuide(false);
     setHelp(which);
   };
   const openSplit = () => {
-    setTryAttempt(null);
+    setTryOpen(false);
     setHelp(null);
     setSplitOpen(true);
   };
-  const openTry = (t) => {
+  const openTry = () => {
     setSplitOpen(false);
     setHelp(null);
-    setTryAttempt(tryAttemptOf(env, envState, t));
+    setGuide(false);
+    setTryOpen(true);
   };
   /* Attempts sent with no run name: a first row of their own. */
   const hasRuns = runs.length > 0;
@@ -358,12 +356,12 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
         version={version}
         onOpenScenarios={toSplit}
       />
-      <RlAttemptDrawer
+      <RlTryDrawer
+        open={tryOpen}
+        onClose={() => setTryOpen(false)}
         env={env}
         envState={envState}
-        run={tryAttempt?.run || null}
-        attempt={tryAttempt?.attempt || null}
-        onClose={() => setTryAttempt(null)}
+        patch={patch}
       />
       <RlGradingDrawer
         open={help === "grading"}
@@ -460,12 +458,22 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   const step = !locked ? 2 : !keyLive ? 4 : 5;
   const setupDone = step === 5;
   const tries = triesOf(envState);
-  const tryShown = tryOpen ?? !locked;
   const base = baselineOf(envState);
   const varied = varyDoneOf(envState);
   const vary = varied ? varyTextOf(varyCheckOf(env, envState)) : null;
   const open = setupOpen ?? !(setupDone && runs.length > 0);
-  const cost = costEstimateOf(envState);
+  /* The cost the Connect row shows for the way in it opens on. */
+  const estimate = costEstimateOf(envState);
+  const costTasks = trainableTasksOf(
+    env,
+    envState,
+    firstWayOf(rlWaysOf(env, envState)),
+  );
+  const cost = {
+    ...estimate,
+    tasks: costTasks,
+    credits: costTasks * estimate.perTask * estimate.each,
+  };
   const summary = [
     locked
       ? `${version} locked ${dateText(locked.at)}`
@@ -592,21 +600,8 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                 triesSummaryOf(envState) ||
                 "Play one task before you spend credits · optional"
               }
-              action={
-                <TextLink onClick={() => setTryOpen(!tryShown)}>
-                  {tryShown ? "Hide" : "Try a task"}
-                </TextLink>
-              }
-            >
-              {tryShown && (
-                <RlTryStep
-                  env={env}
-                  envState={envState}
-                  patch={patch}
-                  onOpenTry={openTry}
-                />
-              )}
-            </Step>
+              action={<TextLink onClick={openTry}>Try a task</TextLink>}
+            />
             <Step
               n={2}
               done={!!locked}
@@ -759,6 +754,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                   onClick={() => {
                     setHelp(null);
                     setGuide(false);
+                    setTryOpen(false);
                     setEarlierOpen(true);
                   }}
                   sx={{
