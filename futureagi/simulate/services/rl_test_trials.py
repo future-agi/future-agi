@@ -328,11 +328,11 @@ def advance(evaluation: RlEvaluation) -> None:
                 trial.state, trial.claimed_at = Trial.State.RUNNING, now
                 trial.save(update_fields=["state", "claimed_at"])
                 trial_id, claimed = str(trial.id), now
-                transaction.on_commit(
-                    lambda trial_id=trial_id, claimed=claimed: _dispatch(
-                        trial_id, claimed
-                    )
-                )
+
+                def _schedule(tid: str = trial_id, at: Any = claimed) -> None:
+                    _dispatch(tid, at)
+
+                transaction.on_commit(_schedule)
     if not trials.filter(state__in=(Trial.State.PENDING, Trial.State.RUNNING)).exists():
         _finalize(evaluation, RlEvaluation.State.COMPLETED, counts(evaluation))
 
@@ -481,7 +481,7 @@ def _settle(
 
 
 def _close(trial: Trial) -> None:
-    if trial.session_id is not None:
+    if trial.session is not None:
         rl_sessions.close_session(trial.session)
 
 

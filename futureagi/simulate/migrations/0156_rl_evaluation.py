@@ -4,21 +4,6 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
-def _base_fields():
-    return [
-        ("created_at", models.DateTimeField(auto_now_add=True)),
-        ("updated_at", models.DateTimeField(auto_now=True)),
-        ("deleted", models.BooleanField(db_index=True, default=False)),
-        ("deleted_at", models.DateTimeField(blank=True, null=True)),
-        (
-            "id",
-            models.UUIDField(
-                default=uuid.uuid4, editable=False, primary_key=True, serialize=False
-            ),
-        ),
-    ]
-
-
 class Migration(migrations.Migration):
     """Two new, empty tables for blind test evaluations, and a nullable link from an RL session
     to the evaluation that opened it. No existing row is read or written: every existing session
@@ -33,7 +18,19 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="RlEvaluation",
             fields=[
-                *_base_fields(),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
+                ("deleted", models.BooleanField(db_index=True, default=False)),
+                ("deleted_at", models.DateTimeField(blank=True, null=True)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 (
                     "mode",
                     models.CharField(
@@ -181,7 +178,19 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="RlEvaluationTrial",
             fields=[
-                *_base_fields(),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
+                ("deleted", models.BooleanField(db_index=True, default=False)),
+                ("deleted_at", models.DateTimeField(blank=True, null=True)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 ("task", models.CharField(max_length=255)),
                 ("trial_index", models.PositiveSmallIntegerField()),
                 (
