@@ -19,7 +19,7 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
-      # Read by the backend shard runner pin (scripts/backend-shard-runner.test.mjs).
+      # Runner selection and shard action inputs (merge-queue-runners.test.mjs and backend-shard-runner.test.mjs).
       - ".github/workflows/backend-queue-ci.yml"
       - ".github/actions/backend-test-packages/action.yml"
       - ".github/actions/backend-test-packages/environment/action.yml"
@@ -39,6 +39,9 @@ on:
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      # The queue runner pool fork check (merge-queue-runners.test.mjs runs its tests).
+      - ".github/scripts/merge_group_forks.py"
+      - ".github/scripts/test_merge_group_forks.py"
       # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs),
       # and what its collector input guard reads.
       - ".github/workflows/update-ci.yml"
@@ -82,6 +85,8 @@ on:
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      - ".github/scripts/merge_group_forks.py"
+      - ".github/scripts/test_merge_group_forks.py"
       - ".github/workflows/update-ci.yml"
       - ".github/workflows/fi-collector-ci.yml"
       - "fi-collector/**/*_test.go"

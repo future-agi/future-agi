@@ -8,7 +8,8 @@ import structlog
 from django.db import models, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from pydantic import ValidationError as PydanticValidationError
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -29,6 +30,7 @@ from simulate.serializers.requests.agent_definition import (
     FetchAssistantRequestSerializer,
     configured_connector,
     connect_prompt,
+    validate_agent_edit_changes,
 )
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionBulkDeleteResponseSerializer,
@@ -57,7 +59,9 @@ from simulate.services.agent_definition import (
     resolve_stored_api_key,
     sync_provider_credentials,
 )
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
+    agent_must_pass_summary,
     annotate_agent_rows,
     environment_refs,
     filter_agent_rows,
@@ -566,6 +570,15 @@ class CreateAgentDefinitionView(APIView):
                 else None
             )
             if found is not None:
+                # Re-verify submitted credentials before reporting an existing agent so a
+                # rejected key is never silently accepted as 200 OK.
+                if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
+                    connect_document(
+                        provider or "",
+                        assistant_id=assistant_id or "",
+                        api_key=api_key or "",
+                        agent_type=validated["agent_type"],
+                    )
                 if project_selection.has_any:
                     with transaction.atomic():
                         apply_production_project_selection(
@@ -786,7 +799,11 @@ class AgentDefinitionDetailView(APIView):
                     AgentDefinition.objects.all(),
                     workspace=request_workspace(request),
                 )
-                .select_related("observability_provider__project", "production_project")
+                .select_related(
+                    "observability_provider__project",
+                    "production_project",
+                    "epoch_constraints_record",
+                )
                 .get(
                     id=agent_id,
                     organization=getattr(request, "organization", None)
@@ -859,6 +876,9 @@ class AgentDefinitionDetailView(APIView):
                     "source_check_interval_seconds": (
                         poll_interval_seconds() if source == "github" else None
                     ),
+                    "must_pass_summary": agent_must_pass_summary(
+                        agent, workspace=request_workspace(request)
+                    ),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -907,7 +927,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
         return AgentDefinitionResponseSerializer
 
     def get_queryset(self):
-        return super().get_queryset()
+        return super().get_queryset().select_related("epoch_constraints_record")
 
     @swagger_auto_schema(
         responses={
@@ -1048,10 +1068,23 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                 Retell = load_extra("retell", "voice").Retell
                 client = Retell(api_key=api_key)
 
-                assistant_raw = client.agent.retrieve(
-                    agent_id=assistant_id
-                ).model_dump_json()
-                assistant_json = json.loads(assistant_raw)
+                assistant_json = None
+                try:
+                    assistant_raw = client.agent.retrieve(
+                        agent_id=assistant_id
+                    ).model_dump_json()
+                    assistant_json = json.loads(assistant_raw)
+                except Exception:
+                    # Retell Chat agents live on /get-chat-agent/{id}, not /get-agent/{id}.
+                    chat_resp = requests.get(
+                        f"https://api.retellai.com/get-chat-agent/{assistant_id}",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        timeout=OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
+                    )
+                    if chat_resp.ok:
+                        assistant_json = chat_resp.json()
+                    else:
+                        raise
                 name = assistant_json.get("agent_name")
                 response_engine = assistant_json.get("response_engine") or {}
                 engine_type = response_engine.get("type")
@@ -1160,6 +1193,7 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                validate_agent_edit_changes(agent, validated)
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1198,8 +1232,13 @@ class EditAgentDefinitionView(APIView):
                     if "knowledge_base" in validated:
                         agent.knowledge_base_id = validated["knowledge_base"]
                         changed_fields.add("knowledge_base")
+                    constraints_updated = "epoch_constraints" in validated
+                    if constraints_updated:
+                        set_epoch_constraints(agent, validated["epoch_constraints"])
                     if changed_fields:
                         agent.save(update_fields=[*changed_fields, "updated_at"])
+                    elif constraints_updated:
+                        agent.save(update_fields=["updated_at"])
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,
@@ -1253,6 +1292,8 @@ class EditAgentDefinitionView(APIView):
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
@@ -1261,6 +1302,10 @@ class EditAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
+        except PydanticValidationError as error:
+            first = error.errors()[0] if error.errors() else None
+            detail = first.get("msg") if isinstance(first, dict) else str(error)
+            return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Failed to update agent definition: {str(e)}"

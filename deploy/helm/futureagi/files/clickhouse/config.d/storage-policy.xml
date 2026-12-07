@@ -28,6 +28,17 @@
       (move once disk is 10% from full). Tunable later if hot disk runs hot.
 -->
 <clickhouse>
+  <!-- Access control, pinned to the ClickHouse 25.3 defaults. Must equal the
+       <access_control_improvements> block of deploy/clickhouse/config.d/
+       zz-access-control.xml (see the note there). Carried here because the
+       bin/update layout mounts no other file for it:
+       futureagi/tests/test_clickhouse_access_control_pin.py checks the match. -->
+  <access_control_improvements>
+    <users_without_row_policies_can_read_rows>true</users_without_row_policies_can_read_rows>
+    <on_cluster_queries_require_cluster_grant>true</on_cluster_queries_require_cluster_grant>
+    <select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>
+    <select_from_information_schema_requires_grant>true</select_from_information_schema_requires_grant>
+  </access_control_improvements>
   <storage_configuration>
     <disks>
       <!-- 'default' is already provided by CH at the server's <path>; do not redeclare. -->
