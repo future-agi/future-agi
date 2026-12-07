@@ -379,7 +379,15 @@ func TestSeenD2RedisEmptyUsesUnconfirmedLocalClassification(t *testing.T) {
 	if keys := env.seenKeys(); len(keys) != 0 {
 		t.Fatalf("denied admission promoted keys: %v", keys)
 	}
-	env.advance(4 * seenV2Rlen)
+	// Two generations later the denied entry is in the refresh window: with
+	// Redis still empty it classes the item Refresh (a fresh copy is
+	// written), through the older-generation branch of the denied fallback.
+	env.advance(2 * seenV2Rlen)
+	d := s.Check(ctx, item, seenV2TokB).Decisions[0]
+	if d.Class != SeenRefresh || !d.Write {
+		t.Fatalf("denied entry two generations old=%s write=%v, want %s write=true", d.Class, d.Write, SeenRefresh)
+	}
+	env.advance(2 * seenV2Rlen)
 	if got := s.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenNew {
 		t.Fatalf("denied entry outlived the reuse window: %s", got)
 	}

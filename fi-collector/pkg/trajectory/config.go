@@ -22,6 +22,7 @@ package trajectory
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,11 @@ const (
 	SeenRedisOn  = "on"
 	SeenRedisOff = "off"
 
+	// DefaultSeenRedisStopPercent is seen_redis_stop_percent's default (see
+	// SeenDefaultRedisStopFraction); MaxSeenRedisStopPercent is its upper bound.
+	DefaultSeenRedisStopPercent = 90
+	MaxSeenRedisStopPercent     = 99
+
 	// Sentinel keys stored in attributes_extra when compaction removes the
 	// duplicate promoted input/output attribute of an extracted span. Readers
 	// pop these and re-inject the original attribute from spans.input /
@@ -160,6 +166,15 @@ type Config struct {
 	// default) checks the writer's endpoint only. FI_TRAJECTORY_GATE_CLUSTER
 	// replaces it. It only adds checks, so it is not an enable setting.
 	GateCluster string `yaml:"gate_cluster"`
+	// SeenRedisStopPercent stops the seen store's own shared writes while
+	// Redis used_memory (the whole instance) is above this percent of
+	// maxmemory; new items are then not shared across pods (entries shared
+	// earlier are still reused, but one due for a refresh is re-written,
+	// credited not billed, on every request until it ages out), and usage
+	// and metering writes are never affected. 0 -> DefaultSeenRedisStopPercent (90);
+	// otherwise 1..MaxSeenRedisStopPercent. No effect while Redis has no
+	// maxmemory (seen_redis_max_mb is then required and bounds the store).
+	SeenRedisStopPercent int `yaml:"seen_redis_stop_percent"`
 
 	normalized bool
 }
@@ -280,7 +295,28 @@ func (c Config) Validate() error {
 	if c.SeenRedisMaxMB < 0 {
 		return fmt.Errorf("trajectory: seen_redis_max_mb must not be negative")
 	}
+	if int64(c.SeenRedisMaxMB) > maxSeenRedisMaxMB {
+		return fmt.Errorf("trajectory: seen_redis_max_mb %d is too large (at most %d MiB)", c.SeenRedisMaxMB, maxSeenRedisMaxMB)
+	}
+	if c.SeenRedisStopPercent < 0 || c.SeenRedisStopPercent > MaxSeenRedisStopPercent {
+		return fmt.Errorf("trajectory: seen_redis_stop_percent %d is outside 1..%d (0 uses %d)", c.SeenRedisStopPercent, MaxSeenRedisStopPercent, DefaultSeenRedisStopPercent)
+	}
 	return nil
+}
+
+// maxSeenRedisMaxMB is the largest seen_redis_max_mb whose byte count fits in
+// an int64. From 2^43 MiB up the shift by 20 would wrap, and a negative byte
+// cap reads as "no absolute cap".
+const maxSeenRedisMaxMB int64 = math.MaxInt64 >> 20
+
+// seenRedisMaxBytes converts seen_redis_max_mb to bytes. Validate rejects
+// values above maxSeenRedisMaxMB; a config that skipped it saturates here
+// instead of wrapping negative.
+func seenRedisMaxBytes(mb int) int64 {
+	if int64(mb) > maxSeenRedisMaxMB {
+		return math.MaxInt64
+	}
+	return int64(mb) << 20
 }
 
 // Active reports whether dedup can run for at least one project.
@@ -330,7 +366,9 @@ func (c Config) SeenRedisEnabled() bool {
 // absolute cap on the store's own accounted reservations
 // (SeenOptions.RedisMaxBytes); 0 sets no absolute cap, and the fraction of
 // Redis maxmemory applies either way (the smaller wins). It is never compared
-// with the instance's used_memory.
+// with the instance's used_memory. seen_redis_stop_percent is the separate
+// instance stop: the store refuses its own writes while used_memory is above
+// that percent of maxmemory (SeenOptions.RedisStopFraction; 0 -> default).
 func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
 	cfg = cfg.Normalize()
 	if !cfg.SeenRedisEnabled() {
@@ -340,7 +378,8 @@ func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
 		LRUSize:            cfg.LRUSize,
 		MaxReuseAge:        min(cfg.SessionTTL, cfg.MaxReuseAge),
 		ProjectMaxReuseAge: min(cfg.ProjectTTL, cfg.MaxReuseAge),
-		RedisMaxBytes:      int64(cfg.SeenRedisMaxMB) << 20,
+		RedisMaxBytes:      seenRedisMaxBytes(cfg.SeenRedisMaxMB),
+		RedisStopFraction:  float64(cfg.SeenRedisStopPercent) / 100,
 	})
 }
 
@@ -420,6 +459,13 @@ func ConfigFromEnv(base Config, getenv func(string) string) (Config, error) {
 	}
 	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_GATE_CLUSTER")); v != "" {
 		cfg.GateCluster = v
+	}
+	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT must be a whole percent of Redis maxmemory, 1..%d (0 uses %d)", MaxSeenRedisStopPercent, DefaultSeenRedisStopPercent)
+		}
+		cfg.SeenRedisStopPercent = n
 	}
 	if err := cfg.Validate(); err != nil {
 		return cfg, err

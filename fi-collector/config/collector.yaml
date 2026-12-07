@@ -158,6 +158,15 @@ trajectory:
   # REMOTE and CREATE TEMPORARY TABLE grants. Unset checks the writer's
   # endpoint only.
   # gate_cluster: ""
+  # Instance stop: while Redis used_memory (the whole instance) is above this
+  # percent of maxmemory, the seen store refuses its own writes, so new items
+  # are not shared across pods (entries shared earlier are still reused, but
+  # one due for a refresh is re-written, credited not billed, on every
+  # request until it ages out).
+  # Usage and metering writes are never blocked.
+  # 0 uses 90; 1..99. No effect while Redis has no maxmemory.
+  # (FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT)
+  seen_redis_stop_percent: 90
 
 admin:
   # The Docker image checks http://127.0.0.1:9464/healthz. If you move the
