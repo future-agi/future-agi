@@ -15,6 +15,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
+from structlog.testing import capture_logs
 
 from accounts.tests.test_rbac_regressions import _viewer_client
 from model_hub.models.choices import OwnerChoices
@@ -187,6 +188,163 @@ def test_an_evaluation_applied_twice_is_listed_once_with_the_first_config(
     (one,) = _list(auth_client, run).data["evaluations"]
 
     assert one["eval_config_id"] == str(first.id)
+
+
+def _by_name_alone(client, run, template):
+    """What the check answers to the name sent with no config id."""
+    keys = list((template.config or {}).get("required_keys") or [])
+    return view._check(
+        client,
+        run,
+        questions=[
+            {
+                "configured_eval": {"name": template.name},
+                "mapping": dict.fromkeys(keys, "transcript"),
+            }
+        ],
+    )
+
+
+def _described(template, text):
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(description=text)
+
+
+@pytest.mark.django_db
+def test_a_system_and_an_organisation_evaluation_of_one_name_list_the_one_the_check_takes(
+    auth_client,
+    organization,
+    workspace,
+    user,
+    run,
+    calls,
+    gate_passes,
+    agent_evals_allowed,
+):
+    # The system one is made last, so it is the newest: templates are read newest
+    # first, and the organisation's must win by being the organisation's, not by
+    # coming first. An organisation can't hold two of one name, so its own is
+    # renamed while the other is made, then named back.
+    templates = EvalTemplate.no_workspace_objects
+    own = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(own, "organisation")
+    templates.filter(id=own.id).update(name="shared-aside")
+    system = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    templates.filter(id=system.id).update(
+        owner=OwnerChoices.SYSTEM.value,
+        organization=None,
+        workspace=None,
+        description="system",
+    )
+    templates.filter(id=own.id).update(name="shared")
+
+    (one,) = _list(auth_client, run).data["evaluations"]
+
+    assert one["description"] == "organisation"
+    assert _by_name_alone(auth_client, run, own).status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_of_one_name_the_applied_evaluation_is_listed_with_its_config_id(
+    auth_client, organization, workspace, user, run
+):
+    applied = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(applied, "applied")
+    config = _apply(run, applied)
+    newer = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(newer, "newer")
+
+    (one,) = _list(auth_client, run).data["evaluations"]
+
+    assert one["description"] == "applied"
+    assert one["eval_config_id"] == str(config.id)
+
+
+@pytest.mark.django_db
+def test_of_one_name_the_not_applied_evaluation_is_the_checks_winner_with_no_config_id(
+    auth_client, organization, workspace, user, run
+):
+    older = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(older, "older")
+    newer = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(newer, "newer")
+
+    (one,) = _list(auth_client, run).data["evaluations"]
+
+    assert one["description"] == "newer"
+    assert one["eval_config_id"] is None
+
+
+@pytest.mark.django_db
+def test_when_the_applied_evaluation_is_refused_the_one_the_check_takes_is_listed(
+    auth_client,
+    organization,
+    workspace,
+    user,
+    run,
+    calls,
+    gate_passes,
+    agent_evals_allowed,
+):
+    refused = _eval(organization, workspace, user, "shared", criteria="  ")
+    _described(refused, "refused")
+    _apply(run, refused)
+    accepted = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(accepted, "accepted")
+
+    (one,) = _list(auth_client, run).data["evaluations"]
+
+    assert one["description"] == "accepted"
+    assert one["eval_config_id"] is None
+    assert _by_name_alone(auth_client, run, accepted).status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_a_config_with_an_empty_or_null_mapping_does_not_make_an_evaluation_applied(
+    auth_client, organization, workspace, user, run
+):
+    empty = _eval(organization, workspace, user, "alpha", criteria=CRITERIA)
+    null = _eval(organization, workspace, user, "bravo", criteria=CRITERIA)
+    real = _eval(organization, workspace, user, "charlie", criteria=CRITERIA)
+    for template, mapping in ((empty, {}), (null, None)):
+        SimulateEvalConfig.objects.create(
+            eval_template=template, run_test=run.run_test, mapping=mapping
+        )
+    config = _apply(run, real)
+
+    listed = _list(auth_client, run).data["evaluations"]
+
+    assert [(one["name"], one["eval_config_id"]) for one in listed] == [
+        ("charlie", str(config.id)),
+        ("alpha", None),
+        ("bravo", None),
+    ]
+
+
+@pytest.mark.django_db
+def test_a_template_whose_check_raises_is_left_out_and_the_rest_are_listed(
+    auth_client, organization, workspace, user, run
+):
+    broken = _eval(
+        organization, workspace, user, "broken", criteria=CRITERIA, versioned=False
+    )
+    # Criteria that are not text reach the check's own string handling.
+    EvalTemplate.no_workspace_objects.filter(id=broken.id).update(
+        config={**broken.config, "rule_prompt": 123}
+    )
+    _eval(organization, workspace, user, "fine", criteria=CRITERIA)
+
+    with capture_logs() as logs:
+        response = _list(auth_client, run)
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert _names(response) == ["fine"]
+    # It is not left out silently: the failure is logged with the template's id
+    # and nothing it holds.
+    failed = [
+        one for one in logs if one["event"] == "simulate_ask_listing_template_failed"
+    ]
+    assert [one["template_id"] for one in failed] == [str(broken.id)]
+    assert "123" not in str(failed)
 
 
 @pytest.mark.django_db

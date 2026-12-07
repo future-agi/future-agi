@@ -48,10 +48,10 @@ from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
 from simulate.utils.stored_transcript_roles import call_actor_label
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
 )
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import has_stored_verdict, store_eval_row
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -1027,8 +1027,10 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                     "output_type": derive_kpi_output_type(eval_template),
                     "status": StatusType.FAILED.value,
                 }
-                call_execution.eval_outputs[str(eval_config.id)] = error_result
-                call_execution.save(update_fields=["eval_outputs"])
+                if store_eval_row(
+                    call_execution.eval_outputs, str(eval_config.id), error_result
+                ):
+                    call_execution.save(update_fields=["eval_outputs"])
 
                 eval_config.status = StatusType.FAILED.value
                 eval_config.save(update_fields=["status", "updated_at"])
@@ -1097,11 +1099,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
             call_context=_call_context,
-            on_billed=(
-                partial(accrue_check_run_eval_cost, call_execution.test_execution_id)
-                if check_run
-                else None
-            ),
+            on_billed=partial(accrue_run_eval_cost, call_execution.test_execution_id),
         )
 
         if isinstance(eval_result, str):
@@ -1120,12 +1118,16 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             eval_output = eval_result.get("output")
             eval_reason = eval_result.get("reason", "")
 
-            call_execution.eval_outputs[str(eval_config.id)] = {
-                "output": eval_output,
-                "reason": eval_reason,
-                "output_type": eval_result.get("output_type"),
-                "name": eval_config.name,
-            }
+            store_eval_row(
+                call_execution.eval_outputs,
+                str(eval_config.id),
+                {
+                    "output": eval_output,
+                    "reason": eval_reason,
+                    "output_type": eval_result.get("output_type"),
+                    "name": eval_config.name,
+                },
+            )
             call_execution.save(update_fields=["eval_outputs"])
 
             from model_hub.services.error_localizer_service import (
@@ -1170,8 +1172,10 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             "output_type": derive_kpi_output_type(eval_config.eval_template),
             "status": StatusType.FAILED.value,
         }
-        call_execution.eval_outputs[str(eval_config.id)] = error_result
-        call_execution.save(update_fields=["eval_outputs"])
+        if store_eval_row(
+            call_execution.eval_outputs, str(eval_config.id), error_result
+        ):
+            call_execution.save(update_fields=["eval_outputs"])
 
         eval_config.status = StatusType.FAILED.value
         eval_config.save(update_fields=["status", "updated_at"])
@@ -1356,7 +1360,9 @@ def _run_evaluations_standalone(
                 skipped_payload["output_type"] = derive_kpi_output_type(
                     eval_config.eval_template
                 )
-                call_execution.eval_outputs[str(eval_config.id)] = skipped_payload
+                store_eval_row(
+                    call_execution.eval_outputs, str(eval_config.id), skipped_payload
+                )
             if not call_execution.call_metadata:
                 call_execution.call_metadata = {}
             call_execution.call_metadata["eval_completed"] = True
@@ -1909,6 +1915,14 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                     }
                     continue
 
+                cost_before = (
+                    float(
+                        (getattr(agent.llm, "cost", None) or {}).get("total_cost", 0)
+                        or 0
+                    )
+                    if hasattr(agent, "llm") and agent.llm
+                    else 0.0
+                )
                 evaluation = agent._evaluate_single_tool_call(
                     tool_call=tool_call,
                     conversation_context=conversation_context,
@@ -1950,11 +1964,17 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                         def llm_usage_properties(obj):
                             return {}
 
-                    actual_cost = 0
-                    if hasattr(agent, "llm") and agent.llm:
-                        actual_cost = getattr(agent.llm, "cost", {}).get(
-                            "total_cost", 0
+                    cost_after = (
+                        float(
+                            (getattr(agent.llm, "cost", None) or {}).get(
+                                "total_cost", 0
+                            )
+                            or 0
                         )
+                        if hasattr(agent, "llm") and agent.llm
+                        else 0.0
+                    )
+                    actual_cost = max(0.0, cost_after - cost_before)
                     credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
                     emit(
@@ -1970,6 +1990,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                             },
                         )
                     )
+                    accrue_run_eval_cost(test_execution.id, credits)
                 except Exception:
                     pass  # Metering failure must not break the action
 

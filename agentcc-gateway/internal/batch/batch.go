@@ -198,7 +198,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 			result := &Result{Index: idx}
 			if err != nil {
 				result.Status = "error"
-				result.Error = err.Error()
+				// Kept with the batch and served until it expires: no
+				// credential the upstream quoted back.
+				result.Error = models.RedactSecrets(err.Error())
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"

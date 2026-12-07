@@ -616,6 +616,29 @@ def test_credits_that_run_out_stop_the_ask_and_cancel_what_has_not_run(
 
 
 @pytest.mark.django_db
+def test_an_input_the_evaluator_refused_unsent_is_unmeasured_too_large(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    """The agent evaluator refuses an input over its first-message cap before
+    any model call: the ask reads that as too large to grade, not as a failed
+    grading."""
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    ask = _launch(selection, organization, workspace, user)
+    first, _second = _rows(ask)
+    with patch(
+        "simulate.services.ask_engine.run_eval_func",
+        side_effect=RuntimeError("wrapped"),
+    ) as evaluator:
+        evaluator.side_effect.__cause__ = InputTooLargeNotSent()
+        assert grade_row(str(first.id)) == "done"
+
+    first.refresh_from_db()
+    assert (first.state, first.cause) == (STATE.UNMEASURED, "too_large")
+    assert (first.label, first.score) == (None, None)
+
+
+@pytest.mark.django_db
 def test_a_rate_limit_closes_only_the_grading_it_stopped(
     organization, workspace, user, selection, gate_passes, queued, decision_model
 ):
@@ -1468,22 +1491,22 @@ def test_a_question_key_longer_than_the_column_is_refused_before_anything_is_wri
 
 
 @pytest.mark.django_db
-def test_a_repeated_question_saves_a_new_template_for_now(
+def test_a_repeated_question_reuses_its_template(
     organization, workspace, user, selection, gate_passes, queued
 ):
-    """Today each ask saves its own template; reusing one is plan row 9."""
+    """Asking the same typed question twice reuses the saved library template."""
     first = _launch(selection, organization, workspace, user)
     second = _launch(selection, organization, workspace, user)
 
     assert (
         first.questions[0]["eval_template_id"]
-        != second.questions[0]["eval_template_id"]
+        == second.questions[0]["eval_template_id"]
     )
     assert (
         EvalTemplate.objects.filter(
             organization=organization, eval_tags__contains=[TEMPLATE_TAG]
         ).count()
-        == 2
+        == 1
     )
 
 

@@ -86,7 +86,6 @@ def _configured_eval(question: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     return {
         "name": question["name"],
-        "eval_config_id": question.get("eval_config_id"),
         "mapping": dict(question.get("inputs") or []),
     }
 

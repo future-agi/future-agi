@@ -50,6 +50,10 @@ from simulate.services.hosted_harness_validation import (
     storable_jsonb_strings,
     validate_jsonb_strings,
 )
+from simulate.services.public_benchmark_runtime.grading import (
+    _sanitize_verdict_value,
+    sanitize_benchmark_verdict_payload,
+)
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
@@ -107,6 +111,7 @@ _DEGRADE_REASONS = {
     "conformance_gate_failed",
 }
 _TERMINAL_STAGES = {"completed", "failed", "canceled"}
+_NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
@@ -346,7 +351,7 @@ def ingest_result_receipt(
             existing.attempt_number = attempt.attempt_number
             existing.digest = supplied_digest
             existing.status = body["status"]
-            existing.body = _json_ready(body)
+            existing.body = _sanitize_receipt_for_storage(body)
             existing.save(
                 update_fields=[
                     "attempt",
@@ -367,7 +372,7 @@ def ingest_result_receipt(
                 attempt_number=attempt.attempt_number,
                 digest=supplied_digest,
                 status=body["status"],
-                body=_json_ready(body),
+                body=_sanitize_receipt_for_storage(body),
             )
         _apply_receipt_to_call(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
@@ -980,6 +985,28 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
     return result
 
 
+def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
+    """Return a JSON-safe receipt copy with held-out benchmark ground truth scrubbed."""
+    ready = _json_ready(body)
+    if not isinstance(ready, dict):
+        return ready
+    needs_copy = isinstance(ready.get("benchmark_verdict"), dict) or any(
+        isinstance(ready.get(k), (dict, list, tuple))
+        for k in ("benchmark_artifacts", "benchmark_trial_artifacts")
+    )
+    if not needs_copy:
+        return ready
+    sanitized = dict(ready)
+    if isinstance(sanitized.get("benchmark_verdict"), dict):
+        sanitized["benchmark_verdict"] = sanitize_benchmark_verdict_payload(
+            sanitized["benchmark_verdict"]
+        )
+    for artifacts_key in ("benchmark_artifacts", "benchmark_trial_artifacts"):
+        if isinstance(sanitized.get(artifacts_key), (dict, list, tuple)):
+            sanitized[artifacts_key] = _sanitize_verdict_value(sanitized[artifacts_key])
+    return sanitized
+
+
 def _apply_receipt_to_call(
     allocation: Any,
     body: dict[str, Any],
@@ -1022,7 +1049,7 @@ def _apply_receipt_to_call(
         metadata["hosted_harness_recovered_artifact_ids"] = recovered_artifact_ids
     else:
         recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
-    metadata["hosted_harness_receipt"] = _json_ready(body)
+    metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
     # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
@@ -1156,6 +1183,48 @@ def _apply_receipt_to_call(
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
     call.call_metadata = metadata
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    benchmark_env = job.environment if getattr(job, "environment_id", None) else job
+    if (
+        is_public_benchmark_environment(benchmark_env)
+        and body.get("status") != "skipped"
+    ):
+        benchmark_verdict = (
+            body.get("benchmark_verdict")
+            if isinstance(body.get("benchmark_verdict"), dict)
+            else None
+        )
+        benchmark_artifacts = (
+            body.get("benchmark_artifacts")
+            if isinstance(body.get("benchmark_artifacts"), dict)
+            else (
+                body.get("benchmark_trial_artifacts")
+                if isinstance(body.get("benchmark_trial_artifacts"), dict)
+                else None
+            )
+        )
+        verdict = grade_benchmark_trial(
+            benchmark_env,
+            call,
+            verdict=benchmark_verdict,
+            artifacts=benchmark_artifacts,
+            scenario_key=metadata.get(SCENARIO_KEY),
+            save=False,
+            trusted_runner_receipt=True,
+        )
+        if verdict is not None and (
+            body.get("status") in _NEUTRAL_RECEIPT_STATUSES
+            or benchmark_verdict is not None
+        ):
+            metadata = dict(call.call_metadata or {})
+            metadata["harness_outcome_status"] = _authoritative_benchmark_status(
+                verdict
+            )
+            call.call_metadata = metadata
     from simulate.services.alk_simulate_ingestion import (
         _apply_conversation_metrics,
         _apply_harness_evaluation_outputs,
@@ -1321,6 +1390,16 @@ def _ensure_run_agent_is_voice(job: HostedHarnessJob) -> None:
         CallExecution.no_workspace_objects.bulk_update(stale, ["call_metadata"])
 
 
+def _authoritative_benchmark_status(verdict: dict[str, Any]) -> str:
+    if bool(verdict.get("errored")):
+        return "errored"
+    if str(verdict.get("grading_status") or "") == "ungraded" or bool(
+        verdict.get("nl_assertions_ungraded")
+    ):
+        return "ungraded"
+    return "passed" if bool(verdict.get("passed")) else "failed"
+
+
 def _call_lifecycle_status(body: dict[str, Any]) -> str:
     """Keep call transport lifecycle separate from harness/eval outcome.
 
@@ -1341,7 +1420,7 @@ def _call_lifecycle_status(body: dict[str, Any]) -> str:
     call = body.get("call")
     if isinstance(call, dict) and call.get("started_at") and call.get("ended_at"):
         return CallExecution.CallStatus.COMPLETED
-    if outcome in {"passed", "failed"}:
+    if outcome in {"passed", "failed"} or outcome in _NEUTRAL_RECEIPT_STATUSES:
         return CallExecution.CallStatus.COMPLETED
     return CallExecution.CallStatus.FAILED
 

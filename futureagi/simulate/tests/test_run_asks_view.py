@@ -1097,7 +1097,12 @@ def _ee_taken_away():
     """The ``ee`` folder is not in the build: every ``ee`` import raises, as on a
     build without it (``sys.modules`` entries set to None, the way
     test_ee_boundary.py does), and the ask's modules are imported again under it.
-    What the import rebinds on the parent packages is put back afterwards."""
+    The evaluator package, imported before, holds the stub it would have bound
+    for AgentEvaluator. What the import rebinds on the parent packages is put
+    back afterwards."""
+    from agentic_eval.core_evals import fi_evals
+    from tfc.ee_stub import _ee_stub
+
     names = (
         "simulate.ee_boundary",
         "simulate.services.ask_selection",
@@ -1112,7 +1117,10 @@ def _ee_taken_away():
         name: getattr(parent, name.rsplit(".", 1)[1], None)
         for name, parent in parents.items()
     }
-    with patch.dict(sys.modules):
+    with (
+        patch.dict(sys.modules),
+        patch.object(fi_evals, "AgentEvaluator", _ee_stub("AgentEvaluator")),
+    ):
         for name in [n for n in sys.modules if n == "ee" or n.startswith("ee.")]:
             sys.modules[name] = None
         sys.modules["ee"] = None

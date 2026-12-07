@@ -273,9 +273,6 @@ class AskConfiguredEvalSummarySerializer(serializers.Serializer):
     """The eval a question ran and what each of its inputs read, by kind."""
 
     name = serializers.CharField()
-    # The run's own config the person chose it through, or null when they chose it
-    # by name.
-    eval_config_id = serializers.UUIDField(allow_null=True)
     mapping = serializers.DictField(child=serializers.CharField())
 
 

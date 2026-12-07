@@ -286,6 +286,9 @@ def run_eval_func(
             source_config.update({"model": str(model)})
         if config is not None:
             source_config.update(config)
+        # Only the keyword below sets the meter's text mark, never a caller's
+        # own eval configuration.
+        source_config.pop("inputs_as_text", None)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         if kwargs.get("read_inputs_as_text"):

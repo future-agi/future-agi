@@ -55,6 +55,13 @@ class AgentFixIssueCreateSerializer(AgentFixIssueRefSerializer):
         max_length=MAX_SOURCES,
         help_text="The plan's picks after any swap: each pick's member_id.",
     )
+    diagnosis_override = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        max_length=4000,
+    )
 
 
 class AgentFixIssueSamplePickSerializer(serializers.Serializer):
@@ -89,6 +96,24 @@ class AgentFixIssueScenariosSerializer(serializers.Serializer):
     limit = serializers.IntegerField()
 
 
+class AgentFixIssueLinkedAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    source_kind = serializers.CharField(allow_blank=True)
+    editable = serializers.BooleanField()
+
+
+class AgentFixIssueDiagnosisSerializer(serializers.Serializer):
+    description = serializers.CharField(allow_null=True)
+    fix_hypothesis = serializers.CharField(allow_null=True)
+    falsifier = serializers.CharField(allow_null=True)
+
+
+class AgentFixIssueFitWarningSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
+
+
 class AgentFixIssuePlanSerializer(serializers.Serializer):
     """What Run Epoch on an issue shows before anything is drafted. No model is called
     to make it."""
@@ -109,6 +134,14 @@ class AgentFixIssuePlanSerializer(serializers.Serializer):
     # How the epoch's winner would ship; null with no environment, before its agent has
     # a version, and for an agent Epoch can't change.
     ship = AgentFixShipReadinessSerializer(allow_null=True)
+    project_linked = serializers.BooleanField()
+    linked_agent = AgentFixIssueLinkedAgentSerializer(allow_null=True)
+    agent_editable = serializers.BooleanField()
+    diagnosis = AgentFixIssueDiagnosisSerializer(allow_null=True)
+    # The fix the issue's last root-cause analysis proposed, which starts the plan's
+    # suggested change; null without one, and for an issue of sessions.
+    rca_fix = serializers.CharField(allow_null=True)
+    fit_warnings = AgentFixIssueFitWarningSerializer(many=True)
 
 
 class AgentFixIssueBaselineSerializer(serializers.Serializer):
@@ -156,6 +189,8 @@ class AgentFixIssueJobDetailSerializer(AgentFixIssueJobSerializer):
     evidence_import = EvidenceImportSerializer()
     # What Run Epoch's form starts from, as the plan gave it.
     defaults = AgentFixIssueDefaultsSerializer()
+    # Diagnosis override entered at plan or review; null when using stored diagnosis.
+    diagnosis_override = serializers.CharField(allow_null=True)
 
 
 class AgentFixIssueStatusSerializer(serializers.Serializer):

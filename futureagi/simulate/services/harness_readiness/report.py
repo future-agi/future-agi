@@ -66,6 +66,8 @@ from simulate.services.harness_versioning.read import (
     version_refs,
 )
 from simulate.services.hosted_harness import (
+    PICK_DISCARDED,
+    PICK_OUT_OF_LINEAGE,
     HostedHarnessError,
     agent_version_pickable,
     load_ids,
@@ -149,7 +151,13 @@ def require_environments_agent(environment: HostedHarnessJob, agent_id: Any) -> 
         preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED,
     ).exists()
     if discarded or not agent_in_lineage(environment, agent_id):
-        raise not_pickable("agent")
+        # Discarded only for a version of this environment's own; read on refusal.
+        own = discarded and agent_in_lineage(environment, agent_id)
+        raise not_pickable(
+            "agent",
+            job_id=environment.id,
+            reason=PICK_DISCARDED if own else PICK_OUT_OF_LINEAGE,
+        )
 
 
 def _validation(
@@ -334,17 +342,49 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
         .values_list("id", "updated_at")
         .first()
     )
-    parts = (*_decisive_parts(pairing, bundle), newest)
+    row = (bundle.id, bundle.state, bundle.updated_at) if bundle is not None else None
+    parts = (*_decisive_parts(pairing, bundle), row, newest)
     return (
         "harness-readiness-report:" + hashlib.sha256(repr(parts).encode()).hexdigest()
+    )
+
+
+# What a run's launch notes on a certified bundle's certificate about the archive
+# it already holds (whether it has the cast, the agent source it was built from);
+# readiness never reads them.
+_LAUNCH_NOTES = frozenset({"predates_cast", "sealed_cast", "source_digest"})
+
+
+def _bundle_term(bundle: HarnessAssembledBundle | None) -> tuple[Any, ...]:
+    """What of the pairing's bundle decides hold-back: its state, and when certified
+    its archive and certificate, its error and warnings. Not when its row was written:
+    a run's launch notes what the archive holds without changing it, and a row a run
+    creates pending reads as no row, uncertified. Readiness reads an uncertified row's
+    certificate nowhere."""
+    if bundle is None:
+        return (str(HarnessAssembledBundle.State.PENDING), None, None, None)
+    archive = None
+    if certified(bundle):
+        certificate = {
+            key: value
+            for key, value in (bundle.certificate or {}).items()
+            if key not in _LAUNCH_NOTES
+        }
+        archive = (bundle.object_key, canonical_digest(certificate))
+    return (
+        str(bundle.state),
+        archive,
+        canonical_digest(bundle.error) if bundle.error else None,
+        canonical_digest(bundle.warnings) if bundle.warnings else None,
     )
 
 
 def _decisive_parts(
     pairing: Pairing, bundle: HarnessAssembledBundle | None
 ) -> tuple[Any, ...]:
-    """The versions and their side row, the bundle and its latest check, the agent's
-    stored document, the proofs, archived scenarios and the harness version."""
+    """The versions and their side row, what of the bundle decides hold-back and its
+    latest check, the agent's stored document, the proofs, archived scenarios and the
+    harness version."""
     agent_id = getattr(pairing.agent_version, "id", None)
     check = (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -389,7 +429,7 @@ def _decisive_parts(
         getattr(pairing.runtime, "id", None),
         getattr(pairing.runtime, "updated_at", None),
         getattr(pairing.runtime, "preflight_status", None),
-        (bundle.id, bundle.state, bundle.updated_at) if bundle is not None else None,
+        _bundle_term(bundle),
         check,
         setup,
         proved,

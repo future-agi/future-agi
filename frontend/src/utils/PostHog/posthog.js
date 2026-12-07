@@ -6,6 +6,11 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  clearOrganizationFlagsPending,
+  currentOrganizationGroup,
+  markOrganizationFlagsPending,
+} from "./organizationFlags";
 
 let initialized = false;
 
@@ -120,9 +125,15 @@ export const identifyPostHogUser = (userData = {}) => {
     // Group: Organization (type 0). A rename sets only display_name, so it
     // wins over name, as on the backend (analytics/product_events.py).
     if (organization?.id) {
+      const previousOrganization = currentOrganizationGroup();
       posthog.group("organization", organization.id, {
         name: organization.display_name || organization.name,
       });
+      // The flags PostHog holds were computed without this organization
+      // until the reload group() schedules comes back.
+      if (previousOrganization !== organization.id) {
+        markOrganizationFlagsPending();
+      }
     }
 
     // Group: Workspace (type 1)
@@ -141,6 +152,7 @@ export const identifyPostHogUser = (userData = {}) => {
  */
 export const resetPostHogUser = () => {
   if (!initialized) return;
+  clearOrganizationFlagsPending();
   try {
     posthog.reset();
   } catch (error) {

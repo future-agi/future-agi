@@ -93,6 +93,11 @@ VIEWER_REFUSALS = [
     ("post", f"{ENVIRONMENT}versions/agent/", "create an agent version"),
     ("post", f"{ENVIRONMENT}versions/lock/", "lock versions"),
     ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),
+    (
+        "post",
+        f"{ENVIRONMENT}versions/lock-split/choose/",
+        "move a task between train and test",
+    ),
     ("post", f"{ENVIRONMENT}nudges/{OTHER}/answer/", "answer a rebuild prompt"),
     ("post", f"{ENVIRONMENT}design-review/edits/", "change the environment's design"),
     (
@@ -185,6 +190,56 @@ VIEWER_REFUSALS = [
         "post",
         f"{ENVIRONMENT}agent-policy/",
         "change whether an environment follows production",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-benchmarks/imports/",
+        "import a public benchmark",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-benchmarks/imports/{ID}/parity-check/",
+        "run a benchmark parity check",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-benchmarks/imports/{ID}/parity-fix/",
+        "apply a benchmark parity fix",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-benchmarks/imports/{ID}/lock/",
+        "lock a benchmark release",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}scenarios/archive/",
+        "archive scenarios",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}named-suites/",
+        "create a named suite",
+    ),
+    (
+        "patch",
+        f"{ENVIRONMENT}named-suites/{ID}/",
+        "update a named suite",
+    ),
+    (
+        "delete",
+        f"{ENVIRONMENT}named-suites/{ID}/",
+        "delete a named suite",
+    ),
+    (
+        "put",
+        f"{ENVIRONMENT}scenarios/k/quality-review/",
+        "review a scenario",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}scenarios/quality-review/bulk/",
+        "review scenarios",
     ),
 ]
 

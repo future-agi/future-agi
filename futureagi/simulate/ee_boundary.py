@@ -60,23 +60,28 @@ def is_usage_limit(denied: Exception) -> bool:
 
 
 def agent_evaluator_present() -> bool:
-    """Whether the agent evaluator's code is in this build. It asks about the module
-    the evaluators' package (``agentic_eval.core_evals.fi_evals``) imports before it
-    falls back to a stub, so this answer and the stub cannot disagree. A build
-    without it grades a configured eval's every row on that stub."""
-    return _ee("ee.evals.llm.agent_evaluator.evaluator") is not None
+    """Whether a configured eval can be graded in this build. Grading takes
+    ``AgentEvaluator`` from the evaluators' package
+    (``agentic_eval.core_evals.fi_evals``), which falls back to a stub on any
+    import error of that module or of the one beside it: this reads the same name,
+    so the two cannot disagree, and it never raises."""
+    from agentic_eval.core_evals import fi_evals
+
+    return isinstance(fi_evals.AgentEvaluator, type)
 
 
 def agent_message_too_large(
     criteria: str, values: Mapping[str, str], template_format: str
 ) -> bool:
-    """Whether the agent evaluator would cut this message: a value over its context
-    limit is windowed, and the rendered criteria, sent as one message, are cut head
-    and tail over the per-message cap. Rendered with the evaluator's own function and
-    limits. False where the evaluator is absent: agent evals don't run there."""
-    budget = _ee("ee.evals.llm.agent_evaluator.context.budget")
+    """Whether the agent evaluator would not grade this message as it is: a value
+    over its context limit is windowed, and rendered criteria the evaluator's
+    first-message fit refuses are never sent. Rendered and fitted with the
+    evaluator's own functions, so this check and the grading cannot disagree.
+    An ask carries no examples, so none are passed. False where the evaluator
+    is absent: agent evals don't run there."""
+    first_message = _ee("ee.evals.llm.agent_evaluator.context.first_message")
     evaluator = _ee("ee.evals.llm.agent_evaluator.evaluator")
-    if budget is None or evaluator is None:
+    if first_message is None or evaluator is None:
         return False
     if any(len(value) > evaluator._MAX_CONTEXT_CHARS for value in values.values()):
         return True
@@ -84,8 +89,7 @@ def agent_message_too_large(
         rule_prompt=criteria, template_format=template_format
     )
     rendered = renderer._render_prompt(list(values), dict(values), [])
-    cap: int = budget.PER_MESSAGE_CHARS_CAP
-    return len(rendered) > cap
+    return bool(first_message.fit_first_message(prompt=rendered).refused)
 
 
 def agent_run_deadline_seconds() -> float | None:

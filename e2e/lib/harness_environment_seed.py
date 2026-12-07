@@ -17,7 +17,9 @@ whose checks all passed, and per-tool and per-action certification files. Withou
 the pairing has no bundle, so its first check is a validation. ``production_only``
 names a tool the contract says reaches production. ``failed_check`` names an action
 an uncertified pairing's last validation failed on: its bundle is left failed by that
-check, as a validation leaves it (``validation._settle_bundle``).
+check, as a validation leaves it (``validation._settle_bundle``). ``pending_check``
+starts a re-check of an uncertified pairing whose workflow never starts, so it stays
+queued and a run of the pairing waits for it however long the flow takes.
 
 Every row belongs to the given organization and workspace. Prints one JSON line.
 """
@@ -493,6 +495,7 @@ def seed_environment(
     certified=True,
     production_only=None,
     failed_check=None,
+    pending_check=False,
     proofs=None,
     archived=(),
     actors=False,
@@ -501,6 +504,11 @@ def seed_environment(
     workers=None,
     refund_worker_budget=False,
     chat_calls=None,
+    completed_runs=None,
+    batches=None,
+    editable_scenarios=False,
+    must_pass_keys=None,
+    use_cases=None,
 ):
     """A completed, backfilled Environment of ``refunds`` + ``lookups`` scenarios; ``trial`` picks a
     ``TRIAL_STATES`` variant for its finished trial.
@@ -535,6 +543,16 @@ def seed_environment(
     )
     if actors:
         documents = _with_actor(documents)
+    if use_cases:
+        resolved_use_cases = {_key_of(documents, raw_key): name for raw_key, name in use_cases.items()}
+        for document in documents:
+            if document["scenario_key"] in resolved_use_cases:
+                document["use_case"] = resolved_use_cases[document["scenario_key"]]
+    if must_pass_keys:
+        resolved_must_pass = {_key_of(documents, raw_key) for raw_key in must_pass_keys}
+        for document in documents:
+            if document["scenario_key"] in resolved_must_pass:
+                document["must_pass"] = True
     environment, _ = create_hosted_job(
         organization,
         _payload(len(documents)),
@@ -588,10 +606,19 @@ def seed_environment(
     environment.state = HostedHarnessJob.State.COMPLETED
     environment.current_stage = "completed"
     # The environment's detail reads its contract from the build's stage output, as a finished build leaves it.
-    environment.stage_outputs = [
-        *(one for one in environment.stage_outputs or [] if (one or {}).get("kind") != "contract"),
+    stage_outputs = [
+        *(one for one in environment.stage_outputs or [] if (one or {}).get("kind") not in ("contract", "scenarios")),
         {"kind": "contract", "data": json.loads(authored["contract.json"])},
     ]
+    if editable_scenarios:
+        stage_outputs.append({"kind": "scenarios", "title": "Scenarios", "data": documents})
+        from simulate.models import HostedHarnessStageOutput
+        HostedHarnessStageOutput.no_workspace_objects.update_or_create(
+            job=environment,
+            kind="scenarios",
+            defaults={"title": "Scenarios", "summary": "", "data": documents},
+        )
+    environment.stage_outputs = stage_outputs
     environment.save(
         update_fields=["payload", "name", "state", "current_stage", "stage_outputs", "updated_at"]
     )
@@ -628,6 +655,7 @@ def seed_environment(
         raise RuntimeError("backfill cached no certified bundle")
     if failed_check:
         _fail_check(environment, failed_check)
+    pending = {"pendingCheckJobId": _pend_check(environment)} if pending_check else {}
     _prove(environment, documents, proofs)
     _archive(environment, documents, archived)
     trial_ids = (
@@ -639,10 +667,21 @@ def seed_environment(
         if trial:
             raise ValueError("chat_calls and trial each make the run; pick one")
         if len(chat_calls) > len(documents):
-            raise ValueError("chat_calls needs a scenario per call; raise refunds or lookups")
+            raise ValueError(
+                "chat_calls needs a scenario per call; raise refunds or lookups"
+            )
         trial_ids = _finished_chat_calls(environment, definition, documents, chat_calls)
-    return {
+    completed_run_ids = (
+        _seed_completed_runs(environment, documents, completed_runs)
+        if completed_runs
+        else None
+    )
+    seeded_batches = (
+        _seed_batches(environment, documents, batches) if batches else None
+    )
+    payload_out = {
         **trial_ids,
+        **pending,
         "environmentId": str(environment.id),
         "agentVersionId": str(environment.agent_version_id),
         "environmentVersionId": str(environment.environment_version_id),
@@ -651,6 +690,11 @@ def seed_environment(
         "refundKeys": [d["scenario_key"] for d in documents[:refunds]],
         "lookupKeys": [d["scenario_key"] for d in documents[refunds:]],
     }
+    if completed_run_ids is not None:
+        payload_out["completedRuns"] = completed_run_ids
+    if seeded_batches is not None:
+        payload_out["batches"] = seeded_batches
+    return payload_out
 
 
 PROVED = {"format": 2, "holds": True, "proved": True, "assumed": [], "blocked_reason": None}
@@ -738,6 +782,165 @@ def _finished_trial(environment, definition, document, trial_state):
         "testExecutionId": str(execution.id),
         "callExecutionId": str(call.id),
     }
+
+
+def _seed_completed_runs(environment, documents, completed_runs):
+    """Create completed child HostedHarnessJob runs + CallExecution trials matching B1.2/B1.5 selectors."""
+    import uuid
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.constants.hosted_harness import TRIAL_STATE_KEY
+    from simulate.models import (
+        HostedHarnessExecution,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        Scenarios,
+        TestExecution,
+    )
+    from simulate.models.test_execution import CallExecution
+
+    rows_by_key = {
+        row.scenario_key: row
+        for row in HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+    }
+    results = []
+    for run_index, spec in enumerate(completed_runs, start=1):
+        minutes_ago = int(spec.get("minutes_ago", (len(completed_runs) - run_index + 1) * 15))
+        when = timezone.now() - timedelta(minutes=minutes_ago)
+        outcomes_raw = spec.get("outcomes") or {}
+        outcomes_by_key = {
+            _key_of(documents, raw_key): trial_specs
+            for raw_key, trial_specs in outcomes_raw.items()
+        }
+        trials_count = max((len(v) for v in outcomes_by_key.values()), default=1)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test_id=environment.run_test_id,
+            agent_version=environment.agent_version,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            trials=trials_count,
+            total_scenarios=len(outcomes_by_key),
+            total_calls=sum(len(v) for v in outcomes_by_key.values()),
+            started_at=when,
+            completed_at=when,
+        )
+        TestExecution.no_workspace_objects.filter(id=execution.id).update(created_at=when)
+        run = HostedHarnessJob.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            run_test_id=environment.run_test_id,
+            test_execution=execution,
+            agent_version=environment.agent_version,
+            environment_version=environment.environment_version,
+            suite_version=environment.suite_version,
+            run_id=uuid.uuid4(),
+            idempotency_key=f"e2e-completed-run-{environment.id}-{run_index}-{uuid.uuid4().hex[:8]}",
+            request_digest="sha256:e2e",
+            schema_version="1",
+            payload={},
+            state=HostedHarnessJob.State.COMPLETED,
+            seed=1,
+            scenario_count=len(outcomes_by_key),
+            artifact_level="minimal",
+            max_artifact_bytes=1024,
+            deadline_at=when + timedelta(hours=1),
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            created_at=when, updated_at=when
+        )
+        for scenario_key, trial_specs in outcomes_by_key.items():
+            source_scenario = rows_by_key[scenario_key]
+            scenario_obj = source_scenario.scenario
+            if scenario_obj is None:
+                scenario_obj = Scenarios.no_workspace_objects.create(
+                    name=scenario_key,
+                    source="e2e-harness",
+                    organization=environment.organization,
+                    workspace=environment.workspace,
+                )
+                HostedHarnessScenario.no_workspace_objects.filter(
+                    id=source_scenario.id
+                ).update(scenario=scenario_obj)
+                source_scenario.scenario = scenario_obj
+            for trial_index, trial_spec in enumerate(trial_specs, start=1):
+                if isinstance(trial_spec, dict):
+                    outcome = trial_spec["outcome"]
+                    comparable = trial_spec.get("comparable", True)
+                else:
+                    outcome = str(trial_spec)
+                    comparable = True
+                metadata = {
+                    "harness_scenario_key": scenario_key,
+                    "harness_outcome_status": outcome,
+                    "harness_trial_index": trial_index,
+                }
+                if not comparable:
+                    metadata[TRIAL_STATE_KEY] = {"start": {"state": "differs"}}
+                call = CallExecution.no_workspace_objects.create(
+                    test_execution=execution,
+                    scenario=scenario_obj,
+                    status=CallExecution.CallStatus.COMPLETED,
+                    simulation_call_type=CallExecution.SimulationCallType.TEXT,
+                    call_metadata=metadata,
+                )
+                HostedHarnessExecution.no_workspace_objects.create(
+                    job=run,
+                    source_scenario=source_scenario,
+                    execution_key=f"{scenario_key}:{trial_index}",
+                    trial_index=trial_index,
+                    call_execution=call,
+                )
+        results.append({
+            "runId": str(run.id),
+            "testExecutionId": str(execution.id),
+        })
+    return results
+
+
+def _seed_batches(environment, documents, batches):
+    """Create HarnessScenarioBatch provenance rows and attach seeded HostedHarnessScenario rows."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessScenario
+    from simulate.models.harness_scenario_batches import HarnessScenarioBatch
+
+    results = []
+    for batch_index, spec in enumerate(batches, start=1):
+        minutes_ago = int(spec.get("minutes_ago", (len(batches) - batch_index + 1) * 30))
+        when = timezone.now() - timedelta(minutes=minutes_ago)
+        source = str(spec.get("source") or "derived")
+        label = str(spec.get("label") or "")
+        resolved_keys = [_key_of(documents, raw_key) for raw_key in (spec.get("keys") or [])]
+        batch = HarnessScenarioBatch.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source=source,
+            label=label,
+            suite_version=environment.suite_version,
+        )
+        HarnessScenarioBatch.no_workspace_objects.filter(id=batch.id).update(
+            created_at=when, updated_at=when
+        )
+        if resolved_keys:
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job=environment, scenario_key__in=resolved_keys
+            ).update(
+                batch=batch,
+                provenance_source=source,
+                added_at=when,
+            )
+        results.append({
+            "batchId": str(batch.id),
+            "source": source,
+            "label": label,
+            "keys": resolved_keys,
+        })
+    return results
 
 
 def _finished_chat_calls(environment, definition, documents, calls):
@@ -839,6 +1042,27 @@ def _fail_check(environment, action):
             },
         },
     )
+
+
+def _pend_check(environment):
+    """A re-check of the pairing, started as the recheck route starts it, whose workflow
+    is never started: the job stays queued, so the pairing stays validating."""
+    from unittest import mock
+
+    from simulate.services.harness_versioning import validation
+
+    # The job's workflow starts on commit, which here is inside the patch.
+    with mock.patch.object(validation, "_dispatch"):
+        started = validation.start_validation(
+            environment,
+            environment.agent_version,
+            environment.environment_version,
+            environment.suite_version,
+            purpose="recheck",
+        )
+    if started is None or started.job is None:
+        raise RuntimeError(f"no check was started: {started}")
+    return str(started.job.id)
 
 
 def main():
