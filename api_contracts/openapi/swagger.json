@@ -106709,7 +106709,7 @@
             "get": {
                 "operationId": "tracer_trace_agent_graph",
                 "summary": "Return one cached exact Agent Graph.",
-                "description": "``path_edges`` remains an empty compatibility field until telemetry\nrecords authoritative chronological execution transitions.",
+                "description": "``edges`` are parent-to-child topology transitions. ``path_edges`` link\nadjacent children of one parent, ordered by start time, when the first\nended at or before the next started. They are marked ``observed_start_order``:\nobserved sibling order, not recorded causality, and they carry no usage\nmetrics.",
                 "parameters": [
                     {
                         "name": "page",
@@ -106790,7 +106790,7 @@
             "post": {
                 "operationId": "tracer_trace_agent_graph_create",
                 "summary": "Return one cached exact Agent Graph.",
-                "description": "``path_edges`` remains an empty compatibility field until telemetry\nrecords authoritative chronological execution transitions.",
+                "description": "``edges`` are parent-to-child topology transitions. ``path_edges`` link\nadjacent children of one parent, ordered by start time, when the first\nended at or before the next started. They are marked ``observed_start_order``:\nobserved sibling order, not recorded causality, and they carry no usage\nmetrics.",
                 "parameters": [
                     {
                         "name": "data",
@@ -264038,6 +264038,59 @@
                 }
             }
         },
+        "TraceAgentGraphPathEdge": {
+            "required": [
+                "source",
+                "target",
+                "transition_count",
+                "trace_count",
+                "is_self_loop",
+                "ordering_basis"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "transition_count": {
+                    "title": "Transition count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "trace_count_exact": {
+                    "title": "Trace count exact",
+                    "type": "boolean"
+                },
+                "is_self_loop": {
+                    "title": "Is self loop",
+                    "type": "boolean"
+                },
+                "is_aggregate": {
+                    "title": "Is aggregate",
+                    "type": "boolean"
+                },
+                "ordering_basis": {
+                    "title": "Ordering basis",
+                    "type": "string",
+                    "enum": [
+                        "observed_start_order"
+                    ]
+                }
+            }
+        },
         "TraceAgentGraphResult": {
             "required": [
                 "nodes",
@@ -264061,8 +264114,16 @@
                 "path_edges": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TraceAgentGraphEdge"
+                        "$ref": "#/definitions/TraceAgentGraphPathEdge"
                     }
+                },
+                "path_ordering_basis": {
+                    "title": "Path ordering basis",
+                    "description": "How path_edges were ordered; set on every computed graph.",
+                    "type": "string",
+                    "enum": [
+                        "observed_start_order"
+                    ]
                 },
                 "graph_collapsed": {
                     "title": "Graph collapsed",
