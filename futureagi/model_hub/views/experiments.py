@@ -98,6 +98,7 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_cells_within_limits,
     assert_dataset_table_response_within_limits,
 )
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
@@ -205,11 +206,7 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
 
 def _scoped_eval_template(organization, template_id):
     """Return the eval template if it is built-in or owned by the organization."""
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_id,
-    ).first()
+    return scoped_eval_template(organization, template_id)
 
 
 def _bounded_experiment_read_error(*, status_code, code, detail):

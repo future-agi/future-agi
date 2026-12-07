@@ -40,13 +40,21 @@ def _log_and_deduct_cost_for_standalone_eval(
     model=None,
     kb_id=None,
     workspace=None,
+    *,
+    organization: Any = None,
+    reference_id: str | None = None,
+    source: str = "standalone_v2",
 ):
+    if organization is None:
+        organization = user.organization
+    if reference_id is None:
+        reference_id = str(user.id)
     log_config = {
-        "reference_id": str(user.id),
+        "reference_id": reference_id,
         "is_futureagi_eval": is_futureagi_eval,
         "mappings": run_params,
         "required_keys": list(run_params.keys()),
-        "source": "standalone_v2",
+        "source": source,
         "error_localizer": False,
     }
 
@@ -58,7 +66,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         check_usage = None
 
     if check_usage is not None:
-        usage_check = check_usage(str(user.organization.id), api_call_type)
+        usage_check = check_usage(str(organization.id), api_call_type)
         if not usage_check.allowed:
             from ee.usage.exceptions import UsageLimitExceeded
 
@@ -72,9 +80,9 @@ def _log_and_deduct_cost_for_standalone_eval(
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
-            organization=user.organization,
+            organization=organization,
             api_call_type=api_call_type,
-            source="standalone_v2",
+            source=source,
             source_id=eval_template.id,
             config=log_config,
             workspace=workspace,
@@ -133,9 +141,23 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
-def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
+def run_billed_eval(
+    eval_template: Any,
+    inputs: dict[str, Any] | None,
+    model: str | None,
+    organization: Any,
+    workspace: Any,
+    eval_config: dict[str, Any] | None = None,
+    *,
+    reference_id: str,
+    source: str = "standalone_v2",
+    version_number: int | None = None,
+) -> dict[str, Any]:
+    """Run one eval through the engine, billed to `organization` as a standalone eval."""
     logger.info(
-        f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
+        "Standalone Eval | Start",
+        reference=reference_id,
+        template=eval_template.name,
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
@@ -163,6 +185,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     # input in ``params``. Lift any non-schema keys from ``params`` to the
     # top level so multi-KB (``knowledge_bases``) and other runtime overrides
     # work over the SDK as well.
+    _engine_runtime_config: dict[str, Any] | None
     if isinstance(_params, dict) and _params:
         _engine_runtime_config = {
             **(eval_config or {}),
@@ -194,23 +217,25 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
 
-    user_org = getattr(user, "organization", None)
     GroundTruthService.inject_context(
         gt_inputs,
         eval_template,
-        organization_id=user_org.id if user_org else None,
+        organization_id=organization.id,
         workspace_id=workspace.id if workspace else None,
     )
 
     # --- Cost tracking (caller-side, before engine call) ---
     api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
-        user,
+        None,
         eval_template,
         futureagi_eval,
         gt_inputs,
         model=model,
         kb_id=kb_id,
         workspace=workspace,
+        organization=organization,
+        reference_id=reference_id,
+        source=source,
     )
 
     # --- Run eval via unified engine ---
@@ -222,14 +247,17 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 model=model,
                 kb_id=kb_id,
                 runtime_config=_engine_runtime_config,
-                organization_id=str(user.organization.id),
+                organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
+                version_number=version_number,
             )
         )
     except Exception as e:
         from tfc.ee_gates import jev_error_message
 
-        logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+        logger.exception(
+            "Standalone Eval | Failed", reference=reference_id, error=str(e)
+        )
 
         if api_call_log_row is not None:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -313,14 +341,14 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
 
-            api_call_type = _get_api_call_type(model)
+            api_call_type = _get_api_call_type(model or "")
             evaluator = getattr(result, "evaluator", None)
             if (
                 emit is not None
                 and UsageEvent is not None
                 and not _emit_jev_usage(
                     evaluator,
-                    org_id=str(user.organization.id),
+                    org_id=str(organization.id),
                     run_id=(
                         str(api_call_log_row.log_id)
                         if api_call_log_row
@@ -330,7 +358,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             ):
                 emit(
                     UsageEvent(
-                        org_id=str(user.organization.id),
+                        org_id=str(organization.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
                             model,
@@ -339,7 +367,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                         ),
                         amount=credits,
                         properties={
-                            "source": "standalone_v2",
+                            "source": source,
                             "source_id": str(eval_template.id),
                             "raw_cost_usd": str(actual_cost),
                             "log_id": str(api_call_log_row.log_id)
@@ -353,9 +381,21 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     except Exception:
         pass  # Metering failure must not break the action
 
-    logger.info(f"Standalone Eval | Completed: user: {user.id}")
+    logger.info("Standalone Eval | Completed", reference=reference_id)
 
     return eval_result
+
+
+def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
+    return run_billed_eval(
+        eval_template,
+        inputs,
+        model,
+        user.organization,
+        workspace,
+        eval_config,
+        reference_id=str(user.id),
+    )
 
 
 def _format_standalone_eval_result(eval_template, eval_result, eval_id):

@@ -95,15 +95,8 @@ def resolve_version(eval_template, version_number=None, organization=None):
 
         if version_number is not None:
             resolved = (
-                EvalTemplateVersion.all_objects.filter(
-                    eval_template=eval_template,
-                    version_number=version_number,
-                    deleted=False,
-                )
-                .filter(
-                    models.Q(organization__isnull=True)
-                    | models.Q(organization=organization)
-                )
+                EvalTemplateVersion.objects.visible_to(eval_template, organization)
+                .filter(version_number=version_number)
                 .first()
             )
         else:

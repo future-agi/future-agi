@@ -261,6 +261,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_for_column,
     rename_derived_variables_in_run_prompter,
 )
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
@@ -577,12 +578,7 @@ def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | N
     template_uuid = _uuid_or_none(template_id)
     if organization is None or template_uuid is None:
         return None
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_uuid,
-        deleted=False,
-    ).first()
+    return scoped_eval_template(organization, template_uuid)
 
 
 def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:

@@ -12,6 +12,8 @@ from agent_playground.models.port import Port
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
 from agent_playground.serializers.port import PortReadSerializer, UpdatePortSerializer
 from agent_playground.services.dataset_bridge import sync_dataset_columns
+from agent_playground.services.handlers.base import DERIVED_PORTS_MESSAGE
+from agent_playground.services.node_crud import _get_node_handler
 from agent_playground.utils.graph import get_graph_and_version, require_draft
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -51,6 +53,9 @@ class PortCrudViewSet(ModelViewSet):
             port = Port.no_workspace_objects.select_related(
                 "node", "node__node_template", "ref_port", "ref_port__node"
             ).get(id=port_id, node__graph_version=version)
+
+            if _get_node_handler(port.node).derives_ports:
+                return self._gm.bad_request(DERIVED_PORTS_MESSAGE)
 
             serializer = UpdatePortSerializer(data=request.data)
             if not serializer.is_valid():

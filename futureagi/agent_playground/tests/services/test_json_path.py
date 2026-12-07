@@ -6,6 +6,7 @@ from agent_playground.services.engine.utils.json_path import (
     ParsedVariable,
     extract_json_path,
     get_output_schema_for_response_format,
+    nest_inputs,
     parse_variable,
     resolve_variable,
 )
@@ -298,3 +299,30 @@ class TestGetOutputSchemaForResponseFormatDB:
         assert schema["required"] == ["city", "population"]
         assert schema["additional_properties"] is False
         assert schema["properties"]["landmarks"]["type"] == "array"
+
+
+# =============================================================================
+# nest_inputs
+# =============================================================================
+
+
+@pytest.mark.unit
+class TestNestInputs:
+    """Tests for nest_inputs()."""
+
+    def test_dotted_keys_nest_by_node_and_port(self):
+        assert nest_inputs({"A.x": 1, "B.y": 2}) == {"A": {"x": 1}, "B": {"y": 2}}
+
+    def test_extraction_paths_collapse_to_port(self):
+        assert nest_inputs({"A.x.k": {"k": 1}, "A.x[0]": {"k": 1}}) == {
+            "A": {"x": {"k": 1}}
+        }
+
+    def test_plain_keys_kept(self):
+        assert nest_inputs({"q": "v"}) == {"q": "v"}
+
+    def test_plain_key_does_not_overwrite_node(self):
+        assert nest_inputs({"A.x": 1, "A": "plain"}) == {"A": {"x": 1}}
+
+    def test_empty(self):
+        assert nest_inputs({}) == {}
