@@ -28,6 +28,9 @@ export function useCreateEvalVersion(templateId) {
       queryClient.invalidateQueries({
         queryKey: ["evals", "versions", templateId],
       });
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "detail", templateId],
+      });
     },
   });
 }
