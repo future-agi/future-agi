@@ -1,6 +1,6 @@
 {
-  "source": "Backend CI run 45072697969 (#4296 at 0c1420c1), artifact backend-runtime-skips 14775911291, 22 Nov 2026; plus the platform and ALK source lifecycle suites from Backend CI run 46662569573 (#4421), artifact backend-runtime-skips 15499088421, 1 Dec 2026; plus the Live View opt-in ALK contract and live-provider suites from Backend CI run 47587941490 (#6269 at 86270b71), 6 Dec 2026",
-  "total": 290,
+  "source": "Backend CI run 45072697969 (#4296 at 0c1420c1), artifact backend-runtime-skips 14775911291, 22 Nov 2026; plus the platform and ALK source lifecycle suites from Backend CI run 46662569573 (#4421), artifact backend-runtime-skips 15499088421, 1 Dec 2026; plus 2 live change-discovery tests added to tracer/tests/test_derived_metric_changes_clickhouse.py, counted from that file (its store fixture skips them), not re-measured; plus the Live View opt-in ALK contract and live-provider suites from Backend CI run 47587941490 (#6269 at 86270b71), 6 Dec 2026",
+  "total": 292,
   "pairs": [
     {
       "file": "model_hub/tests/test_annotation_e2e_gaps.py",
@@ -105,7 +105,7 @@
     {
       "file": "tracer/tests/test_derived_metric_changes_clickhouse.py",
       "reason": "Skipped: owned ClickHouse change-discovery sidecar not requested",
-      "tests": 24
+      "tests": 26
     },
     {
       "file": "tracer/tests/test_derived_metric_forward_history_clickhouse.py",

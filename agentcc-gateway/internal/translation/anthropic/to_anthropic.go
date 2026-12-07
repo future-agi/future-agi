@@ -260,7 +260,7 @@ func (t *Translator) ErrorFromCanonical(err *models.APIError) (statusCode int, b
 		Type: "error",
 		Error: ErrorDetail{
 			Type:    anthType,
-			Message: err.Message,
+			Message: models.RedactForCaller(err.Message),
 			Code:    err.Code,
 		},
 	}

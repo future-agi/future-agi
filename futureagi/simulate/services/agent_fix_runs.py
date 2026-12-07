@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Sequence
+from copy import deepcopy
 from decimal import Decimal
 from typing import Any
 
@@ -23,11 +24,11 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
-    MARGIN_PCT_DEFAULT,
     VARIATIONS_PER_CASE,
     EvalGrading,
     FixRequest,
     Surface,
+    model_key,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
@@ -46,7 +47,6 @@ from simulate.selectors.agent_fix import (
     lineage_budget_usd,
     lineage_spent_usd,
     measured_automatically,
-    model_key,
     models_called,
     overridable_regressions,
     recent_lost_models,
@@ -58,6 +58,12 @@ from simulate.selectors.agent_fix import (
     written_variations,
 )
 from simulate.selectors.evidence_import import evidence_origins
+from simulate.services.agent_epoch_constraints import (
+    agent_for_environment,
+    agent_for_version,
+    enforce_agent_epoch_constraints,
+    read_epoch_constraints,
+)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_notify import (
     dedupe_notify_user_ids,
@@ -170,6 +176,8 @@ def launch_fix_run(
             status_code=422,
         )
     base_version_id = kind.base_version_id(source_run)
+    agent = agent_for_version(base_version_id) or agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
     ran = {one.key: one for one in scenario_results(source_run)}
     chosen = [*target_scenario_keys, *protected_scenario_keys]
     if unknown := [key for key in chosen if key not in ran]:
@@ -258,8 +266,12 @@ def launch_fix_run(
             raise blocked
         _require_variation_room(source_run, failing_cases)
     if max_minutes is None:
-        max_minutes = default_max_minutes(
-            len(ran) + (VARIATIONS_PER_CASE * failing_cases if variations else 0)
+        max_minutes = (
+            constraints.max_minutes
+            if constraints.max_minutes is not None
+            else default_max_minutes(
+                len(ran) + (VARIATIONS_PER_CASE * failing_cases if variations else 0)
+            )
         )
     usage = source_run_usage(source_run)
     seen = models_called(usage)
@@ -281,6 +293,13 @@ def launch_fix_run(
             f" candidate: {', '.join(left_out)}",
             status_code=400,
         )
+    enforce_agent_epoch_constraints(
+        agent,
+        surfaces=surfaces,
+        locked_paths=locked_paths,
+        allowed_models=allowed,
+        seen_models=seen,
+    )
     request = FixRequest(
         target_scenario_keys=target_scenario_keys,
         protected_scenario_keys=list(protected_scenario_keys),
@@ -288,20 +307,20 @@ def launch_fix_run(
         locked_version_id=locked_version.id if locked_version else None,
         failing_sub_goals=failing,
         surfaces=surfaces,
-        locked_paths=locked_paths,
+        locked_paths=list(dict.fromkeys(locked_paths)),
         budget_usd=budget_usd,
         max_minutes=max_minutes,
         evidence=evidence_origins(environment, target_scenario_keys),
         variations_pending=variations,
         allowed_models=allowed,
         reply_latency_margin_pct=(
-            MARGIN_PCT_DEFAULT
+            constraints.reply_latency_margin_pct
             if reply_latency_margin_pct is None
             else reply_latency_margin_pct
         ),
-        cost_margin_pct=MARGIN_PCT_DEFAULT
-        if cost_margin_pct is None
-        else cost_margin_pct,
+        cost_margin_pct=(
+            constraints.cost_margin_pct if cost_margin_pct is None else cost_margin_pct
+        ),
         cost_limit_usd=cost_limit_usd,
         observes_models=bool(seen),
         meters_agent_cost=bool(usage),
@@ -320,6 +339,7 @@ def launch_fix_run(
         base_version_id=base_version_id,
         request=request.model_dump(mode="json"),
         user=user,
+        seen_models=seen,
         notify_user_ids=notify_user_ids,
     )
 
@@ -615,11 +635,29 @@ def create_fix_run(
     attempt_of: AgentFixRun | None = None,
     engine_notes: dict[str, Any] | None = None,
     fix_run_id: Any = None,
+    seen_models: Sequence[str] | None = None,
     notify_user_ids: Sequence[str] = (),
 ) -> AgentFixRun:
     """The new fix, its workflow started once it is committed; one active fix per environment.
     ``fix_run_id`` is the id when the caller stored the fix's objects before it exists."""
     environment = source_run.environment
+    parsed = FixRequest.model_validate(request)
+    agent = agent_for_version(base_version_id) or agent_for_environment(environment)
+    resolved_seen = (
+        list(seen_models)
+        if seen_models is not None
+        else (
+            models_called(source_run_usage(source_run)) if parsed.allowed_models else []
+        )
+    )
+    enforce_agent_epoch_constraints(
+        agent,
+        surfaces=parsed.surfaces,
+        locked_paths=parsed.locked_paths,
+        allowed_models=parsed.allowed_models,
+        seen_models=resolved_seen,
+    )
+    snapshot = deepcopy(request)
     try:
         with transaction.atomic():
             fix_run = AgentFixRun.no_workspace_objects.create(
@@ -633,7 +671,7 @@ def create_fix_run(
                 retried_from=retried_from,
                 attempt_of=attempt_of,
                 created_by=user,
-                request=request,
+                request=snapshot,
                 engine_notes=engine_notes,
                 notify_user_ids=dedupe_notify_user_ids(notify_user_ids),
             )

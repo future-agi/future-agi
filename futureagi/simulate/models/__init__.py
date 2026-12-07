@@ -1,4 +1,8 @@
-from .agent_definition import AgentDefinition, ProviderCredentials
+from .agent_definition import (
+    AgentDefinition,
+    AgentEpochConstraint,
+    ProviderCredentials,
+)
 from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
@@ -11,6 +15,7 @@ from .agent_setup import (
     AgentTool,
     AgentVersionSetup,
 )
+from .agent_skill import AgentVersionSkill
 from .agent_version import AgentVersion
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
@@ -111,6 +116,7 @@ __all__ = [
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
+    "AgentEpochConstraint",
     "ProviderCredentials",
     "AgentOptimiser",
     "AgentOptimiserRun",
@@ -118,6 +124,7 @@ __all__ = [
     "AgentPromptOptimiserRunStep",
     "AgentScan",
     "AgentVersion",
+    "AgentVersionSkill",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
     "AgentTool",

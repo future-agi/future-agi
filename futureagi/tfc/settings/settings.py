@@ -1825,6 +1825,9 @@ SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
+SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY", "500") or "500"
+)
 
 # Lets an organization turn back on an account turned off before deactivation
 # sources were recorded, when it holds the account's only membership.

@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0153_rl_session_delete_tried_at"),
+        ("simulate", "0155_agent_epoch_constraints"),
     ]
 
     operations = [

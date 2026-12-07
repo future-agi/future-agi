@@ -12,7 +12,7 @@ import simulate.models.run_share_link
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0159_run_stop_record"),
+        ("simulate", "0161_run_stop_record"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

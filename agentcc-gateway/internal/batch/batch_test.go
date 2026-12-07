@@ -448,3 +448,42 @@ func TestBatchCompletedAt(t *testing.T) {
 		t.Fatal("CompletedAt should be after CreatedAt")
 	}
 }
+
+// A failed request's error is kept with the batch and served until it
+// expires; it keeps the diagnosis without a provider credential the upstream
+// quoted back.
+func TestErrorResultsOmitProviderCredential(t *testing.T) {
+	configKey := "batch-config-credential-" + strings.Repeat("1", 16)
+	shapedKey := "sk-proj-" + strings.Repeat("Nc6", 12)
+	models.AddConfigSecrets(configKey)
+
+	p := NewProcessor(func(_ context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		return nil, nil, errors.New("invalid key " + configKey + " or " + shapedKey)
+	})
+	b := p.Submit(makeRequests(1), 1)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		b2, _ := p.Get(b.ID)
+		if b2.GetStatus() == "completed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	b, _ = p.Get(b.ID)
+	results := b.GetResults()
+	if len(results) != 1 || results[0] == nil || results[0].Status != "error" {
+		t.Fatalf("want one error result, got %+v", results)
+	}
+	got := results[0].Error
+	if strings.Contains(got, configKey) {
+		t.Error("the configured credential reached the batch result")
+	}
+	if strings.Contains(got, shapedKey) {
+		t.Error("the key-shaped token reached the batch result")
+	}
+	if !strings.Contains(got, "invalid key") {
+		t.Errorf("the batch result lost its diagnosis: %q", got)
+	}
+}

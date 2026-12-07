@@ -6,7 +6,7 @@ platform backend, Temporal runner workers, and the Agent Learning Kit (ALK)
 hosted sandbox runtime.
 
 > **Runbook status:** Grounded in the merged Simulation Live View implementation
-> on `feat/live-view` (migrations `0154`..`0161`, `api_contracts/harness/live-view.md`,
+> on `feat/live-view` (migrations `0156`..`0163`, `api_contracts/harness/live-view.md`,
 > and `api_contracts/harness/outbound-channels.md` v1.4). Every migration filename,
 > column/table name, Python helper, Redis cache prefix, close code, Temporal schedule,
 > and structured log event in this runbook is verified against HEAD.
@@ -61,23 +61,23 @@ green.
 
 ### Gate G2 — Production Backend Ingestion Readiness (`LV-B1`)
 
-- [ ] Additive Live View migrations (`0154`..`0161`) applied cleanly in **both US and EU production**:
-      - `futureagi/simulate/migrations/0154_live_view_event_ingestion.py`:
+- [ ] Additive Live View migrations (`0156`..`0163`) applied cleanly in **both US and EU production**:
+      - `futureagi/simulate/migrations/0156_live_view_event_ingestion.py`:
         - `simulate_hosted_harness_attempt.last_guest_event_at` (`TIMESTAMPTZ NULL`)
         - `simulate_hosted_harness_event.live_seq` (`BIGINT NULL`, no `CHECK` constraint so `ADD COLUMN` is metadata-only)
         - `simulate_hosted_harness_job.live_event_seq` (`BIGINT NOT NULL DEFAULT 0`, no `CHECK` constraint)
-      - `futureagi/simulate/migrations/0155_hosted_harness_event_live_indexes.py` (`idx_hevent_attempt_live_seq`, `idx_hevent_attempt_scen_lseq`, `idx_hevent_prunable_created`)
-      - `futureagi/simulate/migrations/0156_call_execution_snapshot_customer_call_id.py` (`simulate_call_execution_snapshot.customer_call_id`)
-      - `futureagi/simulate/migrations/0157_simulation_run_group.py` (`simulate_run_group`)
-      - `futureagi/simulate/migrations/0158_hostedharnessjob_run_group_index.py` (`idx_hjob_run_group`)
-      - `futureagi/simulate/migrations/0159_run_stop_record.py` (`simulate_run_stop_record`)
-      - `futureagi/simulate/migrations/0160_simulation_run_share_link.py` (`simulate_run_share_link`)
-      - `futureagi/simulate/migrations/0161_hosted_harness_attempt_uploaded_tool_traces.py`
-      - **Concurrent index recovery (`0155`/`0158`):** `0155` creates three indexes in one `atomic = False` migration and Django records the migration only after all three complete. An interruption after the first or second index completes leaves already-finished `VALID` indexes (not only `INVALID` ones) that fail a rerun with `relation already exists`. Before rerunning `migrate` after any interrupted `0155` run, drop all three `0155` index names whether valid or invalid:
+      - `futureagi/simulate/migrations/0157_hosted_harness_event_live_indexes.py` (`idx_hevent_attempt_live_seq`, `idx_hevent_attempt_scen_lseq`, `idx_hevent_prunable_created`)
+      - `futureagi/simulate/migrations/0158_call_execution_snapshot_customer_call_id.py` (`simulate_call_execution_snapshot.customer_call_id`)
+      - `futureagi/simulate/migrations/0159_simulation_run_group.py` (`simulate_run_group`)
+      - `futureagi/simulate/migrations/0160_hostedharnessjob_run_group_index.py` (`idx_hjob_run_group`)
+      - `futureagi/simulate/migrations/0161_run_stop_record.py` (`simulate_run_stop_record`)
+      - `futureagi/simulate/migrations/0162_simulation_run_share_link.py` (`simulate_run_share_link`)
+      - `futureagi/simulate/migrations/0163_hosted_harness_attempt_uploaded_tool_traces.py`
+      - **Concurrent index recovery (`0157`/`0160`):** `0157` creates three indexes in one `atomic = False` migration and Django records the migration only after all three complete. An interruption after the first or second index completes leaves already-finished `VALID` indexes (not only `INVALID` ones) that fail a rerun with `relation already exists`. Before rerunning `migrate` after any interrupted `0157` run, drop all three `0157` index names whether valid or invalid:
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_live_seq";`
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_scen_lseq";`
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_prunable_created";`
-        Similarly, after any interrupted `0158` run, drop its index whether valid or invalid before rerunning `migrate`:
+        Similarly, after any interrupted `0160` run, drop its index whether valid or invalid before rerunning `migrate`:
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hjob_run_group";`
 - [ ] Event ingestion allow-list (`_EVENT_TYPES` in
       `futureagi/simulate/services/hosted_harness_ingestion.py`) accepts all six
@@ -198,7 +198,7 @@ primary with a short statement timeout).
 #### Query 2.1: Post-G2 Schema Verification (US and EU Prod)
 
 Run in **both US and EU production** before cutting G3. Verifies the guest-liveness
-and per-run live sequence columns from `0154_live_view_event_ingestion.py` exist
+and per-run live sequence columns from `0156_live_view_event_ingestion.py` exist
 (expect **3 rows**):
 
 ```sql
@@ -773,7 +773,7 @@ or security containment event.
 2. **Roll web and ASGI/WebSocket deployments** so Django reloads settings on all
    pods.
 3. **Why zero DB rollback is needed:**
-   - All Live View migrations (`0154`..`0161`)
+   - All Live View migrations (`0156`..`0163`)
      are additive/nullable or defaulted.
    - Active runs keep executing and sealing result receipts normally; receipts
      remain the authoritative source for verdicts, evaluations, and billing.
