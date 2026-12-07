@@ -464,6 +464,10 @@ const AddProviderDialog = ({
   // opened them. Moving away from either needs the key typed again.
   const savedDestination = useRef(null);
 
+  // The timeout the dialog opened with. A saved value of 0 or below does not
+  // parse, but an edit that leaves its text alone sends it back unchanged.
+  const savedTimeout = useRef(null);
+
   const doFetchModels = useCallback(
     ({ providerName, url, key, format, prefix }) => {
       const seq = fetchSeqRef.current + 1;
@@ -565,6 +569,7 @@ const AddProviderDialog = ({
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
       setTimeoutVal(timeoutRaw != null ? String(timeoutRaw) : "");
+      savedTimeout.current = timeoutRaw != null ? Number(timeoutRaw) : null;
       // Stored negative concurrency already inherits the gateway's base limit.
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
@@ -791,6 +796,7 @@ const AddProviderDialog = ({
     offeredModels.current = new Set();
     storedKeyResult.current = null;
     savedDestination.current = null;
+    savedTimeout.current = null;
   };
 
   const handleClose = () => {
@@ -1026,7 +1032,17 @@ const AddProviderDialog = ({
   };
 
   const handleSave = () => {
-    const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
+    // An unchanged saved timeout of 0 or below goes back as it was. Leaving it
+    // out would not keep it: update-provider resets an omitted timeout.
+    const storedTimeout = savedTimeout.current;
+    const keepsStoredTimeout =
+      isEditMode &&
+      storedTimeout !== null &&
+      storedTimeout <= 0 &&
+      timeoutVal.trim() === String(storedTimeout);
+    const timeoutSeconds = keepsStoredTimeout
+      ? storedTimeout
+      : parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
       // scrollTo is missing in jsdom — never throw on a cosmetic scroll.
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });

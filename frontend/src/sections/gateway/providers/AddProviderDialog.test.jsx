@@ -205,6 +205,23 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config.default_timeout).toBe(30);
   });
 
+  it.each([0, -1])(
+    "keeps a saved timeout of %i on an edit that leaves it alone",
+    async (stored) => {
+      renderEditDialog({ default_timeout: stored, models: ["gpt-4o"] });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(screen.queryAllByText(/whole number of seconds/)).toHaveLength(0);
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+        default_timeout: stored,
+      });
+    },
+  );
+
   it.each([
     [-1, 0],
     [0, 0],
