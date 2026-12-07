@@ -68,7 +68,7 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 		}
 		r.providers[name] = p
 
-		attrs := []any{"name", name, "format", pcfg.APIFormat, "base_url", pcfg.BaseURL}
+		attrs := []any{"name", name, "format", pcfg.APIFormat, "base_url", models.RedactCredentials(pcfg.BaseURL)}
 		if IsLocalProvider(pcfg) {
 			attrs = append(attrs, "local", true)
 		}
@@ -455,7 +455,7 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	resp, err := client.Get(modelsURL)
 	if err != nil {
 		slog.Warn("auto-discover: failed to reach provider",
-			"provider", name, "url", modelsURL, "error", err)
+			"provider", name, "url", models.RedactCredentials(modelsURL), "error", models.RedactRequestError(err))
 		return nil
 	}
 	defer resp.Body.Close()
@@ -499,7 +499,7 @@ func connectivityCheck(name, baseURL, pathPrefix string) {
 	resp, err := client.Get(url)
 	if err != nil {
 		slog.Warn("connectivity check: provider unreachable (may start later)",
-			"provider", name, "url", url, "error", err)
+			"provider", name, "url", models.RedactCredentials(url), "error", models.RedactRequestError(err))
 		return
 	}
 	resp.Body.Close()

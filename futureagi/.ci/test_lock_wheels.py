@@ -461,7 +461,9 @@ class ImageWiringTest(unittest.TestCase):
             fetch.index("lock_wheels.py fetch"), fetch.index("name: e2e-lock-wheels\n")
         )
         self.assertIn("key: ${{ steps.lock-wheels.outputs.key }}", fetch)
-        self.assertNotIn("\n    needs:", fetch)  # beside changes, not after it
+        # Beside changes, not after it: only the runner pool choice comes first.
+        self.assertIn("\n    needs: queue-pool\n", fetch)
+        self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
         self.assertIn("\n    needs: [changes, lock-wheels]\n", shard)
         # Required only when the plan has a Distributed stack.

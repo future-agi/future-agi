@@ -48,7 +48,9 @@ from simulate.services.harness_usage import (
 )
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
+    STOPPED_WITH_RESULTS_MISSING,
     HostedHarnessError,
+    NothingToLaunch,
     begin_scenarios,
     create_hosted_job,
     provision_scenarios,
@@ -82,6 +84,7 @@ from simulate.services.hosted_harness_gateway import (
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
     attach_platform_simulator_secret_refs,
+    detect_source_api_key_reads,
     detect_source_api_keys,
     detect_source_connectors,
     detect_source_credentials,
@@ -1408,48 +1411,102 @@ def test_source_scan_does_not_require_adc_for_google_sdk_or_api_key_mode():
 
 
 def test_source_scan_lists_the_api_keys_the_code_reads():
-    names = detect_source_api_keys(
-        _source_tarball(
-            {
-                "agent.py": (
-                    '"""Swap to Claude: os.getenv("ANTHROPIC_API_KEY")."""\n'
-                    "import os\n"
-                    "# To use Claude instead, set ANTHROPIC_API_KEY.\n"
-                    "# c = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n"
-                    "client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])  # not os.getenv('XAI_API_KEY')\n"
-                    "register(api_key=os.getenv('FI_API_KEY'))\n"
-                    "port = os.environ['PORT']\n"
-                    "\n"
-                    "def build():\n"
-                    '    """Or os.environ.get(\'MISTRAL_API_KEY\')."""\n'
-                    "    return os.environ.get('TOGETHER_API_KEY')\n"
-                ),
-                "settings.py": (
-                    'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
-                ),
-                "server.ts": (
-                    "// const claude = process.env.ANTHROPIC_API_KEY;\n"
-                    "/* const mistral = process.env['MISTRAL_API_KEY']; */\n"
-                    'const url = "https://api.example.com/v1";\n'
-                    "const tts = process.env.CARTESIA_API_KEY;\n"
-                    'const stt = process.env["DEEPGRAM_API_KEY"];\n'
-                ),
-                ".env.example": "GEMINI_API_KEY=\nFI_SECRET_KEY=\n",
-                "README.md": "Set MISTRAL_API_KEY to use Mistral.\n",
-                "node_modules/sdk/index.js": "process.env.COHERE_API_KEY",
-            }
-        )
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                '"""Swap to Claude: os.getenv("ANTHROPIC_API_KEY")."""\n'
+                "import os\n"
+                "# To use Claude instead, set ANTHROPIC_API_KEY.\n"
+                "# c = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n"
+                "client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])  # not os.getenv('XAI_API_KEY')\n"
+                "register(api_key=os.getenv('FI_API_KEY'))\n"
+                "port = os.environ['PORT']\n"
+                "\n"
+                "def build():\n"
+                '    """Or os.environ.get(\'MISTRAL_API_KEY\')."""\n'
+                "    return os.environ.get('TOGETHER_API_KEY')\n"
+            ),
+            "settings.py": (
+                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+            ),
+            "server.ts": (
+                "// const claude = process.env.ANTHROPIC_API_KEY;\n"
+                "/* const mistral = process.env['MISTRAL_API_KEY']; */\n"
+                'const url = "https://api.example.com/v1";\n'
+                "const tts = process.env.CARTESIA_API_KEY;\n"
+                'const stt = process.env["DEEPGRAM_API_KEY"];\n'
+            ),
+            ".env.example": "GEMINI_API_KEY=\nFI_SECRET_KEY=\n",
+            "README.md": "Set MISTRAL_API_KEY to use Mistral.\n",
+            "node_modules/sdk/index.js": "process.env.COHERE_API_KEY",
+        }
     )
+    names = detect_source_api_keys(archive)
 
+    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
-        "FI_API_KEY",
-        "GROQ_API_KEY",
         "OPENAI_API_KEY",
-        "TOGETHER_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
+    # They are optional instead; comments and docstrings still don't count.
+    assert detect_source_api_key_reads(archive)[1] == [
+        "FI_API_KEY",
+        "GROQ_API_KEY",
+        "TOGETHER_API_KEY",
+    ]
+
+
+_LIVEKIT_GOOGLE_AGENT = (
+    "import os\n"
+    "from livekit.agents import AgentSession\n"
+    "from livekit.plugins import google\n"
+    "# A dead fallback: Vertex is used whenever it is configured.\n"
+    'GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")\n'
+    "llm = google.LLM({llm})\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("llm", "adc"),
+    [
+        ('model="gemini-2.0-flash", api_key=GEMINI_API_KEY', []),
+        (
+            'model="gemini-2.0-flash", vertexai=True',
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        ),
+    ],
+)
+def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
+    archive = _source_tarball(
+        {
+            "agent.py": _LIVEKIT_GOOGLE_AGENT.format(llm=llm),
+            ".env.example": (
+                "LIVEKIT_URL=\n"
+                "# For Vertex instead of an API key:\n"
+                "# GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json\n"
+            ),
+            "requirements.txt": "livekit-agents[google]~=1.0  # GOOGLE_APPLICATION_CREDENTIALS\n",
+        }
+    )
+
+    connectors, required_files, _scanned = detect_source_credentials(archive)
+
+    assert connectors == ["livekit"]
+    assert required_files == adc
+    assert detect_source_api_keys(archive) == []
+
+
+def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
+    for files in (
+        {"agent.py": "import google.auth\ncredentials, _ = google.auth.default()\n"},
+        {".env.example": "GOOGLE_APPLICATION_CREDENTIALS=\n"},
+    ):
+        _connectors, required_files, _scanned = detect_source_credentials(
+            _source_tarball(files)
+        )
+        assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], files
 
 
 def test_source_scan_reads_api_keys_only_within_the_agents_reach():
@@ -2272,6 +2329,352 @@ def test_daytona_launch_failure_enters_durable_retry_wait(organization):
     attempt.refresh_from_db()
     assert reconciled.state == HostedHarnessJob.State.RETRY_WAIT
     assert attempt.terminal_failure["code"] == "sandbox_launch_failed"
+
+
+def _counting_client(client):
+    """The client, with every create it is asked for recorded in ``client.created``."""
+    client.created = []
+    create = client.create
+
+    def counted(params, **kwargs):
+        client.created.append(params)
+        return create(params, **kwargs)
+
+    client.create = counted
+    return client
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("create_fails", [False, True])
+def test_stop_during_source_acquisition_creates_no_sandbox(
+    organization, monkeypatch, settings, create_fails
+):
+    settings.ALK_HOSTED_BUILDER_SESSION = False
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key="stop-launch")
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _counting_client(
+        _FailingDaytonaCreate() if create_fails else _Daytona()
+    )
+
+    def acquire(_acquirer, launching):
+        request_cancellation(launching, "user_canceled")
+        return b"source", launching.payload["source"]["commit_sha"]
+
+    monkeypatch.setattr(HostedSourceAcquirer, "acquire", acquire)
+    with pytest.raises(NothingToLaunch):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    # Nothing was provisioned or registered for the stopped job.
+    assert gateway.client.created == []
+    assert job.attempts.count() == 0
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CLEANING_UP
+
+    ended = gateway.cancel(job, reason="user_canceled", await_seal=True)
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    assert gateway.client.created == []
+    assert gateway.client.deleted is False
+    assert job.attempts.count() == 0
+
+
+@pytest.mark.django_db
+def test_stop_during_retry_wait_does_not_relaunch(organization, monkeypatch):
+    attempt = _delivered_run(organization, "stop-retry-wait", receipts=0)
+    job = attempt.job
+    attempt.terminal_stage = "failed"
+    attempt.save(update_fields=["terminal_stage"])
+    cleaned = record_cleanup(
+        attempt.id,
+        provider_ref=attempt.provider_ref,
+        verified_absent=True,
+        retry_pending=True,
+    )
+    assert cleaned.state == HostedHarnessJob.State.RETRY_WAIT
+    request_cancellation(job, "user_canceled")
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _counting_client(_Daytona())
+    acquired = []
+    monkeypatch.setattr(
+        HostedSourceAcquirer,
+        "acquire",
+        lambda *args: acquired.append(args) or (b"source", ""),
+    )
+    with pytest.raises(NothingToLaunch):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert acquired == []
+    assert gateway.client.created == []
+    assert job.attempts.count() == 1
+    ended = gateway.cancel(job, reason="user_canceled")
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    assert job.attempts.count() == 1
+
+
+@pytest.mark.django_db
+def test_canceled_job_without_an_attempt_registers_none(organization):
+    # The fallback cancel settled a job that never got an attempt; a launch still in
+    # flight must not register one over it.
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="canceled-bare"
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    ended = gateway.cancel(job, reason="user_canceled")
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    terminal_at = HostedHarnessJob.no_workspace_objects.get(id=job.id).terminal_at
+
+    with pytest.raises(NothingToLaunch):
+        register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example.com",
+            resume_launched=True,
+        )
+
+    job.refresh_from_db()
+    assert job.attempts.count() == 0
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert job.terminal_at == terminal_at
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("hang_up_fails", [False, True])
+def test_a_failed_hang_up_on_a_stop_without_a_sandbox_is_a_failed_cleanup(
+    organization, monkeypatch, hang_up_fails
+):
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key="stop-phone")
+    # A phone run against an agent's own endpoint: no sandbox, only a call to end.
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        payload={
+            **job.payload,
+            "source": {
+                "kind": "remote",
+                "endpoint": "https://agent.example.com",
+                "visibility": "public",
+            },
+            "agent": {
+                "connector": "phone",
+                "config": {"phone_number": "+15550100"},
+                "secret_refs": {},
+            },
+        }
+    )
+
+    def hang_up(_job):
+        if hang_up_fails:
+            raise RuntimeError("LiveKit temporarily unavailable")
+
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", hang_up
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+
+    ended = gateway.cancel(job, reason="user_canceled")
+
+    # The run ends either way; only a hang-up that went through confirms the call.
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert job.cancel_confirmed_by == (
+        HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED
+        if hang_up_fails
+        else HostedHarnessJob.CancelConfirmation.PROVIDER_CALL_ENDED
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stopped", [False, True])
+def test_begin_scenarios_does_not_write_running_over_a_stop(organization, stopped):
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key="stop-begin")
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sandbox-1"
+    ).attempt
+    provisioned = provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "Stopped run",
+            "personas": [
+                {"scenario_key": "scenario-1", "name": "one", "description": "one"},
+            ],
+        },
+    )
+    if stopped:
+        request_cancellation(job, "user_canceled")
+    attempt.job.refresh_from_db()
+
+    begin_scenarios(
+        attempt,
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["result"]["run_test_id"],
+            "scenario_keys": ["scenario-1"],
+        },
+    )
+
+    job.refresh_from_db()
+    # The execution is linked either way; a stopped job stays cleaning up.
+    assert job.test_execution_id is not None
+    assert job.state == (
+        HostedHarnessJob.State.CLEANING_UP
+        if stopped
+        else HostedHarnessJob.State.RUNNING
+    )
+
+
+@pytest.mark.django_db
+def test_stop_while_the_sandbox_is_created_keeps_the_stop(
+    organization, monkeypatch, settings
+):
+    settings.ALK_HOSTED_BUILDER_SESSION = False
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="stop-in-create"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+
+    def create_then_stop(params, **kwargs):
+        request_cancellation(job, "user_canceled")
+        return client.sandbox
+
+    client.create = create_then_stop
+    monkeypatch.setattr(HostedSourceAcquirer, "acquire", lambda *args: (b"source", ""))
+    attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    attempt.refresh_from_db()
+    job.refresh_from_db()
+    # The sandbox is on record and removed; the job is not reopened or started.
+    assert attempt.provider_ref == client.sandbox.id
+    assert attempt.state != HostedHarnessAttempt.State.RUNNING
+    assert client.deleted is True
+    assert job.state == HostedHarnessJob.State.CLEANING_UP
+
+    ended = gateway.cancel(job, reason="user_canceled")
+    assert ended.state == HostedHarnessJob.State.CANCELED
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stop_at", [None, "uploads", "prepare"])
+def test_a_stop_during_the_uploads_never_starts_the_guest(
+    organization, monkeypatch, stop_at
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"stop-in-uploads-{stop_at}"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    sandbox = client.sandbox
+    stops = []
+
+    def stop(point):
+        if point == stop_at and not stops:
+            stops.append(point)
+            request_cancellation(job, "user_canceled")
+
+    # The Stop lands after the sandbox is recorded: during the source upload (before
+    # the guest's token is issued), or while the uploads are unpacked (after it).
+    def upload_file(content, path):
+        if path == "/work/source.tar.gz":
+            stop("uploads")
+        _Filesystem.upload_file(sandbox.fs, content, path)
+
+    def exec_command(command, **kwargs):
+        if "tar -xzf /work/source.tar.gz" in command:
+            stop("prepare")
+        return _Process.exec(sandbox.process, command, **kwargs)
+
+    monkeypatch.setattr(sandbox.fs, "upload_file", upload_file)
+    monkeypatch.setattr(sandbox.process, "exec", exec_command)
+    asked = []
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._ask_harness_to_build",
+        lambda *args: asked.append(args),
+    )
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(b"archive", ""),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    attempt.refresh_from_db()
+    job.refresh_from_db()
+    if stop_at is None:
+        # Without a Stop the same launch starts the guest and asks for the build.
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert len(asked) == 1
+        return
+    assert stops == [stop_at]
+    # The sandbox is on record and removed; no guest started and no build was asked.
+    assert attempt.provider_ref == sandbox.id
+    assert attempt.state == HostedHarnessAttempt.State.PROVISIONING
+    assert attempt.terminal_failure is None
+    assert not hasattr(sandbox.process, "session_request")
+    assert asked == []
+    assert client.deleted is True
+    assert job.state == HostedHarnessJob.State.CLEANING_UP
+    capability_uploaded = "/run/futureagi/capabilities.json" in sandbox.fs.uploads
+    assert capability_uploaded == (stop_at == "prepare")
+
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", lambda _: None
+    )
+    ended = gateway.cancel(job, reason="user_canceled")
+    assert ended.state == HostedHarnessJob.State.CANCELED
+
+
+@pytest.mark.django_db
+def test_stop_during_teardown_of_a_completed_attempt_keeps_it_completed(
+    organization, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key="stop-completed")
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(b"archive", ""),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", lambda _: None
+    )
+    # An adaptation is completed by its guest's own ending: without one, a completed
+    # build with no saved scenarios would end FAILED and prove nothing here.
+    job.refresh_from_db()
+    metadata = {**(job.payload.get("metadata") or {}), "adaptation": {"mode": "run"}}
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        payload={**job.payload, "metadata": metadata}
+    )
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        terminal_event_received=True, terminal_stage="completed"
+    )
+
+    gateway.cancel(job, reason="user_canceled")
+
+    attempt.refresh_from_db()
+    job.refresh_from_db()
+    assert gateway.client.deleted is True
+    assert job.cancel_requested_at is not None
+    assert attempt.terminal_stage == "completed"
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    assert job.current_stage == "completed"
 
 
 @pytest.mark.django_db
@@ -3994,6 +4397,47 @@ def _delivered_run(
     return attempt
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("stop_first", [False, True])
+def test_stop_and_retryable_cleanup_cancel_the_run_in_either_order(
+    organization, stop_first
+):
+    attempt = _delivered_run(organization, "stop-retry-cleanup", receipts=0)
+    job = attempt.job
+    attempt.terminal_stage = "failed"
+    attempt.save(update_fields=["terminal_stage"])
+    if stop_first:
+        request_cancellation(job, "user_canceled")
+
+    cleaned = record_cleanup(
+        attempt.id,
+        provider_ref=attempt.provider_ref,
+        verified_absent=True,
+        retry_pending=True,
+    )
+    if stop_first:
+        assert cleaned.state == HostedHarnessJob.State.CANCELED
+    else:
+        assert cleaned.state == HostedHarnessJob.State.RETRY_WAIT
+        request_cancellation(job, "user_canceled")
+
+    # A verified sandbox needs no provider contact, including on a repeated Stop.
+    gateway = object.__new__(HostedHarnessGateway)
+    ended = gateway.cancel(job, reason="user_canceled")
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    replay = gateway.cancel(job, reason="user_canceled")
+    assert replay.terminal_at == ended.terminal_at
+    job.refresh_from_db()
+    assert job.current_stage == HostedHarnessJob.State.CANCELED
+    assert job.cancel_confirmed_at is not None
+    assert job.test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+    calls = CallExecution.objects.filter(test_execution_id=job.test_execution_id)
+    assert list(calls.values_list("status", flat=True)) == [
+        CallExecution.CallStatus.CANCELLED,
+        CallExecution.CallStatus.CANCELLED,
+    ]
+
+
 def _receive(attempt: HostedHarnessAttempt, execution: HostedHarnessExecution) -> None:
     HostedHarnessReceipt.no_workspace_objects.create(
         job_id=attempt.job_id,
@@ -4016,6 +4460,588 @@ def _deliver_terminal(attempt: HostedHarnessAttempt, stage: str) -> None:
         terminal_stage=stage,
         state=HostedHarnessAttempt.State.FINALIZING,
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("receipts", [2, 1], ids=["every-result-in", "one-missing"])
+def test_a_stop_after_the_guest_completed_keeps_it_completed_only_with_every_result(
+    organization, receipts
+):
+    attempt = _delivered_run(
+        organization, f"stop-completed-{receipts}", receipts=receipts
+    )
+    _deliver_terminal(attempt, "completed")
+    request_cancellation(attempt.job, "user_canceled")
+
+    job = record_cleanup(
+        attempt.id,
+        provider_ref=str(attempt.provider_ref),
+        verified_absent=True,
+        details={"provider": "test"},
+    )
+
+    attempt.refresh_from_db()
+    if receipts == 2:
+        assert job.state == HostedHarnessJob.State.COMPLETED
+        assert attempt.terminal_stage == "completed"
+        return
+    # A result never arrived: the Run is canceled with a reason, keeping the one in.
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert attempt.terminal_stage == "canceled"
+    assert attempt.terminal_reason == STOPPED_WITH_RESULTS_MISSING
+    assert attempt.state == HostedHarnessAttempt.State.CANCELED
+    assert HostedHarnessReceipt.no_workspace_objects.filter(job=job).count() == 1
+    calls = CallExecution.objects.filter(test_execution_id=job.test_execution_id)
+    assert sorted(calls.values_list("status", flat=True)) == sorted(
+        [CallExecution.CallStatus.COMPLETED, CallExecution.CallStatus.CANCELLED]
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lands", [True, False], ids=["lands", "never-lands"])
+def test_a_stop_after_the_guest_completed_waits_bounded_for_its_results(
+    organization, monkeypatch, settings, lands
+):
+    settings.HARNESS_CANCEL_SEAL_SECONDS = 10
+    attempt = _delivered_run(organization, f"stop-completed-wait-{lands}", receipts=1)
+    _deliver_terminal(attempt, "completed")
+    missing = HostedHarnessExecution.no_workspace_objects.get(
+        job_id=attempt.job_id, execution_key="scenario-2:0"
+    )
+    clock = {"t": 0.0}
+
+    def sleep(seconds):
+        clock["t"] += seconds
+        received = HostedHarnessReceipt.no_workspace_objects.filter(execution=missing)
+        if lands and not received.exists():
+            _receive(attempt, missing)
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", lambda _: None
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    # The offline spool holds nothing more: only live delivery can land the result.
+    monkeypatch.setattr(
+        gateway, "_recover_offline_delivery", lambda _attempt, **_kwargs: False
+    )
+    monkeypatch.setattr(
+        gateway,
+        "_delete_and_record",
+        lambda stopped, **_kwargs: record_cleanup(
+            stopped.id, provider_ref=str(stopped.provider_ref), verified_absent=True
+        ),
+    )
+
+    ended = gateway.cancel(attempt.job, reason="user_canceled", await_seal=True)
+
+    # The result that landed in the window is kept and the Run completes; with one
+    # still missing at the end of the window, the Run is canceled.
+    assert ended.state == (
+        HostedHarnessJob.State.COMPLETED if lands else HostedHarnessJob.State.CANCELED
+    )
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job_id=attempt.job_id)
+    assert receipts.count() == (2 if lands else 1)
+    assert clock["t"] == (2 if lands else 10)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("spooled", [2, 1], ids=["all-in-spool", "spool-lacks-one"])
+def test_a_stop_after_the_guest_completed_replays_its_offline_spool_first(
+    organization, monkeypatch, settings, spooled
+):
+    settings.HARNESS_CANCEL_SEAL_SECONDS = 10
+    attempt = _delivered_run(
+        organization, f"stop-completed-spool-{spooled}", receipts=0
+    )
+    _deliver_terminal(attempt, "completed")
+    rows = HostedHarnessExecution.no_workspace_objects.filter(job_id=attempt.job_id)
+    executions = list(rows.order_by("execution_key"))
+    clock = {"t": 0.0}
+
+    def sleep(seconds):
+        # Live delivery never lands: the results exist only in the offline spool.
+        clock["t"] += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", lambda _: None
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    order = []
+
+    def recover(stopped, *, within=None):
+        # Stands in for the spool replay: it ingests the receipts the spool holds.
+        order.append(("recover", within))
+        for execution in executions[:spooled]:
+            _receive(stopped, execution)
+        return True
+
+    def delete(stopped, **_kwargs):
+        order.append("delete")
+        return record_cleanup(
+            stopped.id, provider_ref=str(stopped.provider_ref), verified_absent=True
+        )
+
+    monkeypatch.setattr(gateway, "_recover_offline_delivery", recover)
+    monkeypatch.setattr(gateway, "_delete_and_record", delete)
+
+    ended = gateway.cancel(attempt.job, reason="user_canceled", await_seal=True)
+
+    # The spool is replayed once, inside the seal window, before the sandbox goes.
+    assert order == [("recover", 10.0), "delete"]
+    attempt.refresh_from_db()
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job_id=attempt.job_id)
+    assert receipts.count() == spooled
+    if spooled == 2:
+        assert ended.state == HostedHarnessJob.State.COMPLETED
+        assert attempt.terminal_stage == "completed"
+        assert clock["t"] == 0
+        return
+    # The spool lacked a result: the Run is canceled, keeping the one it held.
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    assert attempt.terminal_stage == "canceled"
+    assert attempt.terminal_reason == STOPPED_WITH_RESULTS_MISSING
+    assert clock["t"] == 10
+
+
+def test_offline_recovery_on_a_stop_stays_inside_its_window(monkeypatch):
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    calls = {}
+
+    def exec_(_command, **kwargs):
+        calls["exec"] = kwargs
+        return SimpleNamespace(exit_code=1)
+
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=exec_))
+
+    def get(_ref, request_timeout=None):
+        calls["get"] = request_timeout
+        return sandbox
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = SimpleNamespace(get=get)
+    attempt = SimpleNamespace(id="attempt-1", provider_ref="sandbox-1")
+
+    # No spool: nothing to replay, and each provider call was capped by the window.
+    assert gateway._recover_offline_delivery(attempt, within=30) is False
+    assert calls == {"get": 15, "exec": {"timeout": 30}}
+
+    # Less than a second left: no provider call is made at all.
+    calls.clear()
+    with pytest.raises(TimeoutError):
+        gateway._recover_offline_delivery(attempt, within=0.5)
+    assert calls == {}
+
+
+def _spool_archive(files: dict[str, bytes]) -> bytes:
+    """``files`` packed as the guest packs its spool: one gzipped tar."""
+    body = io.BytesIO()
+    with tarfile.open(fileobj=body, mode="w:gz") as archive:
+        for name, data in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return body.getvalue()
+
+
+def _windowed_recovery(monkeypatch, stream, *, max_artifact_bytes=0):
+    """A gateway whose spool exists and is served by ``stream(clock)``, on a fake
+    clock at 0, recording the timeout each provider call was given."""
+    clock = {"t": 0.0}
+    monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
+    timeouts = {}
+
+    def exec_(_command, **kwargs):
+        timeouts["exec"] = kwargs["timeout"]
+        return SimpleNamespace(exit_code=0, result="")
+
+    def download(_path, timeout=None):
+        timeouts["download"] = timeout
+        return stream(clock)
+
+    sandbox = SimpleNamespace(
+        process=SimpleNamespace(exec=exec_),
+        fs=SimpleNamespace(download_file_stream=download),
+    )
+
+    def get(_ref, request_timeout=None):
+        timeouts["get"] = request_timeout
+        return sandbox
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = SimpleNamespace(get=get)
+    attempt = SimpleNamespace(
+        id="attempt-1",
+        provider_ref="sandbox-1",
+        job=SimpleNamespace(max_artifact_bytes=max_artifact_bytes),
+    )
+    return gateway, attempt, clock, timeouts
+
+
+@pytest.mark.parametrize("stop", ["window", "size"])
+def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
+    pulled, closed = [], []
+
+    def stream(clock):
+        # A gzip header, then empty stored blocks without end: it inflates to
+        # nothing, so only the window or the byte cap can stop the download.
+        chunk = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
+        try:
+            while True:
+                if stop == "window":
+                    clock["t"] += 10  # A slow download: ten seconds a chunk.
+                pulled.append(len(chunk))
+                yield chunk
+                chunk = b"\x00\x00\x00\xff\xff" * 13107
+        finally:
+            closed.append(True)
+
+    gateway, attempt, clock, timeouts = _windowed_recovery(monkeypatch, stream)
+    for name in ("ingest_artifact", "ingest_event_batch", "ingest_manifest"):
+        monkeypatch.setattr(
+            f"simulate.services.hosted_harness_ingestion.{name}",
+            lambda *args, **kwargs: pytest.fail("a cut download must not replay"),
+        )
+
+    if stop == "window":
+        with pytest.raises(TimeoutError):
+            gateway._recover_offline_delivery(attempt, within=25)
+        # Every provider call, the download included, was capped by the window,
+        # and the stream stopped at the first chunk that arrived past it.
+        assert timeouts == {"get": 15, "exec": 25, "download": 25}
+        assert len(pulled) == 3
+        assert clock["t"] == 30
+    else:
+        with pytest.raises(HostedHarnessError) as error:
+            gateway._recover_offline_delivery(attempt, within=1000)
+        assert error.value.code == "offline_delivery_too_large"
+        # A window longer than every cap leaves the caps as they are, and the
+        # byte cap still stops the download at the first chunk past it.
+        assert timeouts == {"get": 15, "exec": 120, "download": 180}
+        max_bytes = 16 * 1024 * 1024
+        assert sum(pulled) - pulled[-1] <= max_bytes < sum(pulled)
+    assert closed == [True]
+
+
+# The spool's entries in replay order: two artifacts, 101 events in batches of 100
+# and 1, two receipts, the manifest.
+_SPOOL_ENTRIES = ["one", "two", 100, 1, "a", "b", "manifest"]
+
+
+@pytest.mark.parametrize(
+    "slow",
+    ["one", "two", 100, 1, "a", "b", None],
+    ids=[
+        "first-artifact",  # The check before each artifact stops the second.
+        "last-artifact",  # The check before reading the events file stops it.
+        "first-batch",  # The check before each batch stops the second.
+        "last-batch",  # The check before each receipt stops the first.
+        "first-receipt",  # The check before each receipt stops the second.
+        "last-receipt",  # Only the check before the manifest stops it.
+        "none",
+    ],
+)
+def test_offline_replay_on_a_stop_ends_with_its_window(monkeypatch, slow):
+    files = {}
+    for digest in ("one", "two"):
+        files[f"outbound-spool/artifacts/{digest}.json"] = json.dumps(
+            {"digest": digest, "kind": "log", "size": 1, "content_type": "text/plain"}
+        ).encode()
+        files[f"outbound-spool/artifacts/{digest}.bin"] = b"x"
+    events_name = "outbound-spool/events.spool.jsonl"
+    events = (json.dumps({"sequence": n}) for n in range(101))
+    files[events_name] = "\n".join(events).encode()
+    files["outbound-spool/receipts/a.json"] = b'{"scenario_key":"a"}'
+    files["outbound-spool/receipts/b.json"] = b'{"scenario_key":"b"}'
+    files["outbound-spool/manifest.json"] = b'{"digest":"manifest"}'
+    archive = _spool_archive(files)
+    gateway, attempt, clock, _ = _windowed_recovery(
+        monkeypatch, lambda _clock: iter([archive]), max_artifact_bytes=1024 * 1024
+    )
+    replayed, opened = [], []
+
+    def ran(entry):
+        replayed.append(entry)
+        if entry == slow:
+            clock["t"] = 31  # This ingestion runs past the 30 second window.
+
+    ingestion = "simulate.services.hosted_harness_ingestion"
+    monkeypatch.setattr(
+        f"{ingestion}.ingest_artifact", lambda *_args, digest, **_kwargs: ran(digest)
+    )
+    monkeypatch.setattr(
+        f"{ingestion}.ingest_event_batch", lambda _attempt, batch: ran(len(batch))
+    )
+    monkeypatch.setattr(
+        f"{ingestion}.ingest_result_receipt",
+        lambda _attempt, receipt, **_kwargs: ran(receipt["scenario_key"]),
+    )
+    monkeypatch.setattr(
+        f"{ingestion}.ingest_manifest", lambda *_args, **_kwargs: ran("manifest")
+    )
+    extract = tarfile.TarFile.extractfile
+
+    def extractfile(self, member):
+        opened.append(member.name)
+        return extract(self, member)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractfile", extractfile)
+
+    recovered = gateway._recover_offline_delivery(attempt, within=30)
+
+    # The entry in progress when the window ends finishes; no later entry starts,
+    # the manifest included, and a cut replay reports the spool as not recovered.
+    cut = len(_SPOOL_ENTRIES) if slow is None else _SPOOL_ENTRIES.index(slow) + 1
+    assert replayed == _SPOOL_ENTRIES[:cut]
+    assert recovered is (slow is None)
+    # Ended during the artifacts, the replay never even reads the events file.
+    assert (events_name in opened) is (slow not in ("one", "two"))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("slow", ["scenario-1", "scenario-2"], ids=["first", "last"])
+def test_a_spool_replay_cut_by_its_window_cancels_only_with_a_result_missing(
+    organization, monkeypatch, settings, slow
+):
+    settings.HARNESS_CANCEL_SEAL_SECONDS = 10
+    attempt = _delivered_run(organization, "stop-completed-slow-spool", receipts=0)
+    _deliver_terminal(attempt, "completed")
+    executions = {
+        execution.source_scenario.scenario_key: execution
+        for execution in HostedHarnessExecution.no_workspace_objects.filter(
+            job_id=attempt.job_id
+        ).select_related("source_scenario")
+    }
+    archive = _spool_archive(
+        {
+            f"outbound-spool/receipts/{key}.json": json.dumps(
+                {"scenario_key": key}
+            ).encode()
+            for key in sorted(executions)
+        }
+        | {"outbound-spool/manifest.json": b'{"digest":"manifest"}'}
+    )
+    clock = {"t": 0.0}
+
+    def sleep(seconds):
+        # Live delivery never lands: the results exist only in the offline spool.
+        clock["t"] += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", lambda _: None
+    )
+    order = []
+
+    def receipt(stopped, body, **_kwargs):
+        # Stands in for ingestion: it saves the result; the slow one then runs past
+        # the window.
+        order.append(body["scenario_key"])
+        _receive(stopped, executions[body["scenario_key"]])
+        if body["scenario_key"] == slow:
+            clock["t"] += 11
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.ingest_result_receipt", receipt
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.ingest_manifest",
+        lambda *args, **kwargs: pytest.fail("a cut replay must not seal the spool"),
+    )
+    warned = []
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.logger.warning",
+        lambda message, *_args, **_kwargs: warned.append(message),
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.client.sandbox.fs.download_file_stream = lambda path, timeout=None: iter(
+        [archive]
+    )
+
+    def delete(stopped, **_kwargs):
+        order.append("delete")
+        return record_cleanup(
+            stopped.id, provider_ref=str(stopped.provider_ref), verified_absent=True
+        )
+
+    monkeypatch.setattr(gateway, "_delete_and_record", delete)
+
+    ended = gateway.cancel(attempt.job, reason="user_canceled", await_seal=True)
+
+    # The real spool recovery ran inside the seal window and stopped replaying when
+    # it ended, the manifest never replayed, and no seal wait follows the spent
+    # window.
+    assert clock["t"] == 11
+    attempt.refresh_from_db()
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job_id=attempt.job_id)
+    kept = sorted(receipts.values_list("execution__execution_key", flat=True))
+    timed_out = "hosted_cancel_seal_timeout attempt=%s" in warned
+    if slow == "scenario-2":
+        # Only the manifest was cut: no result is missing, so the Stop is the normal
+        # cleanup of a completed Run, and the seal did not time out.
+        assert order == ["scenario-1", "scenario-2", "delete"]
+        assert kept == ["scenario-1:0", "scenario-2:0"]
+        assert ended.state == HostedHarnessJob.State.COMPLETED
+        assert attempt.terminal_stage == "completed"
+        assert not timed_out
+        return
+    # The result it never replayed is missing, so the Run is canceled with the one
+    # it kept.
+    assert order == ["scenario-1", "delete"]
+    assert kept == ["scenario-1:0"]
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    assert attempt.terminal_stage == "canceled"
+    assert attempt.terminal_reason == STOPPED_WITH_RESULTS_MISSING
+    assert timed_out
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fails", ["lookup", "tar", "download", "replay"])
+def test_a_spool_recovery_that_raises_on_a_stop_still_cancels_the_run(
+    organization, monkeypatch, settings, caplog, fails
+):
+    settings.HARNESS_CANCEL_SEAL_SECONDS = 10
+    # The first result arrived live; the second exists only in the offline spool.
+    attempt = _delivered_run(organization, f"stop-spool-raises-{fails}", receipts=1)
+    _deliver_terminal(attempt, "completed")
+    archive = _spool_archive(
+        {
+            "outbound-spool/receipts/scenario-2.json": b'{"scenario_key":"scenario-2"}',
+            "outbound-spool/manifest.json": b'{"digest":"manifest"}',
+        }
+    )
+    clock = {"t": 0.0}
+
+    def sleep(seconds):
+        # Live delivery never lands the second result.
+        clock["t"] += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", lambda _: None
+    )
+    raised = []
+
+    def fail(where):
+        # An unexpected error whose text carries a token and a phone number.
+        raised.append(where)
+        raise RuntimeError("Bearer sk-live-0123456789 caller +15551234567")
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    sandbox = gateway.client.sandbox
+    get, exec_ = gateway.client.get, sandbox.process.exec
+
+    def lookup(ref, request_timeout=None):
+        # Only the recovery's lookup carries a timeout; the Stop's own does not.
+        if fails == "lookup" and request_timeout is not None:
+            fail("lookup")
+        return get(ref, request_timeout=request_timeout)
+
+    def pack(command, **kwargs):
+        if fails == "tar" and "tar -czf" in command:
+            fail("tar")
+        return exec_(command, **kwargs)
+
+    def download(_path, timeout=None):
+        if fails == "download":
+            fail("download")
+        return iter([archive])
+
+    gateway.client.get = lookup
+    sandbox.process.exec = pack
+    sandbox.fs.download_file_stream = download
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.ingest_result_receipt",
+        lambda *_args, **_kwargs: fail("replay"),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.ingest_manifest",
+        lambda *args, **kwargs: pytest.fail("a failed replay must not seal the spool"),
+    )
+    order = []
+
+    def delete(stopped, **_kwargs):
+        order.append("delete")
+        return record_cleanup(
+            stopped.id, provider_ref=str(stopped.provider_ref), verified_absent=True
+        )
+
+    monkeypatch.setattr(gateway, "_delete_and_record", delete)
+    caplog.set_level("DEBUG")
+
+    ended = gateway.cancel(attempt.job, reason="user_canceled", await_seal=True)
+
+    # The recovery raised once, and the Stop still completed: the live wait ran its
+    # whole window after it, the sandbox was deleted, and the Run is canceled for
+    # the missing result, keeping the one that arrived.
+    assert raised == [fails]
+    assert clock["t"] == 10
+    assert order == ["delete"]
+    attempt.refresh_from_db()
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job_id=attempt.job_id)
+    kept = sorted(receipts.values_list("execution__execution_key", flat=True))
+    assert kept == ["scenario-1:0"]
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    assert attempt.terminal_stage == "canceled"
+    assert attempt.terminal_reason == STOPPED_WITH_RESULTS_MISSING
+    # The failure is logged by its type alone: neither the error's text nor a
+    # traceback, which could carry a token or the guest's data.
+    assert "hosted stop spool recovery failed" in caplog.text
+    assert "error=RuntimeError" in caplog.text
+    assert "sk-live" not in caplog.text
+    assert "5551234567" not in caplog.text
+    gateway_records = [
+        record
+        for record in caplog.records
+        if record.name == "simulate.hosted_harness_gateway"
+    ]
+    assert not any(record.exc_info for record in gateway_records)
+
+
+@pytest.mark.django_db
+def test_a_failed_phone_hang_up_on_a_stop_in_retry_backoff_still_cancels_the_run(
+    organization, monkeypatch
+):
+    attempt = _delivered_run(organization, "stop-retry-wait-hang-up", receipts=0)
+    job = attempt.job
+    attempt.terminal_stage = "failed"
+    attempt.save(update_fields=["terminal_stage"])
+    cleaned = record_cleanup(
+        attempt.id,
+        provider_ref=attempt.provider_ref,
+        verified_absent=True,
+        retry_pending=True,
+    )
+    assert cleaned.state == HostedHarnessJob.State.RETRY_WAIT
+    hang_ups = []
+
+    def hang_up(_job):
+        hang_ups.append(_job.id)
+        raise RuntimeError("LiveKit temporarily unavailable")
+
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.cleanup_hosted_phone_rooms", hang_up
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+
+    ended = gateway.cancel(job, reason="user_canceled")
+
+    # The run is settled before the hang-up is tried, so its failure cannot leave the
+    # job cleaning up; the stop is recorded as a failed cleanup, not as ended.
+    assert hang_ups == [job.id]
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert job.cancel_confirmed_by == HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED
 
 
 def _exited_cleanly(monkeypatch) -> tuple[HostedHarnessGateway, dict]:

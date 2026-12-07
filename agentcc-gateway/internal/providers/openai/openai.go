@@ -975,15 +975,26 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
 
-	// Forward selected response headers.
+	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
+}
+
+// assistantsRelayHeaders are the upstream response headers an Assistants or
+// Vector Stores call hands back to the gateway. The account's organization
+// header is not among them: it describes the provider account, not the
+// response. x-request-id is handed back for the gateway's own logs; the
+// gateway answers the client with its own request id in its place.
+var assistantsRelayHeaders = []string{"openai-processing-ms", "openai-version", "x-request-id"}
+
+// assistantsResponseHeaders picks the relayed headers out of an upstream
+// response's headers.
+func assistantsResponseHeaders(upstream http.Header) http.Header {
 	fwdHeaders := make(http.Header)
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-		if v := resp.Header.Get(key); v != "" {
+	for _, key := range assistantsRelayHeaders {
+		if v := upstream.Get(key); v != "" {
 			fwdHeaders.Set(key, v)
 		}
 	}
-
-	return respBody, resp.StatusCode, fwdHeaders, nil
+	return fwdHeaders
 }
 
 // StreamAssistantsRequest forwards a streaming Assistants API request to OpenAI.
@@ -1036,15 +1047,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
 
-	// Forward selected response headers.
-	fwdHeaders := make(http.Header)
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-		if v := resp.Header.Get(key); v != "" {
-			fwdHeaders.Set(key, v)
-		}
-	}
-
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, fwdHeaders, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
 }
 
 // ProxyVectorStoresRequest forwards a Vector Stores API request (no OpenAI-Beta header).
@@ -1092,14 +1095,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
 
-	fwdHeaders := make(http.Header)
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-		if v := resp.Header.Get(key); v != "" {
-			fwdHeaders.Set(key, v)
-		}
-	}
-
-	return respBody, resp.StatusCode, fwdHeaders, nil
+	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
 }
 
 // Close releases resources.

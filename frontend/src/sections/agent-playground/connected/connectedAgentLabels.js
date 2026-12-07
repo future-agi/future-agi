@@ -1,4 +1,5 @@
 import { getChipConfig } from "src/components/scenarios/CustomCellRenderers/ChipCellRenderer";
+import { isLiveKitProvider } from "src/sections/agents/constants";
 
 // Cell text for the Connected agents table. Known values get their proper
 // spelling; anything else the API sends is shown humanised, never dropped.
@@ -86,13 +87,16 @@ export const modalityIcon = ({ modality, direction }) => {
 };
 
 export const sourceLabel = (source) =>
-  source ? SOURCE_LABELS[source] || humanize(source) : EMPTY;
+  source
+    ? SOURCE_LABELS[isLiveKitProvider(source) ? "livekit" : source] ||
+      humanize(source)
+    : EMPTY;
 
 export const isProviderSource = (source) =>
   source === "vapi" || source === "retell";
 
 export const isPlatformSource = (source) =>
-  isProviderSource(source) || source === "phone" || source === "livekit";
+  isProviderSource(source) || source === "phone" || isLiveKitProvider(source);
 
 export const tracingProjectLabel = ({ observeProject, source }) => {
   if (source === "phone") return { text: EMPTY, id: null, empty: true };

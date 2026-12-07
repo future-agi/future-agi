@@ -62,7 +62,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
-from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
@@ -1823,7 +1822,10 @@ class UserViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         try:
-            from accounts.models.organization_membership import OrganizationMembership
+            from accounts.models.organization_membership import (
+                OrganizationMembership,
+                org_admin_q,
+            )
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]
@@ -1855,10 +1857,7 @@ class UserViewSet(viewsets.ModelViewSet):
                         organization_id=organization_id,
                         is_active=True,
                     )
-                    .filter(
-                        Q(level__gte=Level.ADMIN)
-                        | Q(level__isnull=True, role__in=["Admin", "Owner"])
-                    )
+                    .filter(org_admin_q())
                     .values_list("user_id", flat=True)
                 )
                 user_ids = list(explicit_workspace_user_ids) + list(

@@ -1,9 +1,13 @@
 """Find the newest saved dump for this checkout's migrate inputs.
 
-Only a dump that a Backend CI dev push of this repository saved, and only once
-the job that saved it has succeeded: never one from a fork, a pull request,
-another branch or another workflow. That job checks the dump before it saves
-it (a restore round trip, then a compare with a fresh migrate), so its success
+Only a dump that a trusted run of this repository saved, and only once the job
+that saved it has succeeded: never one from a fork or another workflow. Backend
+CI trusts its pushes and its pull requests whose head is this repository, on
+any branch: the migrate inputs are the whole key, and any writer can already
+change the workflow that saves it. A merge group is not trusted: it can hold a
+fork's pull request, and its run names this repository as its head anyway.
+E2E CI trusts its dev pushes only. The job that saves a dump checks it first
+(a restore round trip, then a compare with a fresh migrate), so its success
 vouches for the dump even while the rest of its run is still going or after
 another job of the run failed; no later job of the saving run checks it. The
 saving job is "Fresh migrate and database dump" in Backend CI and, in E2E CI,
@@ -18,11 +22,12 @@ green job whose control saved nothing does not vouch for a dump an earlier
 attempt left behind. A time that is missing or does not parse refuses it.
 
 Called once, by the plan job, which hands it to this run's jobs as a same-run
-artifact. Every job that restores it still checks the full recipe, and the
-control job checks it against a fresh migrate.
+artifact. On a miss the plan job migrates once itself and hands out that dump
+instead (database/seed.sh). Every job that restores it still checks the full
+recipe, and the control job checks it against a fresh migrate.
 
 E2E CI saves a dump of its own (.ci/e2e_db.py) and fetches it the same way:
---workflow names the workflow whose dev pushes are trusted, --name the dump.
+--workflow names the workflow whose runs are trusted, --name the dump.
 The dump's job is derived from the two; there is no flag for it.
 
 A miss says which kind it is: nothing saved under the key at all, or saved
@@ -54,8 +59,11 @@ E2E_KEY = re.compile(r"e2e-migrated-db-v\d+-([a-z]+)-[0-9a-f]{40}")
 CONTROL_SHARD = 3
 RECORD = frozenset({"checksums", "dump.sql.gz", "preseed", "recipe"})
 MAX_BYTES = 256 << 20
-# Newest first; a few runs are enough to skip a failed or cancelled push.
+# Newest first; a few runs are enough to skip a failed or cancelled one.
 CANDIDATES = 10
+# The events whose runs save a dump the workflow trusts, on any branch. Every
+# other workflow (E2E CI) trusts dev pushes only.
+ANY_BRANCH_EVENTS = {WORKFLOW: frozenset({"push", "pull_request"})}
 # Pages of 100 jobs read per run: a run of either workflow has well under 100.
 JOB_PAGES = 2
 TOOL = Path(__file__).with_name("db_dump.py")
@@ -175,11 +183,25 @@ def producer_problem(run, jobs, producer, artifact=None):
     return None
 
 
-def dev_push(run, repository, workflow=WORKFLOW):
-    """A push to dev of this repository by that workflow: its jobs are read."""
+def _any_branch(workflow):
+    return workflow in ANY_BRANCH_EVENTS
+
+
+def _trusted_event(run, workflow):
+    if _any_branch(workflow):
+        return run.get("event") in ANY_BRANCH_EVENTS[workflow]
+    return run.get("event") == "push" and run.get("head_branch") == "dev"
+
+
+def _who(workflow):
+    """The trusted runs, as the miss report names them."""
+    return "push or pull request" if _any_branch(workflow) else "dev push"
+
+
+def trusted_run(run, repository, workflow=WORKFLOW):
+    """A run of this repository by that workflow it trusts: its jobs are read."""
     return (
-        run["event"] == "push"
-        and run["head_branch"] == "dev"
+        _trusted_event(run, workflow)
         and run["path"] == workflow
         and (run.get("head_repository") or {}).get("full_name") == repository
         and (run.get("repository") or {}).get("full_name") == repository
@@ -189,25 +211,26 @@ def dev_push(run, repository, workflow=WORKFLOW):
 def eligible(
     run, repository, workflow=WORKFLOW, *, jobs=None, producer=None, artifact=None
 ):
-    """A dev push whose dump job succeeded, whether or not the run has finished.
+    """A trusted run whose dump job succeeded, finished or not.
 
     The run's own conclusion is not read: the dump's job vouches for it, and
     without its jobs (``jobs``), its name (``producer``) and the dump it saved
     (``artifact``) nothing does.
     """
     problem = producer_problem(run, jobs, producer, artifact)
-    return dev_push(run, repository, workflow) and problem is None
+    return trusted_run(run, repository, workflow) and problem is None
 
 
-def listed(artifact):
-    """Before any run lookup: an artifact of a dev run of this repository.
+def listed(artifact, workflow=WORKFLOW):
+    """Before any run lookup: an artifact of a run of this repository.
 
     Any run, a fork's included, can upload an artifact under this name; drop
-    those first so they cannot crowd the dev dumps out of CANDIDATES.
+    those first so they cannot crowd the trusted dumps out of CANDIDATES. The
+    repository ids are the fork check: a fork can name its branch anything.
     """
     run = artifact.get("workflow_run") or {}
     return (
-        run.get("head_branch") == "dev"
+        (_any_branch(workflow) or run.get("head_branch") == "dev")
         and run.get("repository_id") is not None
         and run.get("head_repository_id") == run.get("repository_id")
     )
@@ -222,10 +245,14 @@ def rejected(
     agree.
     """
     reasons = []
-    if run.get("event") != "push":
-        reasons.append("not a push")
-    if run.get("head_branch") != "dev":
-        reasons.append("not dev")
+    if _any_branch(workflow):
+        if run.get("event") not in ANY_BRANCH_EVENTS[workflow]:
+            reasons.append("not a push or pull request")
+    else:
+        if run.get("event") != "push":
+            reasons.append("not a push")
+        if run.get("head_branch") != "dev":
+            reasons.append("not dev")
     if run.get("path") != workflow:
         reasons.append("other workflow")
     if (run.get("head_repository") or {}).get("full_name") != repository:
@@ -240,7 +267,7 @@ def rejected(
     return reasons
 
 
-def dropped(artifact, name):
+def dropped(artifact, name, workflow=WORKFLOW):
     """Why a listed artifact's run was never looked up: listing fields only."""
     origin = artifact.get("workflow_run")
     origin = origin if isinstance(origin, dict) else {}
@@ -249,7 +276,7 @@ def dropped(artifact, name):
         reasons.append("other name")
     if artifact.get("expired"):
         reasons.append("expired")
-    if origin.get("head_branch") != "dev":
+    if not _any_branch(workflow) and origin.get("head_branch") != "dev":
         reasons.append("not dev")
     if origin.get("repository_id") is None or origin.get(
         "head_repository_id"
@@ -303,7 +330,7 @@ def miss(name, workflow, repository, listing, looked_up):
                 (
                     f"### Database dump: no artifact for `{key}`",
                     "",
-                    f"No `{trusted}` dev push has saved a dump under these"
+                    f"No `{trusted}` {_who(workflow)} has saved a dump under these"
                     " migrate inputs, or it was deleted. Shards migrate from zero.",
                     "",
                     "",
@@ -322,14 +349,19 @@ def miss(name, workflow, repository, listing, looked_up):
         for a, run, jobs in looked_up
     ]
     seen = {id(row[0]) for row in looked_up}
-    rows += [_row(a, None, dropped(a, name)) for a in everything if id(a) not in seen]
+    rows += [
+        _row(a, None, dropped(a, name, workflow))
+        for a in everything
+        if id(a) not in seen
+    ]
     count = len(everything)
     found = f"{count} candidate artifact{'' if count == 1 else 's'}"
     lines = [
         f"### Database dump: none eligible for `{key}`",
         "",
-        f"{found} under these migrate inputs; none from a `{trusted}` dev push"
-        " of this repository whose dump job succeeded. Shards migrate from zero.",
+        f"{found} under these migrate inputs; none from a `{trusted}`"
+        f" {_who(workflow)} of this repository whose dump job succeeded."
+        " Shards migrate from zero.",
     ]
     total = listing.get("total_count")
     if type(total) is int and total > count:
@@ -428,7 +460,7 @@ def fetch(destination, workflow=WORKFLOW, name=None):
         (
             a
             for a in listing["artifacts"]
-            if a["name"] == name and not a["expired"] and listed(a)
+            if a["name"] == name and not a["expired"] and listed(a, workflow)
         ),
         key=lambda a: (a["created_at"], a["id"]),
         reverse=True,
@@ -438,10 +470,10 @@ def fetch(destination, workflow=WORKFLOW, name=None):
     for artifact in artifacts[:CANDIDATES]:
         run_id = int(artifact["workflow_run"]["id"])
         run = json.loads(api(f"{root}/runs/{run_id}"))
-        # One more read, and only for a dev push its dump job could vouch for.
+        # One more read, and only for a trusted run its dump job could vouch for.
         jobs = (
             read_jobs(root, run_id)
-            if producer is not None and dev_push(run, repository, workflow)
+            if producer is not None and trusted_run(run, repository, workflow)
             else None
         )
         if eligible(
@@ -455,7 +487,7 @@ def fetch(destination, workflow=WORKFLOW, name=None):
         raise FetchError("saved dump archive too large")
     raw = api(f"{root}/artifacts/{int(artifact['id'])}/zip")
     recipe = unpack(raw, artifact["digest"], name, destination)
-    return recipe, f"dev run `{run['id']}` (`{artifact['digest']}`)"
+    return recipe, f"run `{run['id']}` (`{artifact['digest']}`)"
 
 
 def main(destination, workflow=WORKFLOW, name=None):
