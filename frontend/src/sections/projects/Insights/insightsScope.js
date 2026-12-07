@@ -308,6 +308,64 @@ export function sampleSentence({
   return `Analysing ${kind} of ${formatCount(size)} of ${totalText} ${word}`;
 }
 
+/**
+ * The sample picker's tooltip: "Reads 2% of them, picked at random", or
+ * "Reads every one". Rows handed over are sampled evenly across them. Empty
+ * while the total isn't known, or is still being counted past the sample.
+ */
+export function sampleShareTip({
+  total,
+  isLowerBound,
+  sampleSize,
+  handedOver = false,
+}) {
+  if (!Number.isFinite(total) || total <= 0) return "";
+  if (total <= sampleSize) return isLowerBound ? "" : "Reads every one";
+  const share = (sampleSize / total) * 100;
+  // A sample short of everything never reads as 100%.
+  const percent =
+    share < 1
+      ? "under 1%"
+      : `${isLowerBound ? "at most " : ""}${Math.min(99, Math.round(share))}%`;
+  const how = handedOver ? "spread evenly" : "picked at random";
+  return `Reads ${percent} of them, ${how}`;
+}
+
+/** The topic a seed's rows came from: "Topics: Refunds" gives "Refunds". */
+export function seedTopic(seed) {
+  const match = /^Topics:\s*(.+)$/.exec(seed?.source || "");
+  return match ? match[1].trim() : "";
+}
+
+/**
+ * The scope in one line, its count first: "184,230 sessions" and
+ * " · Past 7D · 1 filter"; rows from a topic read " in topic Refunds", other
+ * rows handed over " from <source> · <label>", naming the source once.
+ */
+export function scopeHeadline({
+  unit,
+  total,
+  isLowerBound,
+  scopeText,
+  topic,
+  source,
+}) {
+  if (!Number.isFinite(total)) return null;
+  const count = `${formatCount(total)}${isLowerBound ? "+" : ""} ${unitWord(unit, total)}`;
+  const rest =
+    source && scopeText?.endsWith(` · ${source}`)
+      ? scopeText.slice(0, -` · ${source}`.length)
+      : scopeText;
+  const named = rest === source || Boolean(source?.endsWith(`: ${rest}`));
+  const label = rest && !named ? ` · ${rest}` : "";
+  const detail = topic
+    ? ` in topic ${topic}`
+    : source
+      ? ` from ${source}${label}`
+      : label;
+  return { count, detail };
+}
+
 export const effectiveSample = (total, sampleSize) =>
   Number.isFinite(total) ? Math.min(total, sampleSize) : sampleSize;
 

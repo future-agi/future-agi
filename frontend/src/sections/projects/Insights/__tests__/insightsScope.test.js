@@ -20,8 +20,11 @@ import {
   lastScope,
   reanchorScope,
   sampleSentence,
+  sampleShareTip,
   savedDateOption,
   scopeDateLabel,
+  scopeHeadline,
+  seedTopic,
   shownScopeLabel,
   spreadPick,
   storedScope,
@@ -296,6 +299,122 @@ describe("sampleSentence", () => {
         handedOver: true,
       }),
     ).toBe("Analysing an even sample of 300 of 1,200 traces");
+  });
+});
+
+describe("sampleShareTip", () => {
+  it("gives the share of the scope a random sample reads", () => {
+    expect(sampleShareTip({ total: 15000, sampleSize: 300 })).toBe(
+      "Reads 2% of them, picked at random",
+    );
+    expect(sampleShareTip({ total: 184230, sampleSize: 300 })).toBe(
+      "Reads under 1% of them, picked at random",
+    );
+    // Short of everything never rounds up to 100%.
+    expect(sampleShareTip({ total: 1001, sampleSize: 1000 })).toBe(
+      "Reads 99% of them, picked at random",
+    );
+  });
+
+  it("says when every row is read", () => {
+    expect(sampleShareTip({ total: 108, sampleSize: 300 })).toBe(
+      "Reads every one",
+    );
+  });
+
+  it("says a handed-over set is sampled evenly", () => {
+    expect(
+      sampleShareTip({ total: 1200, sampleSize: 300, handedOver: true }),
+    ).toBe("Reads 25% of them, spread evenly");
+  });
+
+  it("bounds the share while users are still being counted", () => {
+    expect(
+      sampleShareTip({ total: 1000, isLowerBound: true, sampleSize: 300 }),
+    ).toBe("Reads at most 30% of them, picked at random");
+    expect(
+      sampleShareTip({ total: 200, isLowerBound: true, sampleSize: 300 }),
+    ).toBe("");
+  });
+
+  it("says nothing before there is a count", () => {
+    expect(sampleShareTip({ total: undefined, sampleSize: 300 })).toBe("");
+    expect(sampleShareTip({ total: 0, sampleSize: 300 })).toBe("");
+  });
+});
+
+describe("scopeHeadline", () => {
+  it("puts the count before the scope", () => {
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 184230,
+        scopeText: "Past 7D · 1 filter",
+      }),
+    ).toEqual({ count: "184,230 sessions", detail: " · Past 7D · 1 filter" });
+    expect(
+      scopeHeadline({ unit: "users", total: 1000, isLowerBound: true }),
+    ).toEqual({ count: "1,000+ users", detail: "" });
+    expect(scopeHeadline({ unit: "traces", total: 1 }).count).toBe("1 trace");
+  });
+
+  it("reads rows from a topic as in that topic, others by their source", () => {
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        topic: "Refunds",
+        source: "Topics: Refunds",
+        scopeText: "Refunds",
+      }),
+    ).toEqual({ count: "12 sessions", detail: " in topic Refunds" });
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Instant eval: Was it resolved?",
+        scopeText: "No",
+      }).detail,
+    ).toBe(" from Instant eval: Was it resolved? · No");
+  });
+
+  it("keeps a handed-over label, naming the source once", () => {
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Weekly review",
+        scopeText: "Billing · Weekly review",
+      }).detail,
+    ).toBe(" from Weekly review · Billing");
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Weekly review",
+        scopeText: "Weekly review",
+      }).detail,
+    ).toBe(" from Weekly review");
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Instant eval: Was it resolved?",
+        scopeText: "Was it resolved?",
+      }).detail,
+    ).toBe(" from Instant eval: Was it resolved?");
+  });
+
+  it("has nothing to say before the count", () => {
+    expect(scopeHeadline({ unit: "sessions", total: undefined })).toBeNull();
+  });
+});
+
+describe("seedTopic", () => {
+  it("names the topic a seed came from", () => {
+    expect(seedTopic({ source: "Topics: Refunds" })).toBe("Refunds");
+    expect(seedTopic({ source: "Instant eval: Was it resolved?" })).toBe("");
+    expect(seedTopic(undefined)).toBe("");
   });
 });
 
