@@ -15,11 +15,21 @@ from common.utils.data_injection import (
 from evaluations.decision_models import has_decision_prefix, is_decision_model
 from model_hub.utils.jev_templates import binding_model
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
-from simulate.services.call_evidence import conversation_turns
+from simulate.services.call_evidence import conversation_turns, masked_secrets
 from simulate.services.harness_workers import WORKERS_KEY
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
 
 RECEIPT_KEY = "hosted_harness_receipt"
+# The call metadata this context reads; nothing else of it reaches the judge.
+_READ_KEYS = (
+    RECEIPT_KEY,
+    "row_data",
+    "call_channel",
+    "harness_scenario_key",
+    TRIAL_STATE_KEY,
+    WORLD_ACTIONS_KEY,
+    WORKERS_KEY,
+)
 
 # Bounds so one call never floods the judge; what is cut is counted.
 MAX_TOOL_CALLS = 60
@@ -114,7 +124,8 @@ def _sub_goals(receipt: Mapping[str, Any]) -> list[str]:
 
 def _tool_calls(provider_call_data: Any) -> tuple[list[dict[str, Any]], int]:
     livekit = _mapping(_mapping(provider_call_data).get("livekit"))
-    calls = _entries(livekit.get("tool_calls"))
+    # Masked as in the transcript before any clipping can split a secret past its pattern.
+    calls = _entries(masked_secrets(livekit.get("tool_calls")))
     shown = []
     for one in calls[:MAX_TOOL_CALLS]:
         kept = {field: one[field] for field in _TOOL_FIELDS if field in one}
@@ -282,7 +293,8 @@ def call_context_for(
         context.pop("phone_number")
         context.pop("recording_url")
         context.pop("overall_score")
-        context = _filled(context)
+        # Masked like the transcript, since a summary or error can quote a secret.
+        context = masked_secrets(_filled(context))
         turns, not_shown = _conversation(call_execution)
         if turns:
             context["transcript"] = turns
@@ -304,7 +316,11 @@ def harness_call_context(call: Any) -> dict[str, Any] | None:
     """The scenario context of one hosted harness call, or ``None`` for any other call."""
     if not is_harness_call(call):
         return None
-    metadata = _mapping(getattr(call, "call_metadata", None))
+    stored = _mapping(getattr(call, "call_metadata", None))
+    # Only what is read here, masked as in the transcript before any clipping can split a secret past its pattern.
+    metadata = _mapping(
+        masked_secrets({key: stored[key] for key in _READ_KEYS if key in stored})
+    )
     receipt = metadata[RECEIPT_KEY]
     channel = metadata.get("call_channel") or getattr(
         call, "simulation_call_type", None

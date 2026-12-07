@@ -332,6 +332,43 @@ def test_a_voice_call_sends_its_channel_but_no_recording():
     assert "recording_artifacts" not in harness
 
 
+def test_secrets_in_tool_calls_world_and_workers_are_masked_like_the_transcript():
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"
+    provider = {
+        "livekit": {
+            "tool_calls": [
+                {
+                    "name": "crm.lookup",
+                    "arguments": {"order": 1044, "api_key": "live-crm-key"},
+                    "result": f"connected with {key}",
+                }
+            ]
+        }
+    }
+    trial = {
+        "records": {
+            "changes": [
+                {"table": "users", "kind": "added", "after": {"password": "hunter22"}}
+            ]
+        }
+    }
+    workers = {"events": [{"kind": "handoff", "note": f"use {key}"}]}
+    call = _call(
+        _hosted(harness_trial_state=trial, harness_workers=workers),
+        provider,
+        error_message=f"auth failed for {key}",
+    )
+
+    context = call_context_for(call, ON, AGENT)
+    sent = json.dumps(context)
+
+    for secret in (key, "live-crm-key", "hunter22"):
+        assert secret not in sent
+    harness = context["harness"]
+    assert harness["tool_calls"][0]["arguments"]["order"] == 1044
+    assert harness["world"]["changes"][0]["table"] == "users"
+
+
 def test_what_a_call_did_not_record_is_left_out_never_an_error():
     # Only the call's own channel is known.
     bare = harness_call_context(_call({"hosted_harness_receipt": {}}))

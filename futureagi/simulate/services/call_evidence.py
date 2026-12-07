@@ -1245,6 +1245,11 @@ _SECRET_SHAPES = (
 )
 
 
+def masked_secrets(content: Any) -> Any:
+    """``content`` with its secrets masked, by the same rules as the call's transcript."""
+    return _mask(content)
+
+
 def _masked(content: Any) -> tuple[Any, tuple[str, ...]]:
     """``content`` with its secrets masked, and the mark when any was."""
     masked = _mask(content)
