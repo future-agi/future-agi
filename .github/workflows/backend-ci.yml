@@ -2,13 +2,14 @@ name: Backend CI
 
 on:
   pull_request:
-    # Only these three activity types. A run started by any other one (a body
-    # or title edit, a label) becomes this workflow's newest suite for the
-    # head commit, and GitHub then ignores the older suite's required check,
-    # so the PR cannot be enqueued (#4332, #4001). A retarget starts no run:
-    # the merge queue re-tests every dev merge, but a PR moved onto main is
-    # not re-tested until a push (see e2e/README.md).
-    types: [opened, synchronize, reopened]
+    # Only these activity types. A run started by any other one (a body or
+    # title edit, a label) becomes this workflow's newest suite for the head
+    # commit, and GitHub then ignores the older suite's required check, so the
+    # PR cannot be enqueued (#4332, #4001). A retarget starts no run: the merge
+    # queue re-tests every dev merge, but a PR moved onto main is not re-tested
+    # until a push (see e2e/README.md). A draft's runs skip the heavy jobs;
+    # ready_for_review starts the full run, which becomes the newest suite.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
   push:
     branches: [dev, main]
@@ -336,6 +337,17 @@ jobs:
             agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
           fi
           echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
+      # Draft pull requests: the plan above is unchanged, but the heavy jobs
+      # (plan, the shards and the other suites) carry the draft condition and
+      # skip. "Backend Tests Pass" still runs and fails on every draft's run,
+      # never skipped: its check sits on the head commit, which another pull
+      # request can share, and a skipped required check counts as passing.
+      # Marking the pull request ready for review starts a full run, which
+      # becomes the newest suite for the head commit.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::Backend Tests Pass fails and the backend suites are skipped while this pull request is a draft. Mark it ready for review to start the full run."
 
   update-safety:
     name: OSS migrations and unattended update safety
@@ -414,7 +426,7 @@ jobs:
     # is the newest one the timings job saved on a dev push, or the committed
     # .test_durations when there is none.
     needs: [changes, queue-pool]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     permissions:
       contents: read
       actions: read # read the dev timing and database dump artifacts
@@ -648,7 +660,7 @@ jobs:
     # are different values of the one variable, and each requires its own
     # fork check (gce_route.fork_check, queue-pool) to pass.
     needs: [changes, plan, shard-runner, queue-pool, gce]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted') }}
     permissions:
       contents: read
     # Hosted ubuntu-24.04 unless all of these hold: a merge group, in this
@@ -1003,7 +1015,7 @@ jobs:
     name: SAML multiworker races
     # plan: this run's verified lock wheels (en-core-web-sm).
     needs: [changes, plan, queue-pool]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     defaults:
@@ -1086,7 +1098,7 @@ jobs:
     # group: it can hold a fork's pull request (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env: *backend_database_env
@@ -1133,7 +1145,7 @@ jobs:
     name: Evaluator test setup and offline suite
     # plan: this run's verified lock wheels (en-core-web-sm).
     needs: [changes, plan, queue-pool]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     defaults:
@@ -1190,7 +1202,7 @@ jobs:
   extended-overlay:
     name: Extended overlay cloud tests
     needs: [changes, plan]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env: *backend_database_env
@@ -1952,6 +1964,9 @@ jobs:
         code-executor-base-pin,
         queue-pool,
       ]
+    # Never skipped, a draft's run included: a skipped required check counts
+    # as passing for every pull request on this head commit. On a draft the
+    # suites skipped, so the last step fails the gate.
     if: ${{ always() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -2038,3 +2053,8 @@ jobs:
             ([.plan, {result: shards($b)}, .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
               .["agentic-eval"], .["slim-smoke"]] | all(.result == ($b|status)))
           ' <<<"$NEEDS"
+      - name: Fail while the pull request is a draft
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "::error title=Draft pull request::The suites are skipped while this pull request is a draft. Mark it ready for review to run them."
+          exit 1
