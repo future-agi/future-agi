@@ -10,13 +10,19 @@ Two authentication modes:
 from __future__ import annotations
 
 import inspect
+import ipaddress
+import json
 import re
 import secrets
+import socket
+import time
 import uuid
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
-from asgiref.sync import async_to_sync
 from django.conf import settings
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -26,6 +32,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.services.url_safety import BLOCKED_PORTS, private_provider_urls_allowed
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.repositories import (
     CallExecutionRepository,
@@ -40,6 +47,15 @@ from simulate.services.agent_definition import (
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    HostNotResolved,
+    IPClass,
+    SsrfBlocked,
+    classify_ip,
+    run_before_deadline,
+    safe_fetch,
+)
 from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
@@ -573,6 +589,357 @@ class LiveCallListenerTokenView(APIView):
             )
 
 
+# ---------------------------------------------------------------------------
+# LiveKit credential check: the URL rules and the server calls
+# ---------------------------------------------------------------------------
+
+_LIVEKIT_DNS_SECONDS = 5
+_LIVEKIT_CALL_SECONDS = 8
+_LIVEKIT_CHECK_BUDGET_SECONDS = 20
+_LIVEKIT_CLEANUP_SECONDS = 8
+_LIVEKIT_TOKEN_TTL = timedelta(seconds=60)
+_LIVEKIT_MAX_RESPONSE_BYTES = 1024 * 1024
+_LIVEKIT_ROOM_EMPTY_TIMEOUT = 5
+# A dispatch answered with one of these means no worker by that name can take it.
+_LIVEKIT_NO_AGENT_STATUSES = frozenset({404, 503})
+_LIVEKIT_REJECTED_STATUSES = frozenset({401, 403})
+# LiveKit URL scheme -> the scheme its HTTP API is called with.
+_LIVEKIT_HTTP_SCHEMES = {"wss": "https", "https": "https", "ws": "http", "http": "http"}
+_LIVEKIT_PLAIN_SCHEMES = frozenset({"ws", "http"})
+
+LIVEKIT_URL_FORMAT_ERROR = (
+    "LiveKit URL must be a wss:// or https:// address with a host."
+)
+LIVEKIT_URL_USERINFO_ERROR = "LiveKit URL must not contain a user name or password."
+LIVEKIT_URL_PORT_ERROR = "LiveKit URL has an invalid port."
+LIVEKIT_URL_PORT_REFUSED_ERROR = "LiveKit URL uses a port that is not allowed."
+LIVEKIT_URL_SECURE_ERROR = (
+    "LiveKit URL must use wss:// (or https://). Re-save the LiveKit URL as "
+    "wss://<your LiveKit host>."
+)
+LIVEKIT_URL_PUBLIC_ERROR = "LiveKit URL must be a public wss:// or https:// address."
+LIVEKIT_URL_ADDRESS_ERROR = (
+    "LiveKit URL must not point to a loopback, link-local or cloud metadata address."
+)
+LIVEKIT_URL_NOT_FOUND_ERROR = "LiveKit URL host could not be found."
+LIVEKIT_LOOKUP_TIMEOUT_ERROR = (
+    "The LiveKit URL host could not be looked up in time; try again."
+)
+LIVEKIT_TIMEOUT_ERROR = "The LiveKit server did not answer in time; try again."
+LIVEKIT_UNREACHABLE_ERROR = (
+    "Couldn't reach the LiveKit server; check the URL and try again."
+)
+
+
+class _LiveKitUrlRefused(Exception):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+class _LiveKitCheckFailed(Exception):
+    """The server answered, and the answer means the check did not pass."""
+
+    def __init__(self, message: str, reason: str, status: int | None = None):
+        super().__init__(message)
+        self.message = message
+        self.reason = reason
+        self.status = status
+
+
+class _LiveKitStatus(Exception):
+    """A twirp call answered with an error status."""
+
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+@dataclass(frozen=True)
+class _LiveKitTarget:
+    # The HTTP API base, scheme://host[:port] and nothing else. Over ws:// and
+    # http:// the host is the checked IP address and the port is explicit.
+    base: str
+    # The same address with the scheme the user wrote, for messages.
+    display: str
+    scheme: str
+    host: str
+    port: int | None
+    # The Host header (the URL's host[:port]) when ``base`` names the checked
+    # IP address instead of the host; None when ``base`` names the host.
+    host_header: str | None = None
+
+
+def _lookup(host: str) -> list[Any]:
+    return socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+
+
+def _resolved_addresses(host: str, deadline: float) -> set[str]:
+    """Every address ``host`` resolves to, the lookup bounded by ``deadline``
+    (a time.monotonic value; TimeoutError past it)."""
+    try:
+        infos = run_before_deadline(_lookup, (host,), deadline)
+    except socket.gaierror:
+        raise HostNotResolved("LiveKit URL host has no address.") from None
+    except UnicodeError:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_FORMAT_ERROR) from None
+    addresses = {str(info[4][0]) for info in infos}
+    if not addresses:
+        raise HostNotResolved("LiveKit URL host has no address.")
+    return addresses
+
+
+def _ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
+
+
+def _livekit_target(
+    url: str, *, allow_private: bool, deadline: float
+) -> _LiveKitTarget:
+    """The LiveKit server ``url`` names, if the check may call it.
+
+    wss:// and https:// URLs to public hosts are accepted. Where private
+    provider URLs are allowed (a self-hosted deployment's opt-in), private
+    hosts are accepted too, over ws:// and http:// as well. Loopback,
+    link-local and cloud metadata addresses are refused in every mode.
+    Raises _LiveKitUrlRefused, HostNotResolved or TimeoutError.
+    """
+    if any(ord(char) < 32 or ord(char) == 127 for char in url) or "\\" in url:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_FORMAT_ERROR)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_FORMAT_ERROR) from None
+    try:
+        port = parts.port
+    except ValueError:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_PORT_ERROR) from None
+    scheme = parts.scheme.lower()
+    http_scheme = _LIVEKIT_HTTP_SCHEMES.get(scheme)
+    host = parts.hostname or ""
+    if http_scheme is None or not host:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_FORMAT_ERROR)
+    if parts.username is not None or parts.password is not None:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_USERINFO_ERROR)
+    if port == 0:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_PORT_ERROR)
+    if port is not None and port in BLOCKED_PORTS:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_PORT_REFUSED_ERROR)
+    if host.rstrip(".") in METADATA_HOSTNAMES:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_ADDRESS_ERROR)
+
+    plain = scheme in _LIVEKIT_PLAIN_SCHEMES
+    literal = _ip_literal(host)
+    if literal is not None:
+        addresses = {str(literal)}
+    elif plain and not allow_private:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_SECURE_ERROR)
+    else:
+        addresses = _resolved_addresses(host, deadline)
+    classes = {classify_ip(address) for address in addresses}
+
+    if IPClass.NEVER in classes:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_ADDRESS_ERROR)
+    if IPClass.PRIVATE in classes and not allow_private:
+        raise _LiveKitUrlRefused(LIVEKIT_URL_PUBLIC_ERROR)
+    # ws:// and http:// are for private hosts on a deployment that allows them.
+    if plain and (not allow_private or classes != {IPClass.PRIVATE}):
+        raise _LiveKitUrlRefused(LIVEKIT_URL_SECURE_ERROR)
+
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority = f"{authority}:{port}"
+    display = f"{scheme}://{authority}"
+    if plain:
+        # No TLS binds a plain request to the host name, so it goes to one of
+        # the addresses checked here, never to a second lookup, and names the
+        # host in its Host header.
+        checked = min(addresses)
+        checked_host = f"[{checked}]" if ":" in checked else checked
+        return _LiveKitTarget(
+            base=f"{http_scheme}://{checked_host}:{port or 80}",
+            display=display,
+            scheme=http_scheme,
+            host=host,
+            port=port,
+            host_header=authority,
+        )
+    return _LiveKitTarget(
+        base=f"{http_scheme}://{authority}",
+        display=display,
+        scheme=http_scheme,
+        host=host,
+        port=port,
+    )
+
+
+def _address_refusal(allow_private: bool) -> str:
+    return LIVEKIT_URL_ADDRESS_ERROR if allow_private else LIVEKIT_URL_PUBLIC_ERROR
+
+
+def _log_check_failure(target: _LiveKitTarget, reason: str, **fields: Any) -> None:
+    # Scheme, host and port only: a URL's path and query can carry secrets.
+    logger.warning(
+        "livekit_validate_credentials_failed",
+        reason=reason,
+        scheme=target.scheme,
+        host=target.host,
+        port=target.port,
+        **fields,
+    )
+
+
+def _livekit_twirp(
+    target: _LiveKitTarget,
+    headers: dict[str, str],
+    service: str,
+    method: str,
+    body: dict[str, Any],
+    *,
+    deadline: float,
+    allow_private: bool,
+) -> bytes:
+    """POST one twirp call (JSON) to the checked address, never redirected,
+    and return the body of its 2xx answer.
+
+    Raises _LiveKitCheckFailed for a redirect and _LiveKitStatus for any other
+    status outside 2xx."""
+    if target.host_header is not None:
+        # safe_fetch sends the caller's Host header in place of its own.
+        headers = {**headers, "Host": target.host_header}
+    response = safe_fetch(
+        f"{target.base}/twirp/livekit.{service}/{method}",
+        method="POST",
+        timeout=_LIVEKIT_CALL_SECONDS,
+        deadline=deadline,
+        headers=headers,
+        body=json.dumps(body).encode(),
+        follow_redirects=False,
+        allow_private=allow_private,
+        max_bytes=_LIVEKIT_MAX_RESPONSE_BYTES,
+    )
+    status_code = response.status_code
+    if 200 <= status_code < 300:
+        content: bytes = response.content
+        return content
+    if 300 <= status_code < 400:
+        raise _LiveKitCheckFailed(
+            f"The LiveKit server answered with a redirect (HTTP {status_code}); "
+            "use the LiveKit server's own wss:// address.",
+            "redirect",
+            status_code,
+        )
+    raise _LiveKitStatus(status_code)
+
+
+def _names_room(content: bytes, room: str) -> bool:
+    """Whether ``content`` is a JSON object whose "name" is ``room``."""
+    try:
+        answer = json.loads(content)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(answer, dict) and answer.get("name") == room
+
+
+def _check_livekit_server(
+    lk_api: Any,
+    target: _LiveKitTarget,
+    *,
+    api_key: str,
+    api_secret: str,
+    agent_name: str,
+    allow_private: bool,
+) -> None:
+    """Create a temporary room with the credentials, dispatch ``agent_name`` to
+    it when given, and delete the room.
+
+    Raises _LiveKitCheckFailed when the server's answer fails the check; the
+    errors of safe_fetch (SsrfBlocked, HostNotResolved, ValueError) and
+    TimeoutError when it cannot be called."""
+    room = f"_validate_creds_{uuid.uuid4().hex[:8]}"
+    token = (
+        lk_api.AccessToken(api_key, api_secret)
+        .with_ttl(_LIVEKIT_TOKEN_TTL)
+        .with_grants(lk_api.VideoGrants(room_create=True, room_admin=True, room=room))
+        .to_jwt()
+    )
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    deadline = time.monotonic() + _LIVEKIT_CHECK_BUDGET_SECONDS
+
+    def call(service: str, method: str, body: dict[str, Any], until: float) -> bytes:
+        return _livekit_twirp(
+            target,
+            headers,
+            service,
+            method,
+            body,
+            deadline=until,
+            allow_private=allow_private,
+        )
+
+    try:
+        try:
+            created = call(
+                "RoomService",
+                "CreateRoom",
+                {"name": room, "empty_timeout": _LIVEKIT_ROOM_EMPTY_TIMEOUT},
+                deadline,
+            )
+        except _LiveKitStatus as error:
+            if error.status in _LIVEKIT_REJECTED_STATUSES:
+                raise _LiveKitCheckFailed(
+                    f"LiveKit rejected the API key and secret (HTTP {error.status}).",
+                    "credentials_rejected",
+                    error.status,
+                ) from None
+            raise _LiveKitCheckFailed(
+                f"LiveKit returned HTTP {error.status} while creating a test room.",
+                "create_room_failed",
+                error.status,
+            ) from None
+        # A LiveKit server answers CreateRoom with the room it created.
+        if not _names_room(created, room):
+            raise _LiveKitCheckFailed(
+                f"The server at {target.display} did not answer as a LiveKit server.",
+                "not_livekit",
+            )
+        # With an agent name, check that it can be dispatched.
+        if agent_name:
+            try:
+                call(
+                    "AgentDispatchService",
+                    "CreateDispatch",
+                    {"agent_name": agent_name, "room": room},
+                    deadline,
+                )
+            except _LiveKitStatus as error:
+                if error.status in _LIVEKIT_NO_AGENT_STATUSES:
+                    raise _LiveKitCheckFailed(
+                        f"agent_not_found:No agent worker with name '{agent_name}' "
+                        f"is registered on {target.display}",
+                        "agent_not_found",
+                        error.status,
+                    ) from None
+                # Another error answer: the agent may still be valid, only
+                # not available right now.
+    finally:
+        # Always delete the room, ending any dispatched agent session. It has
+        # its own deadline so a slow create still gets its cleanup.
+        try:
+            call(
+                "RoomService",
+                "DeleteRoom",
+                {"room": room},
+                time.monotonic() + _LIVEKIT_CLEANUP_SECONDS,
+            )
+        except (_LiveKitStatus, _LiveKitCheckFailed, ValueError, OSError):
+            # The room may not exist when the create failed.
+            pass
+
+
 class ValidateLiveKitCredentialsView(APIView):
     """Validate customer-provided LiveKit credentials.
 
@@ -607,10 +974,6 @@ class ValidateLiveKitCredentialsView(APIView):
         from tfc.utils.lazy_extras import load_extra
 
         _lk_api = load_extra("livekit.api", "voice")
-        CreateAgentDispatchRequest = _lk_api.CreateAgentDispatchRequest
-        CreateRoomRequest = _lk_api.CreateRoomRequest
-        DeleteRoomRequest = _lk_api.DeleteRoomRequest
-        LiveKitAPI = _lk_api.LiveKitAPI
 
         data = request.validated_data
         livekit_url = (data.get("livekit_url") or "").strip()
@@ -663,61 +1026,68 @@ class ValidateLiveKitCredentialsView(APIView):
         if not all([livekit_url, api_key, api_secret]):
             return self.gm.bad_request("All credential fields are required.")
 
-        # Convert wss:// to https:// and ws:// to http:// for the API URL
-        http_url = livekit_url.replace("wss://", "https://").replace("ws://", "http://")
-
-        async def _validate():
-            room_name = f"_validate_creds_{uuid.uuid4().hex[:8]}"
-            lkapi = LiveKitAPI(
-                url=http_url,
-                api_key=api_key,
-                api_secret=api_secret,
+        # The request URL and the stored one pass the same rules, and every
+        # request goes to the address that was checked, never redirected.
+        allow_private = private_provider_urls_allowed()
+        try:
+            target = _livekit_target(
+                livekit_url,
+                allow_private=allow_private,
+                deadline=time.monotonic() + _LIVEKIT_DNS_SECONDS,
             )
-            try:
-                await lkapi.room.create_room(
-                    CreateRoomRequest(name=room_name, empty_timeout=5)
-                )
-                # If agent name provided, verify it can be dispatched
-                if agent_name:
-                    try:
-                        await lkapi.agent_dispatch.create_dispatch(
-                            CreateAgentDispatchRequest(
-                                agent_name=agent_name,
-                                room=room_name,
-                            )
-                        )
-                    except Exception as dispatch_err:
-                        err_str = str(dispatch_err).lower()
-                        if (
-                            "not found" in err_str
-                            or "no agent" in err_str
-                            or "unavailable" in err_str
-                        ):
-                            raise RuntimeError(
-                                f"agent_not_found:No agent worker with name '{agent_name}' "
-                                f"is registered on {livekit_url}"
-                            ) from dispatch_err
-                        # Other dispatch errors — agent might still be valid,
-                        # just not available right now
-            finally:
-                # Always delete the room to kill any dispatched agent session
-                try:
-                    await lkapi.room.delete_room(DeleteRoomRequest(room=room_name))
-                except Exception:
-                    pass  # Room may not exist if create_room failed
-                await lkapi.aclose()
+        except _LiveKitUrlRefused as refusal:
+            logger.warning(
+                "livekit_validate_credentials_url_refused", reason=refusal.message
+            )
+            return self._refuse(refusal.message)
+        except HostNotResolved:
+            logger.warning(
+                "livekit_validate_credentials_url_refused", reason="host_not_found"
+            )
+            return self._refuse(LIVEKIT_URL_NOT_FOUND_ERROR)
+        except TimeoutError:
+            logger.warning(
+                "livekit_validate_credentials_url_refused", reason="lookup_timeout"
+            )
+            return self._invalid(LIVEKIT_LOOKUP_TIMEOUT_ERROR)
 
         try:
-            async_to_sync(_validate)()
-        except Exception as exc:
-            logger.warning(
-                "livekit_validate_credentials_failed",
-                error=str(exc),
-                url=livekit_url,
+            _check_livekit_server(
+                _lk_api,
+                target,
+                api_key=api_key,
+                api_secret=api_secret,
+                agent_name=agent_name,
+                allow_private=allow_private,
             )
-            return self.gm.success_response({"valid": False, "error": str(exc)})
+        except HostNotResolved:
+            _log_check_failure(target, "host_not_found")
+            return self._refuse(LIVEKIT_URL_NOT_FOUND_ERROR)
+        except SsrfBlocked:
+            _log_check_failure(target, "address_refused")
+            return self._refuse(_address_refusal(allow_private))
+        except _LiveKitCheckFailed as failure:
+            _log_check_failure(target, failure.reason, status=failure.status)
+            return self._invalid(failure.message)
+        except TimeoutError:
+            _log_check_failure(target, "timeout")
+            return self._invalid(LIVEKIT_TIMEOUT_ERROR)
+        except (ValueError, OSError) as error:
+            # safe_fetch reports a connection that failed as a ValueError.
+            _log_check_failure(target, "unreachable", error_type=type(error).__name__)
+            return self._invalid(LIVEKIT_UNREACHABLE_ERROR)
 
         return self.gm.success_response({"valid": True})
+
+    def _refuse(self, message: str) -> Response:
+        response: Response = self.gm.bad_request(message)
+        return response
+
+    def _invalid(self, message: str) -> Response:
+        response: Response = self.gm.success_response(
+            {"valid": False, "error": message}
+        )
+        return response
 
 
 class LiveKitWebhookView(AsyncAPIView):
