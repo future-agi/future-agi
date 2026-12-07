@@ -15,7 +15,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The ghcr package e2e-cache is PUBLIC (merge-queue legs read it anonymously)
+  # and a public package cannot be made private again, so no build input may
+  # hold a secret. This fails before any image is built or pushed.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: No secret inputs to the public cache build
+        run: python3 -I .github/scripts/check_public_cache_inputs.py
+
   publish:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -25,18 +42,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tag: backend, context: futureagi, file: futureagi/Dockerfile.oss}
-          - {tag: backend-slim, context: futureagi, file: futureagi/Dockerfile.oss, args: IMAGE_VARIANT=slim}
-          - {tag: code-executor, context: futureagi/code-executor, file: futureagi/code-executor/Dockerfile}
-          - {tag: fi-collector, context: fi-collector, file: fi-collector/Dockerfile}
+          - { tag: backend, context: futureagi, file: futureagi/Dockerfile.oss }
+          - {
+              tag: backend-slim,
+              context: futureagi,
+              file: futureagi/Dockerfile.oss,
+              args: IMAGE_VARIANT=slim,
+            }
+          - {
+              tag: code-executor,
+              context: futureagi/code-executor,
+              file: futureagi/code-executor/Dockerfile,
+            }
+          - {
+              tag: fi-collector,
+              context: fi-collector,
+              file: fi-collector/Dockerfile,
+            }
           # :frontend keeps the Dockerfile defaults: release-images.yml and
           # standalone-ci.yml read it too. The E2E ordinary legs build with the
           # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag.
           # That tag carries every flag the ordinary legs set (the hub and its
           # Topics tab), so their bundle layer matches it.
-          - {tag: frontend, context: frontend, file: frontend/Dockerfile}
-          - {tag: frontend-insights-hub, context: frontend, file: frontend/Dockerfile, args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on"}
-          - {tag: gateway, context: agentcc-gateway, file: agentcc-gateway/Dockerfile}
+          - { tag: frontend, context: frontend, file: frontend/Dockerfile }
+          - {
+              tag: frontend-insights-hub,
+              context: frontend,
+              file: frontend/Dockerfile,
+              args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on",
+            }
+          - {
+              tag: gateway,
+              context: agentcc-gateway,
+              file: agentcc-gateway/Dockerfile,
+            }
     env:
       CACHE_REPO: ghcr.io/${{ github.repository }}/e2e-cache
     steps:

@@ -39,10 +39,13 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        # Filter to only show sync logs for connections belonging to the user's org
+        # Only the organization the request was authenticated for; never fall
+        # back to the user's profile organization.
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return SyncLog.objects.none()
         queryset = SyncLog.objects.filter(
-            connection__organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            connection__organization=organization,
             connection__deleted=False,
         ).order_by("-started_at")
         workspace = getattr(self.request, "workspace", None)

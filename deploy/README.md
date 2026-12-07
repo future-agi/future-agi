@@ -98,13 +98,14 @@ cd <repo root>
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
-# 1. PostgreSQL schema, system evals and Temporal schedules.
+# 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
 #    Run the image's own entrypoint with SERVICE_TYPE=bootstrap rather than a
 #    hand-written `manage.py migrate`: the bootstrap path is what also seeds
-#    system evals and registers Temporal schedules, and ordinary startup now
-#    deliberately does neither. All three overrides are required; together
-#    they are the explicit operator authorization -- the overlay pins this job to
-#    `migrate --check` with NO_STARTUP_DB_MUTATIONS=true, and both the
+#    system evals and built-in personas and registers Temporal schedules, and
+#    ordinary startup now deliberately does none of these. All three overrides
+#    are required; together they are the explicit operator authorization -- the
+#    overlay pins this job to `migrate --check` with NO_STARTUP_DB_MUTATIONS=true,
+#    and both the
 #    entrypoint and Django's own startup guard refuse a bare `migrate` without
 #    them.
 $COMPOSE run --rm \
@@ -156,12 +157,17 @@ Order matters: PostgreSQL migrations, then native ClickHouse tables, then the
 PeerDB snapshot/CDC pair, then the observed indexes. Step 4 depends on step 3's
 mirrors existing, which is why it waits rather than assuming.
 
-Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`
-and `register_temporal_schedules` and exit 0 with "One-shot database bootstrap
-completed successfully"; an install whose step 1 stopped at `migrate` has no
-system evals and no registered schedules. In between, `seed_ready_environments`
-downloads the ready environments from GitHub and registers them; without egress
-to github.com it logs "seed_ready_environments failed (continuing)" and the
+Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`,
+`seed_system_personas` and `register_temporal_schedules` and exit 0 with "One-shot
+database bootstrap completed successfully"; an install whose step 1 stopped at
+`migrate` has no system evals, no built-in personas and no registered schedules.
+`seed_system_personas` only adds the missing built-in personas: it never deletes
+or overwrites a row, and only reports a built-in persona that differs from its
+template, is not in the template, or is duplicated. A built-in persona that was
+soft-deleted is added again, and the output names the deleted row. It fails the
+step if any of the 18 could not be added or is still missing afterwards. In
+between, `seed_ready_environments` downloads the ready environments from GitHub
+and registers them; without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
 install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of

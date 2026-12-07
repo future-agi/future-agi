@@ -384,6 +384,14 @@ test(
   base `test` for exactly that reason.
 - **`probe`** — _test-scoped_ `StateProbe`, bound to the actor so API-lane reads carry the right
   org/workspace headers. Disposed automatically.
+- **The page sign-in `test`** (`lib/page-sign-in.ts`) — for a flow that signs in through the
+  sign-in page, as a customer does. The worker `actor` is provisioned the same way, with its
+  organization set up, but the browser starts signed out: no init script, cookies or saved storage
+  state. The flow calls `signInThroughPage(page, actor)`, which types the email and password on
+  `/auth/jwt/login` and waits until the app leaves `/auth/`. `harness/page-sign-in.spec.ts` pins it.
+  **Gap:** it gives one actor. A flow with a second user (the `lib/scope-actors.ts` shape) has no
+  page sign-in path for that user yet; until a helper for it exists, such a flow stays on the
+  fixture it uses now.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the
@@ -626,9 +634,14 @@ yarn coverage --base origin/<base> --title "<branch or PR title>" --body <file>
 
 ## Quarantine and the flake policy
 
-**`retries: 0`.** A flow that passes only on the second attempt is telling you something true about
-the product, and a retry throws that signal away. A spec that flakes twice is quarantined with a
-ticket and an owner — never retried.
+**One retry in CI, and it is reported.** CI re-runs a failed test once (`retries: 1` when `CI` is
+set; local runs and `E2E_LIVE_LLM=1` runs keep `retries: 0`). A flow that passes only on the second
+attempt is telling you something true about the product, so the retry does not hide it: each
+stack's report job lists every test that passed on retry in its step summary, as a warning, and in
+the `flaky` list of `shard-parity.json` (artifact `e2e-merged-results-<stack>`). A spec that keeps
+showing up there is quarantined with a ticket and an owner. Suites whose receipts require one pass
+on the first attempt, or that call paid models (Error Feed, the Skills cohorts and journeys, the
+native Skills run, host-update fallibility), pass `--retries=0`.
 
 Quarantine lives in `e2e/.quarantine.json`, a flat array whose entry shape matches the backend's
 `futureagi/.test_quarantine.json`:
@@ -730,6 +743,54 @@ and checks four things: the install stays on the Distributed setup
 (`COMPOSE_FILE=docker-compose.distributed.yml` in `.env`), its backend, worker, frontend and gateway
 run the head commit's `:local` images, the first account still signs in, and the trace is still
 there.
+
+### Merge-queue runners
+
+In `future-agi/future-agi`, `BACKEND_QUEUE_RUNNER=blacksmith` can move merge-group jobs in Backend CI,
+its queue wrapper, E2E CI and Python types to `blacksmith-4vcpu-ubuntu-2404`, including planning,
+collection and the required checks. PR, push, scheduled and manual runs keep their previous runners.
+
+**Jobs moved by this switch stay hosted for fork-origin candidates.** Backend CI, E2E CI and Python
+types each first run a small GitHub-hosted `queue-pool` job (`.github/scripts/merge_group_forks.py`);
+the queue wrapper reads Backend CI's answer through that workflow's `pool` output. The check walks the
+candidate's first-parent merge commits back to where it leaves the target branch, so entries ahead of
+it in a cumulative candidate count too, and maps each commit to its pull request, newest first. Moved
+jobs select the 4-vCPU label only when it answers `blacksmith`: every pull request's head repository is
+this repository. A fork, a deleted head repository, a commit it cannot map, more entries than its cap,
+an API error, a rate limit or a timeout answers `hosted`, and it stops at the first such member. The
+script comes from the landed target branch (`base_ref`), not from the candidate or `base_sha`, which
+under HEADGREEN can be an unlanded entry ahead. Its steps continue on error, so a failed checkout or
+check also answers hosted. The job continues on error too, so a lost runner or the job's 5-minute
+timeout leaves no answer (hosted) without failing the workflow or a required check. Without
+the opt-in it is skipped and every label stays hosted. Checkout credentials, the `setup-uv` and Yarn
+caches and the backend apt key follow the same answer, so a candidate answered `hosted` keeps the
+labels, credentials and caches it would have without the opt-in. The candidate's workflow files still decide which jobs read that answer,
+so a change to them needs code-owner review; see the go/no-go list in
+[the merge-queue pilot](../.github/merge-queue/README.md) before setting the variable.
+
+Each opted-in merge group makes three `queue-pool` runs, each at most one comparison plus one lookup
+per member (fewer when a fork is found), against the repository's shared `GITHUB_TOKEN` request budget.
+Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a busy queue.
+
+`blacksmith-overflow` backend shards need both a saturated hosted queue and a `blacksmith` answer from
+`queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
+hosted.
+
+Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
+code never receives paid runners): the registered Skills journeys worker keeps its existing
+`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+
+These stay on their hosted labels:
+
+- Fresh migrate and Extended overlay: their checkout references a private token (Extended overlay is
+  also skipped on merge groups).
+- The ordinary E2E shards, the Skills cohorts, the campaign executor and Error Feed: they move Docker's
+  data root before building, and that has not been verified on the 4-vCPU disk layout. They stay hosted
+  until a trusted disk canary passes.
+
+If the 4-vCPU pool is unavailable, an authorized operator can unset the variable, then dequeue and
+re-enqueue affected entries to schedule those jobs on GitHub-hosted runners. Changing the variable does
+not move already queued jobs; do not cancel `merge_group` runs by hand.
 
 ### Shards
 
@@ -977,6 +1038,14 @@ a CDC-sized budget to run out. Confirm by re-running the flow by itself
 not a product regression. That is a reason to run fewer workers locally, never a reason to add a
 retry.
 
+**Every sign-in fails with `LOGIN_IP_BLOCKED`.** After ten failed sign-ins from one address within an hour
+(`MAX_LOGIN_ATTEMPTS_PER_HOUR`), the next sign-in from it sets the cache key `blocked_ip_<ip>`, and
+the backend refuses sign-ins and sign-ups from that address for an hour. It stops the API
+logins in `provisionActor` too, so every flow fails at setup. On a long-lived stack the usual cause
+is running `harness/page-sign-in.spec.ts` over and over: its wrong-password test is one failed
+sign-in per run (see the comment beside it). Wait out the hour or start a fresh stack. CI is not
+affected: each run boots its own stack.
+
 **Everything is strange after a product change.** Inspect the failing service's
 logs and the source/image versions first. Keep retained fixtures, Kafka offsets
 and failed-bootstrap state for diagnosis; do not wipe volumes as a retry strategy.
@@ -1077,12 +1146,12 @@ This is synthetic container evidence, not E2B qualification.
 and `traceAI` repositories. It takes the first branch that exists, not the first
 one that builds:
 
-| Product event | Branches in priority order |
-| --- | --- |
-| Pull request | PR head name, PR base name, `dev`, `main` |
-| release-please pull request into `main` | `release/dev-<sha9>` only |
-| Merge queue | Target branch, `dev`, `main` |
-| Push, dispatch or schedule | Checked-out branch name, `dev`, `main` |
+| Product event                           | Branches in priority order                |
+| --------------------------------------- | ----------------------------------------- |
+| Pull request                            | PR head name, PR base name, `dev`, `main` |
+| release-please pull request into `main` | `release/dev-<sha9>` only                 |
+| Merge queue                             | Target branch, `dev`, `main`              |
+| Push, dispatch or schedule              | Checked-out branch name, `dev`, `main`    |
 
 Feature branches pair by **the same name** when it exists in a package repo. An
 unpaired product PR targeting `dev` tests against SDK `dev`, the version that
@@ -1203,13 +1272,13 @@ groups and nightly runs always run all seven. The runner verifies the pair again
 the exact tested SHA; 063 also verifies the application wheel instead of
 rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
 
-| Case | Stack | Evidence required |
-| --- | --- | --- |
-| SKILLS-E2E-056 | Standalone, campaigns on | Protected CLI refuses without Checkpoint P; no counts or campaign writes |
-| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim |
-| SKILLS-E2E-063 | Standalone | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B |
-| J3 driver | Distributed | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
-| J4 driver | Distributed | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image |
+| Case                     | Stack                                       | Evidence required                                                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SKILLS-E2E-056           | Standalone, campaigns on                    | Protected CLI refuses without Checkpoint P; no counts or campaign writes                                                                                                                                                                 |
+| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim                                                                                              |
+| SKILLS-E2E-063           | Standalone                                  | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B                                                                                                               |
+| J3 driver                | Distributed                                 | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
+| J4 driver                | Distributed                                 | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image                                                                                             |
 
 How it is kept safe and private:
 
