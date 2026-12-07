@@ -39,8 +39,17 @@ vi.mock("src/api/project/project-detail", () => ({
       refetch: state.refetch,
     },
 }));
+// One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
-  useObserveProjectList: () => state.projects,
+  useObserveProjectCatalog: () => state.projects,
+  useObserveProjectList: () => ({
+    ...state.projects,
+    data: state.projects.data?.map((p) => ({ value: p.id, label: p.name })),
+  }),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -71,6 +80,7 @@ vi.mock("@mui/material", async (importOriginal) => {
   };
 });
 
+import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import InsightsHubPage from "../InsightsHubPage";
@@ -161,8 +171,9 @@ beforeEach(() => {
   state.details = { p1: loaded(), p2: loaded() };
   state.projects = {
     data: [
-      { value: "p1", label: "Alpha" },
-      { value: "p2", label: "Beta" },
+      { id: "p1", name: "Alpha", last_30_days_vol: 10 },
+      { id: "p2", name: "Beta", last_30_days_vol: 20 },
+      { id: "p3", name: "Alpine", last_30_days_vol: null },
     ],
     isLoading: false,
     isError: false,
@@ -172,6 +183,7 @@ beforeEach(() => {
   state.broken = new Set();
   state.refetch = vi.fn();
   vi.mocked(trackEvent).mockClear();
+  vi.mocked(enqueueSnackbar).mockClear();
   window.localStorage.clear();
 });
 
@@ -370,6 +382,50 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/ask");
     pickProject("Beta");
     expect(location()).toBe("/dashboard/insights/p2/ask");
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
+      variant: "info",
+    });
+  });
+
+  it("shows the open project in the picker and does nothing when it is picked again", () => {
+    renderHub("/dashboard/insights/p1/ask?run=r1");
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue(
+      "Alpha",
+    );
+    pickProject("Alpha");
+    expect(location()).toBe("/dashboard/insights/p1/ask?run=r1");
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("filters the picker by name as you type", async () => {
+    const user = userEvent.setup();
+    renderHub("/dashboard/insights/p1/reports");
+    const input = screen.getByRole("combobox", { name: "Project" });
+    await user.clear(input);
+    await user.type(input, "alp");
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Alpha", "Alpine"]);
+    await user.clear(input);
+    await user.type(input, "zz");
+    expect(screen.queryAllByRole("option")).toEqual([]);
+    expect(screen.getByText("No matching project")).toBeInTheDocument();
+  });
+
+  it("switches project from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderHub("/dashboard/insights/p1/reports");
+    const input = screen.getByRole("combobox", { name: "Project" });
+    input.focus();
+    await user.clear(input);
+    await user.keyboard("bet");
+    // The first match is highlighted, so Enter picks it.
+    await user.keyboard("{Enter}");
+    expect(location()).toBe("/dashboard/insights/p2/reports");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
+      variant: "info",
+    });
   });
 
   describe("a tab that fails to render", () => {

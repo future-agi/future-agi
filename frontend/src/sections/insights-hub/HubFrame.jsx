@@ -8,14 +8,15 @@ import React, {
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
 import {
+  Autocomplete,
   Box,
   ButtonBase,
   IconButton,
-  MenuItem,
-  Select,
+  TextField,
   Typography,
 } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
+import { enqueueSnackbar } from "notistack";
 import {
   Link as RouterLink,
   useLocation,
@@ -376,31 +377,48 @@ HubFit.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
+// Searchable: type part of a name to narrow the list.
 function ProjectPicker({ projectId, onChange }) {
   const projects = useObserveProjectList();
   const options = projects.data ?? [];
   // A project the list does not hold (still loading, or a bad link) shows
   // the placeholder instead of an out-of-range value.
-  const value = options.some((o) => o.value === projectId) ? projectId : "";
+  const value = options.find((o) => o.value === projectId) ?? null;
   return (
-    <Select
+    <Autocomplete
       size="small"
+      options={options}
       value={value}
-      displayEmpty
+      disableClearable
+      autoHighlight
       disabled={projects.isLoading}
-      onChange={(event) => onChange(event.target.value)}
-      inputProps={{ "aria-label": "Project" }}
-      renderValue={(selected) =>
-        options.find((o) => o.value === selected)?.label ?? "Select project"
+      isOptionEqualToValue={(option, selected) =>
+        option.value === selected.value
       }
-      sx={{ minWidth: 200 }}
-    >
-      {options.map((option) => (
-        <MenuItem key={option.value} value={option.value}>
+      getOptionLabel={(option) => option.label}
+      noOptionsText={
+        projects.isError ? "Could not load projects" : "No matching project"
+      }
+      // Keyed by id: two projects may share a name.
+      renderOption={({ key, ...props }, option) => (
+        <li {...props} key={option.value}>
           {option.label}
-        </MenuItem>
-      ))}
-    </Select>
+        </li>
+      )}
+      onChange={(_event, option) => {
+        if (!option || option.value === projectId) return;
+        enqueueSnackbar(`Showing ${option.label}`, { variant: "info" });
+        onChange(option.value);
+      }}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          placeholder="Select project"
+          inputProps={{ ...params.inputProps, "aria-label": "Project" }}
+        />
+      )}
+      sx={{ width: 240 }}
+    />
   );
 }
 

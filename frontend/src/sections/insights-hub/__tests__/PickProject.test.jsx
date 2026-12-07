@@ -17,8 +17,17 @@ const state = vi.hoisted(() => ({
   workspace: { currentWorkspaceId: "ws-1", isReady: true },
 }));
 
+// One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
-  useObserveProjectList: () => state.projects,
+  useObserveProjectCatalog: () => state.projects,
+  useObserveProjectList: () => ({
+    ...state.projects,
+    data: state.projects.data?.map((p) => ({ value: p.id, label: p.name })),
+  }),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -35,6 +44,7 @@ vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
 
+import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import PickProject from "../PickProject";
 import InsightsHubLanding from "../InsightsHubLanding";
@@ -79,12 +89,35 @@ const renderAt = (url) => render(hubTree(url));
 
 const location = () => screen.getByTestId("location").textContent;
 const refetch = vi.fn();
+const NOW = new Date("2026-12-07T12:00:00Z");
+// The server sends null activity when it could not read it, and 0 for a
+// project with no traces in the window.
+const project = (id, name, activity = {}) => ({
+  id,
+  name,
+  last_30_days_vol: null,
+  daily_volume: null,
+  last_active: null,
+  ...activity,
+});
+const card = (name) =>
+  within(screen.getByRole("list", { name: "Projects" })).getByRole("link", {
+    name,
+  });
 
 beforeEach(() => {
   state.projects = {
     data: [
-      { value: "p1", label: "Alpha" },
-      { value: "p2", label: "Beta" },
+      project("p1", "Alpha", {
+        last_30_days_vol: 1234,
+        daily_volume: [...Array(29).fill(0), 1234],
+        last_active: "2026-12-07T09:00:00Z",
+      }),
+      project("p2", "Beta"),
+      project("p3", "Gamma", {
+        last_30_days_vol: 0,
+        daily_volume: Array(30).fill(0),
+      }),
     ],
     isLoading: false,
     isError: false,
@@ -93,10 +126,12 @@ beforeEach(() => {
   state.workspace = { currentWorkspaceId: "ws-1", isReady: true };
   refetch.mockClear();
   vi.mocked(trackEvent).mockClear();
+  vi.mocked(enqueueSnackbar).mockClear();
   window.localStorage.clear();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
 });
 
@@ -107,7 +142,70 @@ describe("PickProject", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Alpha", {
+      variant: "info",
+    });
   });
+
+  it("shows a card per project with its 30-day count and last activity", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    renderAt("/dashboard/insights/reports");
+    expect(
+      screen.getByRole("heading", { name: "Pick a project" }),
+    ).toBeInTheDocument();
+    const cards = within(
+      screen.getByRole("list", { name: "Projects" }),
+    ).getAllByRole("link");
+    expect(cards.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "Alpha",
+      "Beta",
+      "Gamma",
+    ]);
+    const alpha = card("Alpha");
+    expect(within(alpha).getByText("1,234")).toBeInTheDocument();
+    expect(
+      within(alpha).getByText("Active about 3 hours ago"),
+    ).toBeInTheDocument();
+    // No trace in the window is a real zero, not a missing count.
+    const gamma = card("Gamma");
+    expect(within(gamma).getByText("0")).toBeInTheDocument();
+    expect(within(gamma).getByText("No recent traces")).toBeInTheDocument();
+  });
+
+  it("reads a trace in the current hour as this hour, not an hour ago", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-07T12:55:00Z"));
+    state.projects.data[0].last_active = "2026-12-07T12:00:00Z";
+    renderAt("/dashboard/insights/reports");
+    expect(
+      within(card("Alpha")).getByText("Active within the last hour"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a dash, not zero, when a project's activity could not be read", () => {
+    renderAt("/dashboard/insights/reports");
+    const beta = card("Beta");
+    // The count and the last activity.
+    expect(within(beta).getAllByText("—")).toHaveLength(2);
+    expect(within(beta).queryByText("0")).toBeNull();
+  });
+
+  it.each(["ask", "reports"])(
+    "opens the %s tab for the card clicked and remembers the project",
+    (tab) => {
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(card("Beta")).toHaveAttribute(
+        "href",
+        `/dashboard/insights/p2/${tab}`,
+      );
+      fireEvent.click(card("Beta"));
+      expect(location()).toBe(`/dashboard/insights/p2/${tab}`);
+      expect(
+        window.localStorage.getItem("insights-hub-last-project:ws-1"),
+      ).toBe("p2");
+    },
+  );
 
   it("switches to the other tab's pick page", () => {
     renderAt("/dashboard/insights/ask");

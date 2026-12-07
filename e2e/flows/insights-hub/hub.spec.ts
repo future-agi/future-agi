@@ -33,6 +33,8 @@ const INSIGHTS_TITLE = 'Upgrade to use Insights';
 // tab "<label>, Enterprise feature".
 const TAB_ROW = 'Insights tabs';
 const PICKER = 'Project';
+// HubFrame.jsx ProjectPicker: the toast after a switch reads "Showing <project name>".
+const SWITCHED = 'Showing';
 const TOPICS_TAB = 'Topics, Enterprise feature';
 const ASK_TAB = 'Ask, Enterprise feature';
 const REPORTS_TAB = 'Reports, Enterprise feature';
@@ -90,8 +92,10 @@ function browserRead(page: Page, path: string): Promise<Response> {
   }, { timeout: UI_READY });
 }
 
+// HubFrame.jsx ProjectPicker is a searchable Autocomplete: typing part of the name narrows
+// the list (the actor org may hold other projects), then the exact option is picked.
 async function pickProject(page: Page, name: string): Promise<void> {
-  await page.getByRole('combobox', { name: PICKER }).click();
+  await page.getByRole('combobox', { name: PICKER }).fill(name);
   await page.getByRole('option', { name, exact: true }).click();
 }
 
@@ -115,9 +119,9 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     id: 'INSIGHTSHUB-E2E-001', area: 'insights-hub',
     userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar (link-out, or the T key), pick a project, use \'How they fit together\' to see how its Topics, Ask and Reports tabs and their hand-offs relate and jump to one, move between tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
     steps: ['create two Observe projects through the API', 'open the Insights hub from the left nav',
-      'pick the first project',
+      'open the first project from its card',
       'open "How they fit together" from the ⓘ beside the title, then follow its Reports link',
-      'switch to the Ask tab in the tab row', 'pick the second project in the picker',
+      'switch to the Ask tab in the tab row', 'type the second project\'s name in the picker and pick it',
       'open the Insights hub from the left nav again',
       'open the first project in Observe, hover its Insights link-out to read the tooltip, then follow the link',
       'open the second project in Observe and press T',
@@ -130,12 +134,12 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     browserChecks: [
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
       'with no remembered project the hub opens the Topics "pick a project" page',
-      'picking a project opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
+      'clicking a project\'s card opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
       'on the Topics tab, the ⓘ "How they fit together" opens a dialog of that name whose links are exactly "Topics, What\'s happening?, Enterprise feature" → /dashboard/insights/:id/topics (aria-current="page"), "Ask, Is this happening?, Enterprise feature" → /dashboard/insights/:id/ask and "Reports, Why is it happening?, Enterprise feature" → /dashboard/insights/:id/reports',
       'the dialog\'s Hand-offs list reads exactly "Topics to Ask: Check one thing", "Topics to Reports: Explain a topic"',
       'its Reports link closes the dialog and opens /dashboard/insights/:id/reports with the Insights upgrade page',
       'the Ask tab, from Reports, opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
-      'the picker keeps the Ask tab when it opens the second project',
+      'the picker shows the open project, picks one by typed name, keeps the Ask tab when it opens the second project, and toasts "Showing <name>"',
       'opening the hub from the nav again lands on the second project\'s Topics tab',
       'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/topics',
       'the link-out\'s tooltip reads "Enterprise feature · Opens Insights for <project name>: Topics, Ask and Reports · Press T"',
@@ -174,9 +178,10 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
   });
 
-  await test.step('UI + API: picking a project opens its Topics tab', async () => {
+  await test.step('UI + API: a project\'s card opens its Topics tab', async () => {
     const read = browserRead(page, projectRead(first.id));
-    await pickProject(page, first.name);
+    await page.getByRole('list', { name: 'Projects' })
+      .getByRole('link', { name: first.name, exact: true }).click();
     expect((await read).status()).toBe(200);
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
@@ -227,9 +232,13 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await expectUpgradePage(page, INSTANT_EVAL_TITLE);
   });
 
-  await test.step('UI + API: the picker opens the second project on the same tab', async () => {
+  await test.step('UI + API: the searchable picker opens the second project on the same tab', async () => {
+    // The picker shows the open project's name.
+    await ui(page.getByRole('combobox', { name: PICKER })).toHaveValue(first.name);
     const read = browserRead(page, projectRead(second.id));
     await pickProject(page, second.name);
+    // Read first: the toast hides itself after a few seconds.
+    await ui(page.getByText(`${SWITCHED} ${second.name}`, { exact: true })).toBeVisible();
     expect((await read).status()).toBe(200);
     await ui(page).toHaveURL(new RegExp(`${HUB}/${second.id}/ask$`));
     await expectUpgradePage(page, INSTANT_EVAL_TITLE);

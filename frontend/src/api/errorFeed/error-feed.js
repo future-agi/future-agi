@@ -100,6 +100,37 @@ export const useObserveProjectList = (options = {}) => {
   });
 };
 
+// The activity fields are null when the server could not read activity
+// (activity_query_complete false), so a missing count never reads as 0.
+const toCatalogRow = (project) => ({
+  id: String(project.id),
+  name: project.name,
+  last_30_days_vol: Number.isFinite(project.last_30_days_vol)
+    ? project.last_30_days_vol
+    : null,
+  daily_volume: Array.isArray(project.daily_volume)
+    ? project.daily_volume
+    : null,
+  last_active: project.last_active ?? null,
+});
+const selectProjectCatalog = (rows) => rows.map(toCatalogRow);
+
+/**
+ * The same observe projects as useObserveProjectList (one cache entry, one
+ * request), with each project's 30-day trace count, daily counts and last
+ * activity: `{ id, name, last_30_days_vol, daily_volume, last_active }`.
+ */
+export const useObserveProjectCatalog = (options = {}) => {
+  return useQuery({
+    ...options,
+    queryKey: KEYS.projects,
+    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
+    select: selectProjectCatalog,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+};
+
 /**
  * Fetch paginated list of error clusters for the Feed table.
  * Server-side filters/sort/pagination.

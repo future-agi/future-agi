@@ -3,7 +3,10 @@ import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useObserveProjectList } from "./error-feed";
+import {
+  useObserveProjectCatalog,
+  useObserveProjectList,
+} from "./error-feed";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 
 vi.mock("src/api/project/observe-project-list", () => ({
@@ -44,5 +47,77 @@ describe("Error Feed observe project picker", () => {
     expect(fetchAllObserveProjects).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
     });
+  });
+});
+
+describe("Observe project catalog", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("keeps each project's activity, with null where it could not be read", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      {
+        id: "project-1",
+        name: "Active fixture",
+        last_30_days_vol: 42,
+        daily_volume: [0, 2, 40],
+        last_active: "2026-12-06T10:00:00+00:00",
+        activity_query_complete: true,
+        run_count: 3,
+      },
+      {
+        id: "project-2",
+        name: "Unread fixture",
+        last_30_days_vol: null,
+        daily_volume: null,
+        last_active: null,
+        activity_query_complete: false,
+      },
+    ]);
+
+    const { result } = renderHook(() => useObserveProjectCatalog(), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data).toEqual([
+      {
+        id: "project-1",
+        name: "Active fixture",
+        last_30_days_vol: 42,
+        daily_volume: [0, 2, 40],
+        last_active: "2026-12-06T10:00:00+00:00",
+      },
+      {
+        id: "project-2",
+        name: "Unread fixture",
+        last_30_days_vol: null,
+        daily_volume: null,
+        last_active: null,
+      },
+    ]);
+  });
+
+  it("shares one request with the project picker's list", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "project-1", name: "Only fixture", last_30_days_vol: 0 },
+    ]);
+
+    const { result } = renderHook(
+      () => ({
+        list: useObserveProjectList(),
+        catalog: useObserveProjectCatalog(),
+      }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.catalog.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
+
+    expect(result.current.list.data).toEqual([
+      { value: "project-1", label: "Only fixture" },
+    ]);
+    expect(result.current.catalog.data[0].last_30_days_vol).toBe(0);
+    expect(fetchAllObserveProjects).toHaveBeenCalledOnce();
   });
 });
