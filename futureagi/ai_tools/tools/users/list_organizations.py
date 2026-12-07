@@ -13,7 +13,8 @@ class ListOrganizationsTool(BaseTool):
     name = "list_organizations"
     description = (
         "Lists all organizations the current user has access to, including their "
-        "primary organization and any organizations they have been invited to."
+        "primary organization and any organizations they have been invited to. "
+        "A session signed in to a single organization lists only that one."
     )
     category = "users"
     input_model = EmptyInput
@@ -24,6 +25,15 @@ class ListOrganizationsTool(BaseTool):
 
         user = context.user
         primary_org = user.organization
+        # A session whose credential is bound to one organization lists only
+        # that organization, as the organization picker does.
+        scope_id = context.scoped_organization_id
+        if (
+            scope_id is not None
+            and primary_org is not None
+            and str(primary_org.id) != str(scope_id)
+        ):
+            primary_org = None
 
         rows = []
         data_list = []
@@ -56,6 +66,8 @@ class ListOrganizationsTool(BaseTool):
         invited_memberships = OrganizationMembership.objects.filter(
             user=user, is_active=True
         ).select_related("organization")
+        if scope_id is not None:
+            invited_memberships = invited_memberships.filter(organization_id=scope_id)
 
         for membership in invited_memberships:
             org = membership.organization
