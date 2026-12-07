@@ -1151,9 +1151,9 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         # on every call (nothing cached), so an upgrade or a downgrade applies
         # to the next call. Paid plans use the paid eval limits; every other
         # plan keeps the limits of its legacy subscription tier.
-        if (
-            plan in PAID_PLANS_WITH_PAID_EVAL_LIMITS
-            and api_call_type in (*eval_calls, *EVALUATOR_CALLS)
+        if plan in PAID_PLANS_WITH_PAID_EVAL_LIMITS and api_call_type in (
+            *eval_calls,
+            *EVALUATOR_CALLS,
         ):
             paid_tier = SubscriptionTier.objects.filter(
                 name=PAID_PLAN_EVAL_LIMIT_TIER
