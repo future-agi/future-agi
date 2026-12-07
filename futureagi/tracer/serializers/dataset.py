@@ -55,11 +55,12 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        # Presence, not content: an empty list still names the session mode.
+        if "session_ids" in attrs and attrs.get("select_all"):
+            raise serializers.ValidationError(
+                {"session_ids": "Session ids cannot be sent with select all."}
+            )
         if attrs.get("session_ids"):
-            if attrs.get("select_all"):
-                raise serializers.ValidationError(
-                    {"session_ids": "Session ids cannot be sent with select all."}
-                )
             if attrs.get("trace_ids") or attrs.get("span_ids"):
                 raise serializers.ValidationError(
                     {"session_ids": "Send session ids without trace or span ids."}

@@ -29,7 +29,11 @@ from tracer.serializers.dataset import (
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
+    ReadDeadlineExceeded,
+    is_read_budget_error,
+)
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
@@ -57,6 +61,8 @@ _FILTERED_SELECT_ALL_WALL_MS = getattr(
 )
 # Trace ids per ClickHouse root-span lookup.
 _ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
+# One answer for a session that is missing, deleted or outside the project.
+_SESSIONS_NOT_FOUND = "Some selected sessions could not be found."
 
 
 class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -79,7 +85,10 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
         return queryset
 
-    @swagger_auto_schema(responses={503: DatasetLimitCheckFailedErrorSerializer})
+    @swagger_auto_schema(
+        request_body=AddToNewDatasetObserveSerializer,
+        responses={503: DatasetLimitCheckFailedErrorSerializer},
+    )
     @action(detail=False, methods=["post"])
     def add_to_new_dataset(self, request, *args, **kwargs):
         try:
@@ -132,15 +141,6 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 if not span_id_list:
                     raise ValueError("No rows match the selection.")
-                # The same row ceiling as a filtered select-all.
-                row_ceiling = (
-                    _FILTERED_SELECT_ALL_PAGE_SIZE * _FILTERED_SELECT_ALL_MAX_PAGES
-                )
-                if len(span_id_list) > row_ceiling:
-                    raise ValueError(
-                        "The selection is too large to add at once. Pick fewer "
-                        "sessions and try again."
-                    )
             else:
                 raise ValueError("No trace or span ids provided")
 
@@ -463,31 +463,79 @@ def _root_span_ids_for_session_ids(session_ids, project_id):
 
     Sessions come in the order asked, each session's traces oldest first.
     The read is pinned to ``project_id``, which the caller has already checked
-    against the request's organization and workspace, so a session of any
-    other project adds nothing. A trace with several parentless spans gives a
-    single row (the earliest root), and a trace that comes back under two
-    asked ids of one merged session is added once.
+    against the request's organization and workspace. It reads ids only, at
+    most the row ceiling plus one trace, under one request wall, so a larger
+    selection is refused before any span content is read.
+
+    Every session asked for must hold a retained trace of the project, and
+    every root id must name a single trace there; otherwise the request is
+    refused before a dataset exists. A trace with several parentless spans
+    gives a single row (the earliest root), and a trace that comes back under
+    two asked ids of one merged session is added once.
     """
+    from tracer.services.analysis_retention import retained_spans
+
     wanted = list(dict.fromkeys(str(session_id) for session_id in session_ids))
     if not wanted:
         return []
 
-    with get_reader() as reader:
-        roots = reader.roots_by_session_ids(wanted, project_id=str(project_id))
+    # The same row ceiling as a filtered select-all.
+    row_ceiling = _FILTERED_SELECT_ALL_PAGE_SIZE * _FILTERED_SELECT_ALL_MAX_PAGES
+    deadline = ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    try:
+        with get_reader() as reader:
+            roots = reader.root_ids_by_session_ids(
+                wanted,
+                project_id=str(project_id),
+                limit=row_ceiling + 1,
+                deadline=deadline,
+            )
+            if len({str(root.trace_id) for root in roots}) > row_ceiling:
+                raise ValueError(
+                    "The selection is too large to add at once. Pick fewer "
+                    "sessions and try again."
+                )
+            roots = retained_spans(project_id, roots)
 
-    roots_by_session: dict[str, list] = {}
-    for span in roots:
-        roots_by_session.setdefault(str(span.trace_session_id), []).append(span)
+            roots_by_session: dict[str, list] = {}
+            for root in roots:
+                roots_by_session.setdefault(str(root.trace_session_id), []).append(root)
+            if any(session_id not in roots_by_session for session_id in wanted):
+                raise ValueError(_SESSIONS_NOT_FOUND)
 
-    span_id_list: list[str] = []
-    seen_traces: set[str] = set()
-    for session_id in wanted:
-        for span in roots_by_session.get(session_id, []):
-            trace_id = str(span.trace_id)
-            if trace_id in seen_traces:
-                continue
-            seen_traces.add(trace_id)
-            span_id_list.append(str(span.id))
+            span_id_list: list[str] = []
+            seen_traces: set[str] = set()
+            for session_id in wanted:
+                for root in roots_by_session[session_id]:
+                    trace_id = str(root.trace_id)
+                    if trace_id in seen_traces:
+                        continue
+                    seen_traces.add(trace_id)
+                    span_id_list.append(str(root.id))
+
+            # The copy reads each row by its span id, so that id must name
+            # one trace of the project.
+            if reader.span_ids_in_several_traces(
+                span_id_list, project_id=str(project_id), deadline=deadline
+            ):
+                raise ValueError("Some selected sessions could not be added.")
+    except ReadDeadlineExceeded as exc:
+        raise ValueError(
+            "The selection took too long to read. Pick fewer sessions and try again."
+        ) from exc
+    except ValueError:
+        raise
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
+        logger.warning(
+            "dataset_session_resolve_over_budget",
+            project_id=str(project_id),
+            error_type=type(exc).__name__,
+        )
+        raise ValueError(
+            "The selection took too long to read. Pick fewer sessions and try again."
+        ) from exc
     return span_id_list
 
 

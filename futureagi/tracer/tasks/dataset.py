@@ -493,14 +493,22 @@ def process_spans_chunk_task(
         from collections import defaultdict
 
         eval_metrics_cache = defaultdict(dict)
-        if needs_eval_metrics:
+        if needs_eval_metrics and (project_id or org_id):
             from tracer.models.observation_span import EvalLogger
 
-            # Primary: the copy is permanent, and a result the user sees (from
-            # ClickHouse) may not have reached a lagging replica yet.
+            # A span id is not unique across projects: only results whose eval
+            # config belongs to the source project (or, for an org-wide copy,
+            # the org) are copied. Primary: the copy is permanent, and a result
+            # the user sees (from ClickHouse) may not have reached a lagging
+            # replica yet.
+            eval_scope = (
+                {"custom_eval_config__project_id": project_id}
+                if project_id
+                else {"custom_eval_config__project__organization_id": org_id}
+            )
             for log in (
                 EvalLogger.objects.using("default")
-                .filter(observation_span_id__in=span_ids)
+                .filter(observation_span_id__in=span_ids, **eval_scope)
                 .order_by("created_at")
             ):  # ascending → most recent wins per key
                 key = log.eval_type_id or str(log.id)
@@ -521,12 +529,24 @@ def process_spans_chunk_task(
 
         # Pre-fetch annotation metrics (Score) if needed — single bulk query, no N+1
         annotation_metrics_cache = defaultdict(dict)
-        if needs_annotation_metrics:
+        if needs_annotation_metrics and org_id:
+            from django.db.models import Q
+
             from model_hub.models.score import Score
 
+            # The org's scores only; with a source project, the scores of that
+            # project (an unstamped score counts when its label is the project's).
+            score_scope = (
+                Q(tracer_project_id=project_id)
+                | Q(tracer_project_id__isnull=True, label__project_id=project_id)
+                if project_id
+                else Q()
+            )
             for score in (
                 Score.objects.filter(
+                    score_scope,
                     observation_span_id__in=span_ids,
+                    organization_id=org_id,
                     deleted=False,
                 )
                 .select_related("label")
