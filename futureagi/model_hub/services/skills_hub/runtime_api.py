@@ -1712,9 +1712,7 @@ def move_consequence_verdict(
     projects = projects_in_scope(workspace=workspace, scope=scope)
     if after_project is not None:
         projects = projects.filter(pk__gt=after_project)
-    project_ids = [
-        str(pk) for pk in projects.values_list("pk", flat=True)[: limit + 1]
-    ]
+    project_ids = [str(pk) for pk in projects.values_list("pk", flat=True)[: limit + 1]]
     covered = project_ids[:limit]
     finished = len(project_ids) <= limit
     truncated = False
