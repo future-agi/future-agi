@@ -1014,9 +1014,32 @@ VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 # Signing key for per-call voice worker tokens; empty derives one from SECRET_KEY.
 VOICE_CALL_TOKEN_KEY = os.getenv("VOICE_CALL_TOKEN_KEY", "")
+# Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
+VOICE_CALL_TOKEN_KEY_FALLBACKS = _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
+# Accepted by the LiveKit phone-resolution route only; empty disables it.
+VOICE_PHONE_RESOLUTION_SECRET = os.getenv("VOICE_PHONE_RESOLUTION_SECRET", "")
+
+
+def _legacy_voice_secret_on(raw: str) -> bool:
+    """Explicit off values turn the setting off. Anything unrecognised keeps it
+    on, so workers keep working, and says so on stderr."""
+    value = raw.strip().lower()
+    if value in ("0", "false", "no", "off"):
+        return False
+    if value not in ("1", "true", "yes", "on"):
+        import sys as _sys
+
+        _sys.stderr.write(
+            "[WARNING] VOICE_INTERNAL_LEGACY_SECRET is not one of "
+            "true/false/1/0/yes/no/on/off; treating it as on.\n"
+        )
+    return True
+
+
 # Whether the LiveKit worker routes still accept INTERNAL_API_SECRET.
-_voice_legacy_flag = os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true").strip().lower()
-VOICE_INTERNAL_LEGACY_SECRET = _voice_legacy_flag not in ("0", "false", "no", "off")
+VOICE_INTERNAL_LEGACY_SECRET = _legacy_voice_secret_on(
+    os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true")
+)
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
     os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()

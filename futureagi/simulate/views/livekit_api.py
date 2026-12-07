@@ -30,11 +30,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.models import AgentDefinition, AgentVersion
+from simulate.models.test_execution import CallTranscript
 from simulate.repositories import (
     CallExecutionRepository,
     CallTranscriptRepository,
     PhoneNumberRepository,
 )
+from simulate.repositories.call_execution import CallBinding
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     is_masked,
@@ -207,28 +209,32 @@ class AsyncAPIView(APIView):
 # ---------------------------------------------------------------------------
 
 _CALL_TOKEN_REFUSED = "The token is not valid for this call"
+_CALL_TOKEN_NOT_ACCEPTED = "A call token is not accepted on this route"
+_CALL_TOKEN_SCOPES = ("url", "workflow")
 
 
 class InternalAPIView(AsyncAPIView):
     """Base view for the agent worker's requests.
 
     Accepts a per-call token on routes that opt in through
-    ``call_token_scope``, and the shared ``INTERNAL_API_SECRET`` while
-    ``VOICE_INTERNAL_LEGACY_SECRET`` is on. Skips DRF's default
-    authentication/permission classes — the agent worker is a service, not
-    a user.
+    ``call_token_scope``, ``VOICE_PHONE_RESOLUTION_SECRET`` on routes that
+    opt in through ``accepts_phone_resolution_secret``, and the shared
+    ``INTERNAL_API_SECRET`` while ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
+    Skips DRF's default authentication/permission classes — the agent worker
+    is a service, not a user.
     """
 
     authentication_classes = []
     permission_classes = []
     # How a call token is bound on this route: "url" to the call_id in the
-    # path, "workflow" to the workflow stored on the token's call. None
-    # refuses call tokens.
+    # path, "workflow" to the workflow stored on the token's call. Any other
+    # value, None included, refuses call tokens.
     call_token_scope: str | None = None
+    accepts_phone_resolution_secret = False
     # Per request (DRF builds a view instance per request): the verified
-    # token's (call_id, organization_id), and the workflow stored on that call.
+    # token's (call_id, organization_id), and what is stored on that call.
     voice_call: tuple[str, str] | None = None
-    voice_call_workflow_id = ""
+    voice_call_binding: CallBinding | None = None
 
     def get_authenticate_header(self, request: Request) -> str:
         return "Bearer"
@@ -236,18 +242,27 @@ class InternalAPIView(AsyncAPIView):
     def initial(self, request: Request, *args, **kwargs) -> None:
         super().initial(request, *args, **kwargs)
         self.voice_call = None
+        self.voice_call_binding = None
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         if not auth_header.startswith("Bearer "):
             raise _forbidden("Missing Bearer token")
 
         token = auth_header[7:]
         if token.startswith(CALL_TOKEN_PREFIX):
-            if self.call_token_scope is None:
-                raise _denied("A call token is not accepted on this route")
+            if self.call_token_scope not in _CALL_TOKEN_SCOPES:
+                raise _denied(_CALL_TOKEN_NOT_ACCEPTED)
             try:
                 self.voice_call = verify_call_token(token)
             except CallTokenError:
                 raise _forbidden("Invalid token") from None
+            return
+
+        narrow = getattr(settings, "VOICE_PHONE_RESOLUTION_SECRET", "")
+        if self.accepts_phone_resolution_secret and _secret_matches(token, narrow):
+            logger.info(
+                "livekit_api_phone_resolution_secret_accepted",
+                route=type(self).__name__,
+            )
             return
 
         if not getattr(settings, "VOICE_INTERNAL_LEGACY_SECRET", True):
@@ -263,16 +278,29 @@ class InternalAPIView(AsyncAPIView):
         logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
 
     async def initial_async(self, request: Request, *args, **kwargs) -> None:
-        """Bind a call token to the call named in the path and its organization."""
-        if self.voice_call is None or self.call_token_scope != "url":
+        """Bind a call token to its call and that call's organization: on "url"
+        routes the call must be the one in the path; "workflow" routes check
+        the workflow in their handler."""
+        if self.voice_call is None:
             return
         call_id, org_id = self.voice_call
-        if not _same_id(kwargs.get("call_id"), call_id):
-            raise _denied(_CALL_TOKEN_REFUSED)
+        if self.call_token_scope == "url":
+            if not _same_id(kwargs.get("call_id"), call_id):
+                raise _denied(_CALL_TOKEN_REFUSED)
+        elif self.call_token_scope != "workflow":
+            raise _denied(_CALL_TOKEN_NOT_ACCEPTED)
         binding = await CallExecutionRepository.get_call_binding(call_id)
-        if binding is None or not _same_id(binding[0], org_id):
+        if binding is None or not _same_id(binding.organization_id, org_id):
             raise _denied(_CALL_TOKEN_REFUSED)
-        self.voice_call_workflow_id = binding[1]
+        self.voice_call_binding = binding
+
+
+def _secret_matches(token: str, secret: object) -> bool:
+    """Constant-time comparison with a configured secret; an empty one never
+    matches."""
+    if not isinstance(secret, str) or not secret:
+        return False
+    return secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8"))
 
 
 def _forbidden(detail: str):
@@ -341,6 +369,10 @@ class TranscriptsView(InternalAPIView):
     )
     async def post(self, request: Request, call_id: str) -> Response:
         data = request.validated_data
+        if self.voice_call is not None:
+            problem = _call_token_transcript_problem(data)
+            if problem is not None:
+                return _gm.bad_request(problem)
 
         # Bulk mode: {"transcripts": [{role, content, start_time_ms}, ...]}
         if "transcripts" in data:
@@ -372,6 +404,32 @@ class TranscriptsView(InternalAPIView):
         return Response(result, status=status.HTTP_201_CREATED)
 
 
+# Bounds on what a call token may write per transcripts request.
+_CALL_TOKEN_MAX_TRANSCRIPT_ROWS = 500
+_CALL_TOKEN_MAX_TRANSCRIPT_CHARS = 20_000
+_TRANSCRIPT_ROLES = frozenset(CallTranscript.SpeakerRole.values)
+
+
+def _call_token_transcript_problem(data: Any) -> str | None:
+    """Why a call token's transcripts request is refused, or None."""
+    rows = data["transcripts"] if "transcripts" in data else [data]
+    if not isinstance(rows, list):
+        return None
+    if len(rows) > _CALL_TOKEN_MAX_TRANSCRIPT_ROWS:
+        return f"At most {_CALL_TOKEN_MAX_TRANSCRIPT_ROWS} transcript rows per request"
+    for row in rows:
+        role = row.get("role")
+        if role is not None and role not in _TRANSCRIPT_ROLES:
+            return f"Unknown transcript role: {role}"
+        content = row.get("content")
+        if isinstance(content, str) and len(content) > _CALL_TOKEN_MAX_TRANSCRIPT_CHARS:
+            return (
+                f"Transcript content is limited to "
+                f"{_CALL_TOKEN_MAX_TRANSCRIPT_CHARS} characters"
+            )
+    return None
+
+
 # ---------------------------------------------------------------------------
 # GET /simulate/api/livekit/phone-resolution/<phone_number>/
 # ---------------------------------------------------------------------------
@@ -381,10 +439,12 @@ class PhoneResolutionView(InternalAPIView):
     """Resolve a phone number to its linked call config."""
 
     # The worker calls this before it knows which call it serves, so there is
-    # no call token to bind; this route takes the shared secret only. A
+    # no call token to bind. This route takes VOICE_PHONE_RESOLUTION_SECRET,
+    # which no other route accepts, or the shared secret while that is on. A
     # resolved answer carries a call token for that call, which the worker
     # uses for the call's own routes.
     call_token_scope = None
+    accepts_phone_resolution_secret = True
 
     @swagger_auto_schema(
         responses={
@@ -418,7 +478,9 @@ async def _resolved_call_token(config: dict[str, Any]) -> str | None:
     voice_settings = metadata.get("voice_settings")
     if not isinstance(voice_settings, dict):
         voice_settings = None
-    return mint_call_token(call_id, binding[0], call_token_ttl(voice_settings))
+    return mint_call_token(
+        call_id, binding.organization_id, call_token_ttl(voice_settings)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -455,9 +517,7 @@ class CallExecutionUpdateView(InternalAPIView):
         if not kwargs:
             return _gm.bad_request("No valid fields provided")
         if self.voice_call is not None:
-            _keep_stored_workflow(
-                self.voice_call_workflow_id, kwargs.get("provider_call_data")
-            )
+            await _check_call_token_update(self.voice_call_binding, call_id, kwargs)
 
         updated = await CallExecutionRepository.update_lifecycle(call_id, **kwargs)
         if not updated:
@@ -465,15 +525,101 @@ class CallExecutionUpdateView(InternalAPIView):
         return Response({"ok": True})
 
 
-def _keep_stored_workflow(stored: str, provider_call_data: Any) -> None:
-    """Under a call token, the workflow stored on the call stays as dispatched."""
-    if not provider_call_data or ProviderChoices.LIVEKIT not in provider_call_data:
-        return
-    livekit = provider_call_data[ProviderChoices.LIVEKIT]
+# What a call token may write: the fields and LiveKit keys the agent worker
+# writes, and nothing else. Other provider_call_data buckets and other LiveKit
+# keys may only repeat their stored value (the worker echoes back what phone
+# resolution returned).
+_CALL_TOKEN_FIELDS = frozenset(
+    {"provider_call_data", "ended_reason", "service_provider_call_id"}
+)
+_CALL_TOKEN_LIVEKIT_KEYS = frozenset(
+    {"recording_offset_ms", "egress_started_at", "simulator_metrics"}
+)
+
+
+def _unset(value: object) -> bool:
+    return value is None or value == ""
+
+
+async def _check_call_token_update(
+    binding: CallBinding | None, call_id: object, fields: dict[str, Any]
+) -> None:
+    """Refuse, under a call token, any write the agent worker does not make.
+
+    workflow_id, backend_url and every other stored LiveKit key keep their
+    value; room_name, egress_id and service_provider_call_id may each be set
+    once while unset.
+    """
+    if binding is None or set(fields) - _CALL_TOKEN_FIELDS:
+        raise _denied(_CALL_TOKEN_REFUSED)
+    stored = binding.provider_call_data
+    stored_livekit = stored.get(ProviderChoices.LIVEKIT)
+    if not isinstance(stored_livekit, dict):
+        stored_livekit = {}
+    data = fields.get("provider_call_data") or {}
+    for bucket, value in data.items():
+        if bucket != ProviderChoices.LIVEKIT and value != stored.get(bucket):
+            raise _denied(_CALL_TOKEN_REFUSED)
+    livekit = data.get(ProviderChoices.LIVEKIT, {})
     if not isinstance(livekit, dict):
         raise _denied(_CALL_TOKEN_REFUSED)
-    if "workflow_id" in livekit and livekit["workflow_id"] != stored:
-        raise _denied(_CALL_TOKEN_REFUSED)
+
+    room_name = stored_livekit.get("room_name")
+    for key, value in livekit.items():
+        current = stored_livekit.get(key)
+        if key in _CALL_TOKEN_LIVEKIT_KEYS or value == current:
+            continue
+        if not _unset(current) or key not in ("room_name", "egress_id"):
+            raise _denied(_CALL_TOKEN_REFUSED)
+        if key == "room_name":
+            room_name = value
+
+    # The call's room: the one stored or set now, else the dispatch room.
+    room_name = room_name or f"call_{call_id}"
+    egress_id = livekit.get("egress_id")
+    if egress_id is not None and egress_id != stored_livekit.get("egress_id"):
+        if not isinstance(egress_id, str) or not egress_id:
+            raise _denied(_CALL_TOKEN_REFUSED)
+        if await _egress_room(egress_id) != room_name:
+            raise _denied("The egress does not record this call's room")
+
+    new_id = fields.get("service_provider_call_id")
+    old_id = binding.service_provider_call_id
+    if new_id is not None and new_id != old_id:
+        # Set once, and only to the call's own room name, which the room
+        # webhooks use to find the call.
+        if old_id or new_id != room_name:
+            raise _denied(_CALL_TOKEN_REFUSED)
+
+
+async def _egress_room(egress_id: str) -> str | None:
+    """The room a LiveKit egress records, or None when that cannot be read."""
+    from tfc.utils.lazy_extras import load_extra
+
+    lk_api = load_extra("livekit.api", "voice")
+    http_url = settings.LIVEKIT_URL.replace("wss://", "https://").replace(
+        "ws://", "http://"
+    )
+    try:
+        lkapi = lk_api.LiveKitAPI(
+            url=http_url,
+            api_key=settings.LIVEKIT_API_KEY,
+            api_secret=settings.LIVEKIT_API_SECRET,
+        )
+        try:
+            response = await lkapi.egress.list_egress(
+                lk_api.ListEgressRequest(egress_id=egress_id)
+            )
+        finally:
+            await lkapi.aclose()
+    except Exception:
+        # Unverified is refused: the write is not made.
+        logger.warning("livekit_api_egress_lookup_failed", egress_id=egress_id)
+        return None
+    for item in response.items:
+        if item.egress_id == egress_id:
+            return str(item.room_name)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -501,18 +647,15 @@ def _temporal_unavailable(call_id, workflow_id) -> Response:
     return response
 
 
-async def _require_own_workflow(
-    voice_call: tuple[str, str] | None, workflow_id: str
-) -> None:
-    """Under a call token, only the workflow stored on that call is signalled."""
-    if voice_call is None:
-        return
-    call_id, org_id = voice_call
-    binding = await CallExecutionRepository.get_call_binding(call_id)
-    if binding is None or not _same_id(binding[0], org_id):
-        raise _denied(_CALL_TOKEN_REFUSED)
-    stored = binding[1]
-    if not stored or stored != workflow_id:
+def _require_own_workflow(binding: CallBinding | None, workflow_id: str) -> None:
+    """Under a call token, only the workflow stored on that call is signalled.
+
+    A call dispatched without a workflow has none stored; the worker sends no
+    signal for it either, since its dispatch metadata names none.
+    """
+    if binding is None or not binding.workflow_id:
+        raise _denied("The token is not valid for this workflow")
+    if binding.workflow_id != workflow_id:
         raise _denied("The token is not valid for this workflow")
 
 
@@ -552,7 +695,8 @@ class TemporalSignalView(InternalAPIView):
                 call_id=call_id,
                 workflow_id=workflow_id,
             )
-        await _require_own_workflow(self.voice_call, workflow_id)
+        if self.voice_call is not None:
+            _require_own_workflow(self.voice_call_binding, workflow_id)
 
         from temporalio.service import RPCError, RPCStatusCode
 
@@ -673,10 +817,13 @@ class LiveCallListenerTokenView(APIView):
         if call.status != CallExecution.CallStatus.ONGOING:
             return self.gm.bad_request(f"Call is not ongoing (status: {call.status})")
 
-        # Get room name from provider data
+        # The call's own room; a different stored room is not listened to.
+        room_name = f"call_{call.id}"
         provider_data = call.provider_call_data or {}
         lk_data = provider_data.get(ProviderChoices.LIVEKIT, {})
-        room_name = lk_data.get("room_name") or f"call_{call_id}"
+        stored_room = lk_data.get("room_name") if isinstance(lk_data, dict) else None
+        if stored_room and stored_room != room_name:
+            return self.gm.bad_request("Live listening is not available for this call")
 
         # Generate listener token (subscribe only, no publish)
         try:

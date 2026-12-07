@@ -163,6 +163,8 @@ class LivekitService(VoiceServiceBlueprint):
             # the correct Temporal workflow (normal vs rerun have different
             # workflow IDs).  Must happen before SIP dial — the call could
             # complete very quickly (busy signal) and the webhook must find it.
+            # The worker signals only the workflow its dispatch metadata names,
+            # this same value, so a call stored without one has none to signal.
             workflow_id = (input.metadata or {}).get("workflow_id", "")
             if workflow_id:
                 from simulate.models.test_execution import CallExecution

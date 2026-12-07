@@ -1,8 +1,9 @@
 """Per-call credentials for the voice agent worker.
 
 A token names one call execution and its organization and carries its own
-expiry. It is signed with ``VOICE_CALL_TOKEN_KEY`` when that is set, and
-otherwise with a key derived from ``SECRET_KEY`` under a fixed salt.
+expiry. It is signed with ``VOICE_CALL_TOKEN_KEY`` when that is set (keys in
+``VOICE_CALL_TOKEN_KEY_FALLBACKS`` still verify), and otherwise with a key
+derived from ``SECRET_KEY`` under a fixed salt.
 """
 
 from __future__ import annotations
@@ -14,10 +15,12 @@ from django.conf import settings
 from django.core import signing
 
 CALL_TOKEN_PREFIX = "vct1."
+# Minted tokens are about 200 characters; longer input is refused unread.
+MAX_CALL_TOKEN_LENGTH = 1024
 _SALT = "voice-call-token"
 # A token lives for the call's maximum length (capped at the longest call the
-# workflow monitors) plus a buffer for closing requests.
-_DEFAULT_SECONDS = 2 * 60 * 60
+# workflow monitors) plus a buffer for closing requests. A call with no
+# maximum length gets the cap.
 _MAX_CALL_SECONDS = 4 * 60 * 60
 _BUFFER_SECONDS = 30 * 60
 
@@ -29,6 +32,11 @@ class CallTokenError(Exception):
 def _dedicated_key() -> str:
     key = getattr(settings, "VOICE_CALL_TOKEN_KEY", "")
     return key if isinstance(key, str) else ""
+
+
+def _dedicated_fallback_keys() -> list[str]:
+    keys = getattr(settings, "VOICE_CALL_TOKEN_KEY_FALLBACKS", ())
+    return [key for key in keys if isinstance(key, str) and key]
 
 
 def _key() -> str:
@@ -45,9 +53,9 @@ def call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
     try:
         seconds = int(float(minutes) * 60)
     except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_SECONDS
+        seconds = 0
     if isinstance(minutes, bool) or seconds <= 0:
-        return _DEFAULT_SECONDS
+        seconds = _MAX_CALL_SECONDS
     return min(seconds, _MAX_CALL_SECONDS) + _BUFFER_SECONDS
 
 
@@ -74,15 +82,18 @@ def verify_call_token(token: object) -> tuple[str, str]:
     """
     if not isinstance(token, str) or not token.startswith(CALL_TOKEN_PREFIX):
         raise CallTokenError("malformed")
+    if len(token) > MAX_CALL_TOKEN_LENGTH:
+        raise CallTokenError("malformed")
     dedicated = _dedicated_key()
     try:
         payload = signing.loads(
             token[len(CALL_TOKEN_PREFIX) :],
             key=dedicated or str(settings.SECRET_KEY),
             salt=_SALT,
-            # A dedicated key verifies alone; a key derived from SECRET_KEY
-            # keeps SECRET_KEY_FALLBACKS so a rotation spares calls in flight.
-            fallback_keys=[] if dedicated else None,
+            # A dedicated key verifies with VOICE_CALL_TOKEN_KEY_FALLBACKS; a
+            # key derived from SECRET_KEY with SECRET_KEY_FALLBACKS. Either way
+            # a rotation spares calls in flight.
+            fallback_keys=[*_dedicated_fallback_keys()] if dedicated else None,
         )
     except (signing.BadSignature, ValueError, TypeError) as exc:
         raise CallTokenError("bad signature") from exc

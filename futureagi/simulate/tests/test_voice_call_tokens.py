@@ -17,9 +17,11 @@ from django.core import signing
 from django.test import RequestFactory, override_settings
 from structlog.testing import capture_logs
 
+from simulate.repositories.call_execution import CallBinding
 from simulate.services import voice_call_tokens
 from simulate.services.voice_call_tokens import (
     CALL_TOKEN_PREFIX,
+    MAX_CALL_TOKEN_LENGTH,
     CallTokenError,
     call_token_ttl,
     mint_call_token,
@@ -90,6 +92,8 @@ def _send(view_class, request, **url_kwargs):
 
 
 def _repo(binding=(ORG, WORKFLOW)):
+    if isinstance(binding, tuple) and not isinstance(binding, CallBinding):
+        binding = CallBinding(*binding)
     repo = MagicMock()
     repo.get_call_binding = AsyncMock(return_value=binding)
     repo.get_call_config = AsyncMock(
@@ -274,43 +278,239 @@ def test_an_expired_token_is_refused_before_any_lookup():
     repo.get_call_binding.assert_not_awaited()
 
 
-def test_a_token_updates_its_own_call():
-    body = {
-        "provider_call_data": {
-            "livekit": {"egress_id": "egress-1", "workflow_id": WORKFLOW}
-        },
-        "ended_reason": "call_completed",
-    }
-    path = f"/simulate/api/livekit/call-execution/{CALL_A}/"
+# ============================================================================
+# call-execution writes under a call token
+# ============================================================================
 
-    with patch(REPO, _repo()) as repo:
+ROOM_A = f"call_{CALL_A}"
+EGRESS_ROOM = "simulate.views.livekit_api._egress_room"
+STORED_LIVEKIT = {
+    "workflow_id": WORKFLOW,
+    "backend_url": "https://backend.example",
+    "room_name": ROOM_A,
+    "system_prompt": "Test.",
+}
+STORED = {"livekit": STORED_LIVEKIT, "analysis_data": {"score": 1}}
+
+
+def _stored(livekit=None, service_provider_call_id=""):
+    data = {**STORED, "livekit": STORED_LIVEKIT if livekit is None else livekit}
+    return CallBinding(ORG, WORKFLOW, data, service_provider_call_id)
+
+
+def _patch_call(body, binding=None, egress_room=ROOM_A, bearer=None):
+    path = f"/simulate/api/livekit/call-execution/{CALL_A}/"
+    with (
+        patch(REPO, _repo(binding=binding or _stored())) as repo,
+        patch(EGRESS_ROOM, new_callable=AsyncMock, return_value=egress_room),
+    ):
         response = _send(
             CallExecutionUpdateView,
-            _request("patch", path, _token(), body),
+            _request("patch", path, bearer or _token(), body),
             call_id=uuid.UUID(CALL_A),
         )
+    return response, repo
+
+
+def _without_room():
+    return {k: v for k, v in STORED_LIVEKIT.items() if k != "room_name"}
+
+
+@pytest.mark.parametrize(
+    ("body", "binding"),
+    [
+        pytest.param(
+            {
+                "provider_call_data": {
+                    "livekit": {
+                        "recording_offset_ms": -120,
+                        "egress_started_at": 1_700_000_000.5,
+                        "egress_id": "EG_a",
+                    }
+                }
+            },
+            None,
+            id="egress-start",
+        ),
+        pytest.param(
+            {
+                "ended_reason": "call_completed",
+                "provider_call_data": {
+                    "livekit": {"simulator_metrics": {"llm_ttft": 410.5}}
+                },
+            },
+            None,
+            id="session-flush",
+        ),
+        pytest.param(
+            {"provider_call_data": STORED, "service_provider_call_id": ROOM_A},
+            None,
+            id="phone-resolution-write-back",
+        ),
+        pytest.param(
+            {
+                "provider_call_data": {"livekit": {"room_name": "sip_room_1"}},
+                "service_provider_call_id": "sip_room_1",
+            },
+            _stored(livekit=_without_room()),
+            id="room-set-once",
+        ),
+    ],
+)
+def test_a_token_makes_the_writes_the_worker_makes(body, binding):
+    response, repo = _patch_call(body, binding)
 
     assert response.status_code == 200
     repo.update_lifecycle.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
-    "livekit",
-    [{"workflow_id": "wf-another-call"}, "replaced"],
+    ("body", "binding", "egress_room"),
+    [
+        pytest.param({"duration_seconds": 5}, None, ROOM_A, id="other-field"),
+        pytest.param(
+            {"started_at": "2026-01-01T00:00:00Z"}, None, ROOM_A, id="started-at"
+        ),
+        pytest.param(
+            {"provider_call_data": {"analysis_data": {"score": 2}}},
+            None,
+            ROOM_A,
+            id="other-bucket-changed",
+        ),
+        pytest.param(
+            {"provider_call_data": {"vapi": {"id": "x"}}},
+            None,
+            ROOM_A,
+            id="other-bucket-added",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": "replaced"}},
+            None,
+            ROOM_A,
+            id="livekit-replaced",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"workflow_id": "wf-other"}}},
+            None,
+            ROOM_A,
+            id="workflow-changed",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"workflow_id": WORKFLOW}}},
+            _stored(livekit={}),
+            ROOM_A,
+            id="workflow-set",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"room_name": "call_other"}}},
+            None,
+            ROOM_A,
+            id="room-changed",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"backend_url": "https://x.example"}}},
+            None,
+            ROOM_A,
+            id="backend-changed",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"system_prompt": "Other."}}},
+            None,
+            ROOM_A,
+            id="stored-key-changed",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"usage": {"llm": {}}}}},
+            None,
+            ROOM_A,
+            id="new-key",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"egress_id": "EG_b"}}},
+            _stored(livekit={**STORED_LIVEKIT, "egress_id": "EG_a"}),
+            ROOM_A,
+            id="egress-already-set",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"egress_id": "EG_a"}}},
+            None,
+            "call_other",
+            id="egress-of-another-room",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"egress_id": "EG_a"}}},
+            None,
+            None,
+            id="egress-not-found",
+        ),
+        pytest.param(
+            {"service_provider_call_id": "sip_room_2"},
+            _stored(service_provider_call_id="sip_room_1"),
+            ROOM_A,
+            id="provider-call-id-already-set",
+        ),
+        pytest.param(
+            {"service_provider_call_id": "sip_room_2"},
+            None,
+            ROOM_A,
+            id="provider-call-id-not-the-room",
+        ),
+    ],
 )
-def test_a_token_keeps_the_workflow_stored_on_its_call(livekit):
-    body = {"provider_call_data": {"livekit": livekit}}
-    path = f"/simulate/api/livekit/call-execution/{CALL_A}/"
-
-    with patch(REPO, _repo()) as repo:
-        response = _send(
-            CallExecutionUpdateView,
-            _request("patch", path, _token(), body),
-            call_id=uuid.UUID(CALL_A),
-        )
+def test_a_token_makes_no_other_write(body, binding, egress_room):
+    response, repo = _patch_call(body, binding, egress_room)
 
     assert response.status_code == 403
     repo.update_lifecycle.assert_not_awaited()
+
+
+def _fake_livekit(items, error):
+    lkapi = MagicMock()
+    lkapi.egress.list_egress = AsyncMock(
+        return_value=MagicMock(items=items), side_effect=error
+    )
+    lkapi.aclose = AsyncMock()
+    module = MagicMock()
+    module.LiveKitAPI.return_value = lkapi
+    return module, lkapi
+
+
+@pytest.mark.parametrize(
+    ("items", "error", "room"),
+    [
+        ([MagicMock(egress_id="EG_a", room_name=ROOM_A)], None, ROOM_A),
+        ([MagicMock(egress_id="EG_b", room_name=ROOM_A)], None, None),
+        ([], RuntimeError("unreachable"), None),
+    ],
+)
+def test_the_egress_room_is_read_from_livekit(items, error, room):
+    from simulate.views.livekit_api import _egress_room
+
+    module, lkapi = _fake_livekit(items, error)
+    with (
+        override_settings(
+            LIVEKIT_URL="wss://livekit.example",
+            LIVEKIT_API_KEY="test-key",
+            LIVEKIT_API_SECRET="test-secret",
+        ),
+        patch("tfc.utils.lazy_extras.load_extra", return_value=module),
+    ):
+        assert asyncio.run(_egress_room("EG_a")) == room
+
+    request = lkapi.egress.list_egress.call_args[0][0]
+    assert request is module.ListEgressRequest.return_value
+    module.ListEgressRequest.assert_called_once_with(egress_id="EG_a")
+    lkapi.aclose.assert_awaited_once()
+
+
+def test_the_shared_secret_writes_without_these_limits():
+    body = {"duration_seconds": 5, "provider_call_data": {"vapi": {"id": "x"}}}
+
+    response, repo = _patch_call(body, bearer=SECRET)
+
+    assert response.status_code == 200
+    repo.get_call_binding.assert_not_awaited()
+    repo.update_lifecycle.assert_awaited_once()
 
 
 # ============================================================================
@@ -617,12 +817,245 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
     [
         ({"max_call_duration_in_minutes": 10}, 10 * 60 + 30 * 60),
         ({"max_call_duration_in_minutes": 100_000}, 4 * 3600 + 30 * 60),
-        ({"max_call_duration_in_minutes": 0}, 2 * 3600),
-        ({"max_call_duration_in_minutes": "unknown"}, 2 * 3600),
-        ({"max_call_duration_in_minutes": ["10"]}, 2 * 3600),
-        ({}, 2 * 3600),
-        (None, 2 * 3600),
+        # No usable maximum: the longest call the workflow monitors.
+        ({"max_call_duration_in_minutes": 0}, 4 * 3600 + 30 * 60),
+        ({"max_call_duration_in_minutes": "unknown"}, 4 * 3600 + 30 * 60),
+        ({"max_call_duration_in_minutes": ["10"]}, 4 * 3600 + 30 * 60),
+        ({}, 4 * 3600 + 30 * 60),
+        (None, 4 * 3600 + 30 * 60),
     ],
 )
 def test_the_call_token_lives_for_the_call_plus_a_buffer(voice_settings, seconds):
     assert call_token_ttl(voice_settings) == seconds
+
+
+# ============================================================================
+# Token bounds, key rotation and route scopes
+# ============================================================================
+
+
+def test_an_overlong_token_is_refused_before_its_signature_is_checked():
+    token = CALL_TOKEN_PREFIX + "a" * MAX_CALL_TOKEN_LENGTH
+
+    with patch.object(voice_call_tokens.signing, "loads") as loads:
+        with pytest.raises(CallTokenError):
+            verify_call_token(token)
+
+    loads.assert_not_called()
+
+
+def test_a_token_signed_with_a_listed_earlier_key_still_verifies():
+    with override_settings(VOICE_CALL_TOKEN_KEY="earlier-key"):
+        token = _token()
+
+    with override_settings(
+        VOICE_CALL_TOKEN_KEY="current-key",
+        VOICE_CALL_TOKEN_KEY_FALLBACKS=["earlier-key"],
+    ):
+        assert verify_call_token(token) == (CALL_A, ORG)
+    with (
+        override_settings(
+            VOICE_CALL_TOKEN_KEY="current-key",
+            VOICE_CALL_TOKEN_KEY_FALLBACKS=[],
+        ),
+        pytest.raises(CallTokenError),
+    ):
+        verify_call_token(token)
+
+
+class _UnknownScopeView(CallConfigView):
+    call_token_scope = "elsewhere"
+
+
+def test_a_route_with_an_unknown_scope_refuses_call_tokens():
+    with patch(REPO, _repo()) as repo:
+        response = _send(
+            _UnknownScopeView,
+            _config_request(CALL_A, _token()),
+            call_id=uuid.UUID(CALL_A),
+        )
+
+    assert response.status_code == 403
+    repo.get_call_binding.assert_not_awaited()
+    repo.get_call_config.assert_not_awaited()
+
+
+# ============================================================================
+# phone-resolution's own secret
+# ============================================================================
+
+PHONE_SECRET = "test-phone-resolution-secret"
+
+
+def test_the_phone_resolution_secret_opens_phone_resolution_alone():
+    config = {
+        "call_id": CALL_A,
+        "call_metadata": {},
+        "provider_call_data": {},
+        "status": "ongoing",
+    }
+    path = f"/simulate/api/livekit/phone-resolution/{PHONE}/"
+
+    with (
+        override_settings(
+            VOICE_PHONE_RESOLUTION_SECRET=PHONE_SECRET,
+            VOICE_INTERNAL_LEGACY_SECRET=False,
+        ),
+        patch("simulate.views.livekit_api.PhoneNumberRepository") as phones,
+        patch(REPO, _repo()),
+        capture_logs() as logs,
+    ):
+        phones.resolve_to_call_config = AsyncMock(return_value=config)
+        response = _send(
+            PhoneResolutionView,
+            _request("get", path, PHONE_SECRET),
+            phone_number=PHONE,
+        )
+
+    assert response.status_code == 200
+    assert verify_call_token(response.data["call_token"]) == (CALL_A, ORG)
+    [entry] = [
+        one
+        for one in logs
+        if one["event"] == "livekit_api_phone_resolution_secret_accepted"
+    ]
+    assert entry["route"] == "PhoneResolutionView"
+    assert PHONE_SECRET not in str(logs)
+
+
+@pytest.mark.parametrize("legacy_on", [True, False])
+@pytest.mark.parametrize(
+    ("view_class", "method", "path", "body", "url_kwargs"),
+    [
+        (
+            CallConfigView,
+            "get",
+            f"/simulate/api/livekit/call-config/{CALL_A}/",
+            None,
+            {"call_id": uuid.UUID(CALL_A)},
+        ),
+        (
+            TranscriptsView,
+            "post",
+            f"/simulate/api/livekit/transcripts/{CALL_A}/",
+            {"role": "user", "content": "hello", "start_time_ms": 0},
+            {"call_id": uuid.UUID(CALL_A)},
+        ),
+        (
+            CallExecutionUpdateView,
+            "patch",
+            f"/simulate/api/livekit/call-execution/{CALL_A}/",
+            {"ended_reason": "call_completed"},
+            {"call_id": uuid.UUID(CALL_A)},
+        ),
+        (TemporalSignalView, "post", SIGNAL_PATH, {"workflow_id": WORKFLOW}, {}),
+    ],
+)
+def test_the_phone_resolution_secret_opens_no_other_route(
+    legacy_on, view_class, method, path, body, url_kwargs
+):
+    with (
+        override_settings(
+            VOICE_PHONE_RESOLUTION_SECRET=PHONE_SECRET,
+            VOICE_INTERNAL_LEGACY_SECRET=legacy_on,
+        ),
+        patch(REPO, _repo()) as repo,
+        patch(GET_CLIENT, new_callable=AsyncMock) as get_client,
+    ):
+        response = _send(
+            view_class,
+            _request(method, path, PHONE_SECRET, body),
+            **url_kwargs,
+        )
+
+    assert response.status_code == 401
+    repo.get_call_config.assert_not_awaited()
+    repo.update_lifecycle.assert_not_awaited()
+    get_client.assert_not_awaited()
+
+
+# ============================================================================
+# transcripts under a call token
+# ============================================================================
+
+TRANSCRIPTS = "simulate.views.livekit_api.CallTranscriptRepository"
+
+
+def _post_transcripts(body, bearer=None):
+    path = f"/simulate/api/livekit/transcripts/{CALL_A}/"
+    with (
+        patch(REPO, _repo()),
+        patch(TRANSCRIPTS) as transcripts,
+    ):
+        transcripts.create = AsyncMock(return_value={"id": str(uuid.uuid4())})
+        transcripts.bulk_create = AsyncMock(return_value=1)
+        response = _send(
+            TranscriptsView,
+            _request("post", path, bearer or _token(), body),
+            call_id=uuid.UUID(CALL_A),
+        )
+    return response, transcripts
+
+
+def _row(role="assistant", content="hello"):
+    return {"role": role, "content": content, "start_time_ms": 0}
+
+
+def test_a_token_writes_transcripts_within_bounds():
+    response, transcripts = _post_transcripts({"transcripts": [_row(), _row("user")]})
+
+    assert response.status_code == 201
+    transcripts.bulk_create.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"transcripts": [_row()] * 501}, id="too-many-rows"),
+        pytest.param(_row(content="x" * 20_001), id="too-long"),
+        pytest.param({"transcripts": [_row(content="x" * 20_001)]}, id="too-long-row"),
+        pytest.param(_row(role="narrator"), id="unknown-role"),
+    ],
+)
+def test_a_token_writes_no_transcripts_out_of_bounds(body):
+    response, transcripts = _post_transcripts(body)
+
+    assert response.status_code == 400
+    transcripts.create.assert_not_awaited()
+    transcripts.bulk_create.assert_not_awaited()
+
+
+def test_the_shared_secret_writes_transcripts_without_these_bounds():
+    response, transcripts = _post_transcripts(
+        {"transcripts": [_row(role="narrator")] * 501}, bearer=SECRET
+    )
+
+    assert response.status_code == 201
+    transcripts.bulk_create.assert_awaited_once()
+
+
+# ============================================================================
+# The legacy setting
+# ============================================================================
+
+
+@pytest.mark.parametrize(
+    ("raw", "on", "warned"),
+    [
+        ("true", True, False),
+        (" Yes ", True, False),
+        ("on", True, False),
+        ("1", True, False),
+        ("false", False, False),
+        ("OFF", False, False),
+        ("no", False, False),
+        ("0", False, False),
+        ("enabled", True, True),
+        ("", True, True),
+    ],
+)
+def test_the_legacy_setting_reads_explicit_values_only(raw, on, warned, capsys):
+    from tfc.settings.settings import _legacy_voice_secret_on
+
+    assert _legacy_voice_secret_on(raw) is on
+    assert ("VOICE_INTERNAL_LEGACY_SECRET" in capsys.readouterr().err) is warned

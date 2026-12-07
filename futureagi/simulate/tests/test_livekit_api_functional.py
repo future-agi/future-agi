@@ -1,8 +1,11 @@
 """Functional tests for LiveKit listener-token and validate-credentials endpoints (SDK patched)."""
 
+import json
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.test import override_settings
 from model_hub.models.choices import StatusType
 
@@ -11,6 +14,8 @@ from simulate.models.test_execution import (
     CallExecution,
     TestExecution as SimulationTestExecution,
 )
+from simulate.repositories import CallExecutionRepository
+from simulate.services.voice_call_tokens import mint_call_token
 from tracer.models.observability_provider import ProviderChoices
 
 
@@ -68,15 +73,20 @@ def test_execution(db, run_test, agent_definition):
     )
 
 
+SEEDED_CALL_ID = uuid.UUID("00000000-0000-4000-8000-00000000c0de")
+SEEDED_ROOM = f"call_{SEEDED_CALL_ID}"
+
+
 @pytest.fixture
 def ongoing_call(db, test_execution, scenario):
     return CallExecution.objects.create(
+        id=SEEDED_CALL_ID,
         test_execution=test_execution,
         scenario=scenario,
         phone_number="+15550009999",
         status=CallExecution.CallStatus.ONGOING,
         provider_call_data={
-            ProviderChoices.LIVEKIT: {"room_name": "call_seeded_room_xyz"},
+            ProviderChoices.LIVEKIT: {"room_name": SEEDED_ROOM},
         },
     )
 
@@ -117,7 +127,7 @@ class TestListenerTokenHappyPath:
         assert body["status"] is True
         result = body["result"]
         assert result["token"] == expected_jwt
-        assert result["room_name"] == "call_seeded_room_xyz"
+        assert result["room_name"] == SEEDED_ROOM
         assert result["url"] == "wss://test-livekit.example.com"
 
         # SDK constructed with configured server credentials.
@@ -127,7 +137,7 @@ class TestListenerTokenHappyPath:
         # Grants bound to the seeded room, listener-only permissions.
         video_grants_cls.assert_called_once()
         grant_kwargs = video_grants_cls.call_args.kwargs
-        assert grant_kwargs["room"] == "call_seeded_room_xyz"
+        assert grant_kwargs["room"] == SEEDED_ROOM
         assert grant_kwargs["room_join"] is True
         assert grant_kwargs["can_subscribe"] is True
         assert grant_kwargs["can_publish"] is False
@@ -136,6 +146,26 @@ class TestListenerTokenHappyPath:
         # concurrent listeners.
         identity_arg = fake_token_instance.with_identity.call_args.args[0]
         assert str(user.id) in identity_arg
+
+    @override_settings(
+        LIVEKIT_API_KEY="test-livekit-key",
+        LIVEKIT_API_SECRET="test-livekit-secret",
+        LIVEKIT_URL="wss://test-livekit.example.com",
+    )
+    def test_listener_token_refuses_a_room_other_than_the_calls_own(
+        self, auth_client, ongoing_call
+    ):
+        ongoing_call.provider_call_data = {
+            ProviderChoices.LIVEKIT: {"room_name": "call_another_room"},
+        }
+        ongoing_call.save(update_fields=["provider_call_data"])
+        access_token_cls = MagicMock()
+
+        with patch("livekit.api.AccessToken", access_token_cls):
+            response = auth_client.get(self.URL_TEMPLATE.format(ongoing_call.id))
+
+        assert response.status_code == 400
+        access_token_cls.assert_not_called()
 
     @override_settings(
         LIVEKIT_API_KEY="test-livekit-key",
@@ -152,6 +182,82 @@ class TestListenerTokenHappyPath:
         body = response.json()
         assert body["status"] is False
         assert "not found" in body["message"].lower()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestCallTokenAgainstTheDatabase:
+    """The call binding join and a call token on a real call row."""
+
+    PATH = "/simulate/api/livekit/call-execution/{}/"
+
+    def test_the_binding_reads_the_owner_and_what_dispatch_stored(
+        self, ongoing_call, organization
+    ):
+        ongoing_call.service_provider_call_id = SEEDED_ROOM
+        ongoing_call.provider_call_data = {
+            ProviderChoices.LIVEKIT: {"room_name": SEEDED_ROOM, "workflow_id": "wf-1"},
+        }
+        ongoing_call.save(
+            update_fields=["service_provider_call_id", "provider_call_data"]
+        )
+
+        binding = async_to_sync(CallExecutionRepository.get_call_binding)(
+            ongoing_call.id
+        )
+
+        assert binding.organization_id == str(organization.id)
+        assert binding.workflow_id == "wf-1"
+        assert binding.provider_call_data["livekit"]["room_name"] == SEEDED_ROOM
+        assert binding.service_provider_call_id == SEEDED_ROOM
+
+    @pytest.mark.parametrize(
+        "call_id", ["00000000-0000-4000-8000-0000deadbeef", "not-a-uuid"]
+    )
+    def test_the_binding_is_none_for_an_unknown_call(self, db, call_id):
+        get_binding = async_to_sync(CallExecutionRepository.get_call_binding)
+
+        assert get_binding(call_id) is None
+
+    @override_settings(
+        VOICE_CALL_TOKEN_KEY="test-voice-call-token-key",
+        VOICE_INTERNAL_LEGACY_SECRET=False,
+    )
+    def test_a_call_token_updates_its_own_call(
+        self, client, ongoing_call, organization
+    ):
+        token = mint_call_token(ongoing_call.id, organization.id, 600)
+
+        response = client.patch(
+            self.PATH.format(ongoing_call.id),
+            data=json.dumps({"ended_reason": "call_completed"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+        assert response.status_code == 200
+        ongoing_call.refresh_from_db()
+        assert ongoing_call.ended_reason == "call_completed"
+
+    @override_settings(
+        VOICE_CALL_TOKEN_KEY="test-voice-call-token-key",
+        VOICE_INTERNAL_LEGACY_SECRET=False,
+    )
+    def test_a_call_token_from_another_organization_is_refused(
+        self, client, ongoing_call
+    ):
+        token = mint_call_token(ongoing_call.id, uuid.uuid4(), 600)
+
+        response = client.patch(
+            self.PATH.format(ongoing_call.id),
+            data=json.dumps({"ended_reason": "call_completed"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+        assert response.status_code == 403
+        ongoing_call.refresh_from_db()
+        assert ongoing_call.ended_reason != "call_completed"
 
 
 @pytest.mark.integration
