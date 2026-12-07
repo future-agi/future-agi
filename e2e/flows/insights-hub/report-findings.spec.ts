@@ -30,8 +30,9 @@ const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 
 // The seeded report: two findings, one with a headline and one with only a
-// detail, checked by the independent verifier (a v2 run's verification.status),
-// with one more finding dropped by the checks (ee/agenthub/insights/report.py).
+// detail, checked by the independent verifier (a v2 run's verification.status;
+// result.engine names the contract, as the pipeline records it), with one more
+// finding dropped by the checks (ee/agenthub/insights/report.py).
 const QUESTION = 'Where does the agent fall short?';
 const HIGH_HEADLINE = 'Order lookups stall when the order number is already given.';
 const HIGH_DETAIL = 'The agent asks for the order number again in three conversations.';
@@ -63,6 +64,7 @@ const RESULT = {
     dropped_points: 1,
     verification: { status: 'verified', numbers: true, quotes: false, audit: true },
   },
+  engine: { kind: 'omega', contract: 'insights-agent/v2' },
 };
 
 interface Capabilities { features: Record<string, { allowed: boolean; reason_code: string | null }> }

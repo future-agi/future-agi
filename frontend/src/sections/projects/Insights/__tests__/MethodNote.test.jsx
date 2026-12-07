@@ -9,6 +9,38 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 
 const run = runFixture.result;
 
+// `result.engine` of a run on the Insights agent's v1 and v2 contracts.
+const V1 = { kind: "omega", contract: "insights-agent/v1" };
+const V2 = { kind: "omega", contract: "insights-agent/v2" };
+
+// What the v2 writer stores when its verifier failed: no finding shown, the
+// findings kept apart under `unverified` (ee/agenthub/insights/report.py).
+const FAILED_V2 = {
+  title: "Where does the agent fall short?",
+  findings: [],
+  key_points: [],
+  highlights: [],
+  examples: [],
+  dropped_points: 0,
+  verification: {
+    status: "failed",
+    reason: "verifier_failed",
+    numbers: true,
+    quotes: false,
+    audit: false,
+  },
+  unverified: {
+    findings: [
+      { headline: "Refunds stall at lookup.", severity: "medium", refs: [] },
+      { headline: "Second finding", severity: "medium", refs: [] },
+    ],
+    category_insights: {},
+    status: "failed",
+    reason: "verifier_failed",
+  },
+  status: "unverified",
+};
+
 const renderNote = (overrides) =>
   render(
     <MethodNote
@@ -111,6 +143,7 @@ describe("MethodNote", () => {
     [
       "the checks dropped every finding",
       { findings: [], key_points: [], dropped_points: 2 },
+      undefined,
       "0 findings retained · 2 dropped",
     ],
     [
@@ -120,15 +153,32 @@ describe("MethodNote", () => {
         dropped_points: 0,
         verification: { status: "verified", numbers: true, quotes: false },
       },
+      V2,
       "1 finding verified · 0 dropped",
     ],
-  ])("keeps the Checks row in the hub when %s", (_case, summary, text) => {
+    [
+      "a v2 verifier failed them and kept them apart",
+      FAILED_V2,
+      V2,
+      "0 findings retained · 2 not confirmed · 0 dropped",
+    ],
+    [
+      "a v1 verifier failed them under a verified status",
+      {
+        findings: [{ headline: "Refunds stall.", detail: "" }],
+        dropped_points: 0,
+        verification: { status: "verified", model_verifier: "failed" },
+      },
+      V1,
+      "1 finding not confirmed · 0 dropped",
+    ],
+  ])("keeps the Checks row in the hub when %s", (_, summary, engine, text) => {
     render(
       <InsightsHubContext.Provider
         value={{ inHub: true, projectId: "project-1", setProject: () => {} }}
       >
         <MethodNote
-          run={{ ...run, result: { ...run.result, summary } }}
+          run={{ ...run, result: { ...run.result, summary, engine } }}
           config={{ lens: "failures" }}
           open
           onToggle={() => {}}

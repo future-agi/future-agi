@@ -93,7 +93,7 @@ function rowsFor(run, config, { checks = false } = {}) {
         : `Discovered in this run${result.clustering?.k ? ` from ${result.clustering.k} groups` : ""}`,
     ],
     // How the findings held up when checked: "3 findings verified · 0 dropped".
-    ["Checks", checks ? checksText(result.summary) : null],
+    ["Checks", checks ? checksText(result.summary, result.engine) : null],
     ["Lens", lensFor(lens).title],
     ["Question", settings.question || config?.question],
     ["What the agent does", settings.agent_description],

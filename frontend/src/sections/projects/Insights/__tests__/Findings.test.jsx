@@ -37,14 +37,21 @@ const summary = {
   ],
 };
 
-const renderFindings = ({ inHub, data = summary }) =>
+// `result.engine` of a run on the Insights agent's v1 and v2 contracts, and
+// verdicts whose two fields disagree.
+const V1 = { kind: "omega", contract: "insights-agent/v1" };
+const V2 = { kind: "omega", contract: "insights-agent/v2" };
+const PASSED_BY_STATUS = { status: "verified", model_verifier: "failed" };
+const FAILED_BY_STATUS = { status: "failed", model_verifier: "passed" };
+
+const renderFindings = ({ inHub, data = summary, engine }) =>
   render(
     <ThemeProvider theme={theme}>
       <InsightsHubContext.Provider
         value={{ inHub, projectId: "project-1", setProject: () => {} }}
       >
         <ReportProvider value={report}>
-          <Findings summary={data} />
+          <Findings summary={data} engine={engine} />
         </ReportProvider>
       </InsightsHubContext.Provider>
     </ThemeProvider>,
@@ -122,6 +129,24 @@ describe("Findings in the Insights hub", () => {
     renderFindings({ inHub: true, data: { ...summary, verified: false } });
     expect(screen.getByText(/could not be confirmed/)).toBeInTheDocument();
     expect(screen.queryByText(/to preview an example/)).toBeNull();
+  });
+
+  // The warning sits under shown findings, so a failed v2 verdict here checks
+  // how the line reads it rather than a report the v2 writer stores.
+  it.each([
+    ["a v1 report", PASSED_BY_STATUS, V1, true],
+    ["a v1 report", FAILED_BY_STATUS, V1, false],
+    ["a v2 report", PASSED_BY_STATUS, V2, false],
+    ["a v2 report", FAILED_BY_STATUS, V2, true],
+  ])("warns on %s by its verdict: %j", (_case, verdict, engine, warns) => {
+    renderFindings({
+      inHub: true,
+      engine,
+      data: { ...summary, verification: verdict },
+    });
+    expect(screen.queryAllByText(/could not be confirmed/)).toHaveLength(
+      warns ? 1 : 0,
+    );
   });
 });
 

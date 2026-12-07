@@ -405,7 +405,7 @@ function ReportBody({ config, run, lens, methodOpen, onMethod }) {
         </Typography>
         <Box sx={{ mt: 1.5 }}>
           {categories.length ? (
-            <Findings summary={result.summary} />
+            <Findings summary={result.summary} engine={result.engine} />
           ) : (
             <Box
               sx={{

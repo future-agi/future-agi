@@ -229,7 +229,7 @@ Finding.propTypes = {
 };
 
 /** The executive summary: numbered, scannable findings with their citations. */
-export default function Findings({ summary }) {
+export default function Findings({ summary, engine }) {
   const { inHub } = useInsightsHub();
   if (!summary || summary.error)
     return (
@@ -249,7 +249,13 @@ export default function Findings({ summary }) {
         categories below are complete.
       </Typography>
     );
-  const note = verificationNote(summary, findings.length);
+  // In the hub the verdict is read from where the run's engine records it,
+  // as the Checks row in "How this report was made" reads it.
+  const note = verificationNote(
+    summary,
+    findings.length,
+    inHub ? engine : undefined,
+  );
   return (
     <Box component="section" aria-label="Findings">
       <Box component="ol" sx={{ m: 0, p: 0, listStyle: "none" }}>
@@ -300,4 +306,4 @@ export default function Findings({ summary }) {
   );
 }
 
-Findings.propTypes = { summary: PropTypes.object };
+Findings.propTypes = { summary: PropTypes.object, engine: PropTypes.object };
