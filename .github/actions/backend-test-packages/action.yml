@@ -13,7 +13,7 @@ runs:
       env:
         KEY_PREFIX: ${{ inputs.cache-key-prefix }}
       # GitHub-hosted images export ImageVersion; a missing value still fails
-      # there. Only off-pool shards (non-empty prefix) may derive the image
+      # there. Only off-pool jobs (non-empty prefix) may derive the image
       # identity from the OS release and kernel instead, under their own prefix.
       run: |
         if [[ -n ${ImageVersion:-} ]]; then
@@ -32,7 +32,7 @@ runs:
         # /tmp is traversable by apt's _apt user; ~/.cache need not be.
         path: /tmp/futureagi-backend-ci-apt
         # No prefix restores: package closure must match preinstalled libraries.
-        # cache-key-prefix is empty except on off-pool merge-queue shards.
+        # cache-key-prefix is empty except on off-pool merge-queue jobs.
         key: ${{ inputs.cache-key-prefix }}backend-ci-apt-ubuntu24-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('futureagi/.ci/install-test-packages.sh') }}
 
     - name: Install ffmpeg, ffprobe, xmlsec1 and pgbouncer from the bounded Ubuntu cache
@@ -40,5 +40,5 @@ runs:
       run: bash futureagi/.ci/install-test-packages.sh /tmp/futureagi-backend-ci-apt
 inputs:
   cache-key-prefix:
-    description: Prefix for the apt cache key (mq-bs- on off-pool merge-queue shards); empty keeps the shared key.
+    description: Prefix for the apt cache key (mq-bs- on off-pool merge-queue jobs); empty keeps the shared key.
     default: ""

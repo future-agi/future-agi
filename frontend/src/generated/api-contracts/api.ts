@@ -274,6 +274,7 @@ import type {
   AskCheckRequestApi,
   AskCheckResponseApi,
   AskDetailResponseApi,
+  AskEvaluationsResponseApi,
   AskLaunchRequestApi,
   AskLaunchResponseApi,
   AskListResponseApi,
@@ -326,6 +327,7 @@ import type {
   ClassifyColumnRequestApi,
   ClickHouseHealthErrorResponseApi,
   ClickHouseHealthResponseApi,
+  ClientLibrariesResponseApi,
   CloneDatasetRequestApi,
   ColumnConfigResponseApi,
   ColumnTypeConversionResponseApi,
@@ -710,6 +712,7 @@ import type {
   HarnessCapabilitySelectionApi,
   HarnessCapabilitySelectionReportApi,
   HarnessCertifiedPairingPageApi,
+  HarnessChooseSplitApi,
   HarnessCompareRunsApi,
   HarnessConversationAdjustmentApi,
   HarnessConversationAdjustmentResponseApi,
@@ -834,6 +837,7 @@ import type {
   HarnessSourceScenarioGenerationApi,
   HarnessSourceSummaryApi,
   HarnessSourceUploadResponseApi,
+  HarnessSplitBoardApi,
   HarnessStartingRecordReworkApi,
   HarnessStartingRecordReworkWriteApi,
   HarnessStartingRecordsApi,
@@ -1123,6 +1127,7 @@ import type {
   ModelHubSkillsContextsConsumersListParams,
   ModelHubSkillsContextsCredentialsListParams,
   ModelHubSkillsContextsDraftCheckpointsListParams,
+  ModelHubSkillsContextsDraftDeleteParams,
   ModelHubSkillsContextsDraftFilesListParams,
   ModelHubSkillsContextsListParams,
   ModelHubSkillsContextsResolveListParams,
@@ -1340,11 +1345,15 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RlRunApi,
+  RlRunEpisodesApi,
+  RlRunRequestApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
   RunExportV3RequestApi,
+  RunLimitRefusalApi,
   RunNewEvalsOnTestExecutionApi,
   RunNewEvalsResponseApi,
   RunPromptColumnConfigResponseApi,
@@ -1562,6 +1571,8 @@ import type {
   SimulationEvidenceResponseApi,
   SimulationPreviewErrorApi,
   SimulationPreviewPageApi,
+  SimulationRunPolicyApi,
+  SimulationRunPolicyWriteApi,
   SimulatorAgentApi,
   SimulatorAgentDeleteResponseApi,
   SimulatorAgentListResponseApi,
@@ -2019,6 +2030,7 @@ import type {
   TracerUserAlertsListParams,
   TracerUserAlertsMetricOptionsParams,
   TracerUsersListParams,
+  TracerWhyEventsListParams,
   TracesTabApiResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
@@ -2119,6 +2131,7 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyEventsResponseApi,
   WorkspaceConfigPlansListParams,
   WorkspaceConfigStateResponseApi,
   WorkspaceCreateRequestApi,
@@ -3499,6 +3512,76 @@ export const accountsAwsMarketplaceVerifyTokenCreate = async (
       body: formUrlEncoded,
     },
   );
+};
+
+export type accountsClientsListResponse200 = {
+  data: ClientLibrariesResponseApi;
+  status: 200;
+};
+
+export type accountsClientsListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsClientsListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsClientsListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsClientsListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsClientsListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsClientsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsClientsListResponseSuccess =
+  accountsClientsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsClientsListResponseError = (
+  | accountsClientsListResponse400
+  | accountsClientsListResponse401
+  | accountsClientsListResponse403
+  | accountsClientsListResponse404
+  | accountsClientsListResponse500
+  | accountsClientsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsClientsListResponse =
+  | accountsClientsListResponseSuccess
+  | accountsClientsListResponseError;
+
+export const getAccountsClientsListUrl = () => {
+  return `/accounts/clients/`;
+};
+
+/**
+ * List API client libraries seen in the caller's workspace over the last 30 days.
+ */
+export const accountsClientsList = async (
+  options?: RequestInit,
+): Promise<accountsClientsListResponse> => {
+  return apiMutator<accountsClientsListResponse>(getAccountsClientsListUrl(), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export type accountsConfigListResponse200 = {
@@ -9659,9 +9742,14 @@ export type agentPlaygroundGraphsFromTraceCreateResponse500 = {
   status: 500;
 };
 
+export type agentPlaygroundGraphsFromTraceCreateResponse503 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 503;
+};
+
 export type agentPlaygroundGraphsFromTraceCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500 | 503>;
 };
 
 export type agentPlaygroundGraphsFromTraceCreateResponseSuccess =
@@ -9672,6 +9760,7 @@ export type agentPlaygroundGraphsFromTraceCreateResponseError = (
   | agentPlaygroundGraphsFromTraceCreateResponse400
   | agentPlaygroundGraphsFromTraceCreateResponse404
   | agentPlaygroundGraphsFromTraceCreateResponse500
+  | agentPlaygroundGraphsFromTraceCreateResponse503
   | agentPlaygroundGraphsFromTraceCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -59995,22 +60084,42 @@ export type modelHubSkillsContextsDraftDeleteResponse =
   | modelHubSkillsContextsDraftDeleteResponseSuccess
   | modelHubSkillsContextsDraftDeleteResponseError;
 
-export const getModelHubSkillsContextsDraftDeleteUrl = (contextId: string) => {
-  return `/model-hub/skills/contexts/${contextId}/draft/`;
+export const getModelHubSkillsContextsDraftDeleteUrl = (
+  contextId: string,
+  params: ModelHubSkillsContextsDraftDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/contexts/${contextId}/draft/?${stringifiedParams}`
+    : `/model-hub/skills/contexts/${contextId}/draft/`;
 };
 
 export const modelHubSkillsContextsDraftDelete = async (
   contextId: string,
-  skillsContextRevisionApi: SkillsContextRevisionApi,
+  skillsHubEmptyRequestApi: SkillsHubEmptyRequestApi,
+  params: ModelHubSkillsContextsDraftDeleteParams,
   options?: RequestInit,
 ): Promise<modelHubSkillsContextsDraftDeleteResponse> => {
   return apiMutator<modelHubSkillsContextsDraftDeleteResponse>(
-    getModelHubSkillsContextsDraftDeleteUrl(contextId),
+    getModelHubSkillsContextsDraftDeleteUrl(contextId, params),
     {
       ...options,
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(skillsContextRevisionApi),
+      body: JSON.stringify(skillsHubEmptyRequestApi),
     },
   );
 };
@@ -89009,9 +89118,14 @@ export type simulateApiHarnessEnvironmentsRunResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessEnvironmentsRunResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
 export type simulateApiHarnessEnvironmentsRunResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 403>;
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 422>;
 };
 
 export type simulateApiHarnessEnvironmentsRunResponseSuccess =
@@ -89020,6 +89134,7 @@ export type simulateApiHarnessEnvironmentsRunResponseSuccess =
   };
 export type simulateApiHarnessEnvironmentsRunResponseError = (
   | simulateApiHarnessEnvironmentsRunResponse403
+  | simulateApiHarnessEnvironmentsRunResponse422
   | simulateApiHarnessEnvironmentsRunResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -90601,6 +90716,120 @@ export const simulateApiHarnessEnvironmentsVersionsLockPreview = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponse200 = {
+  data: HarnessSplitBoardApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponseSuccess =
+  simulateApiHarnessEnvironmentsVersionsLockSplitResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponseError =
+  simulateApiHarnessEnvironmentsVersionsLockSplitResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponse =
+  | simulateApiHarnessEnvironmentsVersionsLockSplitResponseSuccess
+  | simulateApiHarnessEnvironmentsVersionsLockSplitResponseError;
+
+export const getSimulateApiHarnessEnvironmentsVersionsLockSplitUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/versions/lock-split/`;
+};
+
+/**
+ * The default pair's tasks and the split each has or would get at lock: fixed
+by an earlier lock, picked by a user, or the lock's own pick.
+ */
+export const simulateApiHarnessEnvironmentsVersionsLockSplit = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsVersionsLockSplitResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsVersionsLockSplitResponse>(
+    getSimulateApiHarnessEnvironmentsVersionsLockSplitUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse200 =
+  {
+    data: HarnessSplitBoardApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse409 =
+  {
+    data: HarnessLockRefusalApi;
+    status: 409;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403 | 409>;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseSuccess =
+  simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseError =
+  (
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse403
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse409
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse =
+
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseSuccess
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseError;
+
+export const getSimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseUrl =
+  (id: string) => {
+    return `/simulate/api/harness-environments/${id}/versions/lock-split/choose/`;
+  };
+
+/**
+ * Move one task to train or test before the pair is locked (split null gives it
+back to the lock's pick). A task an earlier lock fixed never moves.
+ */
+export const simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChoose =
+  async (
+    id: string,
+    harnessChooseSplitApi: HarnessChooseSplitApi,
+    options?: RequestInit,
+  ): Promise<simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse> => {
+    return apiMutator<simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse>(
+      getSimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseUrl(id),
+      {
+        ...options,
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...options?.headers },
+        body: JSON.stringify(harnessChooseSplitApi),
+      },
+    );
+  };
+
 export type simulateApiHarnessEnvironmentsVersionsLockVersionResponse200 = {
   data: HarnessVersionsApi;
   status: 200;
@@ -91911,9 +92140,14 @@ export type simulateApiHarnessJobsRunsResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessJobsRunsResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
 export type simulateApiHarnessJobsRunsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 403>;
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 422>;
 };
 
 export type simulateApiHarnessJobsRunsResponseSuccess =
@@ -91922,6 +92156,7 @@ export type simulateApiHarnessJobsRunsResponseSuccess =
   };
 export type simulateApiHarnessJobsRunsResponseError = (
   | simulateApiHarnessJobsRunsResponse403
+  | simulateApiHarnessJobsRunsResponse422
   | simulateApiHarnessJobsRunsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -95114,6 +95349,211 @@ export const simulateApiPersonasDuplicate = async (
   );
 };
 
+export type simulateApiRlV1RunsCreateResponse200 = {
+  data: RlRunApi;
+  status: 200;
+};
+
+export type simulateApiRlV1RunsCreateResponse201 = {
+  data: RlRunApi;
+  status: 201;
+};
+
+export type simulateApiRlV1RunsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 201>;
+};
+
+export type simulateApiRlV1RunsCreateResponseSuccess = (
+  | simulateApiRlV1RunsCreateResponse200
+  | simulateApiRlV1RunsCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiRlV1RunsCreateResponseError =
+  simulateApiRlV1RunsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1RunsCreateResponse =
+  | simulateApiRlV1RunsCreateResponseSuccess
+  | simulateApiRlV1RunsCreateResponseError;
+
+export const getSimulateApiRlV1RunsCreateUrl = () => {
+  return `/simulate/api/rl/v1/runs/`;
+};
+
+/**
+ * Start a train-split run whose agent calls the trainer's model; the split is not a field.
+ */
+export const simulateApiRlV1RunsCreate = async (
+  rlRunRequestApi: RlRunRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1RunsCreateResponse> => {
+  return apiMutator<simulateApiRlV1RunsCreateResponse>(
+    getSimulateApiRlV1RunsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlRunRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1RunsEpisodesListResponse200 = {
+  data: RlRunEpisodesApi;
+  status: 200;
+};
+
+export type simulateApiRlV1RunsEpisodesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1RunsEpisodesListResponseSuccess =
+  simulateApiRlV1RunsEpisodesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1RunsEpisodesListResponseError =
+  simulateApiRlV1RunsEpisodesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1RunsEpisodesListResponse =
+  | simulateApiRlV1RunsEpisodesListResponseSuccess
+  | simulateApiRlV1RunsEpisodesListResponseError;
+
+export const getSimulateApiRlV1RunsEpisodesListUrl = (runId: string) => {
+  return `/simulate/api/rl/v1/runs/${runId}/episodes/`;
+};
+
+export const simulateApiRlV1RunsEpisodesList = async (
+  runId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlV1RunsEpisodesListResponse> => {
+  return apiMutator<simulateApiRlV1RunsEpisodesListResponse>(
+    getSimulateApiRlV1RunsEpisodesListUrl(runId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRunPolicyListResponse200 = {
+  data: SimulationRunPolicyApi;
+  status: 200;
+};
+
+export type simulateApiRunPolicyListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiRunPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiRunPolicyListResponseSuccess =
+  simulateApiRunPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRunPolicyListResponseError = (
+  | simulateApiRunPolicyListResponse404
+  | simulateApiRunPolicyListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRunPolicyListResponse =
+  | simulateApiRunPolicyListResponseSuccess
+  | simulateApiRunPolicyListResponseError;
+
+export const getSimulateApiRunPolicyListUrl = () => {
+  return `/simulate/api/run-policy/`;
+};
+
+/**
+ * Return the current workspace's per-run simulation credit ceiling.
+ */
+export const simulateApiRunPolicyList = async (
+  options?: RequestInit,
+): Promise<simulateApiRunPolicyListResponse> => {
+  return apiMutator<simulateApiRunPolicyListResponse>(
+    getSimulateApiRunPolicyListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRunPolicyUpdateResponse200 = {
+  data: SimulationRunPolicyApi;
+  status: 200;
+};
+
+export type simulateApiRunPolicyUpdateResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type simulateApiRunPolicyUpdateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiRunPolicyUpdateResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
+export type simulateApiRunPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 422>;
+};
+
+export type simulateApiRunPolicyUpdateResponseSuccess =
+  simulateApiRunPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRunPolicyUpdateResponseError = (
+  | simulateApiRunPolicyUpdateResponse403
+  | simulateApiRunPolicyUpdateResponse404
+  | simulateApiRunPolicyUpdateResponse422
+  | simulateApiRunPolicyUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRunPolicyUpdateResponse =
+  | simulateApiRunPolicyUpdateResponseSuccess
+  | simulateApiRunPolicyUpdateResponseError;
+
+export const getSimulateApiRunPolicyUpdateUrl = () => {
+  return `/simulate/api/run-policy/`;
+};
+
+/**
+ * Set or clear the current workspace's per-run simulation credit ceiling.
+ */
+export const simulateApiRunPolicyUpdate = async (
+  simulationRunPolicyWriteApi: SimulationRunPolicyWriteApi,
+  options?: RequestInit,
+): Promise<simulateApiRunPolicyUpdateResponse> => {
+  return apiMutator<simulateApiRunPolicyUpdateResponse>(
+    getSimulateApiRunPolicyUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(simulationRunPolicyWriteApi),
+    },
+  );
+};
+
 export type simulateApiRunTestsListResponse200 = {
   data: RunTestResponseApi[];
   status: 200;
@@ -97754,6 +98194,11 @@ export type simulateRunTestsExecuteCreateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsExecuteCreateResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
 export type simulateRunTestsExecuteCreateResponse500 = {
   data: RunTestErrorResponseApi;
   status: 500;
@@ -97761,7 +98206,7 @@ export type simulateRunTestsExecuteCreateResponse500 = {
 
 export type simulateRunTestsExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 422 | 500>;
 };
 
 export type simulateRunTestsExecuteCreateResponseSuccess =
@@ -97772,6 +98217,7 @@ export type simulateRunTestsExecuteCreateResponseError = (
   | simulateRunTestsExecuteCreateResponse400
   | simulateRunTestsExecuteCreateResponse403
   | simulateRunTestsExecuteCreateResponse404
+  | simulateRunTestsExecuteCreateResponse422
   | simulateRunTestsExecuteCreateResponse500
   | simulateRunTestsExecuteCreateResponseDefault
 ) & {
@@ -99707,8 +100153,7 @@ export const getSimulateTestExecutionsEvalExplanationSummaryListUrl = (
 };
 
 /**
- * Fetch the evaluation explanation summary from the database.
-If not present, trigger async calculation and return empty response.
+ * Return the stored summary and its status; write and queue nothing.
  */
 export const simulateTestExecutionsEvalExplanationSummaryList = async (
   testExecutionId: string,
@@ -99735,16 +100180,28 @@ export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse404
     status: 404;
   };
 
+export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse409 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 409;
+  };
+
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse500 =
   {
     data: ApiTextErrorResponseApi;
     status: 500;
   };
 
+export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse503 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 503;
+  };
+
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+    status: Exclude<HTTPStatusCodes, 200 | 404 | 409 | 500 | 503>;
   };
 
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseSuccess =
@@ -99754,7 +100211,9 @@ export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseSuc
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseError =
   (
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse404
+    | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse409
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse500
+    | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse503
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseDefault
   ) & {
     headers: ApiResponseHeaders;
@@ -100154,8 +100613,13 @@ export type simulateTestExecutionsRerunCallsCreateResponse404 = {
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponse409 = {
-  data: ErrorResponseApi;
+  data: RunLimitRefusalApi;
   status: 409;
+};
+
+export type simulateTestExecutionsRerunCallsCreateResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponse500 = {
@@ -100170,7 +100634,10 @@ export type simulateTestExecutionsRerunCallsCreateResponse503 = {
 
 export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 202 | 400 | 404 | 409 | 500 | 503>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 202 | 400 | 404 | 409 | 422 | 500 | 503
+  >;
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
@@ -100183,6 +100650,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409
+  | simulateTestExecutionsRerunCallsCreateResponse422
   | simulateTestExecutionsRerunCallsCreateResponse500
   | simulateTestExecutionsRerunCallsCreateResponse503
   | simulateTestExecutionsRerunCallsCreateResponseDefault
@@ -100781,6 +101249,55 @@ export const simulateV3TestExecutionAskCheck = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(askCheckRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse200 = {
+  data: AskEvaluationsResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseSuccess =
+  simulateV3TestExecutionAskEvaluationsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskEvaluationsResponseError = (
+  | simulateV3TestExecutionAskEvaluationsResponse404
+  | simulateV3TestExecutionAskEvaluationsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse =
+  | simulateV3TestExecutionAskEvaluationsResponseSuccess
+  | simulateV3TestExecutionAskEvaluationsResponseError;
+
+export const getSimulateV3TestExecutionAskEvaluationsUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/evaluations/`;
+};
+
+export const simulateV3TestExecutionAskEvaluations = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskEvaluationsResponse> => {
+  return apiMutator<simulateV3TestExecutionAskEvaluationsResponse>(
+    getSimulateV3TestExecutionAskEvaluationsUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -121542,6 +122059,98 @@ export const tracerV1HealthList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type tracerWhyEventsListResponse200 = {
+  data: WhyEventsResponseApi;
+  status: 200;
+};
+
+export type tracerWhyEventsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyEventsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyEventsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyEventsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyEventsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyEventsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyEventsListResponseSuccess =
+  tracerWhyEventsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyEventsListResponseError = (
+  | tracerWhyEventsListResponse400
+  | tracerWhyEventsListResponse402
+  | tracerWhyEventsListResponse403
+  | tracerWhyEventsListResponse404
+  | tracerWhyEventsListResponse503
+  | tracerWhyEventsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyEventsListResponse =
+  | tracerWhyEventsListResponseSuccess
+  | tracerWhyEventsListResponseError;
+
+export const getTracerWhyEventsListUrl = (
+  params: TracerWhyEventsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/why/events/?${stringifiedParams}`
+    : `/tracer/why/events/`;
+};
+
+/**
+ * Prompt and model changes in a window, and which lanes were checked.
+ */
+export const tracerWhyEventsList = async (
+  params: TracerWhyEventsListParams,
+  options?: RequestInit,
+): Promise<tracerWhyEventsListResponse> => {
+  return apiMutator<tracerWhyEventsListResponse>(
+    getTracerWhyEventsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type usageAdminCustomPlanListResponse200 = {

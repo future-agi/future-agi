@@ -39,6 +39,7 @@ from simulate.serializers.run_ask import (
     AskCheckRequestSerializer,
     AskCheckResponseSerializer,
     AskDetailResponseSerializer,
+    AskEvaluationsResponseSerializer,
     AskLaunchRequestSerializer,
     AskLaunchResponseSerializer,
     AskListQuerySerializer,
@@ -55,6 +56,7 @@ from simulate.services.run_asks import (
     freeze_run_selection,
     launch_key_reused,
     launch_run_ask,
+    list_run_evaluations,
     question_definitions,
     sent_config_templates,
     sent_questions,
@@ -193,6 +195,29 @@ class RunAskCheckView(APIView):
         except SelectionRefused as refusal:
             return _refused(refusal)
         return Response(AskCheckResponseSerializer(checked).data)
+
+
+class RunAskEvaluationsView(APIView):
+    """GET: the evaluations an ask over this run can use, and what each one reads."""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={
+            200: AskEvaluationsResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+        },
+        operation_id="simulate_v3_test_execution_ask_evaluations",
+        field_inspectors=[NullableAskRefInspector],
+    )
+    def get(self, request, test_execution_id, *args, **kwargs):
+        execution = _execution_for_request(request, test_execution_id)
+        listed = list_run_evaluations(
+            execution,
+            organization=_organization(request),
+            workspace_id=_workspace_id(request, execution),
+        )
+        return Response(AskEvaluationsResponseSerializer(listed).data)
 
 
 class RunAsksView(APIView):

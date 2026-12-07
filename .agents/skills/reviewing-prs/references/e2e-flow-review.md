@@ -98,8 +98,9 @@ small PR**, not bundled into the flow PR.
 
 ## Flake policy and quarantine
 
-- **No retries.** A retry count above zero anywhere — config, spec, or command — throws away the
-  signal the flake carries.
+- **No retries beyond the config's one in CI.** `playwright.config.ts` retries a failed test once in
+  CI, and the report job lists each test that passed on retry. A retry count in a spec or a
+  command, or a change that hides that list, throws away the signal the flake carries.
 - **No `test.only`**, and no `--grep-invert` on the command line: the config builds its exclusions
   from one function, and a command-line invert replaces the whole value, silently un-quarantining
   everything.
