@@ -17,6 +17,7 @@ from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -46,6 +47,7 @@ from tracer.serializers.dashboard import (
     DashboardQueryApiResponseSerializer,
     DashboardQuerySerializer,
     DashboardRefreshQuerySerializer,
+    DashboardResolveWorkspaceSerializer,
     DashboardSampleOptInSerializer,
     DashboardSerializer,
     DashboardWidgetSerializer,
@@ -2627,6 +2629,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.success_response(serializer.data)
         except Dashboard.DoesNotExist:
+            return self._gm.not_found("Dashboard not found.")
+        except Http404:
+            # get_object() raises Http404 when the row is missing or outside
+            # the current workspace. That is a not-found, not a bad request:
+            # the frontend's cross-workspace recovery keys off 404.
             return self._gm.not_found("Dashboard not found.")
         except Exception as e:
             logger.error(f"Failed to retrieve dashboard: {e}", exc_info=True)
@@ -6184,6 +6191,79 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
 
         return self._gm.success_response({"agents": result})
+
+    @swagger_auto_schema(responses={200: DashboardResolveWorkspaceSerializer})
+    @action(detail=True, methods=["get"], url_path="resolve-workspace")
+    def resolve_workspace(self, request, pk=None):
+        """Return the workspace that owns this dashboard, if the user has access.
+
+        Used by the frontend when a dashboard 404s in the current workspace
+        so it can auto-switch to the correct workspace instead of showing
+        "Dashboard not found".
+        """
+        try:
+            dashboard = Dashboard.no_workspace_objects.select_related(
+                "workspace",
+            ).get(pk=pk, deleted=False)
+        except Dashboard.DoesNotExist:
+            return self._gm.not_found("Dashboard not found")
+
+        workspace = dashboard.workspace
+
+        # A dashboard can outlive its workspace's active state; switching the
+        # user into a deleted or inactive workspace would strand them there.
+        if workspace.deleted or not workspace.is_active:
+            return self._gm.not_found("Dashboard not found")
+
+        # Verify the requesting user belongs to the same organization.
+        # A user in org A should not be able to probe dashboards in org B.
+        # Fall back to the user's own organization when the request-scoped
+        # attribute is missing so the boundary is always enforced.
+        from accounts.utils import get_request_organization
+
+        org = getattr(request, "organization", None) or get_request_organization(
+            request
+        )
+        if org and workspace.organization_id != org.id:
+            return self._gm.not_found("Dashboard not found")
+
+        # Check if user has access to this workspace (membership or global role).
+        from accounts.models.workspace import WorkspaceMembership
+
+        has_access = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=workspace,
+            user=request.user,
+            is_active=True,
+        ).exists()
+
+        if not has_access:
+            try:
+                from accounts.utils import resolve_org_role
+                from tfc.constants.roles import RolePermissions
+
+                org_role = resolve_org_role(request.user, workspace.organization)
+                has_access = bool(
+                    org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES
+                )
+            except Exception as exc:
+                logger.warning(
+                    "resolve_workspace_role_check_failed",
+                    dashboard_id=str(pk),
+                    workspace_id=str(workspace.id),
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:200],
+                )
+                has_access = False
+
+        if not has_access:
+            return self._gm.not_found("Dashboard not found")
+
+        return self._gm.success_response(
+            {
+                "workspace_id": str(workspace.id),
+                "workspace_name": workspace.display_name or workspace.name,
+            }
+        )
 
 
 class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):

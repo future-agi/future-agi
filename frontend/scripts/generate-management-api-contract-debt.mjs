@@ -317,7 +317,10 @@ for (const record of broadErrorResponseSchemas) {
 }
 
 const report = {
-  generated_from: path.relative(repoRoot, swaggerPath),
+  generated_from: path
+    .relative(repoRoot, swaggerPath)
+    .split(path.sep)
+    .join("/"),
   summary: {
     mutation_endpoints_without_body_schema:
       mutationEndpointsWithoutBodySchema.length,
