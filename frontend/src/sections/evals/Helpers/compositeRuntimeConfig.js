@@ -100,3 +100,55 @@ export function buildCompositeChildConfigs(children = []) {
     return acc;
   }, {});
 }
+
+/**
+ * The whole composite edit the page sends, from Save or before a Test. It
+ * carries every child's pin (null for none): the server reads a child list
+ * sent without its pins as "no pins" and clears them.
+ */
+export function buildCompositeUpdatePayload({
+  name,
+  description,
+  aggregationEnabled,
+  aggregationFunction,
+  childAxis,
+  children = [],
+  weights = {},
+} = {}) {
+  const list = children || [];
+  // Only the weights of the children still in the list.
+  const childWeights = {};
+  list.forEach((child) => {
+    const weight = weights?.[child.child_id];
+    if (weight != null) childWeights[child.child_id] = weight;
+  });
+  return {
+    name: name?.trim() || undefined,
+    description,
+    aggregation_enabled: aggregationEnabled,
+    aggregation_function: aggregationFunction,
+    composite_child_axis: childAxis || undefined,
+    child_template_ids: list.map((child) => child.child_id),
+    child_configs: buildCompositeChildConfigs(list),
+    child_weights: Object.keys(childWeights).length > 0 ? childWeights : null,
+    child_pinned_versions: Object.fromEntries(
+      list.map((child) => [child.child_id, child.pinned_version_id ?? null]),
+    ),
+  };
+}
+
+/**
+ * A composite version's children as the form holds them. Each keeps its pin
+ * and its own config, so restoring a version and saving it keeps both.
+ */
+export function compositeChildrenOfSnapshot(children = []) {
+  return (children || []).map((child) => ({
+    child_id: child.child_id,
+    child_name: child.child_name,
+    order: child.order,
+    weight: child.weight ?? 1.0,
+    config:
+      child.config && typeof child.config === "object" ? child.config : {},
+    pinned_version_id: child.pinned_version_id ?? null,
+  }));
+}

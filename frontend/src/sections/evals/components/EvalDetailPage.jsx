@@ -60,7 +60,10 @@ import CodeEvalEditor from "./CodeEvalEditor";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
 import CompositeDetailPanel from "./CompositeDetailPanel";
-import { buildCompositeChildConfigs } from "../Helpers/compositeRuntimeConfig";
+import {
+  buildCompositeUpdatePayload,
+  compositeChildrenOfSnapshot,
+} from "../Helpers/compositeRuntimeConfig";
 import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
 import EvalUsageTab from "./EvalUsageTab";
@@ -413,14 +416,7 @@ const EvalDetailPage = () => {
           setCompositeChildAxis(config.composite_child_axis);
         }
         if (config.children) {
-          setCompositeChildren(
-            config.children.map((c) => ({
-              child_id: c.child_id,
-              child_name: c.child_name,
-              order: c.order,
-              weight: c.weight ?? 1.0,
-            })),
-          );
+          setCompositeChildren(compositeChildrenOfSnapshot(config.children));
           const weights = {};
           config.children.forEach((c) => {
             weights[c.child_id] = c.weight ?? 1.0;
@@ -854,23 +850,17 @@ const EvalDetailPage = () => {
   // Save composite eval changes via PATCH — also creates a new version.
   const handleSaveComposite = useCallback(async () => {
     try {
-      // Only send weights for children currently in the list
-      const weights = {};
-      compositeChildren.forEach((c) => {
-        const w = compositeChildWeights[c.child_id];
-        if (w != null) weights[c.child_id] = w;
-      });
-      const payload = {
-        name: compositeName?.trim() || undefined,
-        description: compositeDescription,
-        aggregation_enabled: compositeAggEnabled,
-        aggregation_function: compositeAggFunction,
-        composite_child_axis: compositeChildAxis || undefined,
-        child_template_ids: compositeChildren.map((c) => c.child_id),
-        child_configs: buildCompositeChildConfigs(compositeChildren),
-        child_weights: Object.keys(weights).length > 0 ? weights : null,
-      };
-      const result = await updateComposite.mutateAsync(payload);
+      const result = await updateComposite.mutateAsync(
+        buildCompositeUpdatePayload({
+          name: compositeName,
+          description: compositeDescription,
+          aggregationEnabled: compositeAggEnabled,
+          aggregationFunction: compositeAggFunction,
+          childAxis: compositeChildAxis,
+          children: compositeChildren,
+          weights: compositeChildWeights,
+        }),
+      );
       const vNum = result?.version_number;
       enqueueSnackbar(
         vNum
@@ -967,24 +957,22 @@ const EvalDetailPage = () => {
           );
         }
       }
-      // Composite evals: save current children/weights/aggregation config
-      // before testing so the execute endpoint picks up the latest state.
-      if (isComposite && !isSystemEval) {
-        const weights = {};
-        compositeChildren.forEach((c) => {
-          const w = compositeChildWeights[c.child_id];
-          if (w != null) weights[c.child_id] = w;
-        });
-        await updateComposite.mutateAsync({
-          name: compositeName?.trim() || undefined,
-          description: compositeDescription,
-          aggregation_enabled: compositeAggEnabled,
-          aggregation_function: compositeAggFunction,
-          composite_child_axis: compositeChildAxis || undefined,
-          child_template_ids: compositeChildren.map((c) => c.child_id),
-          child_configs: buildCompositeChildConfigs(compositeChildren),
-          child_weights: Object.keys(weights).length > 0 ? weights : null,
-        });
+      // Composite evals: save an edited form before testing, so the execute
+      // endpoint runs what the person sees. An unedited Test saves nothing:
+      // each save rewrites the links and makes a new default version.
+      if (isComposite && !isSystemEval && isDirty) {
+        await updateComposite.mutateAsync(
+          buildCompositeUpdatePayload({
+            name: compositeName,
+            description: compositeDescription,
+            aggregationEnabled: compositeAggEnabled,
+            aggregationFunction: compositeAggFunction,
+            childAxis: compositeChildAxis,
+            children: compositeChildren,
+            weights: compositeChildWeights,
+          }),
+        );
+        setIsDirty(false);
       }
       testPlaygroundRef.current?.runTest?.(evalId);
     } catch (error) {
@@ -1035,6 +1023,7 @@ const EvalDetailPage = () => {
     compositeChildAxis,
     compositeChildren,
     compositeChildWeights,
+    isDirty,
     viewingVersion,
     isViewingNonDefaultVersion,
     setSearchParams,
