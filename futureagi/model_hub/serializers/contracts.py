@@ -2598,6 +2598,7 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     instructions = serializers.CharField(
         required=False,
         allow_null=True,
+        allow_blank=True,
         trim_whitespace=False,
     )
     model = serializers.CharField(required=False, allow_null=True)
@@ -2662,6 +2663,7 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     summary = serializers.JSONField(required=False, allow_null=True)
     error_localizer_enabled = serializers.BooleanField(required=False, allow_null=True)
     publish = serializers.BooleanField(required=False, allow_null=True)
+    is_draft = serializers.BooleanField(required=False, default=False)
     template_format = serializers.ChoiceField(
         choices=["mustache", "jinja"],
         required=False,
