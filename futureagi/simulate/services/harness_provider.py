@@ -921,6 +921,7 @@ def _connector_credential_readiness(
     scanned_files=0,
     required_credential_files=(),
     source_api_keys=(),
+    optional_source_api_keys=(),
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -964,6 +965,15 @@ def _connector_credential_readiness(
         [] if remote else sorted((set(source_api_keys) & verifiable) - required_files)
     )
     api_missing = [name for name in api_keys if name not in provided]
+    optional_api_keys = (
+        []
+        if remote
+        else sorted(
+            (set(optional_source_api_keys) & verifiable)
+            - required_files
+            - set(api_keys)
+        )
+    )
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
         # A complete family of any kind satisfies the run (see missing_provider_credentials),
@@ -1012,6 +1022,15 @@ def _connector_credential_readiness(
         }
         for name in api_keys
     )
+    requirements.extend(
+        {
+            "environment_name": name,
+            "purpose": "API key the agent's code reads",
+            "required": False,
+            "status": "configured" if name in provided else "optional",
+        }
+        for name in optional_api_keys
+    )
     choices = []
     if connector == "auto" and len(required) > 1:
         choices.append(
@@ -1042,7 +1061,7 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     credential family the agent actually uses instead of every family."""
     from simulate.services.hosted_harness_gateway import (
         HostedSourceAcquirer,
-        detect_source_api_keys,
+        detect_source_api_key_reads,
         detect_source_credentials,
     )
 
@@ -1050,7 +1069,7 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
     if payload["source"]["kind"] in {"remote", "provider"}:
-        return [], [], 0, []
+        return [], [], 0, [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
     )
@@ -1059,21 +1078,31 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     detected, required_files, scanned = detect_source_credentials(
         archive, subfolder=subfolder
     )
-    api_keys = detect_source_api_keys(archive, subfolder=subfolder)
+    api_keys, optional_api_keys = detect_source_api_key_reads(
+        archive, subfolder=subfolder
+    )
     if payload["agent"]["connector"] != "auto":
         detected = []
-    return detected, required_files, scanned, api_keys
+    return detected, required_files, scanned, api_keys, optional_api_keys
 
 
-def scan_parts(analysis) -> tuple[list[str], list[str], int, list[str]]:
-    if len(analysis) == 2:
-        detected, scanned = analysis
-        return list(detected), [], scanned, []
-    if len(analysis) == 3:
-        detected, required_files, scanned = analysis
-        return list(detected), list(required_files), scanned, []
-    detected, required_files, scanned, api_keys = analysis
-    return list(detected), list(required_files), scanned, list(api_keys)
+def scan_parts(
+    analysis,
+) -> tuple[list[str], list[str], int, list[str], list[str]]:
+    """A source scan as (connectors, required files, files scanned, required API keys,
+    optional API keys); an older, shorter scan has none of the later parts."""
+    detected, required_files, scanned, api_keys, optional_api_keys = (
+        [*analysis[:1], [], analysis[1], [], []]
+        if len(analysis) == 2
+        else [*analysis, [], [], []][:5]
+    )
+    return (
+        list(detected),
+        list(required_files),
+        scanned,
+        list(api_keys),
+        list(optional_api_keys),
+    )
 
 
 def _validate_required_credential_files(
@@ -1473,10 +1502,12 @@ def run_preflight_checks(
             )
         except HostedHarnessError as exc:
             source_error = exc
-            analysis = ([], [], 0, [])
-    detected, required_files, scanned, api_keys = scan_parts(analysis)
+            analysis = ([], [], 0, [], [])
+    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
+        analysis
+    )
     secret_readiness = _connector_credential_readiness(
-        secret_payload, detected, scanned, required_files, api_keys
+        secret_payload, detected, scanned, required_files, api_keys, optional_api_keys
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
@@ -1494,7 +1525,7 @@ def run_preflight_checks(
         secret_readiness,
         secret_probe,
         source_error,
-        (detected, required_files, scanned, api_keys),
+        (detected, required_files, scanned, api_keys, optional_api_keys),
     )
 
 
@@ -2000,6 +2031,63 @@ def _remove_minted_values(minted) -> None:
         HostedHarnessSecret.all_objects.filter(
             organization=organization, name=key
         ).delete()
+
+
+def _source_run(environment: HostedHarnessJob, source_run_id: Any) -> HostedHarnessJob:
+    """A finished run of ``environment`` a user may see, by test execution or run id."""
+    from simulate.selectors.runs import user_environment_runs
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    run = (
+        user_environment_runs(environment)
+        .filter(Q(test_execution_id=source_run_id) | Q(run_id=source_run_id))
+        .filter(deleted=False)
+        .select_related("test_execution")
+        .first()
+    )
+    if run is None:
+        raise HostedHarnessError(
+            "source_run_not_found", "source run was not found", status_code=404
+        )
+    if run.state not in {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }:
+        raise HostedHarnessError(
+            "source_run_not_terminal",
+            f"the source run cannot be re-run while it is {run.state}",
+            status_code=409,
+        )
+    return run
+
+
+def _rerun_keys(
+    run: HostedHarnessJob, only: str, *, hidden: tuple[str, ...] = ()
+) -> list[str]:
+    """The run's scenarios whose result over all their trials is ``only``."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.run_reliability_v3 import (
+        run_ended,
+        scenario_outcomes,
+        scenario_result,
+    )
+
+    execution = run.test_execution
+    by_scenario = scenario_outcomes([execution])[execution.id] if execution else {}
+    ended = run_ended(execution)
+    keys = sorted(
+        key
+        for key, outcomes in by_scenario.items()
+        if scenario_result(outcomes, ended=ended) == only and key not in hidden
+    )
+    if not keys:
+        raise HostedHarnessError(
+            "rerun_selection_empty",
+            f"the source run has no {only} scenarios",
+            status_code=400,
+        )
+    return keys
 
 
 class HostedHarnessProvider:
@@ -2632,20 +2720,26 @@ class HostedHarnessProvider:
             and names_agent_version(payload["agent"], payload.get("metadata"))
         ):
             from simulate.services.harness_agent_versions import (
+                VERSION_UNOWNED,
                 named_version_refusal,
             )
 
+            reason = named_version_refusal(
+                organization.id,
+                workspace,
+                payload.get("metadata") or {},
+            )
             refusal = HostedHarnessError(
                 "version_not_buildable",
-                "This agent version can't be built from here",
+                "This agent version can't be built from here: its agent is not"
+                " connected on the Agents page. Connect the agent to make a version"
+                " that can be built"
+                if reason == VERSION_UNOWNED
+                else "This agent version can't be built from here: it was made before"
+                " agent versions were checked. Add or sync a version of the agent"
+                " to build from it",
                 status_code=409,
-                details={
-                    "reason": named_version_refusal(
-                        organization.id,
-                        workspace,
-                        payload.get("metadata") or {},
-                    )
-                },
+                details={"reason": reason},
             )
             return Response(refusal.as_dict(), status=refusal.status_code)
         available_names: list[str] = []
@@ -3206,6 +3300,16 @@ class HostedHarnessProvider:
             )
             # Also before a Run exists, on the agent the picked versions run.
             _refuse_paused_run(environment, picks=picks)
+            rerun_of = None
+            trials = request.validated_data["trials"]
+            if (
+                source_run_id := request.validated_data.get("source_run_id")
+            ) is not None:
+                rerun_of = _source_run(environment, source_run_id)
+                if not request.validated_data.get("trials_given", True):
+                    trials = (
+                        rerun_of.test_execution.trials if rerun_of.test_execution else 1
+                    )
             from simulate.services.hosted_harness import (
                 all_run_keys,
                 exclude_from_suite,
@@ -3225,6 +3329,10 @@ class HostedHarnessProvider:
             elif split is not None:
                 # A split's scenarios are its lock's: the run resolves them.
                 scenario_keys = []
+            elif rerun_of is not None:
+                scenario_keys = _rerun_keys(
+                    rerun_of, request.validated_data["only"], hidden=hidden
+                )
             else:
                 # Run all: resolved here, then planned and checked as a list.
                 scenario_keys = every_key()
@@ -3232,8 +3340,9 @@ class HostedHarnessProvider:
                 environment,
                 scenario_keys=scenario_keys,
                 split=split,
-                trials=request.validated_data["trials"],
+                trials=trials,
                 idempotency_key=idempotency_key,
+                rerun_of=rerun_of,
                 seed=request.validated_data.get("seed"),
                 picks=picks,
                 coding_agent_key_id=str(coder.id) if coder is not None else None,

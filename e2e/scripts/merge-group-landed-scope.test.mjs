@@ -45,11 +45,15 @@ test('Update CI and Collector CI resolve the landed base as API Contracts does',
   assert.equal(step(collector.jobs.changes, 'filter').env.BASE_SHA, '${{ steps.landed.outputs.result }}');
   assert.equal(collector.jobs.changes.outputs.collector, '${{ steps.filter.outputs.collector }}');
   assert.deepEqual(Object.keys(collector.jobs), ['changes', ...collectorJobs]);
+  const scope = "!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false')";
+  // A draft's run skips the heavy jobs too (scripts/draft-skip.test.mjs);
+  // compose runs on drafts, so it carries no draft term.
+  const notDraft = " && (github.event_name != 'pull_request' || !github.event.pull_request.draft)";
   for (const name of collectorJobs) {
     assert.equal(collector.jobs[name].needs, 'changes', name);
     assert.equal(
       collector.jobs[name].if,
-      "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') }}",
+      `\${{ ${scope}${name === 'compose' ? '' : notDraft} }}`,
       name,
     );
   }

@@ -5669,6 +5669,19 @@ class TestExecutor:
                     if call_execution.overall_score is not None
                     else None,
                 }
+            # A hosted call adds its scenario for an eval that reads it; any other eval keeps the block above.
+            from simulate.services.harness_call_context import (
+                call_context_for,
+                is_harness_call,
+            )
+
+            if is_harness_call(call_execution):
+                _call_context = (
+                    call_context_for(
+                        call_execution, config, eval_template, eval_config.model
+                    )
+                    or _call_context
+                )
 
             # Run the evaluation
             logger.info(
