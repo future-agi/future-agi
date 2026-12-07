@@ -315,9 +315,9 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
 
     [[part.section.row]]
     keys = ["BASE_URL"]
-    default = "`http://localhost:8000`"
+    default = { S = "`http://localhost:8000`", D = "`http://localhost:8000`; required in the production overlay", H = "`urls.api`, else the ingress or Gateway API address, else `http://localhost:8000`" }
     setups = ["S", "D", "H"]
-    text = "The API's own public URL: SSO and OAuth callbacks, the MCP and SDK endpoints shown in the UI (the SDK snippet's `FI_BASE_URL`, which falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`, while this is unset), trusted CSRF origins. Wrong: SSO sign-in redirects fail and copied snippets point at localhost."
+    text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the MCP and SDK endpoints shown in the UI. When unset, the SDK snippet's `FI_BASE_URL` falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
 
     [[part.section.row]]
     keys = ["FRONTEND_URL"]
