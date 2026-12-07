@@ -139,9 +139,7 @@ const SWEEP_QUERY = `query($owner: String!, $repo: String!, $after: String) {
         isDraft
         isCrossRepository
         createdAt
-        headRefName
-        labels(first: 20) { nodes { name } }
-        author { login }
+        author { __typename login }
         reviewRequests(first: 20) {
           nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } }
         }
@@ -162,9 +160,8 @@ function normalise(n) {
     draft: n.isDraft,
     fork: n.isCrossRepository,
     created_at: n.createdAt,
-    head_ref: n.headRefName ?? "",
-    labels: (n.labels?.nodes ?? []).map((l) => l.name),
     author: n.author?.login,
+    author_type: n.author?.__typename,
     requested_reviewers: asked
       .filter((r) => r.__typename === "User")
       .map((r) => ({ login: r.login })),
@@ -362,11 +359,10 @@ async function isInternal(login) {
 }
 
 // The batch train's rollups (devflow_train.py): its own checks and approval
-// job judge them, so nobody is asked to review one.
-const ROLLUP_LABEL = "devflow:rollup";
-const ROLLUP_BRANCH = "chore/devflow-train-";
-const isRollup = (pr) =>
-  pr.labels.includes(ROLLUP_LABEL) || pr.head_ref.startsWith(ROLLUP_BRANCH);
+// job judge them, so nobody is asked to review one. Only the author, the train
+// App, marks a rollup: any writer can set its label or branch prefix.
+const TRAIN_LOGIN = "futureagi-devflow-train"; // GraphQL: no "[bot]"
+const isRollup = (pr) => pr.author_type === "Bot" && pr.author === TRAIN_LOGIN;
 
 // Writes only when this PR needs them: no reviewer and never assigned → assign;
 // the assigned reviewer is overdue → reassign. Anything else is read-only.

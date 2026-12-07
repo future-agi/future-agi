@@ -16,9 +16,11 @@ scan):
   mode and a review that asks for a person make a low tier medium.
 - needs-human (high): the needs-human label; the pull request goes alone.
 - wait: no trusted verdict on this head yet.
-- skip: closed, a fork, or a batch train rollup (devflow:rollup, or its
-  branch). The train and its own approval job judge a rollup; this never
-  touches it, so it never withdraws the approver App's rollup approval.
+- skip: closed, a fork, or a batch train rollup: a pull request whose author
+  is the train App (a Bot with TRAIN_LOGIN). Never the label or the branch
+  name: any writer sets those on their own pull request. The train and its
+  own approval job judge a rollup; this never touches it, so it never
+  withdraws the approver App's rollup approval.
 
 Every result but approve withdraws the approver's live approvals, except the
 admin rule's on a qualifying author's pull request (see withdrawable); wait and
@@ -50,9 +52,12 @@ WRITE = {"admin", "write"}
 STOP_LABEL = "needs-human"
 TRAIN_LABEL = "devflow:train"
 HOLD_LABEL = "train:hold"  # a person took the pull request off the train
-# The batch train's rollups (devflow_train.py), whose author is the train App.
+# The batch train's rollups (devflow_train.py). Only the author, the train
+# App, identifies one: a writer can put the label or the branch prefix on
+# any pull request.
 ROLLUP_LABEL = "devflow:rollup"
 TRAIN_BRANCH_PREFIX = "chore/devflow-train-"
+TRAIN_LOGIN = "futureagi-devflow-train[bot]"  # REST user.login, with [bot]
 REVIEWED_LABEL = "devflow:reviewed"
 # The admin rule's approval bodies (admin-pr-approval.yml, approve job): one
 # for an admin author, one for a trusted author. The same App writes them, so
@@ -447,9 +452,8 @@ def decide(
     head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
     if head_repo != ((pr.get("base") or {}).get("repo") or {}).get("full_name"):
         return out("skip", "from a fork")
-    if ROLLUP_LABEL in labels_of(pr) or ((pr.get("head") or {}).get("ref") or "").startswith(
-        TRAIN_BRANCH_PREFIX
-    ):
+    user = pr.get("user") or {}
+    if user.get("type") == "Bot" and user.get("login") == TRAIN_LOGIN:
         return out("skip", "a batch train rollup: the train judges it")
     if pr.get("draft"):
         return out("wait", "draft")

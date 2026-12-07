@@ -129,11 +129,17 @@ class AdminCheckTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.base.ref == 'dev'", job("devflow"))
 
     def test_a_batch_train_rollup_starts_neither_rule(self):
-        # The train App authors rollups; its own approve job judges them.
+        # The train App authors rollups; its own approve job judges them. Only
+        # the author marks one: a writer sets a label or a branch name.
         for name in ("admin", "devflow"):
             condition = job(name).split("runs-on:", 1)[0]
-            self.assertIn("!startsWith(github.event.pull_request.head.ref, 'chore/devflow-train-')", condition)
-            self.assertIn("!contains(github.event.pull_request.labels.*.name, 'devflow:rollup')", condition)
+            self.assertIn(
+                "!(github.event.pull_request.user.type == 'Bot' && "
+                "github.event.pull_request.user.login == 'futureagi-devflow-train[bot]')",
+                condition,
+            )
+            self.assertNotIn("devflow:rollup", condition)
+            self.assertNotIn("chore/devflow-train-", condition)
 
     def test_a_non_admin_author_or_sender_does_not(self):
         self.assertEqual(self.check("dev", "dev", {"dev": "write"}), "")
