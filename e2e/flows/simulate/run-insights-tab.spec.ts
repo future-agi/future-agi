@@ -79,11 +79,11 @@ const postTo = (path: string) => (response: Response) =>
   response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(path);
 
 test(
-  'SIM-E2E-066: a person starts an Insights report on a finished run from its Insights tab and finds it kept under the run',
+  'SIM-E2E-074: a person starts an Insights report on a finished run from its Insights tab and finds it kept under the run',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-066',
+      id: 'SIM-E2E-074',
       area: 'simulate',
       userGoal:
         'A person on a licensed organisation opens a finished run\'s Insights tab, starts a new report from the "Where is the agent failing?" template after seeing how many trials it reads, and finds the report kept under that run. The report\'s contents are not claimed: a report cannot finish on the E2E stack.',
