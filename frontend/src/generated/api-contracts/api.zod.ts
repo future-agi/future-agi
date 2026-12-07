@@ -153678,6 +153678,68 @@ export const TracerV1HealthListResponse = zod.object({
 });
 
 /**
+ * Prompt and model changes in a window, and which lanes were checked.
+ */
+export const tracerWhyEventsListQueryKindsMax = 200;
+
+export const TracerWhyEventsListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  start: zod.string().datetime({ offset: true }),
+  end: zod.string().datetime({ offset: true }),
+  kinds: zod.string().max(tracerWhyEventsListQueryKindsMax).optional(),
+});
+
+export const tracerWhyEventsListResponseStatusDefault = true;
+
+export const TracerWhyEventsListResponse = zod.object({
+  status: zod.boolean().default(tracerWhyEventsListResponseStatusDefault),
+  result: zod.object({
+    sources: zod.array(
+      zod.object({
+        source: zod.enum([
+          "prompt",
+          "model",
+          "agent",
+          "tool",
+          "kb",
+          "gateway",
+          "eval",
+          "traffic",
+        ]),
+        state: zod.enum(["connected", "not_connected", "unavailable"]),
+        origin: zod.string(),
+      }),
+    ),
+    events: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        kind: zod.enum([
+          "prompt",
+          "model",
+          "agent",
+          "tool",
+          "kb",
+          "gateway",
+          "eval",
+          "traffic",
+        ]),
+        at: zod.string().datetime({ offset: true }),
+        label: zod.string().min(1),
+        ramp: zod.array(
+          zod.object({
+            t: zod.string().datetime({ offset: true }),
+            share: zod.number(),
+          }),
+        ),
+        origin: zod.string().min(1),
+        ref: zod.string(),
+        diff: zod.object({}).passthrough(),
+      }),
+    ),
+  }),
+});
+
+/**
  * Get custom plan summary for an org.
  */
 
