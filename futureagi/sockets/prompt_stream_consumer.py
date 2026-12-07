@@ -349,7 +349,6 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
 
     async def handle_improve_prompt(self, content):
         existing_prompt = content.get("existing_prompt")
-        existing_prompt = await replace_ids_with_column_name_async(existing_prompt)
         improvement_requirements = content.get("improvement_requirements", "")
 
         if not existing_prompt:
@@ -382,8 +381,12 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         correlation = {"improve_id": improve_id}
 
         async def run(workspace, org_id):
+            # Column IDs resolve within the resolved workspace and organization.
+            original_prompt = await replace_ids_with_column_name_async(
+                content.get("original_prompt", ""), workspace, org_id
+            )
             await improve_prompt_async(
-                original_prompt=content.get("original_prompt", ""),
+                original_prompt=original_prompt,
                 improvement_suggestions=content.get("improvement_suggestions", ""),
                 examples=content.get("examples", ""),
                 improve_id=improve_id,

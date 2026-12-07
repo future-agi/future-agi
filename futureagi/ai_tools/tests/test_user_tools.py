@@ -33,6 +33,34 @@ class TestGetUserTool:
 
         assert result.is_error
 
+    def test_get_user_hides_other_org_memberships(self, tool_context):
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        other_org = Organization.objects.create(name="Synthetic Other Org")
+        OrganizationMembership.no_workspace_objects.create(
+            user=tool_context.user,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        result = run_tool(
+            "get_user", {"user_id": str(tool_context.user.id)}, tool_context
+        )
+
+        assert not result.is_error
+        org_ids = {
+            m["organization_id"]
+            for m in result.data["user"]["organization_memberships"]
+        }
+        assert org_ids == {str(tool_context.organization.id)}
+        assert str(other_org.id) not in result.content
+        assert "Synthetic Other Org" not in result.content
+
 
 class TestGetOrganizationTool:
     def test_get_organization(self, tool_context):

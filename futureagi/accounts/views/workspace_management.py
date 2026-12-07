@@ -235,6 +235,11 @@ class WorkspaceListAPIView(APIView):
                 return self._gm.bad_request(
                     get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
                 )
+            # Only members of the organization list its workspaces.
+            if user.get_membership_level(organization) is None:
+                return self._gm.forbidden_response(
+                    "You're not a member of this organization."
+                )
 
             # Check if user has global workspace access (Owner, Admin roles)
             if user.has_global_workspace_access(organization):

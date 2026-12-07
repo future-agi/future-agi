@@ -594,6 +594,52 @@ class TestAuthBridgeKeyIdsAndSync:
         assert row.organization_id == other_org.id
         assert row.name == "other-orgs-key"
 
+    @pytest.mark.parametrize(
+        "stored_status, gateway_status",
+        [
+            (AgentccAPIKey.REVOKED, "active"),
+            (AgentccAPIKey.ACTIVE, "revoked"),
+        ],
+    )
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_leaves_another_orgs_key_untouched(
+        self, mock_get_client, stored_status, gateway_status, organization
+    ):
+        # Same ID and prefix, so the row reads as the key the gateway lists.
+        other_org = Organization.objects.create(name="Other Organization")
+        row = AgentccAPIKey.objects.create(
+            gateway_key_id="key_other_org",
+            name="other-orgs-key",
+            organization=other_org,
+            workspace=None,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+            status=stored_status,
+        )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_other_org",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": gateway_status,
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        mock_client.revoke_key.assert_not_called()
+        row.refresh_from_db()
+        assert row.organization_id == other_org.id
+        assert row.status == stored_status
+        assert row.name == "other-orgs-key"
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+
 
 @pytest.mark.integration
 class TestLogIngestion:

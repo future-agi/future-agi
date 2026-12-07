@@ -293,6 +293,11 @@ def sync_keys(org=None):
 
         local_key = existing_keys.get(gateway_key_id)
 
+        if local_key and org and local_key.organization_id != org.id:
+            # A stored key of another organization is left as it is.
+            logger.warning("sync_keys_other_org_key", gateway_key_id=gateway_key_id)
+            continue
+
         if local_key and not _is_same_key(
             local_key, key_prefix=gk.get("key_prefix", "")
         ):
@@ -318,9 +323,6 @@ def sync_keys(org=None):
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 client.revoke_key(gateway_key_id)
-            if org and local_key.organization_id != org.id:
-                local_key.organization = org
-                update_fields.append("organization")
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
