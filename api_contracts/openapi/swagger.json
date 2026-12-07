@@ -9291,7 +9291,7 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -122431,6 +122431,11 @@
                     "items": {
                         "$ref": "#/definitions/APIKeyBulkItem"
                     }
+                },
+                "complete": {
+                    "title": "Complete",
+                    "description": "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+                    "type": "boolean"
                 }
             }
         },
