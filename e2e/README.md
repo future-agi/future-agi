@@ -1135,12 +1135,12 @@ This is synthetic container evidence, not E2B qualification.
 and `traceAI` repositories. It takes the first branch that exists, not the first
 one that builds:
 
-| Product event | Branches in priority order |
-| --- | --- |
-| Pull request | PR head name, PR base name, `dev`, `main` |
-| release-please pull request into `main` | `release/dev-<sha9>` only |
-| Merge queue | Target branch, `dev`, `main` |
-| Push, dispatch or schedule | Checked-out branch name, `dev`, `main` |
+| Product event                           | Branches in priority order                |
+| --------------------------------------- | ----------------------------------------- |
+| Pull request                            | PR head name, PR base name, `dev`, `main` |
+| release-please pull request into `main` | `release/dev-<sha9>` only                 |
+| Merge queue                             | Target branch, `dev`, `main`              |
+| Push, dispatch or schedule              | Checked-out branch name, `dev`, `main`    |
 
 Feature branches pair by **the same name** when it exists in a package repo. An
 unpaired product PR targeting `dev` tests against SDK `dev`, the version that
@@ -1261,13 +1261,13 @@ groups and nightly runs always run all seven. The runner verifies the pair again
 the exact tested SHA; 063 also verifies the application wheel instead of
 rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
 
-| Case | Stack | Evidence required |
-| --- | --- | --- |
-| SKILLS-E2E-056 | Standalone, campaigns on | Protected CLI refuses without Checkpoint P; no counts or campaign writes |
-| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim |
-| SKILLS-E2E-063 | Standalone | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B |
-| J3 driver | Distributed | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
-| J4 driver | Distributed | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image |
+| Case                     | Stack                                       | Evidence required                                                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SKILLS-E2E-056           | Standalone, campaigns on                    | Protected CLI refuses without Checkpoint P; no counts or campaign writes                                                                                                                                                                 |
+| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim                                                                                              |
+| SKILLS-E2E-063           | Standalone                                  | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B                                                                                                               |
+| J3 driver                | Distributed                                 | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
+| J4 driver                | Distributed                                 | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image                                                                                             |
 
 How it is kept safe and private:
 

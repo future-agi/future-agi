@@ -392,7 +392,9 @@ export function checkStackImages(records, attempts) {
   if (new Set(attempts).size === 1) return;
   const refs = new Set(pulled.flatMap((map) => [...map.keys()]));
   const drift = [...refs]
-    .filter((ref) => new Set(pulled.map((map) => map.get(ref) ?? "absent")).size > 1)
+    .filter(
+      (ref) => new Set(pulled.map((map) => map.get(ref) ?? "absent")).size > 1,
+    )
     .sort();
   if (drift.length)
     throw new Error(
@@ -599,7 +601,14 @@ export function runAttempt(env) {
  * a copy), and then the receipts the report reads, from the attempt that
  * produced each. Without a known attempt, a shard's latest job counts.
  */
-export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 0) {
+export function unsettled(
+  stack,
+  total,
+  jobs,
+  artifacts,
+  prefix = "",
+  attempt = 0,
+) {
   const missing = [];
   for (let i = 1; i <= total; i++) {
     const name = `${prefix}e2e (${stack}, ${i}/${total})`;
@@ -607,7 +616,10 @@ export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 
     const current = attempt
       ? listed.filter((job) => job.run_attempt === attempt)
       : listed.sort((a, b) => b.run_attempt - a.run_attempt).slice(0, 1);
-    if (!current.length || !current.every((job) => job.started_at && job.completed_at))
+    if (
+      !current.length ||
+      !current.every((job) => job.started_at && job.completed_at)
+    )
       missing.push(`job ${name}`);
   }
   if (missing.length) return missing;
@@ -628,14 +640,20 @@ export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 
       `stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`,
     );
   wanted.push(`once-per-stack-${stack}-attempt-${attempts[total - 1]}`);
-  return wanted.filter((name) => !listed.has(name)).map((name) => `artifact ${name}`);
+  return wanted
+    .filter((name) => !listed.has(name))
+    .map((name) => `artifact ${name}`);
 }
 
 /**
  * Both listings, `read("jobs")` and `read("artifacts")`, each read again in
  * full until `unsettled` finds nothing missing; fails closed after the pauses.
  */
-export function settledListings(read, plan, { sleep = sleepSync, log = console.log } = {}) {
+export function settledListings(
+  read,
+  plan,
+  { sleep = sleepSync, log = console.log } = {},
+) {
   const { stack, total, prefix = "", attempt = 0 } = plan;
   // A plan that cannot name the shards fails now, not after the pauses.
   checkPlan(stack, total, prefix);
@@ -648,7 +666,9 @@ export function settledListings(read, plan, { sleep = sleepSync, log = console.l
       throw new Error(
         `after ${SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0)} s of reading, the run's listings still do not show ${missing.join(", ")}`,
       );
-    log(`The run's listings do not show ${missing.join(", ")} yet; reading them again in ${wait} s`);
+    log(
+      `The run's listings do not show ${missing.join(", ")} yet; reading them again in ${wait} s`,
+    );
     sleep(wait * 1000);
   }
   throw new Error("unreachable");
