@@ -468,3 +468,48 @@ class TestMemberListAccessEnforcement:
                 assert member.get("email") != "viewer@futureagi.com", (
                     "Org B user should NOT see org A members"
                 )
+
+
+# ---------------------------------------------------------------------------
+# Tests: A removed member cannot list the former organization's workspaces
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestRemovedMemberWorkspaceList:
+    """Both workspace-list routes require an active membership in the
+    organization they resolve, including the user.organization fallback."""
+
+    @pytest.mark.parametrize(
+        "url", ["/accounts/workspace/list/", "/accounts/workspaces/"]
+    )
+    def test_removed_member_gets_403(self, url, org_a, ws_alpha):
+        user = _create_user(org_a, "removed@futureagi.com", "Member", Level.MEMBER)
+        _add_workspace_membership(user, ws_alpha, Level.WORKSPACE_MEMBER)
+        token = _get_access_token(user)
+
+        # Removed: the organization membership is inactive. The workspace row
+        # stays active, so only the membership check can refuse the request.
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=org_a
+        ).update(is_active=False)
+
+        resp = APIClient().get(url, **_auth_header(token))
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, (
+            f"Removed member should get 403 on {url}, got {resp.status_code}"
+        )
+        assert "Alpha" not in str(resp.content)
+
+    @pytest.mark.parametrize(
+        "url", ["/accounts/workspace/list/", "/accounts/workspaces/"]
+    )
+    def test_active_member_still_lists_workspaces(self, url, org_a, ws_alpha):
+        user = _create_user(org_a, "kept@futureagi.com", "Member", Level.MEMBER)
+        _add_workspace_membership(user, ws_alpha, Level.WORKSPACE_MEMBER)
+        token = _get_access_token(user)
+
+        resp = APIClient().get(url, **_auth_header(token))
+
+        assert resp.status_code == status.HTTP_200_OK
+        assert "Alpha" in str(resp.content)

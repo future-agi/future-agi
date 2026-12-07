@@ -6,13 +6,16 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import (
     PromptEvalConfig,
     PromptTemplate,
     PromptVersion,
 )
+from tfc.middleware.workspace_context import clear_workspace_context
 
 
 def _prompt_config(text="Hello {{name}}"):
@@ -624,6 +627,175 @@ def test_prompt_template_create_draft_rejects_other_workspace_folder(
     assert PromptVersion.all_objects.filter(
         original_template=draft, template_version="v1"
     ).exists()
+
+
+def _base_template(name, organization, workspace, is_sample=False):
+    return PromptBaseTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        is_sample=is_sample,
+        prompt_config_snapshot={"messages": [{"role": "user", "content": name}]},
+    )
+
+
+def _sibling_workspace(organization, user, name):
+    """A second, non-default workspace of the caller's organization."""
+    return Workspace.objects.create(
+        name=name,
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+
+
+@pytest.mark.django_db
+def test_prompt_template_create_draft_refuses_out_of_scope_base_template(
+    auth_client, organization, workspace, user
+):
+    sibling_workspace = _sibling_workspace(
+        organization, user, "Prompt base sibling workspace"
+    )
+    other_org = Organization.objects.create(name="Prompt base other org")
+    clear_workspace_context()
+    other_org_sample = _base_template(
+        "Other org flagged sample", other_org, None, is_sample=True
+    )
+    other_org_template = _base_template("Other org base template", other_org, None)
+    # Same organization, another workspace: refused like another org's template.
+    sibling_template = _base_template(
+        "Sibling workspace base template", organization, sibling_workspace
+    )
+    global_sample = _base_template("Global sample", None, None, is_sample=True)
+    own_template = _base_template("Own base template", organization, workspace)
+
+    for refused in (other_org_sample, other_org_template, sibling_template):
+        response = auth_client.post(
+            "/model-hub/prompt-templates/create-draft/",
+            {
+                "name": f"Draft from {refused.name}",
+                "prompt_config": [_prompt_config()],
+                "prompt_base_template": str(refused.id),
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "Prompt base template not found" in response.json()["result"]
+        assert not PromptVersion.all_objects.filter(
+            prompt_base_template=refused
+        ).exists()
+
+    for accepted in (global_sample, own_template):
+        response = auth_client.post(
+            "/model-hub/prompt-templates/create-draft/",
+            {
+                "name": f"Draft from {accepted.name}",
+                "prompt_config": [_prompt_config()],
+                "prompt_base_template": str(accepted.id),
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        assert PromptVersion.all_objects.filter(prompt_base_template=accepted).exists()
+
+
+def _placeholder_prompt(organization, workspace, user):
+    """A prompt naming a column of the caller's workspace, one of a sibling
+    workspace in the same organization and one of another organization.
+
+    Returns the prompt and the prompt as it reads once only the caller's
+    column is resolved."""
+    own_dataset = Dataset.no_workspace_objects.create(
+        name="Own placeholder dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    own_column = Column.no_workspace_objects.create(
+        dataset=own_dataset, name="own_question", data_type="text", source="OTHERS"
+    )
+    sibling_dataset = Dataset.no_workspace_objects.create(
+        name="Sibling workspace placeholder dataset",
+        organization=organization,
+        workspace=_sibling_workspace(organization, user, "Placeholder sibling"),
+        user=user,
+    )
+    sibling_column = Column.no_workspace_objects.create(
+        dataset=sibling_dataset,
+        name="sibling_workspace_column",
+        data_type="text",
+        source="OTHERS",
+    )
+    other_org = Organization.objects.create(name="Placeholder other org")
+    clear_workspace_context()
+    other_dataset = Dataset.no_workspace_objects.create(
+        name="Other org placeholder dataset",
+        organization=other_org,
+        workspace=None,
+    )
+    other_column = Column.no_workspace_objects.create(
+        dataset=other_dataset,
+        name="other_org_secret_column",
+        data_type="text",
+        source="OTHERS",
+    )
+    own_placeholder = "{{" + str(own_column.id) + "}}"
+    sibling_placeholder = "{{" + str(sibling_column.id) + "}}"
+    other_placeholder = "{{" + str(other_column.id) + "}}"
+    rest = f" and {sibling_placeholder} and {other_placeholder}"
+    return f"Answer {own_placeholder}{rest}", "Answer {{own_question}}" + rest
+
+
+@pytest.mark.django_db
+def test_prompt_analyze_resolves_only_the_callers_column_placeholders(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    suggestions = []
+
+    class FakePromptSuggestionGenerator:
+        def _prompt_suggestion(self, payload):
+            suggestions.append(payload)
+            return "Synthetic suggestion."
+
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.PromptSuggestionGenerator",
+        FakePromptSuggestionGenerator,
+    )
+    prompt, expected = _placeholder_prompt(organization, workspace, user)
+
+    response = auth_client.post(
+        "/model-hub/prompt-templates/analyze-prompt/",
+        {"prompt": prompt, "explanation": "Synthetic feedback."},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    (payload,) = suggestions
+    # The caller's column resolves to its name; the sibling workspace's and the
+    # other org's IDs stay as they are.
+    assert payload["prompt"] == expected
+    assert "sibling_workspace_column" not in payload["prompt"]
+    assert "other_org_secret_column" not in payload["prompt"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_async_column_placeholders_resolve_only_in_the_callers_workspace(
+    organization, workspace, user
+):
+    from asgiref.sync import async_to_sync
+
+    from model_hub.views.prompt_template import replace_ids_with_column_name_async
+
+    prompt, expected = _placeholder_prompt(organization, workspace, user)
+    replace = async_to_sync(replace_ids_with_column_name_async)
+
+    # Only the caller's workspace column resolves; the sibling workspace's
+    # and the other org's IDs stay as they are.
+    assert replace(prompt, workspace, organization.id) == expected
+
+    # Without an organization nothing resolves.
+    assert replace(prompt, workspace, None) == prompt
 
 
 @pytest.mark.django_db

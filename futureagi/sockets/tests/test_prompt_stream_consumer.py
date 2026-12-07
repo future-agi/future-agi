@@ -255,6 +255,114 @@ def test_execute_template_allows_null_workspace_template_in_same_org(monkeypatch
 
 
 # ---------------------------------------------------------------------------
+# improve_prompt — column placeholders resolve only after the workspace gate,
+# within the workspace and organization the gate resolved.
+# ---------------------------------------------------------------------------
+
+_IMPROVE_CONTENT = {
+    "original_prompt": "Use {{column-id}}",
+    "improvement_suggestions": "Be concise",
+    "user_id": "user-1",
+}
+
+
+def _record_improve_path(monkeypatch, calls):
+    async def fake_replace(prompt, workspace, organization_id):
+        calls.append(("replace", prompt, workspace, organization_id))
+        return "resolved prompt"
+
+    async def fake_improve(**kwargs):
+        calls.append(("improve", kwargs))
+
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.replace_ids_with_column_name_async",
+        fake_replace,
+    )
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.improve_prompt_async", fake_improve
+    )
+
+
+def test_handle_improve_prompt_leaves_placeholders_to_the_gated_run(monkeypatch):
+    calls = []
+    _record_improve_path(monkeypatch, calls)
+    consumer = _make_consumer(workspace_id="ws-a")
+    scheduled = []
+    consumer._create_task = scheduled.append
+
+    asyncio.run(
+        consumer.handle_improve_prompt(
+            {"existing_prompt": "Use {{column-id}}", "improvement_requirements": "x"}
+        )
+    )
+    for coroutine in scheduled:
+        coroutine.close()
+
+    assert len(scheduled) == 1
+    assert calls == []
+
+
+def test_improve_prompt_resolves_placeholders_with_the_gates_scope(monkeypatch):
+    calls = []
+    _record_improve_path(monkeypatch, calls)
+    consumer = _make_consumer(workspace_id="00000000-0000-0000-0000-000000000000")
+    consumer._make_ws_manager = MagicMock(return_value="ws-manager")
+    workspace_obj = MagicMock(id="ws-a", organization_id="org-a")
+
+    def fetch_workspace(**kwargs):
+        calls.append(("fetch",))
+        return workspace_obj
+
+    def can_access(workspace):
+        calls.append(("access",))
+        return True
+
+    consumer.user.can_access_workspace = MagicMock(side_effect=can_access)
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.Workspace.objects.get", fetch_workspace
+    )
+
+    asyncio.run(consumer.execute_improve_prompt_async(_IMPROVE_CONTENT, "improve_1"))
+
+    assert [call[0] for call in calls] == ["fetch", "access", "replace", "improve"]
+    assert calls[2] == ("replace", "Use {{column-id}}", workspace_obj, "org-a")
+    improve_kwargs = calls[3][1]
+    assert improve_kwargs["original_prompt"] == "resolved prompt"
+    assert improve_kwargs["workspace"] is workspace_obj
+    assert improve_kwargs["organization_id"] == "org-a"
+    consumer.close.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "workspace_id, can_access, close_code",
+    [
+        (None, True, WS_CLOSE_CODE_NOT_FOUND),
+        (
+            "00000000-0000-0000-0000-000000000000",
+            False,
+            WS_CLOSE_CODE_PERMISSION_DENIED,
+        ),
+    ],
+)
+def test_improve_prompt_resolves_nothing_when_the_gate_refuses(
+    monkeypatch, workspace_id, can_access, close_code
+):
+    calls = []
+    _record_improve_path(monkeypatch, calls)
+    consumer = _make_consumer(workspace_id=workspace_id)
+    consumer.user.can_access_workspace = MagicMock(return_value=can_access)
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.Workspace.objects.get",
+        lambda **kwargs: MagicMock(id="ws-a", organization_id="org-a"),
+    )
+
+    asyncio.run(consumer.execute_improve_prompt_async(_IMPROVE_CONTENT, "improve_1"))
+
+    assert calls == []
+    consumer.close.assert_awaited_once_with(code=close_code)
+
+
+# ---------------------------------------------------------------------------
 # Disconnect — a run keeps going (and saves its output) when the socket drops;
 # only a revoked SAML session cancels it.
 # ---------------------------------------------------------------------------
