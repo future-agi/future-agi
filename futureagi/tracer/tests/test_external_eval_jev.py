@@ -2,6 +2,7 @@
 ee.jev.metering event at the flat fee after the run succeeds, and nothing for
 an unknown Jev model, which is rejected before anything is logged or billed."""
 
+import json
 from unittest.mock import patch
 
 import httpx
@@ -452,3 +453,69 @@ def test_a_non_jev_composite_adds_no_event_of_its_own(
     assert events == []
     post.assert_not_called()
     send.assert_called_once()
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+def test_a_code_evaluator_is_logged_and_billed_by_the_model_it_is_configured_with(
+    auth_client, user, workspace, jev_gateway
+):
+    """The binding's column names a Jev model and its run setting an ordinary
+    one. A code evaluator is handed no model, so it runs; its row and its
+    up-front event are both labelled by the model the run is configured with."""
+    from ee.usage.models.usage import APICallLog
+
+    config = _config(auth_client, user, workspace, "jev-latest")
+    template = config.eval_template
+    template.config = {
+        "eval_type_id": "CustomCodeEval",
+        "code": "def evaluate(**kwargs):\n    return True\n",
+    }
+    template.save(update_fields=["config"])
+    config.config = {"run_config": {"model": "gpt-4o"}}
+    config.save(update_fields=["config"])
+    with patch(
+        "tracer.utils.external_eval._run_external_platform_evaluation",
+        side_effect=RuntimeError("stop"),
+    ):
+        error, events, post, _ = _execute(config)
+    assert str(error) == "stop"
+    post.assert_not_called()
+    log = APICallLog.objects.get(source="tracer", source_id=config.id)
+    assert log.api_call_type.name == "turing_large_evaluator"
+    assert float(log.deducted_cost) == 0
+    [event] = events
+    assert event.event_type == "turing_large_evaluator"
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+def test_a_run_refused_for_two_models_emits_no_usage_event(
+    auth_client, user, workspace, jev_gateway
+):
+    """The column names a Jev model, the template and the run setting an
+    ordinary one, and the evaluator picks a model: the engine refuses it.
+    Nothing is sent and no usage event goes out."""
+    from ee.decisions.errors import DecisionMappingError
+    from ee.usage.models.usage import APICallLog, APICallStatusChoices
+
+    config = _config(auth_client, user, workspace, "jev-latest")
+    template = config.eval_template
+    template.config = {**template.config, "model": "gpt-4o"}
+    template.save(update_fields=["config"])
+    config.config = {"run_config": {"model": "gpt-4o"}}
+    config.save(update_fields=["config"])
+    error, events, post, send = _execute(config)
+    assert isinstance(error, DecisionMappingError)
+    assert error.code == "DECISION_MODEL_CONFLICT"
+    assert events == []
+    post.assert_not_called()
+    send.assert_not_called()
+    log = APICallLog.objects.get(source="tracer", source_id=config.id)
+    assert float(log.deducted_cost) == 0
+    # The row says why the run did not happen, as the other paths' rows do.
+    assert log.status == APICallStatusChoices.ERROR.value
+    assert json.loads(log.config)["output"]["reason"] == (
+        "This configuration names two different models. Choose one model "
+        "for it and save it again."
+    )

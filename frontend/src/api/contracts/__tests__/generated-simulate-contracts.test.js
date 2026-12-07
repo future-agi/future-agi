@@ -81,6 +81,7 @@ describe("generated launch options contract", () => {
         version: null,
       },
       agent: {
+        id: null,
         name: "Support agent",
         kind: "upload",
         version_id: "33333333-3333-4333-8333-333333333333",
@@ -101,6 +102,7 @@ describe("generated launch options contract", () => {
       surfaces: [],
       defaults: {
         surfaces: ["prompt"],
+        locked_paths: [],
         budget_credits: 100,
         max_minutes: 30,
         allowed_models: [],

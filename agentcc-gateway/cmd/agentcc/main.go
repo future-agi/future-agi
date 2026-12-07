@@ -38,6 +38,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/webhook"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	alertplugin "github.com/futureagi/agentcc-gateway/internal/plugins/alerting"
 	auditplugin "github.com/futureagi/agentcc-gateway/internal/plugins/audit"
@@ -85,6 +86,9 @@ func main() {
 		slog.Error("failed to resolve secrets", "error", err)
 		os.Exit(1)
 	}
+	// Configured provider credentials are removed from every error text the
+	// gateway records, whichever path served the request.
+	models.AddConfigSecrets(cfg.ProviderCredentials()...)
 
 	// Initialize logger.
 	initLogger(cfg.Logging.Level)

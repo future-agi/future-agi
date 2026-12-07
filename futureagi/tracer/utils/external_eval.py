@@ -5,7 +5,12 @@ import structlog
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.views.eval_runner import EvaluationRunner
-from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type, _is_jev_evaluator
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _is_jev_evaluator,
+    _without_unconfigured_jev_label,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
 from tracer.models.external_eval_config import (
@@ -99,10 +104,33 @@ def _log_and_deduct_cost_for_external_eval(
     return api_call_log_row
 
 
+def _mark_refused(api_call_log_row, reason):
+    """The row of a run the engine refused to build, marked as an error with
+    the reason, as the other evaluation paths mark theirs."""
+    if api_call_log_row is None:
+        return
+    import json
+
+    try:
+        log_config = json.loads(api_call_log_row.config or "{}")
+    except (TypeError, ValueError):
+        log_config = {}
+    log_config["output"] = {"output": None, "reason": reason}
+    api_call_log_row.config = json.dumps(log_config, default=str)
+    api_call_log_row.status = APICallStatusChoices.ERROR.value
+    api_call_log_row.save(update_fields=["config", "status"])
+
+
 def _emit_external_eval_usage(config: ExternalEvalConfig):
     """The up-front usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
-    api_call_type = _get_api_call_type(config.model)
+    # Can only remove the Jev label from what the column gives.
+    api_call_type = _without_unconfigured_jev_label(
+        _get_api_call_type(config.model),
+        config.model,
+        config.eval_template,
+        config.config,
+    )
 
     # Dual-write: emit usage event for new billing system
     try:
@@ -299,6 +327,8 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         # front, as it always was.
         if not is_jev_model(model) and jev_error_message(exc) is None:
             _emit_external_eval_usage(config)
+        if getattr(exc, "code", None) == "DECISION_MODEL_CONFLICT":
+            _mark_refused(api_call_log_row, jev_error_message(exc) or str(exc))
         raise
     # Billed by the evaluator that runs, not by a second copy of the engine's
     # model rule: a Jev run emits nothing until it succeeds, and any other run

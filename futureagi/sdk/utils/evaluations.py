@@ -4,6 +4,10 @@ from typing import Any
 
 import structlog
 
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
 
 logger = structlog.get_logger(__name__)
@@ -16,6 +20,7 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _without_unconfigured_jev_label,
 )
 from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
@@ -27,9 +32,16 @@ except ImportError:
 
 
 class StandaloneEvaluationError(Exception):
-    """Custom exception for errors during standalone evaluation."""
+    """Custom exception for errors during standalone evaluation.
 
-    pass
+    In a batch, the loop sets ``completed_results`` (the earlier items' results,
+    already graded and charged) and ``failed_index`` (this item, not charged).
+    """
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.completed_results: list[Any] | None = None
+        self.failed_index: int | None = None
 
 
 def _log_and_deduct_cost_for_standalone_eval(
@@ -40,6 +52,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     model=None,
     kb_id=None,
     workspace=None,
+    runtime_config=None,
 ):
     log_config = {
         "reference_id": str(user.id),
@@ -51,6 +64,11 @@ def _log_and_deduct_cost_for_standalone_eval(
     }
 
     api_call_type = _get_api_call_type(model, template=eval_template)
+    if runtime_config is not None:
+        # Can only remove the Jev label the run is not configured with.
+        api_call_type = _without_unconfigured_jev_label(
+            api_call_type, model, eval_template, runtime_config
+        )
 
     try:
         from ee.usage.services.metering import check_usage
@@ -142,6 +160,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     from evaluations.engine import instance as eval_instance_module
     from evaluations.engine.version_switch import build_from_version_enabled
     from model_hub.services.eval_template_as_of import template_as_of_version
+    from tfc.constants.api_calls import APICallTypeChoices
 
     user_org = getattr(user, "organization", None)
     if build_from_version_enabled():
@@ -220,6 +239,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         model=model,
         kb_id=kb_id,
         workspace=workspace,
+        runtime_config=_engine_runtime_config,
     )
 
     # --- Run eval via unified engine ---
@@ -238,7 +258,14 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     except Exception as e:
         from tfc.ee_gates import jev_error_message
 
-        logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+        if input_too_large_refusal(e) is not None:
+            logger.warning(
+                "Standalone Eval | Refused: input too large to grade",
+                user_id=str(user.id),
+                error_code=INPUT_TOO_LARGE_NOT_SENT,
+            )
+        else:
+            logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
 
         if api_call_log_row is not None:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -322,7 +349,10 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
 
-            api_call_type = _get_api_call_type(model)
+            # Can only remove the Jev label from what the caller's model gives.
+            api_call_type = _without_unconfigured_jev_label(
+                _get_api_call_type(model), model, eval_template, _engine_runtime_config
+            )
             evaluator = getattr(result, "evaluator", None)
             if (
                 emit is not None
@@ -342,7 +372,11 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                         org_id=str(user.organization.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
-                            model,
+                            # The caller's model counts only while the run
+                            # keeps its Jev label.
+                            model
+                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                            else None,
                             getattr(result, "model_used", None),
                             evaluator=evaluator,
                         ),
@@ -470,6 +504,33 @@ def _run_standalone_eval(
     return formatted_result
 
 
+NOT_GRADED = "not_graded"
+REFUSED_IN_BATCH_NOTE = (
+    "This item was not charged and will be refused again as it is; the batch's "
+    "other items were handled on their own."
+)
+
+
+def _refused_batch_entry(eval_template, refusal):
+    """A batch item the agent evaluator refused as too large to grade.
+
+    It has a graded entry's keys, with no output, no runtime and no stored
+    evaluation, plus ``status`` (``not_graded``; a graded entry has no status)
+    and the refusal's code under ``error_code``. Callers read each entry's
+    status inside the 200.
+    """
+    return {
+        "status": NOT_GRADED,
+        "name": eval_template.name,
+        "reason": f"{refusal} {REFUSED_IN_BATCH_NOTE}",
+        "runtime": 0,
+        "output": None,
+        "output_type": eval_template.config.get("output", "score"),
+        "eval_id": None,
+        "error_code": INPUT_TOO_LARGE_NOT_SENT,
+    }
+
+
 def _run_batched_standalone_eval(
     eval_template,
     inputs,
@@ -504,6 +565,19 @@ def _run_batched_standalone_eval(
                 custom_eval_name,
                 span_id,
             )
+        except StandaloneEvaluationError as failure:
+            refusal = input_too_large_refusal(failure)
+            if refusal is None:
+                # The batch stops here: earlier items were graded and charged,
+                # this one was not charged, and later ones are not run.
+                failure.completed_results = results
+                failure.failed_index = i
+                raise
+            # Refused before any model call and not charged: the item is its own
+            # entry and the batch goes on. A 400 would be resent by the SDK
+            # client, grading and charging the earlier items again.
+            results.append(_refused_batch_entry(eval_template, refusal))
+            continue
         except EvaluationDenied as denial:
             denial.completed_results = results
             denial.failed_index = i
