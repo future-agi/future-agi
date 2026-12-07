@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -273,6 +275,50 @@ class TestAgentPromptOptimiserCRUD:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["metadata"]["total_rows"] == 0
         assert response.data["result"]["table"] == []
+
+    def test_list_counts_live_trials_without_a_query_per_row(
+        self, auth_client, active_fixture
+    ):
+        base = active_fixture.run
+
+        def list_trial_counts():
+            with CaptureQueriesContext(connection) as captured:
+                response = auth_client.get("/simulate/api/agent-prompt-optimiser/")
+            assert response.status_code == status.HTTP_200_OK
+            rows = {
+                row["id"]: row["no_of_trials"]
+                for row in response.data["result"]["table"]
+            }
+            trial_queries = sum(
+                "prompt_trial" in query["sql"] for query in captured.captured_queries
+            )
+            return rows, trial_queries
+
+        _, one_run_trial_queries = list_trial_counts()
+
+        expected = {str(base.id): 2}
+        for index, (live, deleted) in enumerate([(0, 0), (1, 1), (3, 0)]):
+            run = AgentPromptOptimiserRun.no_workspace_objects.create(
+                name=f"extra prompt optimiser {index}",
+                agent_optimiser=base.agent_optimiser,
+                agent_optimiser_run=base.agent_optimiser_run,
+                test_execution=base.test_execution,
+                optimiser_type=base.optimiser_type,
+                model=base.model,
+            )
+            for trial_number in range(live + deleted):
+                PromptTrial.no_workspace_objects.create(
+                    agent_prompt_optimiser_run=run,
+                    trial_number=trial_number,
+                    average_score=0.5,
+                    deleted=trial_number >= live,
+                )
+            expected[str(run.id)] = live
+
+        rows, many_run_trial_queries = list_trial_counts()
+
+        assert rows == expected
+        assert many_run_trial_queries == one_run_trial_queries
 
     def test_create_persists_run_scoped_to_workspace(
         self,

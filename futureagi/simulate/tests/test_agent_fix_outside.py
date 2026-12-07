@@ -67,6 +67,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
+    attempts_used,
     outside_attempt_request,
     readable_cases,
 )
@@ -2668,6 +2669,36 @@ class TestCodingAgentKey:
         assert submitted.status_code == 422, submitted.content
         assert submitted.json()["error"] == "fix_targets_held_back"
         assert not AgentFixRun.no_workspace_objects.exists()
+        # A run the key starts is one its routes cannot read: a person starts it.
+        for message in (body["blocked"]["message"], submitted.json()["message"]):
+            assert "Ask a person to run the environment again" in message
+
+    def test_a_key_whose_run_had_its_attempts_is_told_a_person_runs_it_again(
+        self, coding_client, both_failing
+    ):
+        previous = None
+        for number in range(1, 5):
+            previous = _attempt(both_failing, number, previous=previous)
+
+        response = _submit(coding_client, both_failing)
+
+        assert (response.status_code, response.json()["error"]) == (
+            409,
+            "fix_attempts_used",
+        )
+        assert "Ask a person to run the environment again" in response.json()["message"]
+
+    @pytest.mark.parametrize("reader", ["coding_agent_key", "coding_agent_mcp", None])
+    def test_only_a_coding_agent_is_told_a_person_runs_it_again(self, reader):
+        message = attempts_used(4, reader=reader).message
+
+        if reader is None:
+            assert message == (
+                "This run has had its 4 attempts. Run the environment again, then fix"
+                " the new run."
+            )
+        else:
+            assert "Ask a person to run the environment again" in message
 
     def test_the_key_never_reads_another_callers_verdict(
         self, coding_client, both_failing
