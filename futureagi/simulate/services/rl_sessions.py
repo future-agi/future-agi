@@ -1289,18 +1289,13 @@ def _boot(session_id) -> None:
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
     built = built_lock is not None
     cua_serve_fields: dict[str, Any] = {}
-    serve_surface_kind = (
-        detect_surface_kind({}, contract=env_contract, is_payload=False)
-        if built
-        else surface_kind
-    )
-    if serve_surface_kind in ("browser", "desktop"):
-        cua_serve_fields["surface"] = serve_surface_kind
+    if surface_kind in ("browser", "desktop"):
+        cua_serve_fields["surface"] = surface_kind
         if not built:
             allowed_sites = browser_sites_at_pin(env_payload)
             if allowed_sites:
                 cua_serve_fields["browser_sites"] = list(allowed_sites)
-        if serve_surface_kind == "desktop":
+        if surface_kind == "desktop":
             vp = (surface_summary or {}).get("viewport") or {
                 "width": 1280,
                 "height": 800,
@@ -1643,7 +1638,8 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
     output = answer.get("output") or {}
     observation = (
         output.get("observation")
-        if isinstance(output, Mapping) and isinstance(output.get("observation"), Mapping)
+        if isinstance(output, Mapping)
+        and isinstance(output.get("observation"), Mapping)
         else answer.get("observation")
         if isinstance(answer.get("observation"), Mapping)
         else {}

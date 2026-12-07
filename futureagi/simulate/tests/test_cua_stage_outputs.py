@@ -79,18 +79,54 @@ def test_sync_authoring_progress_ingests_and_replaces_cua_certification_without_
         "schema_version": "alk.cua-certification.v1",
         "certified": False,
         "checks": [
-            {"name": "reset_idempotency", "status": "passed", "passed": True, "duration_ms": 200, "detail": "ok"},
-            {"name": "zero_action_baseline", "status": "failed", "passed": False, "duration_ms": 150, "detail": "passed at baseline"},
+            {
+                "name": "reset_idempotency",
+                "status": "passed",
+                "passed": True,
+                "duration_ms": 200,
+                "detail": "ok",
+            },
+            {
+                "name": "zero_action_baseline",
+                "status": "failed",
+                "passed": False,
+                "duration_ms": 150,
+                "detail": "passed at baseline",
+            },
         ],
     }
     cert_v2 = {
         "schema_version": "alk.cua-certification.v1",
         "certified": True,
         "checks": [
-            {"name": "reset_idempotency", "status": "passed", "passed": True, "duration_ms": 200, "detail": "ok"},
-            {"name": "zero_action_baseline", "status": "passed", "passed": True, "duration_ms": 180, "detail": "ok"},
-            {"name": "reference_rollout", "status": "passed", "passed": True, "duration_ms": 900, "detail": "ok"},
-            {"name": "cheat_spoof_probe", "status": "passed", "passed": True, "duration_ms": 400, "detail": "ok"},
+            {
+                "name": "reset_idempotency",
+                "status": "passed",
+                "passed": True,
+                "duration_ms": 200,
+                "detail": "ok",
+            },
+            {
+                "name": "zero_action_baseline",
+                "status": "passed",
+                "passed": True,
+                "duration_ms": 180,
+                "detail": "ok",
+            },
+            {
+                "name": "reference_rollout",
+                "status": "passed",
+                "passed": True,
+                "duration_ms": 900,
+                "detail": "ok",
+            },
+            {
+                "name": "cheat_spoof_probe",
+                "status": "passed",
+                "passed": True,
+                "duration_ms": 400,
+                "detail": "ok",
+            },
         ],
     }
 
@@ -141,7 +177,9 @@ def test_sync_authoring_progress_ingests_and_replaces_cua_certification_without_
     assert summary["cua_certification"]["total_checks"] == 4
 
 
-def test_authoring_stage_outputs_from_archive_extracts_cua_certification_and_coverage() -> None:
+def test_authoring_stage_outputs_from_archive_extracts_cua_certification_and_coverage() -> (
+    None
+):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for path, doc in (
@@ -150,7 +188,13 @@ def test_authoring_stage_outputs_from_archive_extracts_cua_certification_and_cov
                 {
                     "schema_version": "alk.cua-certification.v1",
                     "certified": True,
-                    "checks": [{"name": "reset_idempotency", "status": "passed", "passed": True}],
+                    "checks": [
+                        {
+                            "name": "reset_idempotency",
+                            "status": "passed",
+                            "passed": True,
+                        }
+                    ],
                 },
             ),
             (
@@ -178,7 +222,9 @@ def test_authoring_stage_outputs_from_archive_extracts_cua_certification_and_cov
     assert by_kind["procedural_coverage"]["data"]["kept_count"] == 5
 
 
-def test_user_supplied_cua_certification_and_procedural_coverage_still_rejected() -> None:
+def test_user_supplied_cua_certification_and_procedural_coverage_still_rejected() -> (
+    None
+):
     for key in ("cua_certification", "procedural_coverage"):
         with pytest.raises(SurfaceValidationError) as exc_info:
             validate_surface_metadata({key: {"certified": True}})

@@ -67,7 +67,9 @@ def test_cua_endpoint_happy_path_with_optional_single_token() -> None:
         "https://agent.local/turn",
     ],
 )
-def test_cua_endpoint_rejects_non_https_ip_and_internal_hosts(bad_endpoint: str) -> None:
+def test_cua_endpoint_rejects_non_https_ip_and_internal_hosts(
+    bad_endpoint: str,
+) -> None:
     ser = HarnessJobCreateSerializer(data=_cua_endpoint_payload(endpoint=bad_endpoint))
     assert not ser.is_valid()
     assert "cua_endpoint_requires_https" in str(ser.errors)

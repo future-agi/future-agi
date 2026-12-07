@@ -1886,7 +1886,9 @@ def _ingest_hosted_visual_artifacts(
         (item for item in artifacts if item.kind == "visual_timeline"), None
     )
     guards_art = next((item for item in artifacts if item.kind == "cua_guards"), None)
-    rlds_art = next((item for item in artifacts if item.kind == "rlds_trajectory"), None)
+    rlds_art = next(
+        (item for item in artifacts if item.kind == "rlds_trajectory"), None
+    )
     shots = [item for item in artifacts if item.kind == "screenshot"]
     if not any([video, timeline_art, guards_art, rlds_art, shots]):
         return

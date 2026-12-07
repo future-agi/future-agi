@@ -7598,7 +7598,14 @@ def _solvability_step(
     job: HostedHarnessJob,
     payload: Mapping[str, Any] | None,
 ) -> SandboxCommandStep | None:
-    """Post-seal pass@k solvability command for non-live CUA environments."""
+    """Post-seal pass@k solvability command for non-live CUA environments.
+
+    Requires the matching ALK image providing ``fi.alk.harness.cli solvability``
+    (deploy ALK before Platform; fails loud if the CLI command is missing).
+    Controlled by ``settings.ALK_CUA_SOLVABILITY_ENABLED`` (enabled by default).
+    """
+    if not getattr(settings, "ALK_CUA_SOLVABILITY_ENABLED", True):
+        return None
     from simulate.services.browser_surface import (
         environment_needs_for_job,
         has_live_sites,
@@ -7649,9 +7656,12 @@ def _solvability_suite_digest(
             for k in (procedural_coverage.get("excluded") or [])
             if str(k).strip()
         )
-    return "sha256:" + hashlib.sha256(
-        json.dumps(keys, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    return (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(keys, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    )
 
 
 def _archive_unsolvable_scenarios(
@@ -7673,9 +7683,7 @@ def _archive_unsolvable_scenarios(
         return data
     excluded = list(
         dict.fromkeys(
-            str(key).strip()
-            for key in (data.get("excluded") or [])
-            if str(key).strip()
+            str(key).strip() for key in (data.get("excluded") or []) if str(key).strip()
         )
     )
     if not excluded:
@@ -7684,9 +7692,7 @@ def _archive_unsolvable_scenarios(
     try:
         for idx in range(0, len(excluded), ARCHIVE_KEYS_MAX):
             chunk = excluded[idx : idx + ARCHIVE_KEYS_MAX]
-            archive_scenarios(
-                job, chunk, reason="unsolvable_pass_at_k", user=None
-            )
+            archive_scenarios(job, chunk, reason="unsolvable_pass_at_k", user=None)
     except Exception:  # noqa: BLE001 - retry on next sync; never fail progress poll
         logger.warning(
             "could not archive unsolvable pass@k scenarios job=%s",
@@ -8364,26 +8370,18 @@ def authoring_stage_outputs(
             }
         )
     if isinstance(cua_certification, Mapping):
-        checks = cua_certification.get("checks")
-        total = len(checks) if isinstance(checks, list) else 0
-        passed = (
-            sum(
-                1
-                for chk in checks
-                if isinstance(chk, Mapping)
-                and (
-                    chk.get("passed") is True
-                    or (
-                        not isinstance(chk.get("passed"), bool)
-                        and str(chk.get("status") or "").strip().lower() == "passed"
-                    )
-                )
-            )
-            if isinstance(checks, list)
-            else 0
+        from simulate.services.browser_surface import (
+            is_cua_certification_passed,
+            normalize_cua_certification,
         )
+
+        normalized_cert = normalize_cua_certification(cua_certification)
+        total = normalized_cert["total_checks"] if normalized_cert is not None else 0
+        passed = normalized_cert["passed_count"] if normalized_cert is not None else 0
         cert_status = (
-            "certified" if cua_certification.get("certified") is True else "uncertified"
+            "certified"
+            if is_cua_certification_passed(cua_certification)
+            else "uncertified"
         )
         outputs.append(
             {
@@ -8403,9 +8401,7 @@ def authoring_stage_outputs(
         )
         skipped = procedural_coverage.get("skipped")
         proc_summary = (
-            f"skipped ({skipped})"
-            if skipped
-            else f"{kept or 0}/{evaluated or 0} kept"
+            f"skipped ({skipped})" if skipped else f"{kept or 0}/{evaluated or 0} kept"
         )
         outputs.append(
             {

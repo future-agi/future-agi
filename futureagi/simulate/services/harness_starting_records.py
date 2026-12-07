@@ -572,7 +572,11 @@ def _file_records(document: Mapping[str, JsonValue]) -> list[StartingRecord]:
             continue
         target = str(item.get("target") or "desktop").strip()
         sha256_raw = item.get("sha256")
-        sha256 = str(sha256_raw).strip() if isinstance(sha256_raw, str) and sha256_raw.strip() else None
+        sha256 = (
+            str(sha256_raw).strip()
+            if isinstance(sha256_raw, str) and sha256_raw.strip()
+            else None
+        )
         raw_bytes = item.get("bytes")
         size_bytes = (
             raw_bytes

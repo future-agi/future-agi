@@ -43,6 +43,7 @@ class ProceduralCoverageOutput(TypedDict):
     k: int
     splits: dict[str, Any]
 
+
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _INTERNAL_SUFFIXES = (
     ".internal",
@@ -75,7 +76,7 @@ class SurfaceValidationError(ValueError):
         super().__init__(", ".join(f"{k}: {v}" for k, v in self.errors.items()))
 
 
-def _is_ip_literal(host: str) -> bool:
+def is_ip_literal(host: str) -> bool:
     stripped = host.strip("[]")
     try:
         ipaddress.ip_address(stripped)
@@ -84,15 +85,20 @@ def _is_ip_literal(host: str) -> bool:
         return False
 
 
-def _is_internal_or_single_label(host: str) -> bool:
+def is_internal_or_single_label(host: str) -> bool:
     h = host.strip().lower().rstrip(".")
     if not h or "." not in h:
         return True
     if h in _LOOPBACK_HOSTS:
         return True
-    if _is_ip_literal(h):
+    if is_ip_literal(h):
         return True
     return any(h.endswith(suffix) for suffix in _INTERNAL_SUFFIXES)
+
+
+# Backwards-compatible internal aliases.
+_is_ip_literal = is_ip_literal
+_is_internal_or_single_label = is_internal_or_single_label
 
 
 def _is_exact_host(host: str) -> bool:
@@ -450,7 +456,9 @@ def validate_surface_metadata(
 
     for reserved_key in ("cua_certification", "procedural_coverage"):
         if reserved_key in metadata and metadata[reserved_key] is not None:
-            errors[reserved_key] = "managed by harness certification; cannot be self-asserted"
+            errors[reserved_key] = (
+                "managed by harness certification; cannot be self-asserted"
+            )
 
     if errors:
         raise SurfaceValidationError(errors)
@@ -652,6 +660,63 @@ def has_live_sites(
     return any(site not in simulated_hosts for site in allowed_sites)
 
 
+def normalize_cua_certification(
+    raw: Mapping[str, Any] | None,
+) -> CuaCertificationOutput | None:
+    """Normalize raw ALK ``cua-certification.json`` into ``CuaCertificationOutput``.
+
+    ``certified`` is True iff ``raw["certified"] is True`` and every named check passed.
+    """
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("checks"), list):
+        return None
+    clean_checks: list[CuaCertificationCheckOutput] = []
+    for chk in raw["checks"]:
+        if not isinstance(chk, Mapping) or not chk.get("name"):
+            continue
+        raw_status = (
+            str(
+                chk.get("status")
+                or ("passed" if chk.get("passed") is True else "failed")
+            )
+            .strip()
+            .lower()
+        )
+        passed_flag = (
+            bool(chk["passed"])
+            if isinstance(chk.get("passed"), bool)
+            else raw_status == "passed"
+        )
+        clean_checks.append(
+            {
+                "name": str(chk["name"]),
+                "status": raw_status,
+                "passed": passed_flag,
+                "duration_ms": _safe_int(chk.get("duration_ms"), 0, min_value=0),
+                "detail": str(chk.get("detail") or ""),
+            }
+        )
+    if not clean_checks:
+        return None
+    passed_count = sum(1 for c in clean_checks if c["passed"])
+    return {
+        "schema_version": str(raw.get("schema_version") or "alk.cua-certification.v1"),
+        "certified": raw.get("certified") is True and passed_count == len(clean_checks),
+        "passed_count": passed_count,
+        "total_checks": len(clean_checks),
+        "checks": clean_checks,
+    }
+
+
+def is_cua_certification_passed(raw: Mapping[str, Any] | None) -> bool:
+    """Return True iff ``raw`` represents a passing CUA certification payload."""
+    if not isinstance(raw, Mapping):
+        return False
+    normalized = normalize_cua_certification(raw)
+    if normalized is not None:
+        return normalized["certified"]
+    return raw.get("certified") is True and not isinstance(raw.get("checks"), list)
+
+
 def surface_summary_from_metadata(
     metadata: Mapping[str, Any] | None,
     contract: Mapping[str, Any] | None = None,
@@ -781,43 +846,7 @@ def surface_summary_from_metadata(
     if max_parallel_browsers == 0:
         max_parallel_browsers = None
 
-    raw_cert = certification
-    cua_certification: CuaCertificationOutput | None = None
-    if isinstance(raw_cert, Mapping) and isinstance(raw_cert.get("checks"), list):
-        clean_checks: list[CuaCertificationCheckOutput] = []
-        for chk in raw_cert["checks"]:
-            if not isinstance(chk, Mapping) or not chk.get("name"):
-                continue
-            raw_status = str(
-                chk.get("status")
-                or ("passed" if chk.get("passed") is True else "failed")
-            ).strip().lower()
-            passed_flag = (
-                bool(chk["passed"])
-                if isinstance(chk.get("passed"), bool)
-                else raw_status == "passed"
-            )
-            clean_checks.append(
-                {
-                    "name": str(chk["name"]),
-                    "status": raw_status,
-                    "passed": passed_flag,
-                    "duration_ms": _safe_int(chk.get("duration_ms"), 0, min_value=0),
-                    "detail": str(chk.get("detail") or ""),
-                }
-            )
-        if clean_checks:
-            passed_count = sum(1 for c in clean_checks if c["passed"])
-            cua_certification = {
-                "schema_version": str(
-                    raw_cert.get("schema_version") or "alk.cua-certification.v1"
-                ),
-                "certified": bool(raw_cert.get("certified", False))
-                and passed_count == len(clean_checks),
-                "passed_count": passed_count,
-                "total_checks": len(clean_checks),
-                "checks": clean_checks,
-            }
+    cua_certification = normalize_cua_certification(certification)
 
     raw_proc = coverage
     procedural_coverage: ProceduralCoverageOutput | None = None
@@ -1064,9 +1093,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             rlds_key if isinstance(rlds_key, str) else None,
         )
         rlds_entry: dict[str, Any] = {
-            "schema_version": str(
-                raw_rlds.get("schema_version") or "alk.rlds-verl.v1"
-            ),
+            "schema_version": str(raw_rlds.get("schema_version") or "alk.rlds-verl.v1"),
             "format": str(raw_rlds.get("format") or "jsonl"),
         }
         if raw_rlds.get("step_count") is not None and not isinstance(

@@ -701,10 +701,10 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
         from simulate.services.browser_surface import has_live_sites
         from simulate.services.hosted_harness import authored_contract_data
 
-        if has_live_sites(
-            job.payload, authored_contract_data(job), is_payload=True
-        ):
+        if has_live_sites(job.payload, authored_contract_data(job), is_payload=True):
             metadata = {**metadata, "rl_blocked_reason": "live_site"}
+        elif metadata.get("rl_blocked_reason") == "live_site":
+            metadata = {k: v for k, v in metadata.items() if k != "rl_blocked_reason"}
     if not isinstance(metadata, dict) or "observability_refusal" not in metadata:
         return metadata
     if not job.run_test_id:

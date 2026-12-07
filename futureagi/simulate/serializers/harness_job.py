@@ -918,10 +918,10 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                     {"agent": "remote sources must own their target credentials"}
                 )
         from simulate.services.browser_surface import (
-            _is_internal_or_single_label,
-            _is_ip_literal,
             detect_surface_kind,
             has_live_sites,
+            is_internal_or_single_label,
+            is_ip_literal,
         )
 
         surface_kind = detect_surface_kind(attrs, is_payload=True)
@@ -936,8 +936,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             if (
                 parsed_endpoint.scheme.lower() != "https"
                 or not endpoint_host
-                or _is_ip_literal(endpoint_host)
-                or _is_internal_or_single_label(endpoint_host)
+                or is_ip_literal(endpoint_host)
+                or is_internal_or_single_label(endpoint_host)
             ):
                 raise serializers.ValidationError(
                     {"source": {"endpoint": "cua_endpoint_requires_https"}}

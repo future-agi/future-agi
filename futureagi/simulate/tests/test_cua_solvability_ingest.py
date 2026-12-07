@@ -30,15 +30,20 @@ class _FakeSandboxFS:
         return self._files[path]
 
 
-def test_solvability_step_added_only_for_non_live_cua_jobs() -> None:
+def test_solvability_step_added_only_for_non_live_cua_jobs(settings) -> None:
     cua_job = SimpleNamespace(
         stage_outputs=[
-            {"kind": "contract", "data": {"modality": "chat", "environment_needs": ["browser"]}}
+            {
+                "kind": "contract",
+                "data": {"modality": "chat", "environment_needs": ["browser"]},
+            }
         ]
     )
     sim_payload = {
         "metadata": {
-            "simulated_sites": [{"name": "Taskly", "host": "taskly.acme.test", "pages": 2}]
+            "simulated_sites": [
+                {"name": "Taskly", "host": "taskly.acme.test", "pages": 2}
+            ]
         }
     }
     step = _solvability_step(cua_job, sim_payload)
@@ -46,6 +51,11 @@ def test_solvability_step_added_only_for_non_live_cua_jobs() -> None:
     assert "fi.alk.harness.cli solvability" in step.command
     assert "--k 4" in step.command
     assert "--per-category 2" in step.command
+
+    # Explicit kill-switch disables the step cleanly
+    settings.ALK_CUA_SOLVABILITY_ENABLED = False
+    assert _solvability_step(cua_job, sim_payload) is None
+    settings.ALK_CUA_SOLVABILITY_ENABLED = True
 
     # Live site -> no solvability step
     live_payload = {"browser": {"allowed_sites": ["live.example.com"]}, "metadata": {}}
@@ -139,7 +149,10 @@ def test_sync_stores_coverage_archives_impossible_once_per_digest_and_chunks(
     assert len(archive_calls) == 2
     assert len(archive_calls[0][0]) == ARCHIVE_KEYS_MAX
     assert len(archive_calls[1][0]) == 3
-    assert all(reason == "unsolvable_pass_at_k" and actor is None for _, reason, actor in archive_calls)
+    assert all(
+        reason == "unsolvable_pass_at_k" and actor is None
+        for _, reason, actor in archive_calls
+    )
 
     # Re-sync on the same suite digest is a no-op (does not re-archive)
     archive_calls.clear()
@@ -196,4 +209,6 @@ def test_rl_create_refuses_trivial_key_while_eval_keeps_trivial_key() -> None:
     eval_keys = exclude_from_suite(
         None, include=None, suite=lambda: ["kept-1", "trivial-1", "test-1"]
     )
-    assert eval_keys is None  # no exclusion applied -> all live suite keys including trivial-1 run
+    assert (
+        eval_keys is None
+    )  # no exclusion applied -> all live suite keys including trivial-1 run

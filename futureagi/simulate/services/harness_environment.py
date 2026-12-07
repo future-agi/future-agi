@@ -2538,6 +2538,21 @@ def update_environment_surface_sites(
                 {"browser_allowed_sites": exc.message}
             ) from exc
 
+        from simulate.services.browser_surface import has_live_sites
+        from simulate.services.hosted_harness import authored_contract_data
+
+        meta_block = (
+            dict(payload["metadata"])
+            if isinstance(payload.get("metadata"), dict)
+            else {}
+        )
+        if has_live_sites(payload, authored_contract_data(locked), is_payload=True):
+            meta_block["rl_blocked_reason"] = "live_site"
+            payload["metadata"] = meta_block
+        elif meta_block.get("rl_blocked_reason") == "live_site":
+            meta_block.pop("rl_blocked_reason", None)
+            payload["metadata"] = meta_block
+
         locked.payload = payload
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=["payload", "content_updated_at", "updated_at"])

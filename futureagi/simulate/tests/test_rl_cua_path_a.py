@@ -10,7 +10,9 @@ import pytest
 from django.urls import Resolver404, resolve
 
 
-def test_surface_summary_projects_real_cua_certification_and_procedural_coverage_only_when_present() -> None:
+def test_surface_summary_projects_real_cua_certification_and_procedural_coverage_only_when_present() -> (
+    None
+):
     from simulate.services.browser_surface import (
         SurfaceValidationError,
         surface_summary_from_metadata,
@@ -40,7 +42,10 @@ def test_surface_summary_projects_real_cua_certification_and_procedural_coverage
         {
             "surface_works_by": "page",
             "browser_allowed_sites": ["app.cloudprocure.test"],
-            "cua_certification": {"certified": True, "checks": [{"name": "x", "passed": True}]},
+            "cua_certification": {
+                "certified": True,
+                "checks": [{"name": "x", "passed": True}],
+            },
             "procedural_coverage": {"total_variants": 10, "kept_count": 10},
         }
     )
@@ -78,10 +83,34 @@ def test_surface_summary_projects_real_cua_certification_and_procedural_coverage
             "schema_version": "alk.cua-certification.v1",
             "certified": True,
             "checks": [
-                {"name": "reset_idempotency", "status": "passed", "passed": True, "duration_ms": 1400, "detail": "ok"},
-                {"name": "zero_action_baseline", "status": "passed", "passed": True, "duration_ms": 500, "detail": "ok"},
-                {"name": "reference_rollout", "status": "passed", "passed": True, "duration_ms": 1100, "detail": "ok"},
-                {"name": "cheat_spoof_probe", "status": "passed", "passed": True, "duration_ms": 1800, "detail": "ok"},
+                {
+                    "name": "reset_idempotency",
+                    "status": "passed",
+                    "passed": True,
+                    "duration_ms": 1400,
+                    "detail": "ok",
+                },
+                {
+                    "name": "zero_action_baseline",
+                    "status": "passed",
+                    "passed": True,
+                    "duration_ms": 500,
+                    "detail": "ok",
+                },
+                {
+                    "name": "reference_rollout",
+                    "status": "passed",
+                    "passed": True,
+                    "duration_ms": 1100,
+                    "detail": "ok",
+                },
+                {
+                    "name": "cheat_spoof_probe",
+                    "status": "passed",
+                    "passed": True,
+                    "duration_ms": 1800,
+                    "detail": "ok",
+                },
             ],
         },
         coverage={
@@ -135,7 +164,9 @@ def test_build_visual_evidence_projects_rlds_without_fabricating_counts() -> Non
     assert "step_count" not in ev["rlds_trajectory"]
 
 
-def test_hosted_harness_ingestion_normalizes_rlds_and_rejects_per_call_cua_certification() -> None:
+def test_hosted_harness_ingestion_normalizes_rlds_and_rejects_per_call_cua_certification() -> (
+    None
+):
     import io
 
     from simulate.services.hosted_harness_gateway import HostedHarnessError
@@ -184,7 +215,9 @@ def test_hosted_harness_ingestion_normalizes_rlds_and_rejects_per_call_cua_certi
     assert meta["alk_visual_artifacts"]["rlds_trajectory"]["format"] == "parquet"
 
 
-def test_rl_front_door_urls_resolve_checkpoint_and_trajectory_and_exclude_unmetered_batch_and_fork() -> None:
+def test_rl_front_door_urls_resolve_checkpoint_and_trajectory_and_exclude_unmetered_batch_and_fork() -> (
+    None
+):
     from simulate.views.rl_front_door import EpisodeRelayView
 
     for path_str, expected_route in (
@@ -204,7 +237,9 @@ def test_rl_front_door_urls_resolve_checkpoint_and_trajectory_and_exclude_unmete
         resolve("/simulate/api/rl/v1/cloudprocure/fork")
 
 
-def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and_non_built() -> None:
+def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and_non_built() -> (
+    None
+):
     """Real behavioral test of rl_sessions._boot() for Desktop CUA on both non-built and built locks."""
     from simulate.models import RlSession
     from simulate.services import rl_sessions
@@ -259,7 +294,10 @@ def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and
             resp.status_code = 200
             if url.endswith("/rl/serve"):
                 captured_serve_bodies.append(dict(json or {}))
-                resp.json.return_value = {"environment": "deskops-finops", "unserved": {}}
+                resp.json.return_value = {
+                    "environment": "deskops-finops",
+                    "unserved": {},
+                }
                 resp.text = "{}"
             else:
                 resp.text = "event: task_id\ndata: sbx-sess-1\n\n"
@@ -271,13 +309,25 @@ def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and
 
         with (
             patch.object(rl_sessions.RlSession, "no_workspace_objects", qs),
-            patch.object(rl_sessions.Playable, "of_session", return_value=fake_playable),
+            patch.object(
+                rl_sessions.Playable, "of_session", return_value=fake_playable
+            ),
             patch.object(rl_sessions, "_staged_archives", return_value=[]),
             patch.object(rl_sessions.rl_built, "serve_secrets", return_value={}),
             patch.object(rl_sessions.rl_built, "remember_unserved"),
-            patch.object(rl_sessions.hosted_sandbox, "get_sandbox_provider", return_value=fake_provider),
-            patch("simulate.services.hosted_harness_gateway._platform_simulator_material", return_value={}),
-            patch("simulate.services.hosted_harness_gateway._alk_source_overlay", return_value=None),
+            patch.object(
+                rl_sessions.hosted_sandbox,
+                "get_sandbox_provider",
+                return_value=fake_provider,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway._platform_simulator_material",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway._alk_source_overlay",
+                return_value=None,
+            ),
             patch.object(rl_sessions, "_wait_until_up"),
             patch.object(rl_sessions.requests, "post", side_effect=_fake_post),
         ):
@@ -293,24 +343,55 @@ def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and
     _run_boot(env_payload=desktop_payload, built_lock=None)
     assert captured_specs[0].labels["environment_needs"] == "desktop"
     assert captured_serve_bodies[0]["surface"] == "desktop"
-    assert captured_serve_bodies[0]["desktop_environment"] == {"enabled": True, "width": 1280, "height": 800}
+    assert captured_serve_bodies[0]["desktop_environment"] == {
+        "enabled": True,
+        "width": 1280,
+        "height": 800,
+    }
 
     # Built CUA locks derive surface from authored_contract_data and send surface + desktop_environment (not browser_sites).
     desktop_contract = [
-        {"kind": "contract", "data": {"modality": "chat", "environment_needs": ["desktop"]}}
+        {
+            "kind": "contract",
+            "data": {"modality": "chat", "environment_needs": ["desktop"]},
+        }
     ]
     _run_boot(
-        env_payload={"metadata": {}, "browser": {"allowed_sites": ["ops.finops-ledger.com"]}},
+        env_payload={
+            "metadata": {},
+            "browser": {"allowed_sites": ["ops.finops-ledger.com"]},
+        },
         built_lock=SimpleNamespace(id="built-1"),
         stage_outputs=desktop_contract,
     )
     assert captured_specs[0].labels["environment_needs"] == "desktop"
     assert captured_serve_bodies[0]["surface"] == "desktop"
-    assert captured_serve_bodies[0]["desktop_environment"] == {"enabled": True, "width": 1280, "height": 800}
+    assert captured_serve_bodies[0]["desktop_environment"] == {
+        "enabled": True,
+        "width": 1280,
+        "height": 800,
+    }
+    assert "browser_sites" not in captured_serve_bodies[0]
+
+    # Built lock with desktop declared in payload aligns sandbox label and rl/serve surface.
+    _run_boot(
+        env_payload=desktop_payload,
+        built_lock=SimpleNamespace(id="built-2"),
+        stage_outputs=[],
+    )
+    assert captured_specs[0].labels["environment_needs"] == "desktop"
+    assert captured_serve_bodies[0]["surface"] == "desktop"
+    assert captured_serve_bodies[0]["desktop_environment"] == {
+        "enabled": True,
+        "width": 1280,
+        "height": 800,
+    }
     assert "browser_sites" not in captured_serve_bodies[0]
 
 
-def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified() -> None:
+def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified() -> (
+    None
+):
     from simulate.services import rl_built
 
     def _lock(payload: dict, stage_outputs: list[dict]) -> SimpleNamespace:
@@ -321,11 +402,15 @@ def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified(
 
     sim_payload = {
         "metadata": {
-            "simulated_sites": [{"name": "Taskly", "host": "taskly.acme.test", "pages": 3}],
+            "simulated_sites": [
+                {"name": "Taskly", "host": "taskly.acme.test", "pages": 3}
+            ],
         }
     }
     with (
-        patch.object(rl_built, "sealed_pair", return_value=SimpleNamespace(key="pair-1")),
+        patch.object(
+            rl_built, "sealed_pair", return_value=SimpleNamespace(key="pair-1")
+        ),
         patch.object(rl_built, "_runtime_kind", return_value="process"),
     ):
         uncert = rl_built.refusal(
@@ -338,7 +423,11 @@ def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified(
                             "schema_version": "alk.cua-certification.v1",
                             "certified": False,
                             "checks": [
-                                {"name": "zero_action_baseline", "status": "failed", "passed": False}
+                                {
+                                    "name": "zero_action_baseline",
+                                    "status": "failed",
+                                    "passed": False,
+                                }
                             ],
                         },
                     }
@@ -359,10 +448,26 @@ def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified(
                             "schema_version": "alk.cua-certification.v1",
                             "certified": True,
                             "checks": [
-                                {"name": "reset_idempotency", "status": "passed", "passed": True},
-                                {"name": "zero_action_baseline", "status": "passed", "passed": True},
-                                {"name": "reference_rollout", "status": "passed", "passed": True},
-                                {"name": "cheat_spoof_probe", "status": "passed", "passed": True},
+                                {
+                                    "name": "reset_idempotency",
+                                    "status": "passed",
+                                    "passed": True,
+                                },
+                                {
+                                    "name": "zero_action_baseline",
+                                    "status": "passed",
+                                    "passed": True,
+                                },
+                                {
+                                    "name": "reference_rollout",
+                                    "status": "passed",
+                                    "passed": True,
+                                },
+                                {
+                                    "name": "cheat_spoof_probe",
+                                    "status": "passed",
+                                    "passed": True,
+                                },
                             ],
                         },
                     }
@@ -382,7 +487,9 @@ def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified(
         assert live.status_code == 409
 
 
-def test_rl_sessions_record_call_stores_visual_digest_pointers_without_image_bytes() -> None:
+def test_rl_sessions_record_call_stores_visual_digest_pointers_without_image_bytes() -> (
+    None
+):
     import json
 
     from simulate.services import rl_sessions
@@ -417,7 +524,9 @@ def test_rl_sessions_record_call_stores_visual_digest_pointers_without_image_byt
         },
     }
     sse_stream = f"event: end\ndata: {json.dumps(answer_payload)}\n\n".encode()
-    req_body = json.dumps({"name": "browser_click", "input": {"x": 10, "y": 20}}).encode("utf-8")
+    req_body = json.dumps(
+        {"name": "browser_click", "input": {"x": 10, "y": 20}}
+    ).encode("utf-8")
 
     with (
         patch.object(rl_sessions.RlSession, "no_workspace_objects", _FakeQS()),

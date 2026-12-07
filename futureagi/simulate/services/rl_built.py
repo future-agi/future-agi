@@ -140,7 +140,10 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
             "This environment runs as a compose app, which has no world a trainer can play on.",
             status_code=422,
         )
-    from simulate.services.browser_surface import has_live_sites
+    from simulate.services.browser_surface import (
+        has_live_sites,
+        is_cua_certification_passed,
+    )
     from simulate.services.hosted_harness import (
         authored_contract_data,
         stage_output_data,
@@ -155,21 +158,12 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
             status_code=409,
         )
     cert = stage_output_data(job, "cua_certification")
-    if isinstance(cert, Mapping):
-        checks = cert.get("checks")
-        all_passed = not isinstance(checks, list) or all(
-            bool(c.get("passed"))
-            if isinstance(c.get("passed"), bool)
-            else str(c.get("status") or "").strip().lower() == "passed"
-            for c in checks
-            if isinstance(c, Mapping) and c.get("name")
+    if isinstance(cert, Mapping) and not is_cua_certification_passed(cert):
+        return HostedHarnessError(
+            "environment_cua_uncertified",
+            "This environment failed CUA certification; it can run evals but cannot be served for RL.",
+            status_code=409,
         )
-        if cert.get("certified") is not True or not all_passed:
-            return HostedHarnessError(
-                "environment_cua_uncertified",
-                "This environment failed CUA certification; it can run evals but cannot be served for RL.",
-                status_code=409,
-            )
     return None
 
 

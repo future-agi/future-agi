@@ -113,7 +113,9 @@ def test_live_sites_flag_and_rl_blocked_reason_on_summary_and_job_create() -> No
         {
             "surface_works_by": "page",
             "browser_allowed_sites": ["portal.acme.com"],
-            "simulated_sites": [{"name": "Portal", "host": "portal.acme.com", "pages": 3}],
+            "simulated_sites": [
+                {"name": "Portal", "host": "portal.acme.com", "pages": 3}
+            ],
         }
     )
     assert sim_summary is not None
@@ -125,6 +127,59 @@ def test_live_sites_flag_and_rl_blocked_reason_on_summary_and_job_create() -> No
     serializer = HarnessJobCreateSerializer(data=payload)
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["metadata"]["rl_blocked_reason"] == "live_site"
+
+
+def test_metadata_for_read_clears_stale_live_site_reason_when_simulated() -> None:
+    from types import SimpleNamespace
+
+    from simulate.services.harness_provider import _metadata_for_read
+
+    job = SimpleNamespace(
+        name="",
+        run_test_id=None,
+        stage_outputs=[],
+        payload={
+            "metadata": {
+                "rl_blocked_reason": "live_site",
+                "simulated_sites": [
+                    {"name": "Portal", "host": "portal.acme.com", "pages": 2}
+                ],
+            },
+            "browser": {"allowed_sites": ["portal.acme.com"]},
+        },
+    )
+    meta = _metadata_for_read(job)
+    assert "rl_blocked_reason" not in meta
+
+
+def test_is_cua_certification_passed_single_source_of_truth() -> None:
+    from simulate.services.browser_surface import is_cua_certification_passed
+
+    assert is_cua_certification_passed(None) is False
+    assert is_cua_certification_passed({"certified": True, "checks": []}) is False
+    assert (
+        is_cua_certification_passed(
+            {
+                "certified": True,
+                "checks": [
+                    {"name": "reset_idempotency", "status": "passed", "passed": True},
+                    {"name": "cheat_spoof_probe", "status": "failed", "passed": False},
+                ],
+            }
+        )
+        is False
+    )
+    assert (
+        is_cua_certification_passed(
+            {
+                "certified": True,
+                "checks": [
+                    {"name": "reset_idempotency", "status": "passed", "passed": True},
+                ],
+            }
+        )
+        is True
+    )
 
 
 @pytest.mark.django_db
@@ -203,7 +258,10 @@ def test_index_scenarios_populates_surface_kind_surface_task_and_archived_snapsh
     assert ser.data["surface_task"] == browser_task
 
     # Archived snapshot preserves surface_task even if archived_content predated it
-    rows["browser-order"].archived_content = [{"scenario_key": "browser-order"}, "folder-key"]
+    rows["browser-order"].archived_content = [
+        {"scenario_key": "browser-order"},
+        "folder-key",
+    ]
     snap_doc, folder_key = archived_snapshot(rows["browser-order"])
     assert folder_key == "folder-key"
     assert snap_doc["surface_task"] == browser_task
