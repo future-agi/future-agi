@@ -37,6 +37,7 @@ import Image from "src/components/image";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
@@ -208,11 +209,15 @@ export default function AgentVoiceForm() {
     meta: {
       errorHandled: true,
     },
-    onError: () => {
-      setError("assistantId", {
-        type: "manual",
-        message: `Syncing with ${selectedProvider} failed, Recheck the ID `,
-      });
+    onError: (error) => {
+      // Show the backend's reason (timeout, rejected key, unknown ID) only
+      // when it is one the backend wrote for users; anything else (500
+      // envelopes, proxy bodies) falls back to the generic message.
+      const reason = getSafeActionErrorMessage(
+        error,
+        `Syncing with ${selectedProvider} failed, Recheck the ID `,
+      );
+      setError("assistantId", { type: "manual", message: reason });
     },
   });
 

@@ -109,6 +109,10 @@ VAPI_STATUS_MESSAGES: dict[int, str] = {
 }
 _VAPI_DEFAULT_ERROR_MESSAGE = "An unexpected error occurred while communicating with VAPI. Please try again later."
 
+# (connect, read) timeout in seconds for assistant lookups. These run inside a
+# user request, so they get one bounded attempt instead of the retry loop.
+VAPI_ASSISTANT_FETCH_TIMEOUT = (5, 15)
+
 
 def _extract_vapi_message_content(item: dict, role: str) -> str:
     """Extract display content from a Vapi artifact message."""
@@ -981,14 +985,17 @@ class VapiService(VoiceServiceBlueprint):
 
     def get_assistant(self, assistant_id: str) -> dict[str, Any]:
         """
-        Get assistant details
+        Get assistant details.
+
+        Single attempt with a bounded timeout: a slow or unreachable provider
+        raises requests.Timeout / requests.ConnectionError instead of holding
+        the caller for minutes.
         """
         try:
-            response = self._make_api_request_with_retry(
-                requests.get,
+            response = requests.get(
                 f"{self.base_url}/assistant/{assistant_id}",
                 headers=self.headers,
-                timeout=30,
+                timeout=VAPI_ASSISTANT_FETCH_TIMEOUT,
             )
 
             if response.status_code == 200:

@@ -2,6 +2,10 @@ import { DatasetLimitCheckFailedErrorApiCode } from "src/generated/api-contracts
 import { RESPONSE_CODES } from "./constants";
 
 const VIEWER_READ_ONLY_CODE = "viewer_read_only";
+// Assistant sync could not reach the voice provider (502/504). The backend
+// writes these messages itself (futureagi/simulate/views/agent_definition.py
+// PROVIDER_FETCH_ERROR_CODE); provider text never reaches them.
+const ASSISTANT_SYNC_PROVIDER_FAILED_CODE = "assistant_sync_provider_failed";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
@@ -15,10 +19,12 @@ const pickMessage = (...messages) =>
 
 const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 // Typed API error codes whose message the backend writes for users
-// (futureagi/tfc/utils/error_codes.py), shown whatever their status.
+// (futureagi/tfc/utils/error_codes.py, or a named view constant), shown
+// whatever their status.
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
   VIEWER_READ_ONLY_CODE,
+  ASSISTANT_SYNC_PROVIDER_FAILED_CODE,
 ]);
 const INTERNAL_ERROR_MARKERS =
   /DB::|ClickHouse|Stack\s*trace|Traceback|Code:\s*\d+|maximum:\s*\d+|elapsed\s+\d+/i;

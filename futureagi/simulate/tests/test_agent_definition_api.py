@@ -1706,6 +1706,179 @@ class TestFetchAssistantFromProvider:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def _post_vapi_with_failure(self, auth_client, failure):
+        with (
+            patch("tfc.ee_gating.check_ee_feature", return_value=None),
+            patch("simulate.views.agent_definition.VapiService") as MockVapi,
+        ):
+            MockVapi.return_value.get_assistant.side_effect = failure
+            return auth_client.post(
+                self.URL,
+                {"assistant_id": "asst_123", "api_key": "key_123", "provider": "vapi"},
+                format="json",
+            )
+
+    @staticmethod
+    def _vapi_error(status_code):
+        return agent_definition_views.VapiApiError(
+            message="Failed to get assistant",
+            status_code=status_code,
+            action="get assistant",
+            response_body="test-provider-response-detail",
+        )
+
+    @pytest.mark.parametrize(
+        "failure",
+        [requests.exceptions.ReadTimeout(), requests.exceptions.ConnectTimeout()],
+    )
+    def test_vapi_timeout_returns_provider_timeout(self, auth_client, failure):
+        response = self._post_vapi_with_failure(auth_client, failure)
+
+        assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+        assert (
+            response.json()["message"]
+            == agent_definition_views.PROVIDER_TIMEOUT_MESSAGE
+        )
+        # The web client shows a 504 message only with this typed code.
+        assert (
+            response.json()["code"] == agent_definition_views.PROVIDER_FETCH_ERROR_CODE
+        )
+
+    def test_vapi_unreachable_returns_bad_gateway(self, auth_client):
+        response = self._post_vapi_with_failure(
+            auth_client, requests.exceptions.ConnectionError()
+        )
+
+        assert response.status_code == status.HTTP_502_BAD_GATEWAY
+        assert (
+            response.json()["message"]
+            == agent_definition_views.PROVIDER_UNREACHABLE_MESSAGE
+        )
+        assert (
+            response.json()["code"] == agent_definition_views.PROVIDER_FETCH_ERROR_CODE
+        )
+
+    @pytest.mark.parametrize("provider_status", [401, 403])
+    def test_vapi_rejected_key_returns_invalid_key(self, auth_client, provider_status):
+        response = self._post_vapi_with_failure(
+            auth_client, self._vapi_error(provider_status)
+        )
+
+        # A 400, not 401/403, so the client does not treat it as its own session.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["message"] == agent_definition_views.PROVIDER_INVALID_KEY_MESSAGE
+        assert "test-provider-response-detail" not in response.content.decode()
+
+    def test_vapi_unknown_assistant_returns_not_found_message(self, auth_client):
+        response = self._post_vapi_with_failure(auth_client, self._vapi_error(404))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert (
+            response.json()["message"]
+            == agent_definition_views.PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE
+        )
+
+    @pytest.mark.parametrize("provider_status", [429, 503])
+    def test_vapi_unavailable_returns_bad_gateway(self, auth_client, provider_status):
+        response = self._post_vapi_with_failure(
+            auth_client, self._vapi_error(provider_status)
+        )
+
+        assert response.status_code == status.HTTP_502_BAD_GATEWAY
+        assert (
+            response.json()["message"]
+            == agent_definition_views.PROVIDER_UNAVAILABLE_MESSAGE
+        )
+
+    def test_vapi_other_failure_keeps_generic_message(self, auth_client):
+        response = self._post_vapi_with_failure(auth_client, self._vapi_error(400))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert (
+            response.json()["message"]
+            == agent_definition_views.PROVIDER_FETCH_FAILED_MESSAGE
+        )
+
+    def test_vapi_slow_provider_fails_after_one_bounded_attempt(self, auth_client):
+        vapi_service = pytest.importorskip("ee.voice.services.vapi_service")
+        with (
+            patch("tfc.ee_gating.check_ee_feature", return_value=None),
+            patch(
+                "requests.get", side_effect=requests.exceptions.ReadTimeout()
+            ) as upstream,
+            patch("ee.voice.services.voice_engine.time.sleep") as sleep,
+        ):
+            response = auth_client.post(
+                self.URL,
+                {"assistant_id": "asst_123", "api_key": "key_123", "provider": "vapi"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+        assert (
+            response.json()["message"]
+            == agent_definition_views.PROVIDER_TIMEOUT_MESSAGE
+        )
+        upstream.assert_called_once()
+        sleep.assert_not_called()
+        assert (
+            upstream.call_args.kwargs["timeout"]
+            == vapi_service.VAPI_ASSISTANT_FETCH_TIMEOUT
+        )
+
+    @pytest.mark.parametrize(
+        "provider_status,expected_status,expected_message",
+        [
+            (
+                401,
+                status.HTTP_400_BAD_REQUEST,
+                agent_definition_views.PROVIDER_INVALID_KEY_MESSAGE,
+            ),
+            (
+                404,
+                status.HTTP_400_BAD_REQUEST,
+                agent_definition_views.PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE,
+            ),
+            (
+                503,
+                status.HTTP_502_BAD_GATEWAY,
+                agent_definition_views.PROVIDER_UNAVAILABLE_MESSAGE,
+            ),
+        ],
+    )
+    def test_real_vapi_service_error_maps_without_provider_body(
+        self, auth_client, provider_status, expected_status, expected_message
+    ):
+        # Drive the real VapiService: a non-200 goes through
+        # _handle_error_response, its status_code reaches the view's mapper,
+        # and the provider's own body never reaches the client.
+        pytest.importorskip("ee.voice.services.vapi_service")
+        provider_body = '{"message": "test-provider-internal-detail shard-7"}'
+        upstream_response = MagicMock(status_code=provider_status, text=provider_body)
+        upstream_response.json.return_value = json.loads(provider_body)
+        with (
+            patch("tfc.ee_gating.check_ee_feature", return_value=None),
+            patch("requests.get", return_value=upstream_response) as upstream,
+        ):
+            response = auth_client.post(
+                self.URL,
+                {"assistant_id": "asst_123", "api_key": "key_123", "provider": "vapi"},
+                format="json",
+            )
+
+        upstream.assert_called_once()
+        assert response.status_code == expected_status
+        body = response.json()
+        assert body["message"] == expected_message
+        # The browser reads the flattened envelope's ``result``.
+        assert body["result"] == expected_message
+        content = response.content.decode()
+        assert "test-provider-internal-detail" not in content
+        assert "shard-7" not in content
+        if expected_status == status.HTTP_502_BAD_GATEWAY:
+            assert body["code"] == agent_definition_views.PROVIDER_FETCH_ERROR_CODE
+
     def test_voice_sim_feature_unavailable_returns_402(self, auth_client):
         """Regression: voice_sim entitlement denial must surface as HTTP 402,
         not the generic 400 'recheck API key' that the bare except previously
