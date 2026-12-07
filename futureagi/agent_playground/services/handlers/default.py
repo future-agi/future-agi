@@ -2,19 +2,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_playground.models.choices import PortDirection
 from agent_playground.models.node import Node
 from agent_playground.services.handlers.base import NodePortHandler
 from agent_playground.services.node_crud import (
     _create_ports_from_fe_array,
-    _create_ports_from_template,
+    _merge_template_ports,
+    _replace_output_ports,
 )
 
 
 class DefaultHandler(NodePortHandler):
     """Fallback handler for nodes without a specific registered handler.
 
-    Uses FE-provided ports if available, otherwise falls back to
-    template-based auto-creation for STRICT/EXTENSIBLE templates.
+    Creates template-defined ports merged with FE ports by key.
     """
 
     def handle(
@@ -26,8 +27,22 @@ class DefaultHandler(NodePortHandler):
         workspace: Any,
         skip_validation: bool = True,
     ) -> None:
-        ports_data = data.get("ports", [])
-        if ports_data:
-            _create_ports_from_fe_array(node, ports_data, skip_validation)
-        elif node.node_template:
-            _create_ports_from_template(node, skip_validation)
+        _create_ports_from_fe_array(
+            node,
+            _merge_template_ports(node, data.get("ports", [])),
+            skip_validation,
+        )
+
+    def handle_update(
+        self,
+        node: Node,
+        data: dict[str, Any],
+        user: Any,
+        organization: Any,
+        workspace: Any,
+    ) -> None:
+        if "ports" in data:
+            _replace_output_ports(
+                node,
+                _merge_template_ports(node, data["ports"], PortDirection.OUTPUT),
+            )

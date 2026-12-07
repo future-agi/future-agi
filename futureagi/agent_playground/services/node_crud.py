@@ -5,7 +5,7 @@ Business logic for granular Node / Port / NodeConnection CRUD operations.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
@@ -30,6 +30,11 @@ from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
+    from agent_playground.services.handlers.base import NodePortHandler
 
 logger = structlog.get_logger(__name__)
 
@@ -162,36 +167,83 @@ def _auto_create_edges_for_node(
                         )
 
 
-def _create_ports_from_template(node: Node, skip_validation: bool = True) -> None:
-    """
-    Auto-create ports from the node's template input/output definitions.
+def _merge_template_ports(
+    node: Node,
+    ports_data: list[dict[str, Any]],
+    direction: str | None = None,
+) -> list[dict[str, Any]]:
+    """Validate FE ports and merge them into template-defined ports by key."""
+    fe_ports = (
+        [pd for pd in ports_data if pd.get("direction") == direction]
+        if direction is not None
+        else list(ports_data)
+    )
 
-    For strict/extensible modes: create ports from definition entries.
-    For dynamic mode: no-op (ports come from prompt data or FE).
-    """
+    for pd in fe_ports:
+        Port(
+            node=node,
+            key=pd["key"],
+            display_name=pd["display_name"],
+            direction=pd["direction"],
+        )._validate_key_against_template()
+
+    fe_by_key: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+    for idx, pd in enumerate(fe_ports):
+        if pd["key"] != "custom":
+            fe_by_key.setdefault((pd["direction"], pd["key"]), (idx, pd))
+
     template = node.node_template
-    if not template:
-        return
+    merged: list[dict[str, Any]] = []
+    used_indices: set[int] = set()
+    direction_specs = (
+        (
+            (PortDirection.INPUT, template.input_mode, template.input_definition),
+            (PortDirection.OUTPUT, template.output_mode, template.output_definition),
+        )
+        if template is not None
+        else ()
+    )
+    for port_dir, mode, definitions in direction_specs:
+        if direction is not None and port_dir != direction:
+            continue
+        if mode not in (PortMode.STRICT, PortMode.EXTENSIBLE):
+            continue
+        for defn in definitions:
+            key = defn["key"]
+            entry = fe_by_key.get((port_dir, key))
+            fe: dict[str, Any] = {}
+            if entry is not None:
+                used_indices.add(entry[0])
+                fe = entry[1]
+            merged.append(
+                {
+                    **fe,
+                    "key": key,
+                    "direction": port_dir,
+                    "display_name": fe.get("display_name")
+                    or defn.get("display_name", key),
+                    "data_schema": defn.get("data_schema", {}),
+                }
+            )
 
-    if template.input_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
-        for defn in template.input_definition:
-            Port(
-                node=node,
-                key=defn["key"],
-                display_name=defn.get("display_name", defn["key"]),
-                direction=PortDirection.INPUT,
-                data_schema=defn.get("data_schema", {}),
-            ).save(skip_validation=skip_validation)
+    for idx, pd in enumerate(fe_ports):
+        if idx not in used_indices:
+            merged.append(pd)
 
-    if template.output_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
-        for defn in template.output_definition:
-            Port(
-                node=node,
-                key=defn["key"],
-                display_name=defn.get("display_name", defn["key"]),
-                direction=PortDirection.OUTPUT,
-                data_schema=defn.get("data_schema", {}),
-            ).save(skip_validation=skip_validation)
+    msg = Port.duplicate_port_error(merged)
+    if msg:
+        raise ValidationError(msg)
+
+    return merged
+
+
+def _get_node_handler(node: Node) -> NodePortHandler:
+    from agent_playground.services.handlers import get_handler
+
+    return get_handler(
+        template_name=node.node_template.name if node.node_template else None,
+        node_type=node.type,
+    )
 
 
 def create_node_with_ports(
@@ -211,7 +263,7 @@ def create_node_with_ports(
 
     Port creation is delegated to a registered NodePortHandler looked up
     by template name or node type. If no handler is found, the DefaultHandler
-    is used (FE ports passthrough or template-based auto-creation).
+    creates the template's ports and merges FE ports into them by key.
 
     Returns:
         The created Node instance.
@@ -249,13 +301,11 @@ def create_node_with_ports(
     node.save(skip_validation=skip_validation)
 
     # Dispatch to handler for port + side-entity creation
-    from agent_playground.services.handlers import get_handler
-
-    handler = get_handler(
-        template_name=node_template.name if node_template else None,
-        node_type=node_type,
+    _get_node_handler(node).handle(
+        node, data, user, organization, workspace, skip_validation
     )
-    handler.handle(node, data, user, organization, workspace, skip_validation)
+    node._validate_config_schema(partial=True)
+    node._validate_subgraph_node_config()
 
     return node
 
@@ -309,8 +359,13 @@ def update_node(
     workspace: Any,
 ) -> Node:
     """
-    Partially update a node (name, position, prompt_template).
+    Partially update a node (name, position, config, ref_graph_version_id,
+    input_mappings, ports, prompt_template).
     """
+    handler = _get_node_handler(node)
+    if data.get("prompt_template") is not None and not handler.accepts_prompt_template:
+        raise ValidationError("prompt_template can only be set on llm_prompt nodes")
+
     prompt_template_for_name_sync = None
     if "name" in data:
         ptn = (
@@ -327,6 +382,10 @@ def update_node(
         node.name = data["name"]
     if "position" in data:
         node.position = data["position"]
+    if "config" in data:
+        node.config = data["config"]
+        node._validate_config_schema(partial=True)
+        node._validate_subgraph_node_config()
 
     # Handle ref_graph_version_id update (subgraph nodes)
     if "ref_graph_version_id" in data:
@@ -344,9 +403,7 @@ def update_node(
     if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
         _update_subgraph_input_mappings(node, data["input_mappings"])
 
-    # Handle ports update (output ports only)
-    if "ports" in data:
-        _replace_output_ports(node, data["ports"])
+    handler.handle_update(node, data, user, organization, workspace)
 
     # Sync name to linked PromptTemplate (if any)
     if prompt_template_for_name_sync is not None:
@@ -445,26 +502,35 @@ def _resolve_node_template(node_template_id: UUID) -> NodeTemplate:
         raise ValidationError("Node template not found.") from exc
 
 
+def _accessible_graph_versions(
+    organization_id: UUID | None, workspace_id: UUID | None
+) -> QuerySet[GraphVersion]:
+    """Versions of template graphs or of graphs in the given organisation/workspace."""
+    accessible = Q(graph__is_template=True)
+    if organization_id:
+        accessible |= Q(graph__organization_id=organization_id)
+    queryset = GraphVersion.no_workspace_objects.filter(accessible)
+    if workspace_id:
+        queryset = queryset.filter(
+            Q(graph__is_template=True) | Q(graph__workspace_id=workspace_id)
+        )
+    return queryset
+
+
 def _resolve_ref_graph_version(
     ref_graph_version_id: UUID,
     owner_version: GraphVersion,
     organization: Any,
     workspace: Any,
 ) -> GraphVersion:
-    organization_id = getattr(organization, "id", None)
-    workspace_id = getattr(workspace, "id", None)
-
-    queryset = GraphVersion.no_workspace_objects.select_related("graph").filter(
-        id=ref_graph_version_id
-    )
-    accessible_graphs = Q(graph__is_template=True)
-    if organization_id:
-        accessible_graphs |= Q(graph__organization_id=organization_id)
-    queryset = queryset.filter(accessible_graphs)
-    if workspace_id:
-        queryset = queryset.filter(
-            Q(graph__is_template=True) | Q(graph__workspace_id=workspace_id)
+    queryset = (
+        _accessible_graph_versions(
+            getattr(organization, "id", None),
+            getattr(workspace, "id", None),
         )
+        .select_related("graph")
+        .filter(id=ref_graph_version_id)
+    )
 
     try:
         ref_version = queryset.get()
@@ -876,12 +942,16 @@ def _create_ports_from_fe_array(
         ref_port_id = pd.get("ref_port_id")
         ref_port = None
         if ref_port_id:
-            try:
-                ref_port = Port.no_workspace_objects.get(id=ref_port_id)
-            except Port.DoesNotExist:
-                raise ValidationError(
-                    f"Referenced port '{ref_port_id}' not found"
-                ) from None
+            Port(node=node, ref_port_id=ref_port_id)._validate_ref_port_allowed()
+            graph = node.graph_version.graph
+            ref_port = Port.no_workspace_objects.filter(
+                id=ref_port_id,
+                node__graph_version__in=_accessible_graph_versions(
+                    graph.organization_id, graph.workspace_id
+                ),
+            ).first()
+            if ref_port is None:
+                raise ValidationError(f"Referenced port '{ref_port_id}' not found")
         port_kwargs: dict[str, Any] = {
             "node": node,
             "key": pd["key"],

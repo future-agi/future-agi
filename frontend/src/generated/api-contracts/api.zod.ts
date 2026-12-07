@@ -2914,6 +2914,7 @@ export const AgentPlaygroundGraphsVersionsNodesCreateParams = zod.object({
 export const agentPlaygroundGraphsVersionsNodesCreateBodyNameMax = 255;
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPositionDefault = {};
+export const agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault = {};
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateResponseFormatDefault = `text`;
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateSavePromptVersionDefault =
@@ -2942,6 +2943,10 @@ export const AgentPlaygroundGraphsVersionsNodesCreateBody = zod.object({
     .object({})
     .passthrough()
     .default(agentPlaygroundGraphsVersionsNodesCreateBodyPositionDefault),
+  config: zod
+    .object({})
+    .passthrough()
+    .default(agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault),
   source_node_id: zod.string().uuid().optional(),
   prompt_template: zod
     .object({
@@ -3182,6 +3187,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateBody = zod.object({
     .max(agentPlaygroundGraphsVersionsNodesPartialUpdateBodyNameMax)
     .optional(),
   position: zod.object({}).passthrough().optional(),
+  config: zod.object({}).passthrough().optional(),
   prompt_template: zod
     .object({
       prompt_template_id: zod.string().uuid().optional(),
@@ -3351,6 +3357,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateResponse =
       .max(agentPlaygroundGraphsVersionsNodesPartialUpdateResponseNameMax)
       .optional(),
     position: zod.object({}).passthrough().optional(),
+    config: zod.object({}).passthrough().optional(),
     prompt_template: zod
       .object({
         prompt_template_id: zod.string().uuid().optional(),

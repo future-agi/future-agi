@@ -210,3 +210,22 @@ class TestValidateVersionForActivation:
             validate_version_for_activation(graph_version)
         messages = exc_info.value.messages
         assert any("empty config" in str(m) for m in messages)
+
+    def test_missing_required_config_key_fails_activation(
+        self, db, graph_version, required_config_template
+    ):
+        """Atomic node missing a required config key fails activation validation."""
+        _create_node_no_validation(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="Req",
+            config={"mode": "fast"},
+        )
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+        messages = exc_info.value.messages
+        assert any(
+            "Invalid config" in str(m) and "'limits' is a required property" in str(m)
+            for m in messages
+        )

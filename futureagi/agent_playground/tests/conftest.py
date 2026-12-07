@@ -410,6 +410,104 @@ def extensible_node_template(db):
     )
 
 
+@pytest.fixture
+def required_config_template(db):
+    """STRICT template whose config_schema has required keys (top level and nested)."""
+    return NodeTemplate.no_workspace_objects.create(
+        name="required_config_template",
+        display_name="Required Config Template",
+        description="Template with required config keys",
+        categories=["testing"],
+        input_definition=[{"key": "input1", "data_schema": {"type": "string"}}],
+        output_definition=[{"key": "output1", "data_schema": {"type": "string"}}],
+        input_mode=PortMode.STRICT,
+        output_mode=PortMode.STRICT,
+        config_schema={
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["fast", "full"]},
+                "limits": {
+                    "type": "object",
+                    "properties": {"max": {"type": "integer"}},
+                    "required": ["max"],
+                },
+                "required": {"type": "boolean"},
+            },
+            "required": ["mode", "limits"],
+            "additionalProperties": False,
+        },
+    )
+
+
+@pytest.fixture
+def foreign_org_port(db, node_template):
+    """Output port on a node in another organisation's graph."""
+    other_org = Organization.objects.create(name="Foreign Org")
+    other_user = User.objects.create_user(
+        email="foreign-port@example.com",
+        password="testpass",
+        name="Foreign User",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={"is_active": True},
+    )
+    other_workspace = Workspace.objects.create(
+        name="Foreign Workspace",
+        organization=other_org,
+        is_active=True,
+        created_by=other_user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=other_org,
+        workspace=other_workspace,
+        name="Foreign Graph",
+        created_by=other_user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    other_node = Node.no_workspace_objects.create(
+        graph_version=other_version,
+        node_template=node_template,
+        type=NodeType.ATOMIC,
+        name="Foreign Node",
+        config={},
+    )
+    port = Port(
+        node=other_node,
+        key="output1",
+        display_name="output1",
+        direction=PortDirection.OUTPUT,
+        data_schema={"type": "string"},
+    )
+    port.save(skip_validation=True)
+    return port
+
+
+@pytest.fixture
+def other_workspace_port(db, organization, user):
+    """Output port on a node in another workspace of the same organisation."""
+    other_workspace = Workspace.objects.create(
+        name="Other Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=other_workspace,
+        name="Other Workspace Graph",
+        created_by=user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    return _make_ref_port(other_version, PortDirection.OUTPUT, "output1")
+
+
 # =============================================================================
 # Node fixtures
 # =============================================================================
@@ -871,8 +969,10 @@ def other_prompt_version(db, other_prompt_template):
 
 
 @pytest.fixture
-def prompt_template_node(db, node, prompt_template, prompt_version):
-    """Create a PromptTemplateNode linking node to prompt template/version."""
+def prompt_template_node(db, node, llm_node_template, prompt_template, prompt_version):
+    """Link `node`, re-pointed to the llm_prompt template, to a prompt version."""
+    node.node_template = llm_node_template
+    node.save(skip_validation=True)
     return PromptTemplateNode.no_workspace_objects.create(
         node=node,
         prompt_template=prompt_template,
@@ -916,6 +1016,25 @@ def llm_node_template(db):
         input_mode=PortMode.DYNAMIC,
         output_mode=PortMode.STRICT,
         config_schema={},
+    )
+
+
+@pytest.fixture
+def typed_llm_node_template(db):
+    """llm_prompt template with a typed config_schema (PTN exemption tests)."""
+    return NodeTemplate.no_workspace_objects.create(
+        name="llm_prompt",
+        display_name="LLM",
+        description="d",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={
+            "type": "object",
+            "properties": {"model": {"type": "string"}},
+        },
     )
 
 

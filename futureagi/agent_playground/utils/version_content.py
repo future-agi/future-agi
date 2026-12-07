@@ -43,8 +43,7 @@ def update_version_content(
     2. Create Node objects with ports based on node type (respects FE ports when provided):
        - LLM nodes (DYNAMIC input_mode): input ports from {{variables}}, output ports from FE or default
        - Subgraph nodes: input ports from input_mappings, output ports from FE
-       - Nodes with FE ports: use FE ports (fixes bug where FE ports were ignored)
-       - Nodes with template but no FE ports: auto-create from template (backward compatible)
+       - Other atomic nodes: template ports merged with FE ports by key (DefaultHandler)
     3. Create PromptTemplateNode for LLM nodes
     4. Create NodeConnection objects from temp_ids
     5. Auto-create Edge objects via display_name matching + subgraph input_mappings

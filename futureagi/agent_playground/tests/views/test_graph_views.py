@@ -1291,6 +1291,44 @@ class TestGraphCreateVersion:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["version_number"] == 1
 
+    def test_create_version_rejects_foreign_ref_port_id(
+        self, authenticated_client, graph, foreign_org_port
+    ):
+        """Snapshot create rejects a foreign-org ref_port_id and rolls back."""
+        version_count = GraphVersion.no_workspace_objects.filter(graph=graph).count()
+        port_id = uuid.uuid4()
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            {
+                "nodes": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": "subgraph",
+                        "name": "Sub",
+                        "ports": [
+                            {
+                                "id": str(port_id),
+                                "key": "custom",
+                                "display_name": "out",
+                                "direction": "output",
+                                "ref_port_id": str(foreign_org_port.id),
+                            }
+                        ],
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not found" in str(response.data)
+        assert (
+            GraphVersion.no_workspace_objects.filter(graph=graph).count()
+            == version_count
+        )
+        assert not Port.no_workspace_objects.filter(id=port_id).exists()
+
 
 # ==================== Version Update Tests ====================
 

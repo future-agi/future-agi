@@ -123,25 +123,11 @@ def _validate_no_duplicate_node_connections(node_connections):
 def _validate_no_duplicate_port_keys(nodes):
     """Raise ValidationError if any node has duplicate port keys or display names."""
     for node in nodes:
-        seen_keys = set()
-        seen_display_names = set()
-        for port in node.get("ports", []):
-            key = port["key"]
-            display_name = port["display_name"]
-            # DB constraint excludes key="custom" from uniqueness
-            if key != "custom" and key in seen_keys:
-                raise serializers.ValidationError(
-                    {"nodes": f"Duplicate port key '{key}' on node '{node['name']}'"}
-                )
-            seen_keys.add(key)
-            if display_name in seen_display_names:
-                raise serializers.ValidationError(
-                    {
-                        "nodes": f"Duplicate port display name '{display_name}'"
-                        f" on node '{node['name']}'"
-                    }
-                )
-            seen_display_names.add(display_name)
+        msg = Port.duplicate_port_error(node.get("ports", []))
+        if msg:
+            raise serializers.ValidationError(
+                {"nodes": f"{msg} on node '{node['name']}'"}
+            )
 
 
 class VersionCreateSerializer(serializers.Serializer):
