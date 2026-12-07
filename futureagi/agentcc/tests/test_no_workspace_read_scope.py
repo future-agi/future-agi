@@ -13,10 +13,11 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import NO_WORKSPACE_CODE, APIKeyAuthentication
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -179,28 +180,27 @@ def _request_ids(response):
 @pytest.mark.integration
 @pytest.mark.api
 class TestRequestLogsWithoutWorkspace:
-    def test_scoped_member_without_workspace_reads_no_request_logs(
+    def test_scoped_member_without_workspace_is_refused(
         self, organization, member_without_workspace, logs_in_two_workspaces
     ):
         # The real authentication step: an organization-bound read by a member
         # with no workspace membership resolves the organization and no
-        # workspace, and is let through.
+        # workspace, and is refused.
         auth_request = Request(APIRequestFactory().get(REQUEST_LOGS))
         auth_request.auth_scope = SimpleNamespace(org_id=organization.id)
-        APIKeyAuthentication()._set_workspace_context(
-            auth_request, member_without_workspace
-        )
-        assert auth_request.workspace is None
-        assert auth_request.organization == organization
+        with pytest.raises(PermissionDenied) as refused:
+            APIKeyAuthentication()._set_workspace_context(
+                auth_request, member_without_workspace
+            )
+        assert refused.value.get_codes() == NO_WORKSPACE_CODE
 
         response = _get(
             AgentccRequestLogViewSet,
             "list",
             REQUEST_LOGS,
             member_without_workspace,
-            organization=auth_request.organization,
-            workspace=auth_request.workspace,
-            organization_level=auth_request.organization_level,
+            organization=organization,
+            workspace=None,
         )
 
         assert response.status_code == status.HTTP_200_OK

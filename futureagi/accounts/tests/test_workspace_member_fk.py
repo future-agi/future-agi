@@ -388,10 +388,16 @@ class TestGetOrCreateSitesSetOrgFK:
 
     def test_switch_org_default_workspace_bootstrap_sets_fk(self, organization):
         # organization_selection.py::SwitchOrganizationView._resolve_workspace_for_org
-        # bootstraps a default workspace + membership when the org has none.
+        # bootstraps a default workspace + membership for an organization Admin
+        # when the org has none.
         from accounts.views.organization_selection import SwitchOrganizationView
 
-        member, om = _make_member(organization, "switch-boot@futureagi.com")
+        member, om = _make_member(
+            organization,
+            "switch-boot@futureagi.com",
+            level=Level.ADMIN,
+            role=OrganizationRoles.ADMIN,
+        )
 
         ws = SwitchOrganizationView()._resolve_workspace_for_org(member, organization)
 
