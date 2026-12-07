@@ -480,32 +480,6 @@ def test_a_scenario_with_an_unfinished_trial_is_running(auth_client, graded):
 
 
 @pytest.mark.django_db
-def test_a_scenario_s_recent_runs(auth_client, graded):
-    environment, (run_a, run_b) = graded
-    url = f"{BASE}/{environment.id}/scenarios/{KEYS[1]}/runs/"
-    body = _get(auth_client, url)
-
-    assert [one["run_id"] for one in body["runs"]] == [str(run_b.id), str(run_a.id)]
-    assert [one["result"] for one in body["runs"]] == ["passed", "flaky"]
-    assert body["recent"] == {
-        "runs": 2,
-        "passed": 1,
-        "flaky": 1,
-        "failed": 0,
-        "running": 0,
-        "not_scored": 0,
-    }
-    older = body["runs"][1]
-    assert (older["trials_passed"], older["trials_scored"]) == (2, 2)
-    assert [one["outcome"] for one in older["trials"]] == ["passed", "passed", "error"]
-    assert older["name"]
-    assert len(_get(auth_client, url, limit=1)["runs"]) == 1
-    # Run B left this scenario out.
-    missing = _get(auth_client, f"{BASE}/{environment.id}/scenarios/{KEYS[3]}/runs/")
-    assert [one["run_id"] for one in missing["runs"]] == [str(run_a.id)]
-
-
-@pytest.mark.django_db
 def test_the_run_plan_counts_calls_against_the_cap(auth_client, graded):
     environment, _ = graded
     plan = {

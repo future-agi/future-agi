@@ -19,7 +19,6 @@ import { SCENARIO_SHAPE } from "./scenarios.shapes";
 import { ACTORS_COPY } from "../actors/actors.constants";
 import { LifecycleHeaderLine, LifecycleSection } from "./ScenarioLifecycle";
 import ArchiveScenarioButton from "./ArchiveScenarioButton";
-import ScenarioTrialsByRun from "./ScenarioTrialsByRun";
 import ValidateScenariosButton from "./ValidateScenariosButton";
 import ScenarioRowMenu from "./ScenarioRowMenu";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -207,7 +206,6 @@ ConnectedDrawerMoreMenu.propTypes = {
 
 export default function ScenarioDrawer({
   envId,
-  runTestId,
   row,
   onClose,
   onEdit,
@@ -329,7 +327,6 @@ export default function ScenarioDrawer({
           <Box sx={{ flex: 1, overflow: "auto" }}>
             <ScenarioSheet
               envId={envId}
-              runTestId={runTestId}
               row={row}
               testConditions={testConditions}
               locked={locked}
@@ -344,8 +341,6 @@ export default function ScenarioDrawer({
 
 ScenarioDrawer.propTypes = {
   envId: PropTypes.string,
-  // The environment's runs sit under it; Trials by run opens their calls.
-  runTestId: PropTypes.string,
   row: SCENARIO_SHAPE,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
@@ -450,7 +445,6 @@ SheetCard.propTypes = {
 
 function ScenarioSheet({
   envId,
-  runTestId,
   row,
   testConditions = false,
   locked = false,
@@ -659,19 +653,9 @@ function ScenarioSheet({
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
       {showSummary && <ScenarioDrawerSummary row={row} />}
-      {/* Opened from a run, each trial links to its call in that run. */}
-      {envId &&
-        row.scenarioKey &&
-        (runTestId ? (
-          <ScenarioTrialsByRun
-            envId={envId}
-            runTestId={runTestId}
-            scenarioKey={row.scenarioKey}
-            headSx={SECTION_HEAD}
-          />
-        ) : (
-          <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
-        ))}
+      {envId && row.scenarioKey && (
+        <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
+      )}
 
       {hasSheetContent && (
         <Stack spacing={2.5} data-testid="scenario-sheet">
@@ -802,7 +786,6 @@ function ScenarioSheet({
 
 ScenarioSheet.propTypes = {
   envId: PropTypes.string,
-  runTestId: PropTypes.string,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
   locked: PropTypes.bool,

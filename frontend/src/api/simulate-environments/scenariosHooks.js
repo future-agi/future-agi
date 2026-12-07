@@ -17,7 +17,6 @@ import {
   bulkArchiveScenarios,
   restoreScenario,
   getSourceChanges,
-  getScenarioRuns,
 } from "src/api/simulate-environments/scenarios";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import {
@@ -290,22 +289,5 @@ export function useSourceChanges(envId, versionId, { enabled = true } = {}) {
     queryFn: () => getSourceChanges(envId, versionId),
     meta: { errorHandled: true },
     enabled: Boolean(enabled && envId && versionId),
-  });
-}
-
-// Under the scenarios prefix, so a refresh of the suite reads it again too.
-export const scenarioRunsKey = (envId, key) => [
-  "harness-scenarios",
-  envId,
-  "runs",
-  key,
-];
-
-export function useScenarioRuns(envId, key, { enabled = true } = {}) {
-  return useQuery({
-    queryKey: scenarioRunsKey(envId, key),
-    queryFn: () => getScenarioRuns(envId, key),
-    enabled: Boolean(envId && key) && enabled,
-    meta: { errorHandled: true },
   });
 }

@@ -197,8 +197,6 @@ from simulate.serializers.harness_environment import (
     HarnessVersionDiffQuerySerializer,
     HarnessVersionDiffSerializer,
     HarnessVersionsSerializer,
-    ScenarioHistoryQuerySerializer,
-    ScenarioHistorySerializer,
 )
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
@@ -1644,33 +1642,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         return Response(restore_scenario(job, key, user=request.user))
 
     @validated_request(
-        query_serializer=ScenarioHistoryQuerySerializer,
-        responses={200: ScenarioHistorySerializer},
-        reject_unknown_fields=True,
-        operation_id="simulate_api_harness-environments_scenario_runs",
-    )
-    @action(
-        detail=True,
-        methods=["get"],
-        url_path=r"scenarios/(?P<key>[^/]{1,255})/runs",
-    )
-    def scenario_runs(self, request, pk=None, key=None):
-        """The scenario's result in each of the latest runs that ran it, with every trial."""
-        from simulate.services.harness_environment import scenario_history
-
-        job = self._job(request, pk)
-        if job is None:
-            return self._not_found()
-        # A coding agent's held-back case reads as one the environment does not have.
-        if key in _held_back_from(request, job):
-            return Response(
-                {"detail": "Scenario not found"}, status=status.HTTP_404_NOT_FOUND
-            )
-        return Response(
-            scenario_history(job, key, request.validated_query_data["limit"])
-        )
-
-    @validated_request(
         responses={200: HarnessScenarioRevisionsSerializer},
         operation_id="simulate_api_harness-environments_scenario_revisions",
     )
@@ -1737,6 +1708,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        # A coding agent's held-back case reads as one the environment does not have.
+        if key in _held_back_from(request, job):
+            return Response(
+                {"detail": "Scenario not found"}, status=status.HTTP_404_NOT_FOUND
+            )
         return Response(
             scenario_run_history(
                 job,

@@ -27,7 +27,7 @@ from simulate.constants.harness_environment import (
     HistoryKindChoice,
     ScenarioRunOutcomeChoice,
 )
-from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
+from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_named_suites import MAX_SCENARIO_KEY_LENGTH
@@ -66,7 +66,6 @@ from simulate.serializers.response.run_test import RunVersionLabelSerializer
 from simulate.serializers.trial_pass import (
     ScenarioSummaryFieldsSerializer,
     TrialPassFieldsSerializer,
-    TrialSerializer,
 )
 from simulate.types import (
     LifecycleState,
@@ -264,38 +263,6 @@ class HarnessRunSummarySerializer(
     )
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
-
-
-class ScenarioRunSerializer(serializers.Serializer):
-    """One run of a scenario: its result over the run's trials of it."""
-
-    run_id = serializers.UUIDField(help_text="The run's test execution id.")
-    name = serializers.CharField()
-    agent_version = AgentVersionRefSerializer(allow_null=True)
-    completed_at = serializers.DateTimeField(allow_null=True)
-    result = serializers.ChoiceField(choices=SCENARIO_RESULTS)
-    trials_passed = serializers.IntegerField()
-    trials_scored = serializers.IntegerField()
-    trials = TrialSerializer(many=True)
-
-
-class ScenarioRecentSerializer(serializers.Serializer):
-    runs = serializers.IntegerField()
-    passed = serializers.IntegerField()
-    flaky = serializers.IntegerField()
-    failed = serializers.IntegerField()
-    running = serializers.IntegerField()
-    not_scored = serializers.IntegerField()
-
-
-class ScenarioHistorySerializer(serializers.Serializer):
-    scenario_key = serializers.CharField()
-    runs = ScenarioRunSerializer(many=True, help_text="Newest first.")
-    recent = ScenarioRecentSerializer(help_text="The listed runs by result.")
-
-
-class ScenarioHistoryQuerySerializer(serializers.Serializer):
-    limit = serializers.IntegerField(min_value=1, max_value=50, default=10)
 
 
 class HarnessEnvironmentAgentRefSerializer(serializers.Serializer):

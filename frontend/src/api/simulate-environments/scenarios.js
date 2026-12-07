@@ -126,11 +126,6 @@ const restorePath = (envId, key) =>
     id: envId,
     key,
   });
-const scenarioRunsPath = (envId, key) =>
-  apiPath("/simulate/api/harness-environments/{id}/scenarios/{key}/runs/", {
-    id: envId,
-    key,
-  });
 const sourceChangesPath = (envId, versionId) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/versions/environment/{version_id}/source-changes/",
@@ -189,12 +184,6 @@ export const archiveScenario = async (envId, key, reason = "") => {
     )
   ).data;
 };
-
-// The scenario's results in its latest 50 runs, newest first, each with its
-// trials; the server's default of 10 can miss every run that repeated it.
-export const getScenarioRuns = async (envId, key) =>
-  (await axios.get(scenarioRunsPath(envId, key), { params: { limit: 50 } }))
-    .data;
 
 export const bulkArchiveScenarios = async (
   envId,
