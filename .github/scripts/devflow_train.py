@@ -25,8 +25,10 @@ One tick reads GitHub, plans, and (live mode only) acts:
    it with enqueuePullRequest(expectedHeadOid). With no merge queue on dev
    it pauses: no new rollup and no enqueue. A person's removal from the
    queue closes the rollup and labels its members train:hold. Only a
-   required check can blame members: a red check that is not required makes
-   the rollup wait. A rollup whose required checks failed has its failed
+   required check can blame members. A red check that is not required is
+   re-run once; still red DEVFLOW_TRAIN_NONREQUIRED_GRACE_MIN after the
+   re-run finished, the rollup enqueues anyway with one alert comment. The
+   train's own plan run never holds a rollup. A rollup whose required checks failed has its failed
    jobs re-run once on the same head (a pass is recorded as passed on
    retry); one the queue removed red is enqueued again once. After that it
    splits in halves of any size (bisection must reach the red member), and
@@ -269,6 +271,10 @@ class Config:
         # The approver App approves a rollup whose chain GitHub signed
         # (approve-rollup). Off unless the variable is exactly "true".
         self.auto_approve = os.environ.get("DEVFLOW_TRAIN_AUTO_APPROVE", "") == "true"
+        # A red check that is not required is re-run once; still red this
+        # long after the re-run finished, the rollup enqueues anyway (GitHub
+        # requires only the required checks) with one alert.
+        self.nonrequired_grace_min = env_int("DEVFLOW_TRAIN_NONREQUIRED_GRACE_MIN", 30)
         self.high_globs = tuple(high_globs or ())
         self.signatures: list = []
         self.codeowners = ""  # CODEOWNERS text on dev
@@ -896,6 +902,12 @@ def render_manifest(manifest: dict) -> str:
                 f" (first red read as {manifest['passed_on_retry']})."
             ),
         ]
+    if manifest.get("nonrequired_red"):
+        lines += [
+            "",
+            "Enqueued with a red check that is not required (re-run once, still red):"
+            f" {manifest['nonrequired_red']}.",
+        ]
     lines += [
         "",
         "Docs: none (batch train rollup; each member pull request declares its own docs)",
@@ -1087,6 +1099,64 @@ def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = Fals
     return stale
 
 
+# Workflow run conclusions that count as red.
+RED_RUN = ("failure", "timed_out", "cancelled", "startup_failure")
+
+
+def own_run(run: dict) -> bool:
+    """A run of this workflow: the plan job a label on a rollup starts."""
+    return os.path.basename((run.get("path") or "").split("@")[0]) == WORKFLOW_FILE
+
+
+def red_outside_required(runs: list) -> dict:
+    """The workflow runs on a rollup head whose required checks are green:
+    the newest run of each workflow and event, the train's own aside.
+    `failed` are red, `running` says one is not done, `done_at` is when the
+    last one finished, `own_red` says the train's own plan run is red."""
+    newest: dict = {}
+    for r in runs:
+        key = (r.get("workflow_id"), r.get("event"))
+        if key not in newest or (r.get("created_at") or "") > (newest[key].get("created_at") or ""):
+            newest[key] = r
+    rest = [r for r in newest.values() if not own_run(r)]
+    return {
+        "failed": [r for r in rest if r.get("conclusion") in RED_RUN],
+        "running": any(r.get("status") != "completed" for r in rest),
+        "done_at": max((r.get("updated_at") or "" for r in rest), default=""),
+        "own_red": any(r.get("conclusion") in RED_RUN for r in newest.values() if own_run(r)),
+    }
+
+
+def nonrequired_step(rollup: dict, red: dict | None, cfg: Config, now: float) -> dict:
+    """A rollup whose required checks are green while another check is not.
+    {"wait": why} holds it, "retry_nonrequired" (run ids) re-runs the red
+    runs once, and no "wait" lets it enqueue, with "alert" (the check names)
+    when it goes in still red. `red` is GitHub.red_outside_required for its
+    head. A red that is not required blames no member: it holds the rollup
+    for one re-run and DEVFLOW_TRAIN_NONREQUIRED_GRACE_MIN after it."""
+    if red is None:
+        return {"wait": "a check that is not required is not green: it blames no member"}
+    if rollup["rollup_state"] in ROLLUP_PENDING or red["running"]:
+        return {"wait": "a check that is not required is still running"}
+    if not red["failed"] and red["own_red"]:
+        # Only the train's own plan run (a label on the rollup) is red.
+        return {}
+    names = ", ".join(red["checks"]) or "a check outside GitHub Actions"
+    retried = iso_seconds(rollup["manifest"].get("nonrequired_retried_at"))
+    if retried is None:
+        return {
+            "wait": f"re-running a red check that is not required: {names}",
+            "retry_nonrequired": [r["id"] for r in red["failed"]],
+        }
+    until = max(retried, iso_seconds(red["done_at"]) or 0.0) + cfg.nonrequired_grace_min * 60
+    if now < until:
+        return {
+            "wait": f"a check that is not required is red after its re-run ({names});"
+            f" enqueues anyway at {time.strftime('%H:%M UTC', time.gmtime(until))}"
+        }
+    return {"alert": names}
+
+
 def rollup_approved(rollup: dict, live: dict) -> bool:
     """An approval on the rollup head by the approver App, or by a person
     with write access who authored none of its members."""
@@ -1107,6 +1177,7 @@ def rollup_action(
     dev_red: list | None = None,
     no_queue: bool = False,
     now: float | None = None,
+    nonrequired: dict | None = None,
 ) -> dict:
     """What one tick does with one open rollup pull request.
 
@@ -1115,7 +1186,8 @@ def rollup_action(
     once dev is fixed. `dev_red` is the rollup's failed (or held) jobs that
     dev's newest finished push run also fails: a red single member is held,
     not evicted, until dev passes them, and then its rollup is rebuilt.
-    `now` is the tick's time in epoch seconds (default: now)."""
+    `now` is the tick's time in epoch seconds (default: now). `nonrequired`
+    is its head's red that no required check explains (nonrequired_step)."""
     now = now or time.time()
     manifest = rollup["manifest"]
     if not rollup["chain_ok"] or rollup["head_sha"] != manifest.get("head_sha"):
@@ -1129,6 +1201,11 @@ def rollup_action(
     if stale:
         return {"action": "rebuild", "drop": stale}
     if rollup["in_queue"]:
+        if manifest.get("nonrequired_red"):
+            return {
+                "action": "wait",
+                "why": f"in the queue with a red check that is not required: {manifest['nonrequired_red']}",
+            }
         return {"action": "wait"}
     if rollup["removals"] > manifest.get("removals_seen", 0):
         kind = removal_kind(rollup["last_removal_reason"])
@@ -1158,7 +1235,12 @@ def rollup_action(
         act["signal"] = signal
         return act
     required_green = all(v == "success" for v in rollup["checks"].values())
-    green = required_green and rollup["rollup_state"] == "SUCCESS"
+    # Worked out before the approval, so the re-run and the grace run while
+    # the rollup waits for a person.
+    step = {}
+    if required_green and rollup["rollup_state"] != "SUCCESS":
+        step = nonrequired_step(rollup, nonrequired, cfg, now)
+    green = required_green and "wait" not in step
     if not rollup_approved(rollup, live):
         act = {"action": "wait", "why": "an approval of the rollup head"}
         # Asked again after ASK_AGAIN_SECONDS: the approve job may have done
@@ -1168,15 +1250,21 @@ def rollup_action(
             act["ask_approval"] = True
     elif not required_green:
         act = {"action": "wait", "why": "the rollup's required checks are running"}
-    elif not green:
-        act = {
-            "action": "wait",
-            "why": "a check that is not required is not green: it blames no member",
-        }
+    elif "wait" in step:
+        act = {"action": "wait", "why": step["wait"]}
     elif no_queue:
         act = {"action": "wait", "why": "dev has no merge queue that lands with merge commits"}
     else:
         act = {"action": "enqueue"}
+        if "alert" in step:
+            act["why"] = (
+                f"a check that is not required is still red {cfg.nonrequired_grace_min} min"
+                f" after its re-run: {step['alert']}"
+            )
+            if not manifest.get("nonrequired_alerted"):
+                act["nonrequired_alert"] = step["alert"]
+    if "retry_nonrequired" in step:
+        act["retry_nonrequired"] = step["retry_nonrequired"]
     if green and manifest.get("retried") and not manifest.get("passed_on_retry"):
         act["passed_on_retry"] = manifest["retried"]
     return act
@@ -1331,7 +1419,7 @@ def plan(
         number = rollup["number"]
         act = rollup_action(
             rollup, live, failures.get(number), cfg, bool(paused), dev_red.get(number),
-            no_queue or wrong_method, now,
+            no_queue or wrong_method, now, (data.get("nonrequired_red") or {}).get(number),
         )
         act["rollup"] = number
         actions.append(act)
@@ -1903,6 +1991,20 @@ class GitHub:
                 ]
         return [r for r in runs["workflow_runs"] if r.get("conclusion") == "failure"]
 
+    def red_outside_required(self, sha: str) -> dict:
+        """red_outside_required() for one rollup head, with each red job
+        named '<workflow> / <job>' (`checks`) for the wait and the alert."""
+        out = self.call("GET", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
+        red = red_outside_required(out["workflow_runs"])
+        red["checks"] = []
+        for run in red["failed"]:
+            jobs = self.call(
+                "GET", f"repos/{self.repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
+            )["jobs"]
+            names = [f"{run.get('name')} / {j['name']}" for j in jobs if j.get("conclusion") in RED_RUN]
+            red["checks"] += names or [str(run.get("name") or run["id"])]
+        return red
+
     def failed_jobs(self, runs: list, required: list) -> list:
         """[{id, name, workflow}] of the failed jobs, leaving out the required
         aggregates.
@@ -2166,6 +2268,31 @@ class Live:
                 f"repos/{self.repo}/actions/runs/{run['id']}/rerun-failed-jobs",
             )
 
+    def retry_nonrequired(self, rollup: dict, run_ids: list):
+        """Re-run, once, the red runs no required check needs. A refused
+        re-run only warns: the grace counts from now either way."""
+        self.write_manifest(
+            rollup, nonrequired_retried_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        )
+        for run_id in run_ids:
+            try:
+                self.actions.call(
+                    "POST", f"repos/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs"
+                )
+            except RuntimeError as err:
+                print(f"::warning title=train re-run #{rollup['number']}::{err}", flush=True)
+
+    def alert_nonrequired(self, rollup: dict, names: str):
+        """One comment on a rollup enqueued with a red check that is not required."""
+        self.write_manifest(rollup, nonrequired_alerted=True, nonrequired_red=names)
+        self.comment(
+            rollup["number"],
+            f"The batch train put this rollup in the merge queue with a red check that is not"
+            f" required: {names}. The train re-ran it once, and it was still red"
+            f" {self.cfg.nonrequired_grace_min} min after the re-run finished. GitHub needs only"
+            " the required checks to land it. Please look at that check: it may be red on dev too.",
+        )
+
     def requeue(self, rollup: dict):
         """A queue red, once: the next tick enqueues the same green head."""
         self.write_manifest(
@@ -2308,6 +2435,8 @@ def execute(result: dict, live: Live, red_runs: dict):
         kind = act["action"]
         if kind == "enqueue":
             live.enqueue(rollup)
+            if act.get("nonrequired_alert"):
+                live.alert_nonrequired(rollup, act["nonrequired_alert"])
         elif kind == "retry":
             live.retry(rollup, red_runs.get(rollup["number"], []), act["failure"])
         elif kind == "requeue":
@@ -2362,6 +2491,8 @@ def execute(result: dict, live: Live, red_runs: dict):
             )
         if act.get("passed_on_retry"):
             live.note_pass(rollup, act["passed_on_retry"])
+        if "retry_nonrequired" in act:
+            live.retry_nonrequired(rollup, act["retry_nonrequired"])
         if act.get("ask_approval"):
             try:
                 live.ask_approval(rollup)
@@ -2529,8 +2660,19 @@ def tick(
                 on_dev[job["workflow"]] = reader.dev_red_jobs(job["workflow"], required)
         return [j for j in jobs if j["job"] in on_dev[j["workflow"]]]
 
+    data["nonrequired_red"] = {}
     for node in data["repository"]["rollups"]["nodes"]:
         rollup = rollup_view(node, cfg, required)
+        if (
+            rollup
+            and not rollup["in_queue"]
+            and rollup["rollup_state"] in ("FAILURE", "ERROR")
+            and all(v == "success" for v in rollup["checks"].values())
+        ):
+            # Read even while the base is red: a green rollup still enqueues.
+            data["nonrequired_red"][rollup["number"]] = reader.red_outside_required(
+                rollup["head_sha"]
+            )
         if not rollup or data["base_red"]:
             continue
         number, manifest = rollup["number"], rollup["manifest"]

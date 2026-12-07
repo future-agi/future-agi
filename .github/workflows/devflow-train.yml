@@ -29,8 +29,8 @@ name: Batch train
 # 1,440 runner-minutes a day). The App token lasts an hour, so the script
 # mints a new one before the old one expires. A newer push or dispatch waits
 # in the concurrency group and starts when the loop ends.
-# A train label or a rollup's queue removal runs a plan only: a pull request
-# run never gets an environment, so never a key.
+# A train label runs a plan only: a pull request run never gets an
+# environment, so never a key.
 #
 # DEVFLOW_TRAIN_AUTO_APPROVE=true lets the approve job approve a rollup with
 # the approver App: the train dispatches it on dev with the rollup's number,
@@ -43,7 +43,7 @@ on:
   push:
     branches: [dev]
   pull_request:
-    types: [labeled, dequeued]
+    types: [labeled]
     branches: [dev]
   workflow_dispatch:
     inputs:
@@ -62,6 +62,7 @@ env:
   DEVFLOW_TRAIN_MAX_WAIT_MIN: ${{ vars.DEVFLOW_TRAIN_MAX_WAIT_MIN }}
   DEVFLOW_TRAIN_MAX_ROLLUPS: ${{ vars.DEVFLOW_TRAIN_MAX_ROLLUPS }}
   DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS: ${{ vars.DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS }}
+  DEVFLOW_TRAIN_NONREQUIRED_GRACE_MIN: ${{ vars.DEVFLOW_TRAIN_NONREQUIRED_GRACE_MIN }}
   DEVFLOW_TRAIN_AUTO_APPROVE: ${{ vars.DEVFLOW_TRAIN_AUTO_APPROVE }}
   DEVFLOW_APPROVER_BOT: ${{ vars.DEVFLOW_APPROVER_BOT }}
   APPROVAL_MODE_TIGHT: ${{ vars.APPROVAL_MODE_TIGHT }}
@@ -69,14 +70,14 @@ env:
 jobs:
   plan:
     name: Batch train plan
-    # Only the train's own labels, and a rollup leaving the queue: other
-    # label events (the labeller labels most pull requests) start nothing.
+    # Only the train's own labels on a member: other label events (the
+    # labeller labels most pull requests) start nothing. Nothing on a rollup
+    # starts it, so its check never sits on a rollup head (devflow:rollup
+    # and a rollup's dequeue used to). A person's label on a rollup still
+    # does; the train ignores this workflow's runs there (own_run).
     if: >-
-      (github.event_name == 'pull_request' &&
-       ((github.event.action == 'labeled' &&
-         contains(fromJSON('["devflow:rollup", "train:hold", "train:red", "train:conflict", "train:stale", "train:migration-clash", "needs-human"]'), github.event.label.name)) ||
-        (github.event.action == 'dequeued' &&
-         contains(github.event.pull_request.labels.*.name, 'devflow:rollup')))) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       contains(fromJSON('["train:hold", "train:red", "train:conflict", "train:stale", "train:migration-clash", "needs-human"]'), github.event.label.name)) ||
       (github.event_name == 'push' && vars.DEVFLOW_TRAIN_MODE != 'live')
     runs-on: ubuntu-latest
     timeout-minutes: 10

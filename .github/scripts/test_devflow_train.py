@@ -3073,13 +3073,16 @@ class WakeAfterBaseRed(unittest.TestCase):
         plan = text.split("\n  plan:\n", 1)[1].split("\n  live:\n", 1)[0]
         cond = plan.split("if: >-", 1)[1].split("runs-on:", 1)[0]
         labels = json.loads(re.search(r"fromJSON\('(\[[^']*\])'\)", cond)[1])
+        # Nothing the train does to a rollup starts it: its check would sit
+        # on the rollup head (decision 2, 7 Dec).
         self.assertEqual(
             set(labels),
-            {train.ROLLUP_LABEL, train.HOLD_LABEL, train.RED_LABEL, train.CONFLICT_LABEL,
+            {train.HOLD_LABEL, train.RED_LABEL, train.CONFLICT_LABEL,
              train.STALE_LABEL, train.CLASH_LABEL, "needs-human"},
         )
         self.assertIn("github.event.label.name", cond)
-        self.assertIn("contains(github.event.pull_request.labels.*.name, 'devflow:rollup')", cond)
+        self.assertNotIn("dequeued", text)
+        self.assertNotIn("devflow:rollup", cond)
 
 
 class ReviewFixes(unittest.TestCase):
@@ -3103,13 +3106,129 @@ class ReviewFixes(unittest.TestCase):
         self.assertEqual(train.exclusion(view(node), cfg(), {}), "checks not green: all checks=none")
 
     def test_a_red_check_that_is_not_required_makes_a_rollup_wait(self):
-        # B7: only a required check splits or blames a member.
+        # B7: only a required check splits or blames a member. Unread (no
+        # red_outside_required for its head), the rollup waits.
         rollup = rollup_node(70, self.MEMBERS)
         rollup["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
         self.assertIsNone(train.red_signal(train.rollup_view(rollup, cfg(), REQUIRED)))
         act = self.action(rollup, failures={70: "red"})
         self.assertEqual(act["action"], "wait")
         self.assertIn("not required", act["why"])
+
+    NOW = train.iso_seconds("2026-12-07T12:00:00Z")
+
+    def red_rollup(self, approved=True, **manifest):
+        node = rollup_node(70, self.MEMBERS)
+        node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
+        body = train.parse_manifest(node["body"])
+        node["body"] = train.render_manifest({**body, **manifest})
+        return node if approved else without_person(node)
+
+    def nonrequired(self, node, red):
+        payload = data([pr_node(1), pr_node(2)], [node], now=self.NOW)
+        payload["nonrequired_red"] = {70: red}
+        return train.plan(payload, REQUIRED, cfg(nonrequired_grace_min=30))
+
+    @staticmethod
+    def red(done_at="2026-12-07T11:00:00Z", failed=({"id": 501, "name": "Frontend CI"},), own_red=False, running=False):
+        return {
+            "failed": list(failed),
+            "running": running,
+            "done_at": done_at,
+            "own_red": own_red,
+            "checks": ["Frontend CI / Frontend Develop Pass"] if failed else [],
+        }
+
+    def test_a_red_check_that_is_not_required_reruns_once_then_enqueues_with_one_alert(self):
+        # Decision 2 (7 Dec): never an endless wait on a check GitHub does not
+        # require. Fails if the rollup waits forever or skips the re-run.
+        first = self.nonrequired(self.red_rollup(), self.red())
+        act = first["rollup_actions"][0]
+        self.assertEqual((act["action"], act["retry_nonrequired"]), ("wait", [501]))
+        # Waiting for a person does not stop the re-run.
+        unapproved = self.nonrequired(self.red_rollup(approved=False), self.red())["rollup_actions"][0]
+        self.assertEqual((unapproved["why"], unapproved["retry_nonrequired"]), ("an approval of the rollup head", [501]))
+        retried = {"nonrequired_retried_at": "2026-12-07T11:00:00Z"}
+        # Re-run still running: wait, no second re-run.
+        running = self.nonrequired(self.red_rollup(**retried), self.red(running=True))["rollup_actions"][0]
+        self.assertEqual(running["action"], "wait")
+        self.assertNotIn("retry_nonrequired", running)
+        # Re-run finished 11:50, red: wait until 12:20.
+        grace = self.nonrequired(self.red_rollup(**retried), self.red(done_at="2026-12-07T11:50:00Z"))
+        act = grace["rollup_actions"][0]
+        self.assertEqual(act["action"], "wait")
+        self.assertIn("enqueues anyway at 12:20 UTC", act["why"])
+        self.assertNotIn("retry_nonrequired", act)
+        # 30 min after the re-run finished: enqueue, with one alert.
+        late = self.nonrequired(self.red_rollup(**retried), self.red(done_at="2026-12-07T11:30:00Z"))
+        act = late["rollup_actions"][0]
+        self.assertEqual(
+            (act["action"], act["nonrequired_alert"]),
+            ("enqueue", "Frontend CI / Frontend Develop Pass"),
+        )
+        self.assertIn("Rollup #70: enqueue", train.summary({**late, "mode": "dark"}))
+        self.assertIn("Frontend CI / Frontend Develop Pass", train.summary({**late, "mode": "dark"}))
+        again = self.nonrequired(
+            self.red_rollup(**retried, nonrequired_alerted=True), self.red(done_at="2026-12-07T11:30:00Z")
+        )["rollup_actions"][0]
+        self.assertEqual(again["action"], "enqueue")
+        self.assertNotIn("nonrequired_alert", again, "one alert per rollup")
+        # A required red still splits: the grace is for checks GitHub does not require.
+        red_required = self.red_rollup(**retried)
+        red_required["_check_runs"] = green()[:2] + [run("Python Lint Pass", conclusion="FAILURE")]
+        self.assertNotEqual(self.nonrequired(red_required, self.red())["rollup_actions"][0]["action"], "enqueue")
+
+    def test_the_trains_own_plan_run_never_holds_a_rollup(self):
+        own_only = self.red(failed=(), own_red=True)
+        act = self.nonrequired(self.red_rollup(), own_only)["rollup_actions"][0]
+        self.assertEqual(act, {"action": "enqueue", "rollup": 70})
+        runs = [
+            {"id": 1, "workflow_id": 9, "event": "pull_request", "path": ".github/workflows/devflow-train.yml",
+             "status": "completed", "conclusion": "failure", "created_at": "2026-12-07T10:00:00Z",
+             "updated_at": "2026-12-07T10:01:00Z"},
+            {"id": 2, "workflow_id": 7, "event": "pull_request", "path": ".github/workflows/frontend.yml",
+             "status": "completed", "conclusion": "failure", "created_at": "2026-12-07T09:00:00Z",
+             "updated_at": "2026-12-07T09:30:00Z"},
+            # A newer run of the same workflow passed: the old red is gone.
+            {"id": 3, "workflow_id": 7, "event": "pull_request", "path": ".github/workflows/frontend.yml",
+             "status": "completed", "conclusion": "success", "created_at": "2026-12-07T10:00:00Z",
+             "updated_at": "2026-12-07T10:40:00Z"},
+            {"id": 4, "workflow_id": 8, "event": "pull_request", "path": ".github/workflows/go.yml",
+             "status": "completed", "conclusion": "timed_out", "created_at": "2026-12-07T10:00:00Z",
+             "updated_at": "2026-12-07T10:50:00Z"},
+        ]
+        red = train.red_outside_required(runs)
+        self.assertEqual(([r["id"] for r in red["failed"]], red["own_red"], red["running"], red["done_at"]),
+                         ([4], True, False, "2026-12-07T10:50:00Z"))
+
+        class Reader(train.GitHub):
+            def call(self, method, path, body=None, ok=(200, 201, 204)):
+                if "/jobs" in path:
+                    return {"jobs": [{"name": "build", "conclusion": "timed_out"},
+                                     {"name": "lint", "conclusion": "success"}]}
+                return {"workflow_runs": [dict(r, name=f"wf{r['id']}") for r in runs]}
+
+        red = Reader("t", "o/r").red_outside_required(sha(70))
+        self.assertEqual(red["checks"], ["wf4 / build"])
+
+    def test_execute_reruns_the_red_runs_once_and_alerts_once(self):
+        actions, app = FakeGitHub({}), FakeGitHub({})
+        first = self.nonrequired(self.red_rollup(), self.red())
+        train.execute(first, train.Live("o/r", app, actions, cfg()), {})
+        self.assertIn(("POST", "repos/o/r/actions/runs/501/rerun-failed-jobs", None), actions.calls)
+        body = [c[2]["body"] for c in app.calls if c[:2] == ("PATCH", "repos/o/r/pulls/70")][-1]
+        self.assertIn("nonrequired_retried_at", body)
+        late = self.nonrequired(
+            self.red_rollup(nonrequired_retried_at="2026-12-07T11:00:00Z"), self.red(done_at="2026-12-07T11:00:00Z")
+        )
+        app = FakeGitHub({})
+        train.execute(late, train.Live("o/r", app, FakeGitHub({}), cfg(nonrequired_grace_min=30)), {})
+        self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_70", "head": sha(70)}), app.calls)
+        comments = [c[2]["body"] for c in app.calls if c[:2] == ("POST", "repos/o/r/issues/70/comments")]
+        self.assertEqual(len(comments), 1)
+        self.assertIn("Frontend CI / Frontend Develop Pass", comments[0])
+        body = [c[2]["body"] for c in app.calls if c[:2] == ("PATCH", "repos/o/r/pulls/70")][-1]
+        self.assertIn('"nonrequired_alerted": true', body)
 
     # 6b: enqueue with expectedHeadOid, only once the rollup's own checks are green
     def test_enqueue_only_when_approved_and_every_check_is_green(self):
