@@ -4271,10 +4271,6 @@ class SetDefaultVersionView(APIView):
                     )
                 except CompositeVersionNotRestorable as exc:
                     return self._gm.bad_request(str(exc))
-                except EvalTemplate.DoesNotExist:
-                    return self._gm.not_found(
-                        "Eval template not found or not editable."
-                    )
             else:
                 # Unset all defaults, then set this one
                 with transaction.atomic():
@@ -4363,10 +4359,6 @@ class RestoreVersionView(APIView):
                     )
                 except CompositeVersionNotRestorable as exc:
                     return self._gm.bad_request(str(exc))
-                except EvalTemplate.DoesNotExist:
-                    return self._gm.not_found(
-                        "Eval template not found or not editable."
-                    )
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
@@ -4864,10 +4856,16 @@ class CompositeEvalDetailView(APIView):
                 # Lock and re-read through no_workspace_objects (Postgres rejects
                 # SELECT FOR UPDATE on BaseModelManager's workspace LEFT JOIN).
                 try:
-                    parent = EvalTemplate.no_workspace_objects.select_for_update().get(
-                        pk=parent.pk,
-                        deleted=False,
-                        template_type="composite",
+                    parent = (
+                        EvalTemplate.no_workspace_objects.select_for_update(
+                            of=("self",)
+                        )
+                        .select_related("organization", "workspace")
+                        .get(
+                            pk=parent.pk,
+                            deleted=False,
+                            template_type="composite",
+                        )
                     )
                 except EvalTemplate.DoesNotExist:
                     return self._gm.not_found("Composite eval template not found.")

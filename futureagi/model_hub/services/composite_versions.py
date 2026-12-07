@@ -19,6 +19,8 @@ from model_hub.utils.eval_list import derive_eval_type, infer_composite_eval_typ
 _MAX_REFUSAL_UTF16_UNITS = 240
 _MAX_EVAL_NAME_UTF16_UNITS = 80
 _ELLIPSIS = "\u2026"
+_MIN_INT4 = -(2**31)
+_MAX_INT4 = 2**31 - 1
 
 
 def _utf16_len(text: str) -> int:
@@ -268,6 +270,7 @@ def _validate_and_apply_restore(
             or not str(raw_child_id).strip()
             or not isinstance(order, int)
             or isinstance(order, bool)
+            or not (_MIN_INT4 <= order <= _MAX_INT4)
         ):
             raise CompositeVersionNotRestorable(
                 "This version does not record its evaluators."
