@@ -2489,3 +2489,199 @@ def test_mixed_configured_and_typed_launch_isolates_template_model_and_reuses_ty
     assert ask_engine._as_launched(
         typed_template, second_typed_q, organization.id, workspace.id
     )
+
+
+def _workspace_queries(captured) -> list[str]:
+    return [
+        q["sql"]
+        for q in captured.captured_queries
+        if 'FROM "accounts_workspace"' in q["sql"]
+    ]
+
+
+@pytest.mark.django_db
+def test_configured_eval_without_eval_config_runs_zero_queries_when_version_provided(
+    organization, workspace, user, stub_agent_eval
+):
+    template = _make_template(organization, workspace, user)
+    fresh_template = EvalTemplate.no_workspace_objects.get(id=template.id)
+    version = EvalTemplateVersion.objects.get_default(fresh_template)
+
+    with CaptureQueriesContext(connection) as queries:
+        defn = ask_engine.configured_eval(
+            "q1",
+            fresh_template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            current_version=version,
+        )
+
+    assert len(queries) == 0, [q["sql"] for q in queries.captured_queries]
+    assert defn.model == template.model
+    assert defn.eval_config_id is None
+
+
+@pytest.mark.django_db
+def test_configured_eval_with_eval_config_and_resolve_model_false_skips_workspace_query(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    cfg = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    fresh_template = EvalTemplate.no_workspace_objects.get(id=template.id)
+    version = EvalTemplateVersion.objects.get_default(fresh_template)
+    eval_config = ask_engine.scoped_eval_config(
+        cfg.id, run_test_id=execution.run_test_id
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        defn = ask_engine.configured_eval(
+            "q1",
+            fresh_template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            current_version=version,
+            eval_config=eval_config,
+            organization=organization,
+            _resolve_model=False,
+        )
+
+    assert len(queries) == 0, [q["sql"] for q in queries.captured_queries]
+    assert defn.model is None
+    assert defn.eval_config_id == str(cfg.id)
+
+
+@pytest.mark.django_db
+def test_question_definitions_skips_workspace_query_for_by_name_and_loads_once_for_eval_configs(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    templates = [_make_template(organization, workspace, user) for _ in range(3)]
+    configs = [
+        SimulateEvalConfig.objects.create(
+            eval_template=t,
+            run_test=execution.run_test,
+            name=t.name,
+            model="gpt-4o",
+        )
+        for t in templates
+    ]
+
+    by_name_questions = [
+        {
+            "configured_eval": {"name": t.name},
+            "mapping": {"agent_prompt": "agent_instructions"},
+        }
+        for t in templates
+    ]
+    with CaptureQueriesContext(connection) as by_name_queries:
+        by_name_defs = run_asks.question_definitions(
+            by_name_questions,
+            execution=execution,
+            organization=organization,
+            workspace_id=workspace.id,
+        )
+    assert len(by_name_defs) == 3
+    assert _workspace_queries(by_name_queries) == []
+
+    config_questions = [
+        {
+            "configured_eval": {"name": t.name, "eval_config_id": str(c.id)},
+            "mapping": {"agent_prompt": "agent_instructions"},
+        }
+        for t, c in zip(templates, configs, strict=True)
+    ]
+    with CaptureQueriesContext(connection) as config_queries:
+        config_defs = run_asks.question_definitions(
+            config_questions,
+            execution=execution,
+            organization=organization,
+            workspace_id=workspace.id,
+        )
+    assert len(config_defs) == 3
+    assert [d.model for d in config_defs] == ["gpt-4o", "gpt-4o", "gpt-4o"]
+    assert len(_workspace_queries(config_queries)) == 1
+
+
+@pytest.mark.django_db
+def test_configured_template_skips_workspace_query_when_not_rebuilding_or_by_name(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    cfg = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    by_name_defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+    )
+    cfg_defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    with CaptureQueriesContext(connection) as by_name_queries:
+        ask_engine._configured_template(
+            by_name_defn, organization, workspace.id, rebuild=True
+        )
+    assert _workspace_queries(by_name_queries) == []
+
+    with CaptureQueriesContext(connection) as no_rebuild_queries:
+        ask_engine._configured_template(
+            cfg_defn, organization, workspace.id, rebuild=False
+        )
+    assert _workspace_queries(no_rebuild_queries) == []
+
+
+@pytest.mark.django_db
+def test_configured_eval_with_eval_config_falls_back_to_template_workspace_when_omitted(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    cfg = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    fresh_template = EvalTemplate.no_workspace_objects.get(id=template.id)
+    seen_workspaces = []
+    real_build = ask_engine.build_eval_instance
+
+    def spy_build(*args, **kwargs):
+        seen_workspaces.append(kwargs.get("workspace"))
+        return real_build(*args, **kwargs)
+
+    with patch(
+        "simulate.services.ask_engine.build_eval_instance", side_effect=spy_build
+    ):
+        defn = ask_engine.configured_eval(
+            "q1",
+            fresh_template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=cfg,
+            organization=organization,
+        )
+
+    assert defn.model == "gpt-4o"
+    assert len(seen_workspaces) == 1
+    assert seen_workspaces[0] is not None
+    assert seen_workspaces[0].id == workspace.id
