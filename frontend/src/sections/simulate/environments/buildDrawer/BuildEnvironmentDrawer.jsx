@@ -98,7 +98,8 @@ export default function BuildEnvironmentDrawer({
   onWayChange,
 }) {
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
-  // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
+  // onConnected, at }. `at` keys a layer, so opening a way again starts fresh,
+  // keeping the agents it found.
   const [layers, setLayers] = useState([]);
   // "catalog", or "worlds" while browsing every prebuilt world.
   const [view, setView] = useState("catalog");
@@ -108,6 +109,18 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
+  const [backSteps, setBackSteps] = useState({});
+  const setBackStep = useCallback(
+    (at, step) =>
+      setBackSteps((steps) => {
+        if (steps[at] === step) return steps;
+        const next = { ...steps };
+        if (step) next[at] = step;
+        else delete next[at];
+        return next;
+      }),
+    [],
+  );
   const {
     items: availableItems,
     note: availabilityNote,
@@ -134,7 +147,7 @@ export default function BuildEnvironmentDrawer({
     setLayers((ls) => [...ls, { ...layer, at }]);
   }, []);
   const pick = (it) => {
-    clearBuildDrafts(it.id);
+    clearBuildDrafts(it.id, ["flow"]);
     push({ kind: "setup", item: it });
   };
   const requestConnect = useCallback(
@@ -203,6 +216,11 @@ export default function BuildEnvironmentDrawer({
   };
   const back = () => {
     if (busy || !top) return;
+    const step = backSteps[top.at];
+    if (step) {
+      step();
+      return;
+    }
     setLayers((ls) =>
       ls.map((l) => (l.at === top.at ? { ...l, leaving: true } : l)),
     );
@@ -271,11 +289,13 @@ export default function BuildEnvironmentDrawer({
     const index = live.indexOf(layer);
     const under = index > 0 ? live[index - 1] : null;
     const isTop = layer === top;
-    const backLabel = under
-      ? `Back to ${titleOf(under)}`
-      : view === "worlds"
-        ? "Back to ready environments"
-        : "Back to build environment";
+    const backLabel = backSteps[layer.at]
+      ? "Back to the agents we found"
+      : under
+        ? `Back to ${titleOf(under)}`
+        : view === "worlds"
+          ? "Back to ready environments"
+          : "Back to build environment";
     const item = layer.kind === "setup" ? layer.item : null;
     const setup = item?.setup;
     return (
@@ -439,6 +459,8 @@ export default function BuildEnvironmentDrawer({
       <Form
         item={layer.item}
         onBusyChange={setBusy}
+        layerAt={layer.at}
+        onBackStep={setBackStep}
         onOtherWorld={() => {
           if (busy) return;
           back();
