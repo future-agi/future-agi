@@ -972,7 +972,7 @@ Distributed's `backend` read them too.
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Shared secret for the platform's internal LiveKit routes. The LiveKit agent worker sends it as a Bearer token, and those routes refuse a request when the API's value is empty or the token is missing or different. Set the same value for the API and the simulation worker. Generate it once with `openssl rand -hex 32`, which gives a printable ASCII value that fits an HTTP header."
+    text = "Shared secret for the platform's internal service routes: the LiveKit agent worker uses it on the internal LiveKit routes, and the hosted runner uses it when it reports run results. Each sends it as a Bearer token, and those routes refuse a request when the API's value is empty or the token is missing or different. Set the same value for the API and the simulation worker. Generate it once with `openssl rand -hex 32`, which gives a printable ASCII value that fits an HTTP header."
 
     [[part.section.row]]
     keys = ["LIVEKIT_OUTBOUND_TRUNK_ID"]
