@@ -84,8 +84,13 @@ type Config struct {
 	// the 10s stop grace of Docker and supervisord for the shutdown tail. The
 	// usage workers' stop (stopUsageWorkers) runs after it and is not bounded
 	// by it: at worst usageShutdownWait + usageShutdownDrain +
-	// usageShutdownJoin (16s), which fits the Helm chart's grace but not a
-	// 10s stop.
+	// usageShutdownJoin (16s), then the usage emitter's Close (about 6s).
+	// With the trajectory store on, that fits neither a 10s stop nor the
+	// Helm chart's defaults: the chart sets this to 20s, so the stop takes
+	// about 42s against the 35s left of its 45s grace after the 10s preStop
+	// sleep. Operators running the store must raise
+	// fiCollector.terminationGracePeriodSeconds and set this through
+	// fiCollector.extraEnv, since the chart derives it from the grace.
 	ShutdownDrainTimeout time.Duration `yaml:"shutdown_drain_timeout"`
 }
 
@@ -1372,6 +1377,9 @@ func (s *Server) drainNow(ctx context.Context) {
 	// (raw_fallback): an over-bill at worst, never a credit for bytes that
 	// were not stored deduplicated. This covers the shutdown deadline too,
 	// where the writer dead-letters what the ended drain did not store.
+	// The rule is per drain, not per request or org: one org's unconfirmed
+	// row removes the dedup discount of every request in the drain, another
+	// org's stored rows included. It fails toward charging the raw amount.
 	if unconfirmedRows(confirmed) > 0 {
 		trajFallback = true
 	}

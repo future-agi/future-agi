@@ -29,10 +29,18 @@ const (
 	// or one inline job's budgets past the drain when that is longer. It
 	// starts after the bounded listener stop and final drain
 	// (Config.ShutdownDrainTimeout, 5 s by default) and is not bounded by
-	// them; with those and the usage emitter's Close (about 6 s) it fits the
-	// Helm chart's 45 s grace after its 10 s preStop sleep, but not the 10 s
-	// stop grace of Docker and supervisord, where a SIGKILL can land before
-	// abandonUsage counts the claimed loss.
+	// them. With those and the usage emitter's Close (about 6 s), a stop with
+	// the trajectory store on takes about ShutdownDrainTimeout + 22 s, before
+	// dead-letter writes and the Error Feed shutdown. That fits neither the
+	// 10 s stop grace of Docker and supervisord nor the Helm chart's
+	// defaults: the chart sets the drain to 20 s, so the stop takes about
+	// 42 s against the 35 s left of its 45 s grace after the 10 s preStop
+	// sleep. With the store on, operators must raise
+	// fiCollector.terminationGracePeriodSeconds, and pin
+	// FI_SHUTDOWN_DRAIN_TIMEOUT in fiCollector.extraEnv (the chart derives
+	// the drain from the grace, so a larger grace alone also lengthens the
+	// drain). Otherwise a SIGKILL can land before abandonUsage counts the
+	// claimed loss.
 	usageShutdownJoin = 3 * time.Second
 	// usageCommitBudget bounds the seen-store commit after a job's events.
 	usageCommitBudget = time.Second
