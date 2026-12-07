@@ -105,6 +105,30 @@ describe("The copy's design", () => {
     expect(screen.queryByText("Needs input")).toBeNull();
   });
 
+  it("stops saying nothing is saved once the design is approved in the chat", () => {
+    const question = {
+      kind: "question",
+      message_id: "q-1",
+      payload: {
+        design_proposal: { dependencies: [] },
+        options: [{ id: "approve", label: "Build this" }],
+      },
+    };
+    render({
+      ...jobOf("provisioning"),
+      conversation: {
+        messages: [
+          question,
+          { role: "user", reply_to: "q-1", content: "Build this" },
+        ],
+      },
+    });
+    expect(screen.queryByText(/Nothing is saved until you approve/)).toBeNull();
+    expect(
+      screen.getByText(/Approved\. The copy is building/),
+    ).toBeInTheDocument();
+  });
+
   it("opens the finished copy to use with an agent", () => {
     render(
       jobOf("completed", {
