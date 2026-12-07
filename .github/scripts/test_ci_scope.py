@@ -1030,8 +1030,9 @@ class CandidateScope(unittest.TestCase):
     def test_only_backend_ci_into_dev_without_label_or_switch_narrows(self):
         seen = []
 
-        def fake(*args):
-            seen.append(args[-1])
+        def fake(*args, **kwargs):
+            # By keyword, so a new positional parameter cannot shift it.
+            seen.append(kwargs["backend_to_queue"])
             return {"flags": {}}
 
         narrow = {
@@ -1073,10 +1074,34 @@ class CandidateScope(unittest.TestCase):
         label = changes.split("      - name: Read the ci:full label\n", 1)[1]
         label = label.split("      - name: ", 1)[0]
         self.assertIn("        if: github.event_name == 'pull_request'\n", label)
-        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq ', label)
-        self.assertIn("grep -qxF ci:full", label)
-        # A failed read keeps the suite.
-        self.assertIn("            full=true\n", label.split("          else\n", 1)[1])
+        script = textwrap.dedent(label.split("        run: |\n", 1)[1])
+        for live, status, expected in (
+            ("dev\nbackend", 0, "full=false"),
+            ("dev\nbackend\nci:full", 0, "full=true"),
+            # Retargeted off dev: main has no merge queue.
+            ("main\nbackend", 0, "full=true"),
+            # A failed read keeps the suite.
+            ("", 1, "full=true"),
+        ):
+            with self.subTest(live=live), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                gh = tmp / "gh"
+                gh.write_text(
+                    '#!/bin/sh\nprintf "%s\\n" "$FAKE_LIVE"\nexit $FAKE_EXIT\n'
+                )
+                gh.chmod(0o755)
+                env = {
+                    "PATH": f"{tmp}:{os.environ['PATH']}",
+                    "FAKE_LIVE": live,
+                    "FAKE_EXIT": str(status),
+                    "GITHUB_OUTPUT": str(tmp / "out"),
+                    "GITHUB_REPOSITORY": "o/r",
+                    "PR": "7",
+                }
+                subprocess.run(
+                    ["bash", "-ec", script], env=env, capture_output=True, check=True
+                )
+                self.assertEqual((tmp / "out").read_text(), expected + "\n")
         self.assertIn("CI_FULL_LABEL: ${{ steps.label.outputs.full }}", changes)
         self.assertIn(
             "BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}",
@@ -1746,9 +1771,10 @@ class BackendReads(unittest.TestCase):
 
 
 # A gh stand-in for the label workflow's script: canned API answers from a
-# JSON state file, --jq through the real jq, and every call logged.
+# JSON state file, --jq through the real jq, and every call logged. A list
+# value answers one item per read and then repeats its last item.
 FAKE_GH = r"""
-import json, os, re, subprocess, sys
+import json, os, subprocess, sys
 
 args = sys.argv[2:]
 method, expr, path = "GET", ".", None
@@ -1764,26 +1790,30 @@ state_file = os.environ["FAKE_STATE"]
 state = json.load(open(state_file))
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(f"{method} {path}\n")
-run = re.search(r"/actions/runs/(\d+)/", path)
+
+
+def step(key):
+    value = state[key]
+    if not isinstance(value, list):
+        return value
+    item = value.pop(0) if len(value) > 1 else value[0]
+    json.dump(state, open(state_file, "w"))
+    return item
+
+
 if method == "POST":
-    if path.endswith("/rerun") and state.get("rerun_fails"):
-        sys.exit(1)
-    if path.endswith("/cancel"):
-        for item in state["runs"]:
-            if str(item["id"]) == run[1]:
-                item["status"] = "completed"
-        json.dump(state, open(state_file, "w"))
-    sys.exit(0)
+    sys.exit(1 if path.endswith("/rerun") and state.get("rerun_fails") else 0)
 if state.get("reads_fail"):
     sys.exit(1)
 if "/pulls/" in path:
-    body = {"head": {"sha": state["head"]}}
+    body = {"head": {"sha": step("head")}}
 elif "/workflows/backend-ci.yml/runs" in path:
-    body = {"workflow_runs": state["runs"]}
+    runs = state["runs"]
+    if runs and "statuses" in state:
+        runs[-1]["status"] = step("statuses")
+    body = {"workflow_runs": runs}
 else:
-    plans = state["plan"]
-    plan = plans.pop(0) if len(plans) > 1 else plans[0]
-    json.dump(state, open(state_file, "w"))
+    plan = step("plan")
     jobs = [{"name": "changes", "status": "completed", "conclusion": "success"}]
     if plan:
         status, conclusion = plan.split("/")
@@ -1859,6 +1889,17 @@ class FullLabelRerun(unittest.TestCase):
         )
         # No action and no checkout: nothing from the pull request runs.
         self.assertNotIn("uses:", workflow)
+        # The group sits on the ci:full job, so other labels never join it.
+        self.assertNotIn("\nconcurrency:", workflow)
+        self.assertIn(
+            "    concurrency:\n"
+            "      group: backend-ci-full-label-"
+            "${{ github.event.pull_request.number }}\n"
+            "      cancel-in-progress: false\n",
+            workflow_job(workflow, "rerun"),
+        )
+        # Never cancel: a cancelled run fails the required check.
+        self.assertNotIn("/runs/$id/cancel", workflow)
         # Backend CI itself never starts on a label (its required check).
         backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
         self.assertIn("    types: [opened, synchronize, reopened]\n", backend)
@@ -1895,21 +1936,41 @@ class FullLabelRerun(unittest.TestCase):
                 self.assertEqual(calls, [])
                 self.assertIn("already selected the full backend suite", summary)
 
-    def test_a_running_narrowed_plan_is_cancelled_then_re_run(self):
+    def test_a_running_narrowed_run_is_re_run_once_it_ends_never_cancelled(self):
         calls, _ = self.label_script(
             {
                 "head": self.HEAD,
                 "runs": self.runs("in_progress"),
+                "statuses": ["in_progress", "in_progress", "completed"],
                 "plan": ["completed/skipped"],
             }
         )
-        self.assertEqual(
-            calls,
-            [
-                "POST repos/o/r/actions/runs/2/cancel",
-                "POST repos/o/r/actions/runs/2/rerun",
-            ],
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+
+    def test_a_run_whose_plan_was_cancelled_is_re_run(self):
+        calls, _ = self.label_script(
+            {"head": self.HEAD, "runs": self.runs(), "plan": ["completed/cancelled"]}
         )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+
+    def test_a_moved_head_stops_the_script_before_any_write(self):
+        moved = "c" * 40
+        for heads, status in (
+            # Moves while the narrowed run is still running.
+            ([self.HEAD, self.HEAD, moved], "in_progress"),
+            # Moves between the last poll and the re-run.
+            ([self.HEAD, self.HEAD, moved], "completed"),
+        ):
+            with self.subTest(status=status):
+                calls, summary = self.label_script(
+                    {
+                        "head": heads,
+                        "runs": self.runs(status),
+                        "plan": ["completed/skipped"],
+                    }
+                )
+                self.assertEqual(calls, [])
+                self.assertIn("The head moved to cccccccccccc", summary)
 
     def test_a_run_still_planning_reads_the_label_itself(self):
         # The batch train's own re-run, or a run that started with the label.
@@ -1944,7 +2005,7 @@ class FullLabelRerun(unittest.TestCase):
             {"head": self.HEAD, "runs": self.runs("in_progress"), "plan": [""]}
         )
         self.assertEqual(calls, [])
-        self.assertIn("did not settle in 10 minutes", summary)
+        self.assertIn("did not end in 40 minutes", summary)
         # A failed read is a warning, never a red check on the head.
         calls, summary = self.label_script(
             {"head": self.HEAD, "runs": [], "plan": [""], "reads_fail": True}

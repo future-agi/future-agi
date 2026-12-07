@@ -1,11 +1,11 @@
 name: Backend CI full label
 
 # Adding the ci:full label to a pull request re-runs the newest Backend CI run
-# of its head when that run left the backend suite to the merge queue. The
-# re-run's changes job reads the label live and selects the full suite. Backend
-# CI does not start on labels itself: a run for a label becomes its newest
-# suite for the head, and GitHub then ignores the older suite's required check
-# (see backend-ci.yml). A re-run keeps the same suite and check.
+# of its head, once that run ends, when it left the backend suite to the merge
+# queue. The re-run's changes job reads the label live and selects the full
+# suite. Backend CI does not start on labels itself: a run for a label becomes
+# its newest suite for the head, and GitHub then ignores the older suite's
+# required check (see backend-ci.yml). A re-run keeps the same suite and check.
 # Fork pull requests get a read-only token here: re-run those by hand.
 on:
   pull_request:
@@ -13,18 +13,19 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: backend-ci-full-label-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   rerun:
     name: Re-run Backend CI with the full suite
     if: github.event.label.name == 'ci:full' && github.event.pull_request.head.repo.full_name == github.repository
+    # On the job, not the workflow: every label starts this workflow, and a
+    # workflow-level group would let another label replace a pending ci:full.
+    concurrency:
+      group: backend-ci-full-label-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
-      actions: write # cancel or re-run this pull request's Backend CI run; no other write
+      actions: write # re-run this pull request's Backend CI run; no other write
       pull-requests: read # the pull request's current head
     steps:
       - name: Re-run the head's narrowed Backend CI run
@@ -37,13 +38,24 @@ jobs:
           note() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           # Never red: the batch train counts every check on a head.
           give_up() { echo "::warning title=Backend CI full label::$1 Re-run all Backend CI jobs by hand."; exit 0; }
-          # The head now, not the event's: an older head's run shares the pull
-          # request's concurrency group, so re-running it cancels the current run.
           head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha) || give_up "Could not read the pull request."
           [[ $head =~ ^[0-9a-f]{40}$ ]] || give_up "Unexpected head: $head."
-          cancelled=false
-          # Up to 10 minutes for the changes job to plan, or for a cancel to land.
-          for _ in $(seq 40); do
+          # Stop once the head moves: the new head's run reads the label itself,
+          # and the old head's run shares the pull request's concurrency group,
+          # so re-running it would cancel the current run.
+          still_current() {
+            local now
+            now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha) || give_up "Could not read the pull request."
+            if [[ $now != "$head" ]]; then
+              note "The head moved to ${now:0:12}. Its own Backend CI run reads the ci:full label."
+              exit 0
+            fi
+          }
+          # Never cancel a running narrowed run: a cancelled run fails Backend
+          # Tests Pass until the re-run starts. A narrowed run is short; wait
+          # up to 40 minutes for it to end, then re-run it.
+          for _ in $(seq 80); do
+            still_current
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backend-ci.yml/runs?event=pull_request&head_sha=$head&per_page=20" \
               --jq "[.workflow_runs[] | select(.head_sha == \"$head\")] | max_by(.created_at) // {} | \"\(.id // \"-\") \(.status // \"-\") \(.run_attempt // 1)\"") ||
               give_up "Could not list the Backend CI runs."
@@ -61,6 +73,7 @@ jobs:
               exit 0
             fi
             if [[ $status == completed ]]; then
+              still_current
               if gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" > /dev/null; then
                 note "Re-ran Backend CI run $id with the full backend suite."
               else
@@ -68,11 +81,6 @@ jobs:
               fi
               exit 0
             fi
-            # Still running a plan made before the label: cancel it, then re-run.
-            if [[ $plan == completed/skipped && $cancelled == false ]]; then
-              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" > /dev/null || true
-              cancelled=true
-            fi
-            sleep 15
+            sleep 30
           done
-          give_up "Backend CI run $id did not settle in 10 minutes."
+          give_up "Backend CI run $id did not end in 40 minutes."

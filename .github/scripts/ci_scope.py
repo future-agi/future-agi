@@ -546,10 +546,11 @@ def main():
         os.environ.get("CI_SCOPE_MODE", ""),
         os.environ.get("STANDALONE_LABEL") == "true",
         os.environ.get("LANDED_BASE_SHA", ""),
-        os.environ.get("MERGE_GROUP_SCOPE") == "on",
-        # Only Backend CI reads the ci:full label and says "false"; any other
-        # caller, or a failed label read, keeps the backend suite.
-        os.environ.get("GITHUB_BASE_REF") == "dev"
+        group_scope=os.environ.get("MERGE_GROUP_SCOPE") == "on",
+        # Only Backend CI (alone or called by Retarget proof) reads the
+        # ci:full label and says "false"; any other caller, or a failed label
+        # read, keeps the backend suite.
+        backend_to_queue=os.environ.get("GITHUB_BASE_REF") == "dev"
         and os.environ.get("CI_FULL_LABEL") == "false"
         and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on",
     )
