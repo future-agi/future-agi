@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "810e3afd02a5f7c8fa5a45f7a43924cab8bd8e81a2244a39da4920555b975263",
-  "tool_count": 243,
+  "tool_names_sha256": "9f6c06112748d9ad7d5b71cabd3571aaea3d7685cbdeb2fb717116ff4a73dcdb",
+  "tool_count": 247,
   "tools": [
     {
       "name": "whoami",
@@ -8813,6 +8813,217 @@
       },
       "source": {
         "operationId": "simulate_agent-definitions_edit_update"
+      }
+    },
+    {
+      "name": "archive_agent",
+      "description": "Archive an agent and all its versions. They stay stored but leave every list. Refused with agent_in_use while an environment still tests the agent.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/simulate/agent-definitions/{agent_id}/delete/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_delete_delete"
+      }
+    },
+    {
+      "name": "list_integration_connections",
+      "description": "List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that list_source_repositories and list_source_branches take, and its external_project_name is the installation_id that scan_agent_source and connect_agent need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "A page number within the paginated result set."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of results to return per page."
+          },
+          "page_number": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "langfuse",
+              "datadog",
+              "posthog",
+              "pagerduty",
+              "mixpanel",
+              "cloud_storage",
+              "message_queue",
+              "linear",
+              "slack",
+              "github"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "page",
+            "limit",
+            "page_number",
+            "page_size",
+            "platform"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_list"
+      }
+    },
+    {
+      "name": "list_source_repositories",
+      "description": "List the repositories a GitHub connection can read (connection_id from list_integration_connections), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to scan_agent_source or connect_agent, and for a private one also visibility private and the connection's installation_id. Reads GitHub.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "q": {
+            "type": "string",
+            "default": "",
+            "maxLength": 100
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/{connection_id}/repositories/",
+        "parameters": {
+          "path": [
+            "connection_id"
+          ],
+          "query": [
+            "q",
+            "page"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_repositories_list"
+      }
+    },
+    {
+      "name": "list_source_branches",
+      "description": "List the branches of a repository a GitHub connection can read (repository_id is the id from list_source_repositories), with is_default on the default branch. Pass a branch name as ref to scan_agent_source or connect_agent. Reads GitHub.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "repository_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/{connection_id}/repositories/{repository_id}/branches/",
+        "parameters": {
+          "path": [
+            "connection_id",
+            "repository_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_repositories_branches_list"
       }
     },
     {
