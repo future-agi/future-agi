@@ -370,6 +370,25 @@ class TestSharedMixinWithoutWorkspace:
         assert response.status_code == status.HTTP_200_OK
         assert _session_ids(response) == {"scope-session-a", "scope-session-b"}
 
+    def test_admin_level_without_full_membership_lists_no_sessions(
+        self, organization, member_without_workspace, sessions_in_two_workspaces
+    ):
+        # The recorded level says Admin, but the membership does not grant
+        # every workspace: without a workspace the list stays empty.
+        response = _get(
+            AgentccSessionViewSet,
+            "list",
+            "/agentcc/sessions/",
+            member_without_workspace,
+            organization=organization,
+            workspace=None,
+            organization_level=Level.ADMIN,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["count"] == 0
+        assert _session_ids(response) == set()
+
     def test_member_without_workspace_lists_no_config_versions(
         self, organization, two_workspaces, member_without_workspace
     ):
@@ -414,6 +433,33 @@ class TestSharedMixinWithoutWorkspace:
             admin_without_workspace,
             organization=organization,
             workspace=None,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert [row["id"] for row in response.data["result"]] == [str(config.id)]
+
+    def test_admin_level_without_full_membership_lists_config_versions(
+        self, organization, two_workspaces, member_without_workspace
+    ):
+        # Config versions are organization settings: with an Admin level
+        # recorded, the list does not also need a membership that grants
+        # every workspace.
+        workspace_a, _ = two_workspaces
+        config = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace_a,
+            version=1,
+            is_active=True,
+        )
+
+        response = _get(
+            AgentccOrgConfigViewSet,
+            "list",
+            "/agentcc/org-configs/",
+            member_without_workspace,
+            organization=organization,
+            workspace=None,
+            organization_level=Level.ADMIN,
         )
 
         assert response.status_code == status.HTTP_200_OK
