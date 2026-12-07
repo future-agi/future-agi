@@ -375,6 +375,9 @@ import type {
   CreateRunTestApi,
   CreateScoreApi,
   CreateSecretKeyApi,
+  CredentialRevokeRequestApi,
+  CredentialRevokeResponseApi,
+  CredentialsSinceInviteResponseApi,
   CurrentOrganizationResponseApi,
   CustomAIModelApi,
   CustomAIModelBaselineRequestApi,
@@ -3654,6 +3657,231 @@ export const accountsConfigList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type accountsCredentialsSinceInviteListResponse200 = {
+  data: CredentialsSinceInviteResponseApi;
+  status: 200;
+};
+
+export type accountsCredentialsSinceInviteListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsCredentialsSinceInviteListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsCredentialsSinceInviteListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsCredentialsSinceInviteListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsCredentialsSinceInviteListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsCredentialsSinceInviteListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsCredentialsSinceInviteListResponseSuccess =
+  accountsCredentialsSinceInviteListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsCredentialsSinceInviteListResponseError = (
+  | accountsCredentialsSinceInviteListResponse400
+  | accountsCredentialsSinceInviteListResponse401
+  | accountsCredentialsSinceInviteListResponse403
+  | accountsCredentialsSinceInviteListResponse404
+  | accountsCredentialsSinceInviteListResponse500
+  | accountsCredentialsSinceInviteListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsCredentialsSinceInviteListResponse =
+  | accountsCredentialsSinceInviteListResponseSuccess
+  | accountsCredentialsSinceInviteListResponseError;
+
+export const getAccountsCredentialsSinceInviteListUrl = () => {
+  return `/accounts/credentials-since-invite/`;
+};
+
+/**
+ * GET /accounts/credentials-since-invite/
+ */
+export const accountsCredentialsSinceInviteList = async (
+  options?: RequestInit,
+): Promise<accountsCredentialsSinceInviteListResponse> => {
+  return apiMutator<accountsCredentialsSinceInviteListResponse>(
+    getAccountsCredentialsSinceInviteListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse200 = {
+  data: CredentialRevokeResponseApi;
+  status: 200;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponseSuccess =
+  accountsCredentialsSinceInviteRevokeAllCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsCredentialsSinceInviteRevokeAllCreateResponseError = (
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse400
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse401
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse403
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse404
+  | accountsCredentialsSinceInviteRevokeAllCreateResponse500
+  | accountsCredentialsSinceInviteRevokeAllCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsCredentialsSinceInviteRevokeAllCreateResponse =
+  | accountsCredentialsSinceInviteRevokeAllCreateResponseSuccess
+  | accountsCredentialsSinceInviteRevokeAllCreateResponseError;
+
+export const getAccountsCredentialsSinceInviteRevokeAllCreateUrl = () => {
+  return `/accounts/credentials-since-invite/revoke-all/`;
+};
+
+/**
+ * POST /accounts/credentials-since-invite/revoke-all/
+ */
+export const accountsCredentialsSinceInviteRevokeAllCreate = async (
+  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  options?: RequestInit,
+): Promise<accountsCredentialsSinceInviteRevokeAllCreateResponse> => {
+  return apiMutator<accountsCredentialsSinceInviteRevokeAllCreateResponse>(
+    getAccountsCredentialsSinceInviteRevokeAllCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountsEmptyRequestApi),
+    },
+  );
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse200 = {
+  data: CredentialRevokeResponseApi;
+  status: 200;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponseSuccess =
+  accountsCredentialsSinceInviteRevokeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsCredentialsSinceInviteRevokeCreateResponseError = (
+  | accountsCredentialsSinceInviteRevokeCreateResponse400
+  | accountsCredentialsSinceInviteRevokeCreateResponse401
+  | accountsCredentialsSinceInviteRevokeCreateResponse403
+  | accountsCredentialsSinceInviteRevokeCreateResponse404
+  | accountsCredentialsSinceInviteRevokeCreateResponse500
+  | accountsCredentialsSinceInviteRevokeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsCredentialsSinceInviteRevokeCreateResponse =
+  | accountsCredentialsSinceInviteRevokeCreateResponseSuccess
+  | accountsCredentialsSinceInviteRevokeCreateResponseError;
+
+export const getAccountsCredentialsSinceInviteRevokeCreateUrl = () => {
+  return `/accounts/credentials-since-invite/revoke/`;
+};
+
+/**
+ * POST /accounts/credentials-since-invite/revoke/
+ */
+export const accountsCredentialsSinceInviteRevokeCreate = async (
+  credentialRevokeRequestApi: CredentialRevokeRequestApi,
+  options?: RequestInit,
+): Promise<accountsCredentialsSinceInviteRevokeCreateResponse> => {
+  return apiMutator<accountsCredentialsSinceInviteRevokeCreateResponse>(
+    getAccountsCredentialsSinceInviteRevokeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(credentialRevokeRequestApi),
+    },
+  );
 };
 
 export type accountsDeleteUsersDeleteResponse200 = {

@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1464,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -555,6 +555,106 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/PublicConfigResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/credentials-since-invite/": {
+      get: {
+        operationId: "accounts_credentials-since-invite_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CredentialsSinceInviteResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/credentials-since-invite/revoke-all/": {
+      post: {
+        operationId: "accounts_credentials-since-invite_revoke-all_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountsEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CredentialRevokeResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/credentials-since-invite/revoke/": {
+      post: {
+        operationId: "accounts_credentials-since-invite_revoke_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CredentialRevokeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CredentialRevokeResponse",
           },
           400: {
             $ref: "#/definitions/AccountsErrorResponse",
@@ -76813,6 +76913,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CredentialRevokeRequest: {
+      required: ["kind", "id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["api_key", "mcp_grant"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    CredentialRevokeResponse: {
+      required: ["revoked"],
+      type: "object",
+      properties: {
+        revoked: {
+          title: "Revoked",
+          type: "integer",
+        },
+      },
+    },
+    CredentialsSinceInviteResponse: {
+      required: ["since", "mailbox_confirmed", "items"],
+      type: "object",
+      properties: {
+        since: {
+          title: "Since",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        mailbox_confirmed: {
+          title: "Mailbox confirmed",
+          type: "boolean",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CredentialSinceInvite",
+          },
+        },
+      },
+    },
     CurrentOrganizationResponse: {
       required: ["status", "result"],
       type: "object",
@@ -131760,6 +131908,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    CredentialSinceInvite: {
+      required: ["id", "kind", "name", "label", "created_at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["api_key", "mcp_grant"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
     },
     CurrentOrganizationResult: {
       required: ["organization"],

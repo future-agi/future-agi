@@ -10,7 +10,7 @@ class CredentialSinceInviteSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     kind = serializers.ChoiceField(choices=KINDS)
     name = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     created_at = serializers.DateTimeField()
 
 
