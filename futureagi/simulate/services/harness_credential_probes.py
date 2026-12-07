@@ -22,6 +22,7 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import requests
 import structlog
+import urllib3
 from google.protobuf import json_format
 
 from agentcc.services.url_safety import (
@@ -41,6 +42,7 @@ LIVEKIT_AGENT_POLL_SECONDS = 1
 LIVEKIT_ALIASES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 LIVEKIT_PROBE_BUDGET_SECONDS = 40
 LIVEKIT_MAX_RESPONSE_BYTES = 1024 * 1024
+LIVEKIT_READ_CHUNK_BYTES = 64 * 1024
 LIVEKIT_TOKEN_TTL = timedelta(seconds=60)
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
@@ -248,6 +250,35 @@ def _livekit_base_url(url: str) -> str:
     return base
 
 
+def _stop_at_redirect(response: requests.Response, *args: Any, **kwargs: Any) -> None:
+    # requests reads a redirect's whole body before returning it, even when the
+    # redirect is not followed; stop on the status line instead.
+    if 300 <= response.status_code < 400:
+        response.close()
+        raise requests.HTTPError(
+            f"LiveKit redirected (HTTP {response.status_code})", response=response
+        )
+
+
+def _livekit_body(raw: Any, deadline: float) -> bytes:
+    """The answer's body, read in small pieces until it ends, passes the size
+    cap or the deadline passes. A failed read is a connection error."""
+    body = bytearray()
+    try:
+        while len(body) <= LIVEKIT_MAX_RESPONSE_BYTES:
+            if time.perf_counter() >= deadline:
+                raise requests.Timeout("the LiveKit check ran out of time")
+            chunk = raw.read1(LIVEKIT_READ_CHUNK_BYTES, decode_content=True)
+            if not chunk:
+                break
+            body.extend(chunk)
+    except urllib3.exceptions.HTTPError as exc:
+        raise requests.ConnectionError(
+            f"reading the LiveKit answer failed ({type(exc).__name__})"
+        ) from exc
+    return bytes(body)
+
+
 def _livekit_call(
     base: str,
     headers: Mapping[str, str],
@@ -266,6 +297,7 @@ def _livekit_call(
         timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
         allow_redirects=False,
         stream=True,
+        hooks={"response": _stop_at_redirect},
     )
     try:
         if 300 <= response.status_code < 400:
@@ -273,10 +305,7 @@ def _livekit_call(
                 f"LiveKit redirected (HTTP {response.status_code})", response=response
             )
         response.raise_for_status()
-        content = (
-            response.raw.read(LIVEKIT_MAX_RESPONSE_BYTES + 1, decode_content=True)
-            or b""
-        )
+        content = _livekit_body(response.raw, deadline)
         if len(content) > LIVEKIT_MAX_RESPONSE_BYTES:
             raise LiveKitUnreadable("the response is larger than 1 MiB")
         listing = json.loads(content) if content else {}

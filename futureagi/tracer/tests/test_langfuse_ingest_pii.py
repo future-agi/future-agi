@@ -264,8 +264,9 @@ def test_score_value_is_redacted_when_it_is_a_string(monkeypatch):
     assert [s["value"] for s in redacted["scores"]] == [f"escalated by {TOKEN}", 0.9]
 
 
-# A value that is wholly one base64 data URI of an image (48 bytes, so the
-# payload needs no padding).
+# A value that is wholly one base64 data URI of a PNG image: its bytes start
+# with the PNG signature, which a payload must carry to be kept as media (48
+# bytes, so the payload needs no padding).
 MEDIA_BYTES = b"\x89PNG\r\n\x1a\n" * 6
 MEDIA_URI = "data:image/png;base64," + base64.b64encode(MEDIA_BYTES).decode("ascii")
 # Text after a data URI prefix: scanned like any other text.

@@ -517,6 +517,16 @@ def _check_static_threshold(
     return alert_type
 
 
+def percentage_change_threshold(
+    historical_mean: float, percent: float, sign: int
+) -> float:
+    """The value ``percent``% above (sign 1) or below (sign -1) the previous
+    period's mean. ``abs`` keeps a rise above and a fall below a negative mean.
+    A zero mean gives a threshold of zero: any move off a clean baseline in
+    the monitored direction breaches it (0 errors before, errors now)."""
+    return historical_mean + sign * abs(historical_mean) * percent / 100
+
+
 def _check_percentage_change_threshold(
     monitor: UserAlertMonitor,
     current_value: float,
@@ -543,18 +553,17 @@ def _check_percentage_change_threshold(
     op = monitor.threshold_operator
     sign = 1 if op == ComparisonOperatorChoices.GREATER_THAN else -1
 
-    critical_dev = historical_stddev * (
-        1 + (monitor.critical_threshold_value or 0) / 100
-    )
-    warning_dev = historical_stddev * (1 + (monitor.warning_threshold_value or 0) / 100)
-
     critical_threshold = (
-        (historical_mean + sign * critical_dev)
+        percentage_change_threshold(
+            historical_mean, monitor.critical_threshold_value, sign
+        )
         if monitor.critical_threshold_value is not None
         else None
     )
     warning_threshold = (
-        (historical_mean + sign * warning_dev)
+        percentage_change_threshold(
+            historical_mean, monitor.warning_threshold_value, sign
+        )
         if monitor.warning_threshold_value is not None
         else None
     )
@@ -578,7 +587,7 @@ def _check_percentage_change_threshold(
             f"Metric '{monitor.name}' for project '{monitor.project.name}' "
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val:.2f}) based on historical data "
-            f"(mean: {historical_mean:.2f}, stddev: {historical_stddev:.2f})."
+            f"(previous period mean: {historical_mean:.2f})."
         )
         _handle_alert_trigger(
             monitor,

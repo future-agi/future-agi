@@ -105,6 +105,7 @@ export function Field({
   mono,
   multiline,
   minRows = 2,
+  disabled,
   value,
   onChange,
   placeholder,
@@ -130,6 +131,7 @@ export function Field({
       <TextField
         fullWidth
         size="small"
+        disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -169,6 +171,7 @@ Field.propTypes = {
   mono: PropTypes.bool,
   multiline: PropTypes.bool,
   minRows: PropTypes.number,
+  disabled: PropTypes.bool,
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
   placeholder: PropTypes.string,

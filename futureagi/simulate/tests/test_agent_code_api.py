@@ -1,6 +1,6 @@
-"""The code of a version: tree, file and changes over its stored archive; the host
-is never contacted, paths outside the archive are refused, big and binary files
-answer their kind and no content."""
+"""The code of a version: tree, file and changes over its stored archive; a commit
+no build stored is fetched once, paths outside the archive are refused, big and
+binary files answer their kind and no content."""
 
 import io
 import tarfile
@@ -15,6 +15,7 @@ from simulate.services.agent_code import MAX_FILE_BYTES
 from simulate.services.code_archives import store_commit_archive
 from simulate.services.harness_agent_versions import create_agent_version
 from simulate.services.harness_github import GitHubResponse
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _source
 
@@ -86,6 +87,9 @@ def _version(agent, *, commit, parent=None, subfolder="agents/support"):
         agent_payload={"connector": "auto", "config": {}},
         trigger=Trigger.CONNECT if parent is None else Trigger.SYNC,
     )
+
+
+_ACQUIRE = "simulate.services.hosted_harness_gateway.acquire_source_archive"
 
 
 def _url(agent, version, leaf):
@@ -216,11 +220,103 @@ def test_a_stored_archive_that_cannot_be_read_is_unavailable(
     _stored(agent, "a", FIRST)
     version = _version(agent, commit="a")
     storage.objects.clear()
+    down = HostedHarnessError(
+        "github_clone_failed", "timed out", status_code=502, retryable=True
+    )
 
-    response = auth_client.get(_url(agent, version, "tree"))
+    with patch(_ACQUIRE, side_effect=down):
+        response = auth_client.get(_url(agent, version, "tree"))
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "archive_unavailable"
+
+
+def test_a_commit_no_build_stored_is_fetched_once_and_kept(
+    auth_client,
+    organization,
+    storage,
+    agent,  # noqa: F811
+):
+    version = _version(agent, commit="a")
+
+    def fetch(organization_id, workspace_id, source, *, label):
+        body = _archive(FIRST)
+        store_commit_archive(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            repository=source["repository"],
+            commit_sha=source["commit_sha"],
+            body=body,
+        )
+        return body, source["commit_sha"]
+
+    with patch(_ACQUIRE, side_effect=fetch) as acquire:
+        first = auth_client.get(_url(agent, version, "tree"))
+        again = auth_client.get(
+            _url(agent, version, "file"), {"path": "agents/support/agent.py"}
+        )
+
+    assert first.status_code == status.HTTP_200_OK, first.content
+    assert again.status_code == status.HTTP_200_OK, again.content
+    assert acquire.call_count == 1
+    _, workspace_id, source = acquire.call_args.args
+    assert workspace_id == agent.workspace_id
+    assert source["kind"] == "github"
+    assert source["commit_sha"] == "a" * 40
+
+
+def test_a_commit_gone_from_github_is_not_kept_and_not_retried(
+    auth_client,
+    organization,
+    storage,
+    agent,  # noqa: F811
+):
+    version = _version(agent, commit="a")
+    gone = HostedHarnessError("github_ref_not_found", "not a commit", status_code=422)
+
+    with patch(_ACQUIRE, side_effect=gone):
+        response = auth_client.get(_url(agent, version, "tree"))
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json()["code"] == "code_not_kept"
+
+
+def test_a_private_repository_without_its_connection_says_so(
+    auth_client,
+    organization,
+    storage,
+    agent,  # noqa: F811
+):
+    version = _version(agent, commit="a")
+    disconnected = HostedHarnessError(
+        "github_installation_not_connected", "Connect GitHub", status_code=422
+    )
+
+    with patch(_ACQUIRE, side_effect=disconnected):
+        response = auth_client.get(_url(agent, version, "tree"))
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == "github_installation_not_connected"
+
+
+def test_compare_fetches_the_older_commit_no_build_stored(
+    auth_client,
+    organization,
+    storage,
+    agent,  # noqa: F811
+):
+    _stored(agent, "b", SECOND)
+    first = _version(agent, commit="a")
+    second = _version(agent, commit="b", parent=first)
+
+    with patch(_ACQUIRE, return_value=(_archive(FIRST), "a" * 40)) as acquire:
+        response = auth_client.get(
+            _url(agent, second, "compare"), {"against": str(first.id)}
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert acquire.call_count == 1
+    assert acquire.call_args.args[2]["commit_sha"] == "a" * 40
 
 
 def test_changes_compare_with_the_previous_version_within_the_folder(
@@ -330,14 +426,16 @@ def test_another_workspace_connecting_the_same_commit_reads_none_of_its_code(
         )
     assert connected.status_code == status.HTTP_201_CREATED, connected.content
     body = connected.json()
-    response = auth_client.get(
-        f"/simulate/agent-definitions/{body['agent_id']}/versions/"
-        f"{body['version_id']}/code/file/",
-        {"path": "agents/support/agent.py"},
-    )
+    theirs = _archive({**FIRST, "agents/support/agent.py": "print('theirs')\n"})
+    with patch(_ACQUIRE, return_value=(theirs, "a" * 40)) as acquire:
+        response = auth_client.get(
+            f"/simulate/agent-definitions/{body['agent_id']}/versions/"
+            f"{body['version_id']}/code/file/",
+            {"path": "agents/support/agent.py"},
+        )
 
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.json()["code"] == "archive_unavailable"
+    assert acquire.call_args.args[1] == other.id
+    assert response.status_code == status.HTTP_200_OK, response.content
     assert b"return 'hi'" not in response.content
 
 

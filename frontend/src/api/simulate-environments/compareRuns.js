@@ -101,6 +101,19 @@ export function mapCompareRun(raw) {
       wholeRun.pass_rate == null ? null : Math.round(wholeRun.pass_rate),
     measured: wholeRun.measured ?? 0,
     passed: wholeRun.outcomes?.passed ?? 0,
+    // Scenarios that passed every trial, over the scenarios compared: the run
+    // page's number. Null from a server that only counts calls.
+    scenarioPassRate:
+      raw?.scenario_pass_rate == null
+        ? null
+        : Math.round(raw.scenario_pass_rate),
+    scenarioCounts: raw?.scenario_result_counts ?? null,
+    // Must-pass cases this run failed; a failure blocks a release.
+    mustPassFailed: Array.isArray(ex.must_pass_failed)
+      ? ex.must_pass_failed
+      : [],
+    // Trials per scenario this run asked for.
+    trials: ex.trials ?? null,
     statusCounts: raw?.status_counts ?? {},
     histograms: raw?.histograms ?? {},
   };
@@ -144,6 +157,16 @@ export function mapCallDiff(diff) {
 export function mapCompareResponse(data) {
   const evalColumns = data?.evaluation_columns ?? [];
   const runs = (data?.runs ?? []).map(mapCompareRun);
+  const mapCalls = (calls) =>
+    Object.fromEntries(
+      runs.map((run) => [
+        run.id,
+        (calls?.[run.id] ?? []).map((call) => ({
+          ...mapCallRow(call, evalColumns),
+          diff: mapCallDiff(call.diff),
+        })),
+      ]),
+    );
   const rows = (data?.rows ?? []).map((row) => ({
     rowId: row.row_id,
     trialIndex: row.trial_index ?? null,
@@ -157,15 +180,30 @@ export function mapCompareResponse(data) {
     editedRunIds: row.edited_run_ids ?? [],
     // Runs pinned to a scenario version unlike the baseline: not checkable.
     unverifiedRunIds: row.unverified_run_ids ?? [],
-    calls: Object.fromEntries(
-      runs.map((run) => [
-        run.id,
-        (row.calls?.[run.id] ?? []).map((call) => ({
-          ...mapCallRow(call, evalColumns),
-          diff: mapCallDiff(call.diff),
-        })),
-      ]),
-    ),
+    // A scenario row's lines are its first trial's calls; a trial row's are
+    // its own.
+    calls: mapCalls(row.calls ?? row.trials?.[0]?.calls),
+    // On a scenario row: each run's result across its trials, and the trials
+    // in order with each run's call. Null on a trial row.
+    results: row.results
+      ? Object.fromEntries(
+          Object.entries(row.results).map(([id, result]) => [
+            id,
+            {
+              result: result.result,
+              trialsPassed: result.trials_passed ?? null,
+              trialsRun: result.trials_run ?? null,
+              cause: result.cause ?? null,
+            },
+          ]),
+        )
+      : null,
+    trials: row.trials
+      ? row.trials.map((trial) => ({
+          trialIndex: trial.trial_index,
+          calls: mapCalls(trial.calls),
+        }))
+      : null,
   }));
   const groups = (data?.groups ?? []).map((g) => ({
     key: g.key,
@@ -188,6 +226,8 @@ export function mapCompareResponse(data) {
     facets: data?.facets ?? {},
     levelLabels: data?.level_labels ?? {},
     changedCount: data?.changed_count ?? 0,
+    // Scenarios by result for the chips; null while the server counts calls.
+    scenarioStatusCounts: data?.scenario_status_counts ?? null,
     count: data?.count ?? 0,
     page: data?.page ?? 1,
     pageSize: data?.page_size ?? COMPARE_PAGE_SIZE,

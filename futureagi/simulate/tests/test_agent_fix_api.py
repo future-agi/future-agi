@@ -52,6 +52,7 @@ from simulate.serializers.agent_fix import (
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
 from simulate.services.harness_environment import (
@@ -139,6 +140,18 @@ def browser_client(api_client, user, workspace):
     client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {token}"
     yield client
     client.stop_workspace_injection()
+
+
+def _approve_models(source_run, models):
+    """Allow ``models`` on ``source_run``'s agent Constraints for tests exercising allowed_models."""
+    agent = source_run.agent_version.agent_definition
+    set_epoch_constraints(
+        agent,
+        {
+            "surfaces": ["prompt", "tools"],
+            "model": {"mode": "approved", "approved": list(models)},
+        },
+    )
 
 
 def _armed(fix_run, *, expires_in=timedelta(hours=1)):
@@ -1156,6 +1169,7 @@ class TestUserApi:
         assert brief["request"]["protected_scenario_keys"] == [KEYS[1]]
 
     def test_a_fix_reads_back_what_it_is_held_to(self, auth_client, source_run):
+        _approve_models(source_run, ["model-a", "model-b"])
         response = auth_client.post(
             f"{BASE}/",
             _launch_body(
@@ -1345,15 +1359,20 @@ class TestUserApi:
         assert options["environment"]["id"] == str(environment.id)
         assert options["agent"]["kind"] == "github"
         assert options["agent"]["version_id"] == str(source_run.agent_version_id)
+        assert options["agent"]["id"] == str(
+            environment.agent_version.agent_definition_id
+        )
+        # Missing Constraints default safely to Prompt and Tools only.
         assert [(one["id"], one["allowed"]) for one in options["surfaces"]] == [
             ("prompt", True),
             ("tools", True),
-            ("settings", True),
-            ("code", True),
+            ("settings", False),
+            ("code", False),
         ]
         # A GitHub agent is not traced: no model it called can be seen.
         assert options["defaults"] == {
-            "surfaces": ["prompt"],
+            "surfaces": ["prompt", "tools"],
+            "locked_paths": [],
             "budget_credits": 1500,
             "max_minutes": 180,
             "allowed_models": [],
@@ -1395,6 +1414,8 @@ class TestUserApi:
     def test_a_constraint_out_of_bounds_starts_nothing(
         self, auth_client, source_run, field, refused, taken
     ):
+        if field == "allowed_models":
+            _approve_models(source_run, taken)
         bad = auth_client.post(
             f"{BASE}/", _launch_body(source_run, **{field: refused}), format="json"
         )
@@ -1430,6 +1451,7 @@ class TestUserApi:
         ) == (True, True)
 
     def test_a_launch_keeps_the_constraints_it_was_given(self, auth_client, source_run):
+        _approve_models(source_run, ["gpt-5-mini"])
         response = auth_client.post(
             f"{BASE}/",
             _launch_body(

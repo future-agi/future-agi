@@ -30,6 +30,7 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders.trace_detail import (
     TraceDetailHandlerV2,
+    _cycle_cut_span_ids,
     retrieve_trace_detail_ch,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
@@ -100,11 +101,15 @@ class _ChainAnalytics:
         return _FakeResult([])
 
 
-def _v2_chain_result(depth):
-    analytics = _ChainAnalytics(_chain_rows(depth))
+def _v2_rows_result(rows):
+    analytics = _ChainAnalytics(rows)
     with ExitStack() as stack:
         _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
         return retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+
+def _v2_chain_result(depth):
+    return _v2_rows_result(_chain_rows(depth))
 
 
 def _entries(observation_spans):
@@ -281,6 +286,49 @@ def test_v1_handler_returns_deep_chain():
     _assert_chain(result, depth)
     body = TraceDetailJSONRenderer().render(_envelope(result))
     assert _digest(body) == _digest(_chain_oracle(_envelope(result)))
+
+
+# --------------------------------------------------------------------------- #
+# Parent-link loops
+# --------------------------------------------------------------------------- #
+def test_cycle_cut_span_ids_picks_one_span_per_loop():
+    parents = {"A": "B", "B": "A", "C": "C", "D": "A", "E": None, "F": "GONE"}
+    assert _cycle_cut_span_ids(parents) == {"A", "C"}
+
+
+@pytest.mark.parametrize(
+    ("parents", "error_id", "top_level"),
+    [
+        # A root and its linked child, both OK: the passing control.
+        ({"S1": None, "S2": "S1"}, None, 1),
+        # A parent that was never stored stays listed with the orphans.
+        ({"S1": None, "S2": "GONE"}, "S2", 2),
+        # An ERROR span that names itself as its parent.
+        ({"S1": None, "S2": "S2"}, "S2", 2),
+        # A two-span ring holding the ERROR span, with a child below it.
+        ({"S1": None, "S2": "S3", "S3": "S2", "S4": "S3"}, "S3", 2),
+    ],
+)
+def test_v2_handler_lists_every_stored_span_once(parents, error_id, top_level):
+    rows = [
+        _root_span_row(
+            id=span_id,
+            parent_span_id=parent_id,
+            status="ERROR" if span_id == error_id else "OK",
+            start_time=_START + timedelta(microseconds=index),
+        )
+        for index, (span_id, parent_id) in enumerate(parents.items())
+    ]
+    result = _v2_rows_result(rows)
+    entries = list(_entries(result["observation_spans"]))
+    span_ids = sorted(entry["observation_span"]["id"] for entry in entries)
+    assert span_ids == sorted(parents)
+    assert all("_parent_id" not in entry for entry in entries)
+    assert len(result["observation_spans"]) == top_level
+    assert result["summary"]["total_spans"] == len(parents)
+    assert result["summary"]["error_count"] == (0 if error_id is None else 1)
+    assert result["trace"]["error"] is (error_id is not None)
+    assert len(result["graph"]["nodes"]) == len(parents)
 
 
 # --------------------------------------------------------------------------- #

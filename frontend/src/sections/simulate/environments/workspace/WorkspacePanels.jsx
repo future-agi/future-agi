@@ -4,7 +4,9 @@ import { Alert, Box, IconButton, Stack, Tab, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
 import { paths } from "src/routes/paths";
+import { BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
 import OverviewPanel from "./overview/OverviewPanel";
@@ -44,6 +46,16 @@ import {
 // `counts={null}` then. A deep-linked
 // run detail is a full page (the workspace early-returns the Outlet), so the
 // panels never host the run detail themselves.
+function toWorldSlug(value) {
+  const slug = String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^[^a-z]+/, "")
+    .replace(/_+/g, "_")
+    .replace(/_+$/, "");
+  return /^[a-z][a-z0-9_]*$/.test(slug) ? slug : undefined;
+}
+
 export default function WorkspacePanels({
   env,
   // The client store as the workspace holds it — what every panel reads.
@@ -143,9 +155,7 @@ export default function WorkspacePanels({
   // The rail's groups, each with the views it can show right now.
   const groups = WORKSPACE_TAB_GROUPS.map((g) => ({
     ...g,
-    kids: g.children
-      .map((id) => tabs.find((t) => t.id === id))
-      .filter(Boolean),
+    kids: g.children.map((id) => tabs.find((t) => t.id === id)).filter(Boolean),
   })).filter((g) => g.kids.length);
   const activeGroup =
     groups.find((g) => g.kids.some((t) => t.id === current.id)) || null;
@@ -196,6 +206,29 @@ export default function WorkspacePanels({
       : env?.buildStatus === BUILD_STATUS.FAILED
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
+
+  const handleReinspectImage = resolveContainerImageWorldsEnabled()
+    ? (containerImage, currentEnv) => {
+        const rawName =
+          currentEnv?.composition?.environment?.at?.(-1)?.name ||
+          currentEnv?.name ||
+          "";
+        const worldName = toWorldSlug(rawName);
+        navigate(
+          `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=container-image`,
+          {
+            state: {
+              initialContainerImage: {
+                ...(worldName ? { worldName } : {}),
+                ...(containerImage?.runtime
+                  ? { runtime: containerImage.runtime }
+                  : {}),
+              },
+            },
+          },
+        );
+      }
+    : undefined;
 
   const renderBody = () => {
     const wait = tabWaits[current.id];
@@ -300,6 +333,7 @@ export default function WorkspacePanels({
             env={env}
             envState={serverEnvState}
             onGo={go}
+            onReinspectImage={handleReinspectImage}
             agentConnected={!!envState?.agent}
             locked={locked}
             counts={overviewCounts}

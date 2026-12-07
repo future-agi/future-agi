@@ -5,7 +5,7 @@ import asyncio
 import subprocess
 import uuid
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from django.utils import timezone
@@ -16,11 +16,12 @@ from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.models import HostedHarnessJob
 from simulate.selectors.held_back import person_failure_message
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, request_cancellation
 from simulate.services.hosted_harness_gateway import github_checkout, run_git
 from simulate.temporal.activities import hosted_harness_gateway as activities
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
+    HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
@@ -171,6 +172,20 @@ def test_the_launch_activity_ends_a_refused_source_at_once(organization, workspa
             "retryable": False,
         },
     )
+
+
+# The activities query on their own connection, which sees only committed rows.
+@pytest.mark.django_db(transaction=True)
+def test_the_launch_activity_does_not_retry_a_stopped_launch(organization, workspace):
+    from simulate.services.hosted_harness import LaunchStopped
+
+    job = _job(organization, workspace)
+
+    with _launch_raising(LaunchStopped()), pytest.raises(ApplicationError) as raised:
+        asyncio.run(activities.launch_hosted_harness_job(_launch_input(str(job.id))))
+
+    assert raised.value.non_retryable is True
+    assert raised.value.type == "launch_stopped"
 
 
 # The activities query on their own connection, which sees only committed rows.
@@ -329,6 +344,40 @@ def test_the_recorded_failure_is_the_launchs_own_cause(organization, workspace):
         "retryable": False,
     }
     assert person_failure_message(job.failure) == job.failure["message"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pre_attempt_stop_wins_over_launch_failure(
+    organization, workspace, monkeypatch
+):
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider", lambda: None
+    )
+    job = _job(organization, workspace)
+    request_cancellation(job, "user_canceled")
+
+    recovery = asyncio.run(
+        activities.record_hosted_harness_launch_failure(
+            HostedHarnessLaunchFailureInput(job_id=str(job.id))
+        )
+    )
+
+    job.refresh_from_db()
+    assert recovery.state == job.state == HostedHarnessJob.State.CANCELED
+    assert recovery.attempt_id is None
+    assert job.terminal_at is not None
+    assert job.failure is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["cleaning_up", "retry_wait"])
+async def test_cancel_activity_keeps_waiting_for_a_terminal_job(monkeypatch, state):
+    monkeypatch.setattr(activities, "_run_db", AsyncMock(return_value=state))
+    outcome = await activities.cancel_hosted_harness_attempt(
+        HostedHarnessAttemptInput(attempt_id="attempt-1")
+    )
+    assert not outcome.done
+    assert outcome.state == state
 
 
 # The platform's own refusal (an image without the sandbox SDK) is infrastructure, but

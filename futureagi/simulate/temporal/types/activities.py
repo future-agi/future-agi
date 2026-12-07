@@ -427,6 +427,7 @@ class UpdateCallStatusInput:
     call_id: str
     status: str  # PENDING, REGISTERED, ONGOING, COMPLETED, FAILED, CANCELLED
     test_execution_id: str | None = None  # If provided, marks TestExecution as RUNNING
+    result_storage_error: str | None = None
 
 
 @dataclass
@@ -848,6 +849,7 @@ class FetchAndPersistCallResultInput:
     end_reason: str | None = None
     provider_data: dict[str, Any] = field(default_factory=dict)
     provider_config: dict[str, Any] = field(default_factory=dict)
+    allow_missing_provider_data: bool = False  # Only for failure/cancellation cleanup.
 
 
 @dataclass

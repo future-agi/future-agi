@@ -202,7 +202,7 @@ export default function CodeCard({ agentId, versionId, versionLabel }) {
                   sx={{ p: 2, typography: "s2", color: "text.secondary" }}
                   data-testid="file-viewer-error"
                 >
-                  {`Couldn't load this file: ${errorMessage(file.error) || "the request failed."}`}
+                  {`Couldn't load this file: ${errorMessage(file.error, "the request failed.")}`}
                 </Typography>
               ) : selected &&
                 !file.isPending &&

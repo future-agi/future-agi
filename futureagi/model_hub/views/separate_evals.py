@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -7320,7 +7320,14 @@ class EvalPlayGroundAPIView(APIView):
                     ),
                 },
             )
+            # Checked before the session mapping, which reads the template.
+            try:
+                eval_template = _get_accessible_eval_template(template_id, org)
+            except EvalTemplate.DoesNotExist:
+                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
+                from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
@@ -7337,19 +7344,42 @@ class EvalPlayGroundAPIView(APIView):
                 # ``_resolve_session_path`` (``traces`` branch) can re-derive the
                 # session's trace set from CH spans (the dead ``Trace.session`` FK
                 # is None post-flip). Absent → 400, preserving the old contract.
-                _map_fields = resolve_session_fields([_session_id]).get(
-                    str(_session_id)
+                # Same org check as the session_context branch above: a session
+                # whose project is outside ``org`` is treated as absent.
+                # Pinned to the org's projects, as the span_id branch is. An
+                # empty list would add no filter, so it answers "not found".
+                _map_org_project_ids = [
+                    str(p)
+                    for p in Project.objects.filter(organization=org).values_list(
+                        "id", flat=True
+                    )
+                ]
+                if not _map_org_project_ids:
+                    return self._gm.bad_request(f"Session {_session_id} not found")
+                _map_fields = resolve_session_fields(
+                    [_session_id], project_ids=_map_org_project_ids
+                ).get(str(_session_id))
+                _map_project_id = (
+                    cast("str | None", _map_fields.get("project_id"))
+                    if _map_fields
+                    else None
                 )
-                if _map_fields is None:
+                if _map_fields is None or not (
+                    _map_project_id
+                    and Project.objects.filter(
+                        id=_map_project_id, organization=org
+                    ).exists()
+                ):
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
-                    name=(
+                    name=cast(
+                        "str | None",
                         _map_fields["display_name"]
-                        or _map_fields["external_session_id"]
+                        or _map_fields["external_session_id"],
                     ),
                     bookmarked=bool(_map_fields["bookmarked"]),
-                    project_id=_map_fields["project_id"],
+                    project_id=_map_project_id,
                 )
                 try:
                     resolved_session_mapping = _process_session_mapping(
@@ -7373,6 +7403,7 @@ class EvalPlayGroundAPIView(APIView):
                 _merged.update(mapping or {})
                 mapping = _merged
 
+            _hosted_ce = None
             if call_context is None and _call_id:
                 try:
                     from simulate.models.test_execution import (
@@ -7456,6 +7487,10 @@ class EvalPlayGroundAPIView(APIView):
                         return self._gm.bad_request(
                             "The selected simulation call is unavailable."
                         )
+                    from simulate.services.harness_call_context import is_harness_call
+
+                    if is_harness_call(_ce):
+                        _hosted_ce = _ce
                 except Exception as _e:
                     logger.warning(f"Failed to fetch call {_call_id}: {_e}")
                     return self._gm.bad_request(
@@ -7468,11 +7503,6 @@ class EvalPlayGroundAPIView(APIView):
                     not isinstance(config_params, dict) or not config_params
                 ) and isinstance(top_level_params, dict):
                     runtime_config["params"] = top_level_params
-
-            try:
-                eval_template = _get_accessible_eval_template(template_id, org)
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
             from model_hub.utils.jev_templates import validate_jev_binding
 
@@ -7491,6 +7521,16 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
+
+            # A hosted harness call with call context on gets the context its evals get at run time; unticked, or any
+            # other call, keeps the context above.
+            if _hosted_ce is not None:
+                from simulate.services.harness_call_context import call_context_for
+
+                call_context = (
+                    call_context_for(_hosted_ce, runtime_config, eval_template, model)
+                    or call_context
+                )
 
             try:
                 # Run the evaluation with the provided config

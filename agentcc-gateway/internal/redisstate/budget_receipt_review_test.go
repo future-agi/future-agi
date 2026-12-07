@@ -198,10 +198,10 @@ func TestReviewPersistedCounterRegainsPeriodTTL(t *testing.T) {
 }
 
 // Budget keys must differ between periods even when the periods start on the
-// same date: daily and monthly on the 1st, daily and weekly on a Monday, and
-// any period name the store does not recognise versus monthly.
+// same date: daily and monthly on the 1st, daily and weekly on a Monday. A
+// period name the store does not recognise is tracked as monthly, so it shares
+// the monthly key (see TestBudgetKeyPeriodFormat).
 func TestBudgetKeysDifferAcrossPeriodsOnSharedStartDates(t *testing.T) {
-	t.Skip("known bug: budget keys omit the period name, so periods that start on the same date share one counter; remove this skip with the fix")
 	for _, tc := range []struct {
 		name   string
 		at     time.Time
@@ -210,12 +210,60 @@ func TestBudgetKeysDifferAcrossPeriodsOnSharedStartDates(t *testing.T) {
 	}{
 		{"daily and monthly on the 1st", time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), "daily", "monthly"},
 		{"daily and weekly on a Monday", time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC), "daily", "weekly"},
-		{"unknown period and monthly", time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC), "fortnightly", "monthly"},
+		{"weekly and monthly on a Monday the 1st", time.Date(2027, 2, 1, 12, 0, 0, 0, time.UTC), "weekly", "monthly"},
 	} {
 		store := &BudgetStore{prefix: "test:"}
 		store.at = tc.at
 		if a, b := store.budgetKey("org", "org", "", tc.period), store.budgetKey("org", "org", "", tc.other); a == b {
 			t.Errorf("%s: %s and %s budgets share key %q", tc.name, tc.period, tc.other, a)
+		}
+	}
+}
+
+// Each period keeps its own counter and TTL at every pinned date, including
+// the dates on which period starts coincide.
+func TestBudgetPeriodsDoNotShareHash(t *testing.T) {
+	c, b, _ := receiptReviewStore(t)
+	ctx := context.Background()
+	amounts := map[string]float64{"daily": 1, "weekly": 2, "monthly": 4, "total": 8}
+	for i, d := range budgetKeyDates {
+		s := *b
+		s.at = d.at
+		// One scope per date: weekly, monthly and total counters correctly
+		// carry over between dates that fall in the same period.
+		scope := fmt.Sprintf("scope-%d", i)
+		for _, period := range budgetKeyPeriods {
+			if _, ok := s.RecordSpend("org1", "key", scope, period, "m", amounts[period]); !ok {
+				t.Fatalf("%s: record %s spend", d.name, period)
+			}
+		}
+		for _, period := range budgetKeyPeriods {
+			total, perModel, ok := s.GetSpend("org1", "key", scope, period)
+			if !ok || math.Abs(total-amounts[period]) > 1e-9 || math.Abs(perModel["m"]-amounts[period]) > 1e-9 {
+				t.Errorf("%s: %s spend=%v model=%v ok=%v, want %v", d.name, period, total, perModel["m"], ok, amounts[period])
+			}
+			ttl, err := c.Redis().TTL(ctx, s.budgetKey("org1", "key", scope, period)).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if period == "total" {
+				if ttl != -1 {
+					t.Errorf("%s: total counter ttl=%s, want no expiry", d.name, ttl)
+				}
+			} else if ttl <= 0 || ttl > budgetTTL(period) {
+				t.Errorf("%s: %s counter ttl=%s, want within its %s period TTL", d.name, period, ttl, budgetTTL(period))
+			}
+		}
+		// One operation recorded on two periods is applied to each, because
+		// each counter is a separate receipt field.
+		op := s.WithOperation("op:"+scope, d.at)
+		for _, period := range []string{"daily", "monthly"} {
+			if _, ok := op.RecordSpend("org1", "key", scope, period, "m", 0.5); !ok {
+				t.Fatalf("%s: record %s operation", d.name, period)
+			}
+			if total, _, ok := s.GetSpend("org1", "key", scope, period); !ok || math.Abs(total-(amounts[period]+0.5)) > 1e-9 {
+				t.Errorf("%s: %s spend after operation=%v ok=%v, want %v", d.name, period, total, ok, amounts[period]+0.5)
+			}
 		}
 	}
 }

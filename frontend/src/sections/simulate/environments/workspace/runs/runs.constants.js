@@ -100,6 +100,21 @@ export const STATUS_META = {
   cancelled: { role: "neutral", label: "Cancelled" },
 };
 
+// A scenario's result across its trials, as the server rolls it up: passed
+// only when every scored trial passed, flaky when they disagree. Flaky is
+// warning, never danger.
+export const SCENARIO_RESULT_META = {
+  passed: { role: "success", label: "Passed" },
+  flaky: { role: "warning", label: "Flaky" },
+  failed: { role: "danger", label: "Failed" },
+  running: { role: "info", label: "Running" },
+  not_scored: { role: "neutral", label: "Not scored" },
+  not_run: { role: "neutral", label: "Not run" },
+};
+
+// Trial dots past this many fold into "+N"; the hover still lists every trial.
+export const MAX_TRIAL_DOTS = 10;
+
 // A category colour from the design system's data palette
 // (theme.palette.data, 8 colours), wrapped by index. Used for run identity and
 // eval series, which are categories rather than statuses.

@@ -9,6 +9,7 @@ on:
     branches: [dev, main]
 
 permissions:
+  contents: read
   pull-requests: read
 
 concurrency:
@@ -28,7 +29,25 @@ jobs:
       !startsWith(github.head_ref, 'release-please--') &&
       !(github.head_ref == 'dev' && github.base_ref == 'main')
     steps:
+      # release-please writes CHANGELOG.md on its release-please-- branches,
+      # which skip this job. A hand edit anywhere else conflicts with every
+      # later pull request that edits the file. A back-merge of main brings
+      # main's copy, so the file may change only to main's current copy.
+      - name: CHANGELOG.md changes only through release-please
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          changed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+            --jq '.[] | select(.filename == "CHANGELOG.md" or .previous_filename == "CHANGELOG.md") | "\(.status) \(.filename) \(.sha)"')
+          [[ -z $changed ]] && exit 0
+          main=$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=main" --jq .sha)
+          [[ $changed == "modified CHANGELOG.md $main" ]] && exit 0
+          echo "::error file=CHANGELOG.md::release-please writes CHANGELOG.md. Drop your edit, or on a back-merge take main's copy: git checkout origin/main -- CHANGELOG.md"
+          exit 1
       - uses: amannn/action-semantic-pull-request@e32d7e603df1aa1ba07e981f2a23455dee596825 # v5
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

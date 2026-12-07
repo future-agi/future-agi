@@ -97,3 +97,18 @@ test("failed cohorts upload only short-retention failure screenshots", () => {
   assert.equal(upload.with.path, "${{ steps.suite.outputs.screenshots }}/*.png");
   assert.equal(upload.with["retention-days"], 3);
 });
+
+test("the hosted cohorts are exactly the manifest's, and a merge group starts them all at once", () => {
+  const manifest = JSON.parse(readFileSync(new URL("./skills-coverage.json", import.meta.url), "utf8"));
+  // The registered journeys and the private harnesses run on the journeys worker, not here.
+  const elsewhere = (name) => name.startsWith("campaign-registered-")
+    || ["registered-recovery", "private-harnesses"].includes(name);
+  const hosted = [...jobs.skills.strategy.matrix.include, ...jobs["campaign-executor"].strategy.matrix.include]
+    .map((row) => row.cohort);
+  assert.equal(new Set(hosted).size, hosted.length);
+  assert.deepEqual([...hosted].sort(), Object.keys(manifest).filter((name) => !elsewhere(name)).sort());
+  // A cohort beyond the cap would wait for a free slot and add its whole run to the queue's wall time.
+  const cohorts = jobs.skills.strategy.matrix.include.length;
+  assert.equal(jobs.skills.strategy["max-parallel"],
+    `\${{ github.event_name == 'merge_group' && ${cohorts} || ${Math.ceil(cohorts / 2)} }}`);
+});

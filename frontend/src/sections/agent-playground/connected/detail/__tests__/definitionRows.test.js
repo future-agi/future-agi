@@ -79,6 +79,19 @@ describe("identityRows", () => {
 });
 
 describe("sourceRows", () => {
+  it("shows an old phone agent saved as others as living in Phone", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          { source: "phone" },
+          { config: { provider: "others", contact_number: "+14155550100" } },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("Phone");
+  });
+
   it("reads where a hosted agent lives and what we read it with", () => {
     const rows = byLabel(
       sourceRows(factsOf(agent, version), { isCode: false }),
@@ -166,6 +179,27 @@ describe("sourceRows", () => {
     expect(rows["LiveKit URL"].value).toBe("wss://lk.example.com");
     expect(rows["LiveKit agent"].value).toBe("front-desk");
     expect(rows["LiveKit API key"].value).toBe("APIa...7f");
+  });
+
+  it("adds the LiveKit fields for a LiveKit bridge agent", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          {},
+          {
+            config: {
+              provider: "livekit_bridge",
+              livekit_url: "wss://lk.example.com",
+              livekit_agent_name: "front-desk",
+            },
+          },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("LiveKit");
+    expect(rows["LiveKit URL"].value).toBe("wss://lk.example.com");
+    expect(rows["LiveKit agent"].value).toBe("front-desk");
   });
 });
 

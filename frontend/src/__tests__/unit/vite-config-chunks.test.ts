@@ -54,7 +54,6 @@ describe("vite config vendor chunks", () => {
     "highlight.js",
     "refractor",
     "quill",
-    "react-quill",
     "@mui/x-data-grid",
     "@mui/x-date-pickers",
     "@mui/lab",

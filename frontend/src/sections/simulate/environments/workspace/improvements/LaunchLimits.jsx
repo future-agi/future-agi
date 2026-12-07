@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 
 import CustomTooltip from "src/components/tooltip";
+import Iconify from "src/components/iconify";
 
 import { formatCredits, formatMinutes } from "./fixRunView";
 import { budgetSteps, marginSteps, minuteSteps } from "./launchFormView";
@@ -66,7 +67,16 @@ Row.propTypes = {
 };
 
 // Values typed one at a time, each added by Enter, a comma or leaving the field.
-export function ChipsInput({ values, onChange, label, placeholder, testId }) {
+// Values in `lockedValues` come from the agent's Constraints and stay non-removable.
+export function ChipsInput({
+  values,
+  onChange,
+  label,
+  placeholder,
+  testId,
+  lockedValues = [],
+}) {
+  const lockedSet = new Set(lockedValues);
   const add = (input) => {
     const v = input.value.trim().replace(/,$/, "").trim();
     if (!v) return;
@@ -81,14 +91,39 @@ export function ChipsInput({ values, onChange, label, placeholder, testId }) {
       gap={0.75}
       data-testid={testId}
     >
-      {values.map((p) => (
-        <Chip
-          key={p}
-          size="small"
-          label={p}
-          onDelete={() => onChange(values.filter((x) => x !== p))}
-        />
-      ))}
+      {values.map((p) => {
+        const isLocked = lockedSet.has(p);
+        if (isLocked) {
+          return (
+            <CustomTooltip
+              key={p}
+              title="Protected by this agent's Constraints"
+              size="small"
+              arrow
+            >
+              <Chip
+                size="small"
+                label={p}
+                icon={
+                  <Iconify
+                    icon="solar:lock-keyhole-minimalistic-linear"
+                    width={14}
+                  />
+                }
+                data-testid={`locked-chip-${p}`}
+              />
+            </CustomTooltip>
+          );
+        }
+        return (
+          <Chip
+            key={p}
+            size="small"
+            label={p}
+            onDelete={() => onChange(values.filter((x) => x !== p))}
+          />
+        );
+      })}
       <InputBase
         placeholder={
           values.length ? "Add another, then press Enter" : placeholder
@@ -119,6 +154,7 @@ ChipsInput.propTypes = {
   label: PropTypes.string.isRequired,
   placeholder: PropTypes.string.isRequired,
   testId: PropTypes.string,
+  lockedValues: PropTypes.array,
 };
 
 // The parts of the agent an epoch may change; one the agent can't take says why.

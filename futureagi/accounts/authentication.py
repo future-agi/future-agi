@@ -29,6 +29,7 @@ from rest_framework.response import Response
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
     AuthToken,
     AuthTokenOrigin,
     AuthTokenType,
@@ -1226,7 +1227,10 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
 
 
 def _touch_non_saml_access_token(token_id, user_id, now):
-    """One-query liveness check; even a poisoned cache cannot authorize SAML."""
+    """One-query liveness check; even a poisoned cache cannot authorize SAML.
+
+    A row backing a password reset link is never a session, so it neither
+    passes here nor has its ``last_used_at`` moved forward."""
     return (
         AuthToken.objects.filter(
             id=token_id,
@@ -1238,6 +1242,7 @@ def _touch_non_saml_access_token(token_id, user_id, now):
             - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES),
         )
         .exclude(auth_origin=AuthTokenOrigin.SAML)
+        .exclude(auth_origin=PASSWORD_RESET_ORIGIN)
         .update(last_used_at=now)
         == 1
     )
@@ -1336,6 +1341,10 @@ def decode_token(token: str, *, transport: str = "http"):
         token_id = decrypted_token_obj.get("id")
         if not user_id:
             raise AuthenticationFailed("Invalid user id")
+        # A token minted for one purpose, such as a password reset link, is
+        # not a sign-in and never authenticates a request.
+        if decrypted_token_obj.get("purpose") is not None:
+            raise AuthenticationFailed("Invalid auth token")
 
         now = timezone.now()
         cache_key = f"access_token_{token_id}"
@@ -1382,6 +1391,10 @@ def decode_token(token: str, *, transport: str = "http"):
             .first()
         )
         if token_row is None:
+            raise AuthenticationFailed("Invalid auth token")
+        # The row behind a password reset link only backs that link, whatever
+        # payload names it, so it is refused before its expiry is touched.
+        if token_row["auth_origin"] == PASSWORD_RESET_ORIGIN:
             raise AuthenticationFailed("Invalid auth token")
         if token_row["auth_origin"] == AuthTokenOrigin.SAML:
             credential = validate_saml_credential(

@@ -185,6 +185,34 @@ class TestProductEvents:
 
 
 class TestPostHog:
+    @pytest.mark.parametrize(
+        ("self_hosted", "do_not_track", "analytics", "expected"),
+        [
+            (True, "1", "on", False),
+            (True, "0", "off", False),
+            (True, "0", "on", True),
+            (False, "1", "on", True),
+        ],
+    )
+    def test_opt_out_only_disables_self_hosted_tracker(
+        self,
+        monkeypatch,
+        self_hosted,
+        do_not_track,
+        analytics,
+        expected,
+    ):
+        from analytics.posthog_util import posthog_tracker
+        from tfc.deployment_telemetry import config
+
+        monkeypatch.setattr(posthog_tracker, "client", object())
+        monkeypatch.setattr(config, "is_self_hosted_deployment", lambda: self_hosted)
+        monkeypatch.setenv("DO_NOT_TRACK", do_not_track)
+        monkeypatch.setenv("FUTURE_AGI_ANALYTICS", analytics)
+        monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+
+        assert posthog_tracker.is_enabled is expected
+
     def test_no_key_no_client_no_request_no_noise(
         self, monkeypatch, outbound_calls, fresh_token_notice
     ):

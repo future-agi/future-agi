@@ -7,16 +7,18 @@ import io
 import json
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import OperationalError, connections, transaction
 from django.test import override_settings
 from rest_framework import status
 
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
-from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
+from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
 from tracer.selectors.eval_tasks.row_resolver import resolve_desired_rows
 from tracer.services import instant_eval_rows as rows_service
@@ -1010,6 +1012,122 @@ def test_read_of_another_organizations_run_is_not_found(
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
+@pytest.fixture
+def legacy_task(observe_project, yes_no, fake_view, monkeypatch):
+    """A paused task with one failed answer but no Ask run record yet."""
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda org_id: None)
+    task = EvalTask.objects.create(
+        project=observe_project,
+        run_type=RunType.HISTORICAL,
+        row_type=RowType.SESSIONS,
+        status=EvalTaskStatus.PAUSED,
+    )
+    task.evals.add(yes_no)
+    entry = _answer(task, yes_no, fake_view.ids[0], error=True)
+    EvalLogger.objects.bulk_create([entry])
+    return task
+
+
+def _other_connection(fn):
+    def worker():
+        try:
+            return fn()
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(worker).result(timeout=10)
+
+
+@pytest.fixture
+def delete_project(observe_project, monkeypatch):
+    from tracer.models.project import Project
+    from tracer.services import project_deletion
+
+    monkeypatch.setattr(
+        project_deletion, "publish_project_invalidation", lambda _: None
+    )
+    monkeypatch.setattr(
+        project_deletion, "invalidate_pii_cache_on_commit", lambda _: None
+    )
+
+    def delete():
+        return project_deletion.soft_delete_projects(
+            Project._base_manager.filter(pk=observe_project.pk), "observe"
+        )
+
+    return delete
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("endpoint", "task_only"), [(SUMMARY, False), (ROWS, True), (EXPORT, False)]
+)
+def test_deleted_task_is_not_materialized_on_a_stale_first_read(
+    auth_client, legacy_task, delete_project, monkeypatch, endpoint, task_only
+):
+    load = instant_eval_scale._load
+
+    def load_then_delete(*args):
+        task, error = load(*args)
+        assert task == legacy_task and error is None
+        if task_only:
+            # Task-only deletion must be respected even with a live project.
+            EvalTask.objects.filter(pk=task.pk).update(deleted=True)
+        else:
+            _other_connection(delete_project)
+        return task, error
+
+    monkeypatch.setattr(instant_eval_scale, "_load", load_then_delete)
+    params = {"project_id": legacy_task.project_id, "eval_task_id": legacy_task.pk}
+    assert auth_client.get(endpoint, params).status_code == status.HTTP_404_NOT_FOUND
+    assert not InstantEvalRun.objects.filter(eval_task=legacy_task).exists()
+    assert not InstantEvalRow.objects.filter(task=legacy_task).exists()
+    assert not InstantEvalAnswer.objects.filter(task=legacy_task).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_first_read_syncs_answers_without_holding_the_project_lock(
+    auth_client, legacy_task, delete_project, monkeypatch
+):
+    from tracer.models.project import Project
+    from tracer.services import instant_eval_answers
+
+    locked_while_syncing = []
+
+    def try_deletion_lock():
+        # The rows and the run are committed, and deletion's lock is free.
+        with transaction.atomic():
+            Project._base_manager.select_for_update(no_key=True, nowait=True).get(
+                pk=legacy_task.project_id
+            )
+        locked_while_syncing.append(
+            InstantEvalRow.objects.filter(task=legacy_task).exists()
+            and InstantEvalRun.objects.filter(eval_task=legacy_task).exists()
+        )
+
+    sync = instant_eval_answers.sync_answers
+
+    def sync_under_lock(*args):
+        _other_connection(try_deletion_lock)
+        return sync(*args)
+
+    monkeypatch.setattr(instant_eval_answers, "sync_answers", sync_under_lock)
+    params = {"project_id": legacy_task.project_id, "eval_task_id": legacy_task.pk}
+    assert auth_client.get(ROWS, params).status_code == status.HTTP_200_OK
+    assert locked_while_syncing and all(locked_while_syncing)
+    assert InstantEvalRow.objects.filter(task=legacy_task).count() == 1
+    assert InstantEvalAnswer.objects.filter(task=legacy_task).count() == 1
+    delete_project()
+    assert InstantEvalRun.objects.get(eval_task=legacy_task).cancelled_at is not None
+    # Project deletion keeps the rows and answers behind the soft-deleted
+    # task, which hides them from every read path.
+    assert EvalTask._base_manager.get(pk=legacy_task.pk).deleted is True
+    assert not EvalTask.objects.filter(pk=legacy_task.pk).exists()
+    assert InstantEvalRow.objects.filter(task=legacy_task).count() == 1
+    assert InstantEvalAnswer.objects.filter(task=legacy_task).count() == 1
+
+
 # ─── Control ─────────────────────────────────────────────────────────────────
 @pytest.mark.django_db
 def test_retry_failed_requeues_only_the_failures(
@@ -1033,6 +1151,206 @@ def test_retry_failed_requeues_only_the_failures(
     assert entry.status == EvalEntryStatus.PENDING and entry.error is False
     assert EvalTask.objects.get(id=task.id).status == EvalTaskStatus.PENDING
     assert started[-1][1] == {"replace_existing": True}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("already_prepared", "cancel"), [(False, True), (True, True), (False, False)]
+)
+def test_retry_rechecks_run_after_preflight(
+    auth_client, legacy_task, monkeypatch, already_prepared, cancel
+):
+    from unittest.mock import Mock
+
+    schedule = Mock()
+    monkeypatch.setattr(instant_eval_scale, "_start_workflow_on_commit", schedule)
+    monkeypatch.setattr(
+        "tfc.temporal.eval_tasks.client.signal_pause_eval_task_workflow", lambda _: None
+    )
+
+    def prepare(task):
+        run = instant_eval_scale._prepared_run(task, {}, rate=0.06)
+        instant_eval_scale._ensure_answers(run)
+        return run
+
+    if already_prepared:
+        prepare(legacy_task)
+    calls = _credit_cap(monkeypatch, left=1 if cancel else 0)
+
+    def read_and_maybe_cancel():
+        task = EvalTask.objects.get(pk=legacy_task.pk)
+        run = prepare(task)
+        if cancel:
+            view = instant_eval_scale.InstantEvalControlView()
+            assert view._cancel(None, task, run, {}).status_code == status.HTTP_200_OK
+
+    run_of = instant_eval_scale._run_of
+
+    def preflight(task):
+        run = run_of(task)
+        assert (run is not None) == already_prepared
+        monkeypatch.setattr(instant_eval_scale, "_run_of", run_of)
+        _other_connection(read_and_maybe_cancel)
+        return run
+
+    monkeypatch.setattr(instant_eval_scale, "_run_of", preflight)
+    response = _control(auth_client, legacy_task.project, legacy_task, "retry_failed")
+    if cancel:
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json()["code"] == "instant_eval_cancelled"
+    else:
+        # A newly appeared live run needs its own preflight, including billing.
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert calls == [("jev_evaluator", 0.06)]
+    legacy_task.refresh_from_db()
+    assert legacy_task.status == EvalTaskStatus.PAUSED
+    entry = EvalLogger.objects.get(eval_task_id=str(legacy_task.pk))
+    assert entry.status == EvalEntryStatus.ERRORED and entry.error
+    run = InstantEvalRun.objects.get(eval_task=legacy_task)
+    assert (run.cancelled_at is not None) == cancel
+    assert InstantEvalAnswer.objects.filter(task=legacy_task).count() == 1
+    schedule.assert_not_called()
+
+
+def _quiet_retry(monkeypatch):
+    """Let a retry on the paused legacy task reach its locked block."""
+    from unittest.mock import Mock
+
+    schedule = Mock()
+    monkeypatch.setattr(instant_eval_scale, "_start_workflow_on_commit", schedule)
+    monkeypatch.setattr(
+        "tfc.temporal.eval_tasks.client.signal_pause_eval_task_workflow", lambda _: None
+    )
+    monkeypatch.setattr(
+        instant_eval_scale.InstantEvalControlView,
+        "_stopped_with_rows_left",
+        lambda self, task, run: None,
+    )
+    _credit_cap(monkeypatch, left=1)
+    return schedule
+
+
+@pytest.mark.django_db(transaction=True)
+def test_retry_holds_the_run_and_task_locks_while_it_requeues(
+    auth_client, legacy_task, monkeypatch
+):
+    """A cancel (run lock) or a deletion or first read (task lock) arriving
+    while a retry requeues must wait, not interleave with it."""
+    from tracer.services import instant_eval_answers
+
+    _quiet_retry(monkeypatch)
+    run = instant_eval_scale._prepared_run(legacy_task, {}, rate=0.06)
+    instant_eval_scale._ensure_answers(run)
+    probed = []
+
+    def probe():
+        for lock in (
+            lambda: (
+                InstantEvalRun.objects.select_for_update(nowait=True)
+                .filter(eval_task_id=legacy_task.pk)
+                .first()
+            ),
+            lambda: (
+                EvalTask._base_manager.select_for_update(nowait=True)
+                .filter(pk=legacy_task.pk)
+                .first()
+            ),
+        ):
+            with pytest.raises(OperationalError) as blocked, transaction.atomic():
+                lock()
+            assert blocked.value.__cause__.sqlstate == "55P03"
+        probed.append(True)
+
+    forget = instant_eval_answers.forget_answers
+
+    def forget_under_locks(*args, **kwargs):
+        _other_connection(probe)
+        return forget(*args, **kwargs)
+
+    monkeypatch.setattr(instant_eval_answers, "forget_answers", forget_under_locks)
+    response = _control(auth_client, legacy_task.project, legacy_task, "retry_failed")
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert probed == [True]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_retry_overlapping_a_first_read_neither_deadlocks_nor_loses_the_run(
+    auth_client, legacy_task, monkeypatch
+):
+    """The first read holds the task lock and then inserts a run that
+    references the organization; the retry takes the organization lock and
+    then waits for the task lock. The retry's organization lock must not
+    conflict with that insert's key share, or the two deadlock."""
+    import threading
+    import time
+
+    from accounts.models.organization import Organization
+
+    schedule = _quiet_retry(monkeypatch)
+    reached, go = threading.Event(), threading.Event()
+    reader = {}
+    write_rows = rows_service.write_rows
+
+    def held_write_rows(*args, **kwargs):
+        # Paused here, the first read holds the task lock.
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid()")
+            reader["pid"] = cursor.fetchone()[0]
+        reached.set()
+        assert go.wait(30)
+        return write_rows(*args, **kwargs)
+
+    monkeypatch.setattr(rows_service, "write_rows", held_write_rows)
+
+    def first_read():
+        try:
+            task = EvalTask.objects.get(pk=legacy_task.pk)
+            return instant_eval_scale._prepared_run(task, {}, rate=0.06)
+        finally:
+            connections.close_all()
+
+    def retry():
+        try:
+            return _control(
+                auth_client, legacy_task.project, legacy_task, "retry_failed"
+            )
+        finally:
+            connections.close_all()
+
+    def retry_waits_on_the_first_read():
+        """A backend the first read blocks, holding the organization lock."""
+        with connections["default"].cursor() as cursor:
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity a"
+                " JOIN pg_locks l ON l.pid = a.pid"
+                " WHERE %s = ANY(pg_blocking_pids(a.pid)) AND l.granted"
+                " AND l.relation = to_regclass(%s) AND l.mode = 'RowShareLock')",
+                [reader["pid"], Organization._meta.db_table],
+            )
+            return cursor.fetchone()[0]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reading = pool.submit(first_read)
+        try:
+            assert reached.wait(10)
+            retrying = pool.submit(retry)
+            # Release the first read only once the retry, holding the
+            # organization lock, waits for the task lock the first read holds.
+            deadline = time.monotonic() + 10
+            while not retry_waits_on_the_first_read():
+                assert not retrying.done(), retrying.result().json()
+                assert time.monotonic() < deadline, "the retry never waited"
+                time.sleep(0.05)
+            go.set()
+            response = retrying.result(timeout=10)
+            assert reading.result(timeout=10) is not None
+        finally:
+            go.set()
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert InstantEvalRun.objects.filter(eval_task=legacy_task).count() == 1
+    entry = EvalLogger.objects.get(eval_task_id=str(legacy_task.pk))
+    assert entry.status == EvalEntryStatus.PENDING and not entry.error
+    schedule.assert_called_once()
 
 
 def _half_answered_run(auth_client, observe_project, yes_no, status_):

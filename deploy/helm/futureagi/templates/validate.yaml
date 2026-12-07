@@ -279,6 +279,15 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $cpv := $v.fiCollector.persistence | default dict -}}
+{{- if $cpv.enabled -}}
+{{- $mode := $cpv.accessMode | default "ReadWriteOnce" -}}
+{{- if not (has $mode (list "ReadWriteOnce" "ReadWriteMany")) -}}
+{{- $errors = append $errors (printf "fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $mode) -}}
+{{- else if and (eq $mode "ReadWriteOnce") (or $v.fiCollector.autoscaling.enabled (gt (int $v.fiCollector.replicas) 1)) -}}
+{{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
+{{- end -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

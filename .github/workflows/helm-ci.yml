@@ -41,6 +41,10 @@ name: Helm chart CI
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the kind installs (static and release-tools still run), and marking it
+    # ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [dev, main]
     paths:
       - "deploy/helm/**"
@@ -297,6 +301,8 @@ jobs:
   kind:
     name: install and upgrade on kind (${{ matrix.mode }})
     needs: static
+    # Skipped on a draft pull request's run.
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

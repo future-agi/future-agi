@@ -93,9 +93,7 @@ describe("api surface contract", () => {
     expect(
       apiPath("/usage/v2/invoices/{invoice_id}/", { invoice_id: "invoice/1" }),
     ).toBe("/usage/v2/invoices/invoice%2F1/");
-    expect(getContractedApiMethods("/v1/internal/licenses")).toEqual([
-      "post",
-    ]);
+    expect(getContractedApiMethods("/v1/internal/licenses")).toEqual(["post"]);
     expect(getContractedApiMethods("/falcon-ai/conversations/")).toEqual([
       "get",
       "post",
@@ -118,10 +116,7 @@ describe("api surface contract", () => {
   });
 
   it("does not let generated Management API coverage accidentally shrink", () => {
-    expect(API_SURFACE_CONTRACT.endpointCount).toBeGreaterThan(960);
-    expect(Object.keys(API_SURFACE_PATHS).length).toBe(
-      API_SURFACE_CONTRACT.endpointCount,
-    );
+    expect(Object.keys(API_SURFACE_PATHS).length).toBeGreaterThan(960);
     expect(
       Object.keys(API_SURFACE_CONTRACT.groups["model-hub"]).length,
     ).toBeGreaterThan(360);

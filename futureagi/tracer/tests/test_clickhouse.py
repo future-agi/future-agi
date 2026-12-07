@@ -514,6 +514,18 @@ class TestClickHouseSchema:
         # trace_dict should come before tracer_trace
         assert drop_names.index("trace_dict") < drop_names.index("tracer_trace")
 
+    def test_usage_cdc_bootstrap_uses_legacy_keeper_path(self):
+        from tracer.services.clickhouse.schema import CDC_USAGE_APICALLLOG
+
+        hosted_path = "/clickhouse/tables/{shard}/default/usage_apicalllog"
+        expected_engine = (
+            "ReplicatedReplacingMergeTree("
+            "'/clickhouse/tables/{shard}/usage_apicalllog', "
+            "'{replica}', _peerdb_version)"
+        )
+        assert hosted_path not in CDC_USAGE_APICALLLOG
+        assert expected_engine in CDC_USAGE_APICALLLOG
+
     def test_schema_ddl_contains_peerdb_columns(self):
         """CDC observation span table must contain PeerDB meta-columns."""
         from tracer.services.clickhouse.schema import CDC_OBSERVATION_SPAN

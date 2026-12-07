@@ -1,10 +1,12 @@
 name: Retarget proof
 
 # Not a required check. Backend CI and E2E CI start only on opened,
-# synchronize and reopened (an edit run would hide their required checks), so
-# a retarget starts neither. When a pull request's base really changes, this
-# calls both on the edit's merge commit, but only after checking that GitHub
-# delivered the edit with a merge of the head onto the base's current tip.
+# synchronize, reopened and ready_for_review (an edit run would hide their
+# required checks), so a retarget starts neither. When a pull request's base
+# really changes, this calls both on the edit's merge commit, but only after
+# checking that GitHub delivered the edit with a merge of the head onto the
+# base's current tip. On a draft, the called runs skip their suites and record
+# no receipt; marking the pull request ready starts its own full runs.
 # GitHub often sends a retarget, its automatic ones included, with the merge
 # from before it; then the "candidate" job fails and nothing else runs: push a
 # commit, so the pull request's own runs test the new base.
@@ -69,6 +71,12 @@ jobs:
     needs: candidate
     if: ${{ github.event.changes.base }}
     uses: ./.github/workflows/backend-ci.yml
+    # Everything the called workflow's jobs ask for, including the read its
+    # queue-pool job requests (that job skips on this event).
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     with:
       job_prefix: "retarget-backend / "
 
@@ -77,5 +85,13 @@ jobs:
     needs: candidate
     if: ${{ github.event.changes.base }}
     uses: ./.github/workflows/e2e-ci.yml
+    # Everything the called workflows' jobs ask for, including the read the
+    # queue-pool job requests (that job skips on this event).
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      issues: read
+      pull-requests: read
     with:
       job_prefix: "retarget-e2e / "

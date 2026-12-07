@@ -15,7 +15,10 @@ export function useLaunchForm(defaults: LaunchDefaults) {
   const [costMargin, setCostMargin] = useState(defaults.cost_margin_pct);
   const [costLimit, setCostLimit] = useState("");
   const [budget, setBudget] = useState(defaults.budget_credits);
-  const [minutes, setMinutes] = useState<number | null>(null);
+  const [minutes, setMinutes] = useState<number | null>(
+    defaults.agent_constraints?.max_minutes ?? null,
+  );
+  const lockedPaths = defaults.locked_paths ?? [];
   const limit = costLimitOf(costLimit) as number | null;
   const error = !surfaces.length
     ? "Pick at least one part it may change."
@@ -27,7 +30,7 @@ export function useLaunchForm(defaults: LaunchDefaults) {
     // Left out, the time limit is sized from the suite and the cost has no limit.
     body: {
       surfaces,
-      locked_paths: [] as string[],
+      locked_paths: lockedPaths,
       budget_credits: budget,
       ...(minutes == null ? {} : { max_minutes: minutes }),
       reply_latency_margin_pct: latencyMargin,

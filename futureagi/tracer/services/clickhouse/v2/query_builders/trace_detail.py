@@ -15,6 +15,7 @@ rewrite and ``_v2_rewrite_exclude`` stays empty.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -29,6 +30,7 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
+from tracer.utils.semantic_conventions import AttributeAliases
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -43,6 +45,50 @@ logger = structlog.get_logger(__name__)
 
 # Marks an exhausted iterator in the explicit-stack tree walk below.
 _EXHAUSTED = object()
+
+# Usage keys ingest reads into the token columns. The collector also accepts
+# the deprecated GenAI prompt/completion names.
+_TOKEN_USAGE_KEYS = (
+    *AttributeAliases.INPUT_TOKENS,
+    *AttributeAliases.OUTPUT_TOKENS,
+    *AttributeAliases.TOTAL_TOKENS,
+    "gen_ai.usage.prompt_tokens",
+    "gen_ai.usage.completion_tokens",
+)
+
+
+def _is_reported_count(value: Any) -> bool:
+    """True for a finite number or numeric string, the values ingest reads."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return False
+    return isinstance(value, int | float) and math.isfinite(value)
+
+
+def _span_total_tokens(row: dict[str, Any], span_attrs: dict[str, Any]) -> Any:
+    """Return the stored total, or None for an llm span that reported no usage.
+
+    ``total_tokens`` is a non-null column that defaults to 0, so a span sent
+    without usage reads back like a measured zero. Only the usage keys kept in
+    the span attributes tell them apart. A span whose usage was moved aside
+    (``fi.usage.contribution`` = none) keeps its 0.
+    """
+    total = row.get("total_tokens")
+    if (
+        total != 0
+        or row.get("prompt_tokens")
+        or row.get("completion_tokens")
+        or str(row.get("observation_type") or "").lower() != "llm"
+        or span_attrs.get("fi.usage.contribution") == "none"
+    ):
+        return total
+    if any(_is_reported_count(span_attrs.get(key)) for key in _TOKEN_USAGE_KEYS):
+        return total
+    return None
 
 
 def _parse_output_str_list(raw) -> list[str]:
@@ -59,6 +105,33 @@ def _parse_output_str_list(raw) -> list[str]:
         if isinstance(parsed, list):
             return [str(x) for x in parsed if x not in (None, "")]
     return []
+
+
+def _cycle_cut_span_ids(parents: dict[str, str | None]) -> set[str]:
+    """Return one span id from each loop of stored parent links.
+
+    ``parents`` maps each span id to its stored parent id. A span whose parent
+    chain returns to itself (a self-parent or a longer ring) is reachable from
+    no root. Placing each returned span at the top level instead of under its
+    parent breaks every loop once, so each stored span appears exactly once.
+    """
+    cuts: set[str] = set()
+    done: set[str] = set()
+    for start in parents:
+        path: set[str] = set()
+        span_id: str | None = start
+        while (
+            span_id is not None
+            and span_id in parents
+            and span_id not in done
+            and span_id not in path
+        ):
+            path.add(span_id)
+            span_id = parents[span_id]
+        if span_id is not None and span_id in path:
+            cuts.add(span_id)
+        done |= path
+    return cuts
 
 
 class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
@@ -278,7 +351,7 @@ def retrieve_trace_detail_ch(
             "org_user_id": None,
             "prompt_tokens": row.get("prompt_tokens"),
             "completion_tokens": row.get("completion_tokens"),
-            "total_tokens": row.get("total_tokens"),
+            "total_tokens": _span_total_tokens(row, span_attrs),
             "response_time": None,
             "eval_id": None,
             "cost": (
@@ -506,12 +579,22 @@ def retrieve_trace_detail_ch(
         if detail_read.annotation_unavailable:
             entry["annotation_unavailable"] = True
 
-    # Build tree: link children to parents
-    for entry in span_map.values():
+    # Build tree: link children to parents. A span in a loop of parent links
+    # (its own parent, or a ring of spans) would hang under no root and drop
+    # out of the response; one span per loop is listed with the orphans.
+    cycle_cuts = _cycle_cut_span_ids(
+        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
+    )
+    if cycle_cuts:
+        logger.warning(
+            "trace_detail: parent-link loop listed as orphan",
+            cut_spans=len(cycle_cuts),
+        )
+    for sid, entry in span_map.items():
         parent_id = entry["_parent_id"]
         if parent_id is None:
             root_spans.append(entry)
-        elif parent_id in span_map:
+        elif parent_id in span_map and sid not in cycle_cuts:
             span_map[parent_id]["children"].append(entry)
         else:
             orphan_spans.append(entry)

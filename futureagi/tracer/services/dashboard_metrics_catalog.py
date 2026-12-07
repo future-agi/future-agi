@@ -556,15 +556,16 @@ def resolve_property_catalog_agent_scope(
         return ""
 
     from simulate.models import AgentDefinition
+    from simulate.services.voice_binding import workspace_scope_q
 
     resolved = _run_metrics_catalog_pg_read(
         deadline,
         "agent_definition_scope",
         lambda: list(
-            AgentDefinition.objects.filter(
+            AgentDefinition.no_workspace_objects.filter(
+                workspace_scope_q(workspace, workspace.organization_id),
                 id=agent_definition_id,
                 organization=workspace.organization,
-                workspace=workspace,
                 deleted=False,
             )
             .order_by("id")

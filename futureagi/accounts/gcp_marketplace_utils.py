@@ -10,9 +10,10 @@ Entry points converge on the same state:
                    that arrived before they got here.
 
     OAuth callback The customer chose "Continue with Google" instead of the
-                   form. The onboarding token rides the OAuth state parameter
-                   there and back, and the callback calls process_signup with
-                   the identity Google returned.
+                   form. The onboarding token is kept on the server with the
+                   sign-in's OAuth state (saml2_auth.oauth_state), and the
+                   callback calls process_signup with the identity Google
+                   returned.
 
 Pub/Sub can deliver ENTITLEMENT_CREATION_REQUESTED before or after sign-up
 completes, so whichever runs second performs the entitlement approval.
@@ -56,8 +57,6 @@ ONBOARDING_CACHE_PREFIX = "gcp_onboard"
 # token only names an organization with no members, which process_signup
 # re-checks, so the longer window costs nothing.
 ONBOARDING_TTL_SECONDS = 60 * 60
-
-OAUTH_STATE_PREFIX = "gcp_onboarding:"
 
 try:
     from ee.usage.models.usage import BillingMethodChoices, OrganizationSubscription
@@ -294,27 +293,6 @@ def read_onboarding_token(token: str) -> dict:
 
 def discard_onboarding_token(token: str) -> None:
     cache.delete(f"{ONBOARDING_CACHE_PREFIX}:{token}")
-
-
-def encode_oauth_state(onboarding_token: str) -> str:
-    """Wrap an onboarding token for the OAuth state parameter.
-
-    "Continue with Google" leaves our origin, so a query param on the register
-    page does not survive the round trip. state is the only field Google hands
-    back untouched.
-    """
-    return f"{OAUTH_STATE_PREFIX}{onboarding_token}"
-
-
-def read_oauth_state(state: str | None) -> str | None:
-    """Return the onboarding token an OAuth state carries, or None.
-
-    The prefix is what distinguishes a marketplace sign-up from every other
-    OAuth login, which sends no state at all.
-    """
-    if not state or not state.startswith(OAUTH_STATE_PREFIX):
-        return None
-    return state[len(OAUTH_STATE_PREFIX) :] or None
 
 
 def _approve_signup(gcp_account: GCPMarketplaceAccount) -> None:

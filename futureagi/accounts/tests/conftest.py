@@ -114,3 +114,4 @@ def _signup_caps_off(settings):
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 0
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 0

@@ -18,7 +18,13 @@ def main():
             "available on your PYTHONPATH environment variable? Did you "
             "forget to activate a virtual environment?"
         ) from exc
+    from tfc.process_exit import exit_without_finalization
+
     execute_from_command_line(sys.argv)
+    # Only a normal return gets here: SystemExit (including a CommandError's
+    # status 1) and other exceptions keep the usual interpreter exit. Native
+    # gRPC/Temporal threads can abort finalization after a successful command.
+    exit_without_finalization(0)
 
 
 if __name__ == "__main__":

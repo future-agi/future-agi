@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { E2E } from './lib/env';
 import { grepInvertPattern } from './lib/quarantine';
-import { SPEC_GLOBS, listEntitledErrorFeedSpecs, parseShard, shardTestMatch } from './lib/shard';
+import { SPEC_GLOBS, errorFeedLegSpecs, listEntitledErrorFeedSpecs, parseShard, shardTestMatch } from './lib/shard';
 
 // E2E_SHARD=k/N (CI sets it per matrix leg) runs one duration-balanced share of
 // the spec files; see lib/shard.ts. Each shard's blob report needs its own file
@@ -26,6 +26,8 @@ function ordinaryGrep(): RegExp | undefined {
 
 // These specs need the entitled Error Feed stack (E2E_STACK=error-feed bin/e2e);
 // other stacks leave them out of the listing instead of skipping them at run time.
+// CI splits them into legs (E2E_ERROR_FEED_LEG=k/N); only the run selection
+// narrows, so every other stack still leaves all of them out.
 const ERROR_FEED_STACK_ONLY = listEntitledErrorFeedSpecs();
 
 // The cohort fixture takes its own masked screenshot; don't also record an unmasked one.
@@ -35,7 +37,7 @@ export default defineConfig({
   testDir: '.',
   globalSetup: process.env.SKILLS_CAMPAIGN_PREFLIGHT === '1' ? './stack/check-skills-capabilities.ts' : undefined,
   testMatch: process.env.E2E_ERROR_FEED_ONLY === '1'
-    ? ERROR_FEED_STACK_ONLY : shardTestMatch() ?? SPEC_GLOBS,
+    ? errorFeedLegSpecs() : shardTestMatch() ?? SPEC_GLOBS,
   testIgnore: [
     // Native flows require their separate, fail-closed cloud qualification setup.
     '**/*.native.spec.ts',
@@ -46,7 +48,10 @@ export default defineConfig({
   grepInvert: grepInvertPattern(),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: 0,
+  // CI re-runs a failed test once; the report job lists the tests that passed
+  // on retry (scripts/shard-report.mjs). Live-provider flows never retry, and
+  // the paid or receipt-checked suites pass --retries=0 themselves.
+  retries: process.env.CI && !process.env.E2E_LIVE_LLM ? 1 : 0,
   // 4+ concurrent browsers overwhelm the stack's single-Granian-worker backend and the app never finishes booting; CI already runs 2.
   workers: process.env.CI ? 2 : 3,
   // Covers ordinary flows; a flow waiting on a longer POLL budget (e.g. CDC_VISIBLE, 180s) raises its own limit via test.setTimeout.

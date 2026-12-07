@@ -16,6 +16,7 @@ Three groups:
 
 from __future__ import annotations
 
+from common.utils.data_injection import is_hosted_call_context
 
 # Context Reference — one short paragraph per loaded root, prepended to the
 # agent's system prompt so it knows what shape its data is in.
@@ -181,3 +182,143 @@ EXPLICIT_FLAG_TO_ROOT: dict[str, str] = {
     "full_row": "row",
     "fullRow": "row",
 }
+
+
+# --- Hosted harness calls only -------------------------------------------------------------------------------------
+# A call that carries a `harness` block gets the texts below; every other eval keeps the texts above unchanged.
+
+_SPAN_ROOTS = frozenset({"trace", "session", "span"})
+
+HOSTED_CALL_REF: str = (
+    "- **Call**: One voice or chat conversation with an agent: its "
+    "status, duration, ended_reason, call_summary and other call "
+    "metadata. Use to evaluate how the agent handled the call. The "
+    "conversation itself is under `transcript` when `keys` lists "
+    "it; when it does not, the conversation reached you through "
+    "the eval's inputs.\n"
+)
+
+HARNESS_CALL_REF: str = (
+    "- **Call `harness`**: this call was a simulated test conversation. The "
+    "eval's own criteria decide the verdict; use `harness` as evidence "
+    "only where those criteria concern what the agent did or achieved, never "
+    "to add requirements they do not state. The call's `transcript` holds the "
+    "conversation in order (each turn's `speaker`, `text` and, when known, "
+    "`at` in seconds into the call). A turn whose `speaker` is `task` is "
+    "the task that started a call no person began: the agent's input, not "
+    "a customer. A key ending in `_not_shown`, on the call or inside "
+    "`harness`, counts entries cut for length: that list is partial, so say "
+    "so rather than assume what was cut; a cut transcript marks where its "
+    "gap is with a turn whose `speaker` is `omitted`. A text with "
+    "`... [N chars] ...` inside it was cut in the middle: its start and its "
+    "end are shown and N is its full length. A cut turn's full text is in "
+    "the eval's conversation input, when one is mapped; any other cut text "
+    "is shown only in part. `harness` holds:\n"
+    "  - `scenario`: the test case. `situation` is what the simulated "
+    "customer wanted, `persona` is who they were, `expected_outcome` is "
+    "what a correct agent does in this case, `channel` is voice or chat.\n"
+    "  - `sub_goals`: the names of the things this test case checks, read "
+    "together with `expected_outcome`. They are not results and say nothing "
+    "about whether the agent met them.\n"
+    "  - `tool_calls`: the agent's recorded tool calls in order. Each has "
+    "`name`, `arguments`, `result`, `ok` / `error` / `refused` for how it "
+    "ended, and `at` on the transcript's clock. An action the agent claims "
+    "whose recorded call was refused did not happen; for one that failed or "
+    "timed out, check `world.changes` and `world.state_changes` first, since "
+    "a call can fail after it wrote. A claimed "
+    "action with no matching call counts as not done only when the list is "
+    "complete: not when `tool_calls_not_shown` is present, and not for an "
+    "agent that also acts outside its tools (a browser or its own code). "
+    "If `tool_calls` is absent, the agent's actions were not recorded, so "
+    "absence proves nothing. A `fault` value inside a result is a failure "
+    "the test set up on purpose.\n"
+    "  - `world`: the test system's records. `start` is data before the "
+    "call; `changes` are records added, edited or removed during it; "
+    "`state_changes` sums up each party's actions (`attempted`, `read`, "
+    "`committed` = took effect, `faulted`, `refused`, `no_change` = nothing "
+    "was changed); `world_actor_actions` is what other people in the test "
+    "did.\n"
+    "  - `workers`: present when several agents worked on the call (a "
+    "coordinator handing work to others); shows which agent did what.\n"
+)
+
+HOSTED_CALL_TRAVERSAL: str = (
+    '- Call: `keys` → `get` query="call_summary" / '
+    '"ended_reason" (and "transcript" when `keys` lists it) '
+    "→ `search` for specific phrases.\n"
+)
+
+HOSTED_CALL_EXPLICIT_PATH: str = (
+    '  Path: `keys` → `get` query="call_summary" / '
+    '"ended_reason" (and "transcript" when `keys` lists it) '
+    "→ `search` for specific phrases. Without a `transcript` "
+    "key, the conversation is in the eval's inputs.\n"
+)
+
+HARNESS_CALL_PATH: str = (
+    '  Harness path (root="call"): `get` query="harness.scenario" → '
+    '`get` query="harness.sub_goals" → `get` query="transcript" → '
+    '`get` query="harness.tool_calls" and query="harness.world" → '
+    "`search` for an order id, amount or name the agent mentioned. One "
+    "`get` returns a limited amount of text: when a read is cut, follow the "
+    "reads its end suggests (a list in slices such as "
+    'query="transcript[20:40]", an object one key at a time, a long text by '
+    "character ranges) so every part, the end of the call included, is "
+    "read. Before a verdict that depends on what a tool call did, read every "
+    "part the hint names, not only the first or a few of them.\n"
+)
+
+CONTEXT_TOOL_HEADER: str = (
+    "\n## How to Use the `explore_trace` Tool\n"
+    'eval_id="{eval_id}". The tool reads the context loaded above. '
+    "Pass the `root` named below on every call, start with `keys`, then "
+    "`get` the fields the criteria depend on.\n\n"
+)
+
+CONTEXT_ACTIONS_MENU: str = (
+    "**Use the `explore_trace` tool to read the loaded context.** Pass the "
+    "`root` named above on every call.\n"
+    "\n"
+    "**Actions:**\n"
+    "- `keys`: top-level fields\n"
+    '- `get` query="path.to.field": read a specific value\n'
+    '- `search` query="text": substring search\n'
+    "\n"
+    "**Recommended traversal:**\n"
+)
+
+CONTEXT_EXPLORATION_MANDATE: str = (
+    "\n## Exploration Mandate\n"
+    "Read before judging. `keys` only lists field names: `get` "
+    "each field the criteria depend on and judge from what you "
+    "read, quoting it in the explanation.\n"
+)
+
+
+def has_harness(data: object) -> bool:
+    """Whether a loaded call context is a hosted harness call's."""
+    return is_hosted_call_context(data)
+
+
+def context_reference(root: str, data: object) -> str:
+    if root == "call" and has_harness(data):
+        return HOSTED_CALL_REF + HARNESS_CALL_REF
+    return CONTEXT_REF_BY_ROOT[root]
+
+
+def traversal(root: str, data: object) -> str:
+    if root == "call" and has_harness(data):
+        return HOSTED_CALL_TRAVERSAL + HARNESS_CALL_PATH
+    return TRAVERSAL_BY_ROOT[root]
+
+
+def explicit_path(root: str, data: object) -> str:
+    if root == "call" and has_harness(data):
+        return HOSTED_CALL_EXPLICIT_PATH + HARNESS_CALL_PATH
+    return EXPLICIT_PATH_BY_ROOT[root]
+
+
+def hosted_reads_context_only(roots: set[str] | None) -> bool:
+    """A hosted call loaded with no span-shaped root: read with `keys` and `get`, never `span_detail`.
+    ``roots`` is None for any eval that is not a hosted call."""
+    return roots is not None and not roots & _SPAN_ROOTS

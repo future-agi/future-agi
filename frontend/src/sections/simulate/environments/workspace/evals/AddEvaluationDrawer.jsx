@@ -46,6 +46,8 @@ const NO_CONFIGS = [];
 // The harness can't grade a composite eval on an environment run yet, so the
 // picker neither lists nor creates one here.
 const SINGLE_EVALS_ONLY = { template_type: ["single"] };
+// Every call here is hosted, so a new eval starts with the call's context ticked (the server defaults the same).
+const HOSTED_CALL_CONTEXT = ["call_context"];
 
 // Where error localization isn't available, or agentic evals are locked, the
 // picker's toggle is inert and always reports it off, so a save would switch
@@ -310,6 +312,7 @@ export default function AddEvaluationDrawer({
         lockedFilters={SINGLE_EVALS_ONLY}
         hideCompositeCreate
         requireInputs
+        defaultContextOptions={editMode ? null : HOSTED_CALL_CONTEXT}
         addedEvalAction={
           runMode && !editMode
             ? {

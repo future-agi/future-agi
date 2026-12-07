@@ -98,9 +98,12 @@ def add_eval_with_requirement(
     *,
     required: bool | None = None,
     pass_threshold: float | None = None,
+    artifact_level: str | None = None,
 ) -> SimulateEvalConfig:
     with transaction.atomic():
-        config = add_selected_eval(run_test, name, modality)
+        config = add_selected_eval(
+            run_test, name, modality, artifact_level=artifact_level
+        )
         _apply_requirement(config, required=required, pass_threshold=pass_threshold)
     return config
 
@@ -131,7 +134,9 @@ def store_suggested_evals(
 ) -> None:
     names = [
         name
-        for name, _template, _mapping in eligible_selections(run_test, chosen, modality)
+        for name, _template, _mapping in eligible_selections(
+            run_test, chosen, modality, artifact_level=job.artifact_level
+        )
     ]
     payload = dict(job.payload or {})
     payload["metadata"] = {
@@ -155,7 +160,10 @@ def suggested_evals(
     offered = {
         str(template.name): (template, mapping)
         for template, mapping in offered_templates(
-            job.organization, job.workspace, modality
+            job.organization,
+            job.workspace,
+            modality,
+            artifact_level=job.artifact_level,
         )
     }
     rows: list[dict[str, Any]] = []

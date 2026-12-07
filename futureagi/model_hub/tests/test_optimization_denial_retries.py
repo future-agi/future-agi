@@ -207,7 +207,9 @@ def test_terminal_denial_must_not_retry(
         random_search, "_generate_variations", lambda *a, **kw: ["trial synthetic"]
     )
     monkeypatch.setattr(
-        activities, "get_api_key_for_model", lambda **kw: "synthetic-not-a-real-key"
+        activities,
+        "get_credentials_for_model",
+        lambda **kw: ("synthetic-not-a-real-key", "openai"),
     )
     monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
 
@@ -349,7 +351,9 @@ def test_trial_denial_fails_run_for_every_optimizer(
     monkeypatch.setattr(random_search, "_generate_variations", variations)
     monkeypatch.setattr(activities, "store_single_trial", store)
     monkeypatch.setattr(
-        activities, "get_api_key_for_model", lambda **kw: "synthetic-not-a-real-key"
+        activities,
+        "get_credentials_for_model",
+        lambda **kw: ("synthetic-not-a-real-key", "openai"),
     )
     monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
 

@@ -1,0 +1,189 @@
+import axios from "src/utils/axios";
+
+const BASE = "/simulate/api/harness-image-worlds";
+
+export const ACTIVE_IMAGE_WORLD_STORAGE_KEY =
+  "futureagi.containerImageWorld.activeId";
+
+export const CONTAINER_IMAGE_RUNTIMES = Object.freeze([
+  {
+    id: "postgres_rest",
+    label: "Postgres database + REST API",
+  },
+  {
+    id: "mysql_rest",
+    label: "MySQL database + REST API",
+  },
+  {
+    id: "sqlite_mcp",
+    label: "SQLite database + MCP server",
+  },
+]);
+
+export const PII_ACTION_OPTIONS = Object.freeze([
+  {
+    id: "replace_with_generated_data",
+    label: "Replace with generated data",
+  },
+  {
+    id: "drop_column",
+    label: "Leave the column out",
+  },
+]);
+
+export const INSPECTION_STAGES = Object.freeze([
+  { id: "resolve_digest", label: "Resolve pinned digest" },
+  { id: "verify_access", label: "Verify registry access" },
+  { id: "detect_runtime", label: "Detect supported runtime" },
+  { id: "inspect_schema", label: "Read schema, tools & personal data" },
+]);
+
+export const DEFAULT_NOT_READ_ITEMS = Object.freeze([
+  {
+    id: "raw_rows",
+    label: "Table row values",
+    detail: "Rows are counted for scale, never read, sampled, or stored.",
+  },
+  {
+    id: "secrets",
+    label: "Runtime secrets & environment variables",
+    detail:
+      "Inspection runs in a sealed cloud sandbox with no secrets injected and no host environment forwarded.",
+  },
+  {
+    id: "network",
+    label: "Live external services & network traffic",
+    detail:
+      "Inspection runs in a sealed --network=none sandbox; outbound calls are refused.",
+  },
+  {
+    id: "db_internals",
+    label: "Database triggers, stored procedures & unindexed constraints",
+    detail:
+      "Only declared tables, columns, primary/foreign keys, and basic CHECK/ENUM constraints are inspected; triggers, stored procedures, and implicit constraints are not covered.",
+  },
+  {
+    id: "runtime_routes",
+    label: "Dynamic runtime routes, auth middleware & hidden business logic",
+    detail:
+      "Only declared OpenAPI/MCP tool schemas are read; dynamic routes, auth middleware outside the spec, and unexposed application side effects are not covered by this review.",
+  },
+]);
+
+const RUNTIME_LABELS = Object.freeze({
+  postgres_rest: "Postgres database + REST API",
+  "postgres-rest": "Postgres database + REST API",
+  mysql_rest: "MySQL database + REST API",
+  "mysql-rest": "MySQL database + REST API",
+  sqlite_mcp: "SQLite database + MCP server",
+  "sqlite-mcp": "SQLite database + MCP server",
+});
+
+export const containerImageRuntimeLabel = (runtime) => {
+  if (!runtime) return "";
+  const key = String(runtime).trim();
+  return RUNTIME_LABELS[key] || key;
+};
+
+export const extractImageDigest = (imageRef) => {
+  if (!imageRef || typeof imageRef !== "string") return null;
+  const idx = imageRef.indexOf("@sha256:");
+  if (idx >= 0) return imageRef.slice(idx + 1).trim();
+  if (imageRef.trim().startsWith("sha256:")) return imageRef.trim();
+  return null;
+};
+
+export const shortImageDigest = (digestOrRef) => {
+  const digest = extractImageDigest(digestOrRef) || digestOrRef;
+  if (!digest || typeof digest !== "string") return "";
+  if (digest.startsWith("sha256:") && digest.length > 19) {
+    return `${digest.slice(0, 19)}…`;
+  }
+  return digest.length > 20 ? `${digest.slice(0, 20)}…` : digest;
+};
+
+export const formatInspectDate = (value) => {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
+};
+
+export const normalizeContainerImage = (raw) => {
+  if (!raw || typeof raw !== "object") return null;
+  const imageRef = raw.image_ref || raw.imageRef || null;
+  const digest =
+    raw.digest ||
+    raw.resolved_image_digest ||
+    extractImageDigest(imageRef) ||
+    null;
+  const runtime = raw.runtime || null;
+  const inspectedAt = raw.inspected_at || raw.inspectedAt || null;
+  if (!imageRef && !digest && !runtime && !inspectedAt) return null;
+  return { imageRef, digest, runtime, inspectedAt };
+};
+
+const worldPath = (id, suffix = "") =>
+  `${BASE}/${encodeURIComponent(String(id))}/${suffix}`;
+
+/** List container image world inspections for the active scope. */
+export const listImageWorlds = async () => (await axios.get(`${BASE}/`)).data;
+
+/**
+ * Inspect a digest-pinned container image in an isolated sandbox and read its
+ * schema, tools, personal data columns, and foreign key relationships.
+ *
+ * Optional `registry_auth` ({ username, token }) is transmitted only when
+ * supplied and must never be persisted by the client.
+ */
+export const inspectImageWorld = async ({
+  image_ref,
+  runtime,
+  name,
+  registry_auth,
+}) => {
+  const payload = { image_ref, runtime };
+  if (name) payload.name = name;
+  const token = registry_auth?.token?.trim();
+  if (token) {
+    payload.registry_auth = {
+      username: registry_auth?.username?.trim() || "",
+      token,
+    };
+  }
+  return (await axios.post(`${BASE}/inspect/`, payload)).data;
+};
+
+/** Fetch an inspected container image world by ID. */
+export const getImageWorld = async (id) =>
+  (await axios.get(worldPath(id))).data;
+
+/**
+ * Mark a review section (tables, tools, personal_data, relationships) approved
+ * and optionally update per-column personal data actions.
+ */
+export const reviewImageWorld = async (
+  id,
+  { section, approved, personal_data_actions },
+) => {
+  const payload = { section, approved };
+  if (personal_data_actions && Object.keys(personal_data_actions).length > 0) {
+    payload.personal_data_actions = personal_data_actions;
+  }
+  return (await axios.post(worldPath(id, "review/"), payload)).data;
+};
+
+/** Run the four reset and grading proof checks against the inspected world. */
+export const proveImageWorld = async (id) =>
+  (await axios.post(worldPath(id, "prove/"), {})).data;
+
+/** Publish a proved image world as a private environment release. */
+export const publishImageWorld = async (id, { name } = {}) => {
+  const payload = name ? { name } : {};
+  return (await axios.post(worldPath(id, "publish/"), payload)).data;
+};

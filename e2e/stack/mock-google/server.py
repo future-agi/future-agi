@@ -112,11 +112,14 @@ class Handler(BaseHTTPRequestHandler):
                     400, {"error": "invalid synthetic authorization request"}
                 )
             self.server.event("authorization", scenario)
+            # Like Google, hand the sign-in's state back to the callback as is.
+            state = query.get("state", [""])[0]
             return self.send(
                 200,
                 "<!doctype html><title>Mock Google</title><h1>Synthetic Google sign-in</h1>"
                 "<p>No external identity service is contacted.</p>"
                 f'<form action="/approve" method="post"><input type="hidden" name="scenario" value="{html.escape(scenario)}">'
+                f'<input type="hidden" name="state" value="{html.escape(state)}">'
                 '<button type="submit">Authorize synthetic identity</button></form>',
                 "text/html",
             )
@@ -158,11 +161,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "unknown synthetic scenario"})
                 code = "synthetic-code-" + secrets.token_hex(16)
                 self.server.codes[code] = scenario
+                params = {"code": code}
+                if data.get("state"):
+                    params["state"] = data["state"]
                 return self.send(
                     302,
                     "",
                     "text/plain",
-                    {"Location": CALLBACK + "?" + urlencode({"code": code})},
+                    {"Location": CALLBACK + "?" + urlencode(params)},
                 )
             if self.path == "/token":
                 scenario = self.server.codes.pop(data.get("code"), None)

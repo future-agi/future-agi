@@ -55,7 +55,30 @@ InstallOutcome = Literal["connected", "requested", "already_connected"]
 
 
 class GitHubAppError(SourceHostError):
-    pass
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 502,
+        retryable: bool = False,
+        github_status: int | None = None,
+        installation_gone: bool = False,
+    ) -> None:
+        super().__init__(code, message, status_code=status_code, retryable=retryable)
+        self.github_status = github_status
+        self.installation_gone = installation_gone
+
+
+class GitHubRateLimited(GitHubAppError):
+    def __init__(self, reset_at: float) -> None:
+        super().__init__(
+            "github_rate_limited",
+            "GitHub's request limit is reached",
+            status_code=429,
+            retryable=True,
+        )
+        self.reset_at = reset_at
 
 
 @dataclass(frozen=True)
@@ -136,17 +159,32 @@ def _app_jwt() -> str:
     )
 
 
+def _installation_gone(response: requests.Response) -> bool:
+    """Whether GitHub's refusal to mint an installation token means the app was
+    removed (404) or suspended (403 mentioning suspension), not another 403 such
+    as permissions, org policy, or IP allowlist."""
+    if response.status_code == 404:
+        return True
+    return response.status_code == 403 and "suspended" in (response.text or "").lower()
+
+
 def installation_token(installation_id: str) -> str:
     response = _send(
         "post",
         f"{API_URL}/app/installations/{installation_id}/access_tokens",
         headers=_headers(_app_jwt()),
     )
+    if response.status_code in (403, 429):
+        reset_at = _rate_limit_reset(response)
+        if reset_at is not None:
+            raise GitHubRateLimited(reset_at)
     if response.status_code != 201:
         raise GitHubAppError(
             "github_installation_token_failed",
             f"GitHub rejected installation {installation_id}",
             retryable=response.status_code >= 500,
+            github_status=response.status_code,
+            installation_gone=_installation_gone(response),
         )
     try:
         token = response.json().get("token")
@@ -665,6 +703,10 @@ def branch_head(
         )
     if response.status_code in (404, 422):
         return None
+    if response.status_code in (403, 429):
+        reset_at = _rate_limit_reset(response)
+        if reset_at is not None:
+            raise GitHubRateLimited(reset_at)
     if response.status_code != 200:
         raise GitHubAppError(
             "github_head_unreadable",
@@ -672,6 +714,28 @@ def branch_head(
             retryable=response.status_code >= 500,
         )
     return response.text.strip() or None
+
+
+def _rate_limit_reset(response: requests.Response) -> float | None:
+    headers = response.headers
+    retry_after = headers.get("Retry-After")
+    limited = (
+        headers.get("X-RateLimit-Remaining") == "0"
+        or retry_after is not None
+        or "rate limit" in (response.text or "").lower()
+    )
+    if not limited and response.status_code != 429:
+        return None
+    try:
+        reset_at = (
+            time.time() + float(retry_after)
+            if retry_after is not None
+            else float(headers.get("X-RateLimit-Reset") or 0)
+        )
+    except ValueError:
+        reset_at = 0
+    now = time.time()
+    return reset_at if reset_at > now else now + 60
 
 
 class GitHubSourceHost:

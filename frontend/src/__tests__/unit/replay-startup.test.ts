@@ -158,8 +158,43 @@ describe("Replay after the committed frame", () => {
       beforeAddRecordingEvent: scrubSamlRecordingEvent,
     });
     const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
+    // The hook is typed for Sentry custom (type 5) frames; the rrweb Meta
+    // (type 4) projection is asserted on the exported function directly.
     expect(
       options.beforeAddRecordingEvent!({
+        type: 5,
+        timestamp: 0,
+        data: {
+          tag: "breadcrumb",
+          payload: {
+            timestamp: 0,
+            type: "default",
+            category: "navigation",
+            data: {
+              from: "https://app.invalid/login",
+              to: "https://app.invalid/dashboard?keep=1&saml_code=example",
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      type: 5,
+      timestamp: 0,
+      data: {
+        tag: "breadcrumb",
+        payload: {
+          timestamp: 0,
+          type: "default",
+          category: "navigation",
+          data: {
+            from: "https://app.invalid/login",
+            to: "https://app.invalid/dashboard?keep=1",
+          },
+        },
+      },
+    });
+    expect(
+      scrubSamlRecordingEvent({
         type: 4,
         timestamp: 0,
         data: {

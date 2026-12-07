@@ -142,6 +142,7 @@ class ComposeContractTests(unittest.TestCase):
         }
         production_env.update(
             **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
             FRONTEND_URL="http://localhost:3100", VITE_HOST_API="http://localhost:8100",
         )
         for overlays in (
@@ -550,11 +551,34 @@ class ProductionCatalogContractTests(unittest.TestCase):
         self.env.update(
             **PRODUCTION_PINS,
             FRONTEND_URL="https://app.example.com",
-            VITE_HOST_API="https://api.example.com",
+            BASE_URL="https://app.example.com/api",
+            VITE_HOST_API="/api",
             PROPERTY_CATALOG_API_PASSWORD="reader '\"\\$${not_an_env}\n\t ü",
             PROPERTY_CATALOG_CONSUMER_PASSWORD="writer '\"\\$${not_an_env}\n\t ø",
             COMPOSE_PROFILES="full",
         )
+
+    def test_production_requires_public_api_url(self):
+        env = self.env.copy()
+        url = env.pop("BASE_URL")
+        overlay = "deploy/docker-compose.production.yml"
+        for missing in ({}, {"BASE_URL": ""}):
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "BASE_URL"):
+                compose(overlay, **env, **missing)
+
+        services = compose(overlay, BASE_URL=url, **env)["services"]
+        workers = [name for name in services if name.startswith("worker")]
+        bootstrap_jobs = [
+            "postgres-schema-bootstrap",
+            "clickhouse-native-bootstrap",
+            "clickhouse-cdc-bootstrap",
+            "metrics-schema-bootstrap",
+            "peerdb-init",
+            "peerdb-temporal-init",
+        ]
+        apps = ["backend", "serving", "agentcc-gateway"]
+        for name in [*apps, *workers, *bootstrap_jobs]:
+            self.assertEqual(services[name]["environment"].get("BASE_URL"), url, name)
 
     def test_all_production_application_images_require_explicit_pins(self):
         for key in PRODUCTION_PINS:
@@ -565,6 +589,21 @@ class ProductionCatalogContractTests(unittest.TestCase):
                         env[key] = ""
                     with self.assertRaisesRegex(AssertionError, key):
                         compose("deploy/docker-compose.production.yml", **env)
+
+    def test_all_production_workers_use_production_settings_and_pinned_images(self):
+        env = dict(self.env, COMPOSE_PROFILES="*")
+        services = compose("deploy/docker-compose.production.yml", **env)["services"]
+        self.assertIn("worker-sql-workbench", services)
+        for name, service in services.items():
+            if name.startswith("worker"):
+                with self.subTest(service=name):
+                    self.assertEqual(service["environment"]["ENV_TYPE"], "production")
+                    self.assertEqual(service["restart"], "always")
+                    self.assertTrue(service["image"].endswith(":contract-test"), service["image"])
+                    repository = service["image"].rpartition(":")[0]
+                    self.assertIn(repository, ("futureagi/future-agi", "futureagi/future-agi-simulation-runner"),
+                                  service["image"])
+                    self.assertNotIn("build", service)
 
     def test_production_pins_cover_bootstrap_and_specialized_workers(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]

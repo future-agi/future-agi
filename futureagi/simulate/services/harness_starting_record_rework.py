@@ -35,7 +35,10 @@ from simulate.services.harness_starting_records import (
     seeded_rows,
 )
 from simulate.services.harness_versioning import drafts
-from simulate.services.harness_versioning.versions import PROOF_CLOCK_SKEW
+from simulate.services.harness_versioning.versions import (
+    PROOF_CLOCK_SKEW,
+    proof_passes,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.utils.json_values import same_json
 
@@ -81,6 +84,29 @@ def _proved_at(proof: dict[str, object]) -> datetime | None:
     except ValueError:
         return None
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _unproved(proof: dict[str, object]) -> str:
+    """Why a fresh proof does not prove the rework, in the Scenarios tab's words: a case kept as written by its
+    warning, any other by its reason, never the bare code; else the proof's own words."""
+    from simulate.services.harness_scenario_lifecycle import reason_text, warning_text
+
+    code = str(proof.get("blocked_reason") or "") or None
+    if proof.get("format") == 2 and code is not None:
+        worded = (
+            warning_text(code, proof)
+            if proof.get("kept_as_written") is True
+            else reason_text(code, proof)
+        )
+        if worded:
+            return worded
+    why = str(proof.get("why") or "")
+    if why:
+        return why
+    # A proof that holds but did not prove the checks: an older entry, or one with no reason given.
+    if proof.get("holds") is True:
+        return "The builder's change wasn't proven."
+    return "The reworked scenario didn't pass its proof."
 
 
 def _published(
@@ -370,8 +396,9 @@ def _outcome(
     records: list[StartingRecord],
 ) -> tuple[Literal["pending", "proven", "refused"], str | None]:
     """Pending until the turn's save has landed with a proof made after the request. Refused only when the builder
-    failed, its save was refused, the proof fails, or its landed change does not start from the record or wasn't
-    proven. Proven when the scenario starts from the record and that proof holds."""
+    failed, its save was refused, the proof does not prove the checks, or its landed change does not start from the
+    record or wasn't proven. Proven when the scenario starts from the record and that proof passes, as the Scenarios
+    tab counts a proof: one that only holds, or was kept as written, is not."""
     if message.state in _RUNNING:
         return "pending", None
     turn = (
@@ -398,10 +425,8 @@ def _outcome(
     proof = _proof(files, message.payload["_scenario_key"])
     proved = _proved_at(proof) if proof is not None else None
     fresh = proved is not None and proved >= message.created_at - PROOF_CLOCK_SKEW
-    if fresh and proof is not None and proof.get("holds") is not True:
-        return "refused", str(
-            proof.get("why") or ""
-        ) or "The reworked scenario didn't pass its proof."
+    if fresh and proof is not None and not proof_passes(proof):
+        return "refused", _unproved(proof)
     starts = any(
         one["table"] == wanted["table"]
         and one["key"] == wanted["key"]

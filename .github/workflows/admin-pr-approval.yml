@@ -11,8 +11,11 @@ name: Admin PR approval
 # counts as an admin here, for this approval and nothing else.
 #
 # pull_request_target runs this file from the base branch with no checkout,
-# so no pull request code executes here. Fork pull requests and drafts are
-# ignored. Both the author and the event's sender must qualify, so a push by
+# so no pull request code executes here. Fork pull requests, drafts and the
+# batch train's rollups are ignored: the train's own approve job judges a
+# rollup. A rollup is a pull request the train App authored, never one with
+# the devflow:rollup label or a chore/devflow-train-* branch: any writer can
+# set those. Both the author and the event's sender must qualify, so a push by
 # anyone else to a qualifying author's branch keeps the normal review. Dev
 # dismisses stale approvals on push, so each new head is approved again.
 #
@@ -61,7 +64,8 @@ jobs:
     if: >-
       contains(fromJSON('["opened", "reopened", "synchronize", "ready_for_review"]'), github.event.action) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      !(github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -184,6 +188,7 @@ jobs:
       github.event.pull_request.base.ref == 'dev' &&
       (vars.APPROVAL_MODE == 'devflow' || vars.APPROVAL_MODE == 'observe') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      !(github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]') &&
       !(contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) && github.event.sender.type == 'Bot')
     runs-on: ubuntu-latest
     timeout-minutes: 10

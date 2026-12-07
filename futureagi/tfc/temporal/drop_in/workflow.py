@@ -67,6 +67,35 @@ def _resolve_retry_policy(input: TaskRunnerInput) -> RetryPolicy:
     )
 
 
+JOB_HEARTBEAT_TIMEOUT = timedelta(minutes=5)
+
+
+async def run_job(input: TaskRunnerInput) -> Any:
+    """Run the job's activity with its limits and retry rule; shared by the
+    drop-in workflows so they run a job the same way."""
+    # Get timeout from activity metadata or use default
+    time_limit = input.time_limit or 3600 * 12  # 12 hours default
+    schedule_to_start_seconds = (
+        input.schedule_to_start_timeout or 3600 * 12
+    )  # 12 hours default
+
+    retry_policy = _resolve_retry_policy(input)
+
+    # Don't pin to workflow's build_id; bound stuck-time as safety net.
+    return await workflow.execute_activity(
+        input.activity_name,
+        {
+            "args": input.args,
+            "kwargs": input.kwargs,
+        },
+        start_to_close_timeout=timedelta(seconds=time_limit),
+        schedule_to_start_timeout=timedelta(seconds=schedule_to_start_seconds),
+        heartbeat_timeout=JOB_HEARTBEAT_TIMEOUT,
+        retry_policy=retry_policy,
+        versioning_intent=VersioningIntent.DEFAULT,
+    )
+
+
 @workflow.defn
 class TaskRunnerWorkflow:
     """
@@ -83,27 +112,7 @@ class TaskRunnerWorkflow:
         # Logging should be done in activities instead.
 
         try:
-            # Get timeout from activity metadata or use default
-            time_limit = input.time_limit or 3600 * 12  # 12 hours default
-            schedule_to_start_seconds = (
-                input.schedule_to_start_timeout or 3600 * 12
-            )  # 12 hours default
-
-            retry_policy = _resolve_retry_policy(input)
-
-            # Don't pin to workflow's build_id; bound stuck-time as safety net.
-            result = await workflow.execute_activity(
-                input.activity_name,
-                {
-                    "args": input.args,
-                    "kwargs": input.kwargs,
-                },
-                start_to_close_timeout=timedelta(seconds=time_limit),
-                schedule_to_start_timeout=timedelta(seconds=schedule_to_start_seconds),
-                heartbeat_timeout=timedelta(minutes=5),
-                retry_policy=retry_policy,
-                versioning_intent=VersioningIntent.DEFAULT,
-            )
+            result = await run_job(input)
 
             return TaskRunnerOutput(
                 activity_name=input.activity_name,

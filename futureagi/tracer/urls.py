@@ -107,6 +107,9 @@ from tracer.views.trace_severity import (
     SettleSeverityView,
 )
 from tracer.views.trace_skills import TraceSkillsView
+from tracer.views.why import (
+    WhyEventsView,
+)
 
 router = DefaultRouter()
 
@@ -504,5 +507,6 @@ urlpatterns = [
         DashboardWidgetViewSet.as_view({"post": "duplicate_widget"}),
         name="dashboard-widget-duplicate",
     ),
+    path("why/events/", WhyEventsView.as_view(), name="why-events"),
     *router.urls,
 ]

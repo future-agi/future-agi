@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -7,6 +7,7 @@ import {
   Stack,
   Tooltip,
   Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -120,7 +121,7 @@ KpiCell.propTypes = {
   tone: PropTypes.oneOf(["default", "success", "warn", "danger"]),
 };
 
-const KpiStrip = ({ metrics, apiMetrics }) => {
+const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
   if (!metrics && !apiMetrics) return null;
   const m = metrics || {};
   const api = apiMetrics || {};
@@ -164,7 +165,7 @@ const KpiStrip = ({ metrics, apiMetrics }) => {
   const cells = [
     {
       label: "Duration",
-      value: fmtDuration(duration),
+      value: fmtDuration(duration ?? api.durationSeconds),
       hint: "Total call length",
     },
     { label: "Turns", value: fmtNumber(turnCount), hint: "Speech turns" },
@@ -243,15 +244,21 @@ const KpiStrip = ({ metrics, apiMetrics }) => {
     <Box
       sx={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(100px, 1fr))",
+        gridTemplateColumns: columns
+          ? `repeat(${columns}, minmax(0, 1fr))`
+          : "repeat(auto-fill, minmax(100px, 1fr))",
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "4px",
         bgcolor: "background.paper",
         overflow: "hidden",
+        // Each cell draws its right and bottom line and reaches 1px past its
+        // track, so the last column's and last row's lines tuck under the
+        // grid's own border (clipped) instead of doubling it.
         "& > *": {
-          bgcolor: "background.paper",
           px: 1.25,
+          mr: "-1px",
+          mb: "-1px",
           borderRight: "1px solid",
           borderBottom: "1px solid",
           borderColor: "divider",
@@ -268,6 +275,8 @@ const KpiStrip = ({ metrics, apiMetrics }) => {
 KpiStrip.propTypes = {
   metrics: PropTypes.object,
   apiMetrics: PropTypes.object,
+  // A fixed column count (the compare drawer's narrow columns); fills by width otherwise.
+  columns: PropTypes.number,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -600,15 +609,42 @@ CostBreakdown.propTypes = { costBreakdown: PropTypes.object };
 
 const AiSummaryCard = ({ summary }) => {
   const [open, setOpen] = useState(false);
+  // Cut to one line until opened; the line clamp comes back once closing ends.
+  const [clamped, setClamped] = useState(true);
+  const [cut, setCut] = useState(false);
+  const textRef = useRef(null);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    // Measured only while the line is clamped: an open or closing summary
+    // isn't cut, and re-measuring then would hide the toggle mid-close.
+    if (!el || open || !clamped) return undefined;
+    // Opening only promises more when the line is actually cut off.
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measure)
+        : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [summary, open, clamped]);
   if (!summary) return null;
+  const toggle = () => {
+    if (!cut && !open) return;
+    if (!open) setClamped(false);
+    setOpen((o) => !o);
+  };
   return (
     <Stack gap={0.75}>
       <SectionLabel>AI summary</SectionLabel>
       <ButtonBase
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
+        disabled={!cut && !open}
+        aria-expanded={cut || open ? open : undefined}
         sx={{
           display: "flex",
-          alignItems: "center",
+          alignItems: "flex-start",
           gap: 0.75,
           px: 1,
           py: 0.75,
@@ -619,43 +655,54 @@ const AiSummaryCard = ({ summary }) => {
           width: "100%",
           justifyContent: "flex-start",
           textAlign: "left",
-          "&:hover": { bgcolor: "action.hover" },
+          "&.Mui-disabled": { color: "inherit" },
+          ...((cut || open) && { "&:hover": { bgcolor: "action.hover" } }),
         }}
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
           width={14}
-          sx={{ color: "primary.main", flexShrink: 0 }}
+          sx={{ color: "primary.main", flexShrink: 0, mt: "2px" }}
         />
-        <Typography
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: 12,
-            color: "text.primary",
-            lineHeight: 1.4,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: open ? "normal" : "nowrap",
-          }}
+        <Collapse
+          in={open}
+          collapsedSize={17}
+          timeout={reduceMotion ? 0 : "auto"}
+          onExited={() => setClamped(true)}
+          sx={{ flex: 1, minWidth: 0 }}
         >
-          {open ? summary : summary.slice(0, 140)}
-          {!open && summary.length > 140 ? "…" : null}
-        </Typography>
-        <Iconify
-          icon="solar:alt-arrow-down-linear"
-          width={14}
-          sx={{
-            color: "text.disabled",
-            flexShrink: 0,
-            transform: open ? "rotate(180deg)" : "rotate(0deg)",
-            transition: "transform 120ms",
-          }}
-        />
+          <Typography
+            ref={textRef}
+            sx={{
+              fontSize: 12,
+              color: "text.primary",
+              lineHeight: "17px",
+              overflow: "hidden",
+              ...(clamped && {
+                display: "-webkit-box",
+                WebkitLineClamp: 1,
+                WebkitBoxOrient: "vertical",
+              }),
+            }}
+          >
+            {summary}
+          </Typography>
+        </Collapse>
+        {(cut || open) && (
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={14}
+            sx={{
+              color: "text.disabled",
+              flexShrink: 0,
+              mt: "2px",
+              transform: open ? "rotate(180deg)" : "rotate(0deg)",
+              transition: (theme) => theme.transitions.create("transform"),
+              "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+            }}
+          />
+        )}
       </ButtonBase>
-      <Collapse in={open} unmountOnExit>
-        <Box sx={{ height: 2 }} />
-      </Collapse>
     </Stack>
   );
 };
@@ -673,14 +720,20 @@ const CallAnalyticsView = ({
   costBreakdown,
   isLiveKit,
   apiMetrics,
+  kpiColumns = null,
+  hideEmpty = false,
 }) => {
   const metrics = useMemo(() => {
     const turns = enrichTurns(transcript);
     return computeCallMetrics(turns);
   }, [transcript]);
 
+  // A length alone isn't analytics: it only fills the strip's Duration.
   const hasApiMetrics =
-    apiMetrics && Object.values(apiMetrics).some((v) => v != null);
+    apiMetrics &&
+    Object.entries(apiMetrics).some(
+      ([key, v]) => key !== "durationSeconds" && v != null,
+    );
 
   const hasAny =
     (transcript && transcript.length > 0) ||
@@ -690,6 +743,7 @@ const CallAnalyticsView = ({
     hasApiMetrics;
 
   if (!hasAny) {
+    if (hideEmpty) return null;
     return (
       <Box
         sx={{
@@ -710,7 +764,11 @@ const CallAnalyticsView = ({
     <Stack gap={2}>
       {/* KPI strip — always render if we have transcript or API metrics */}
       {(transcript?.length > 0 || hasApiMetrics) && (
-        <KpiStrip metrics={metrics} apiMetrics={apiMetrics} />
+        <KpiStrip
+          metrics={metrics}
+          apiMetrics={apiMetrics}
+          columns={kpiColumns}
+        />
       )}
 
       {/* Latency pipeline */}
@@ -755,6 +813,9 @@ CallAnalyticsView.propTypes = {
   analysisSummary: PropTypes.string,
   costBreakdown: PropTypes.object,
   isLiveKit: PropTypes.bool,
+  kpiColumns: PropTypes.number,
+  // Render nothing, not the empty note, when there's nothing to show.
+  hideEmpty: PropTypes.bool,
   apiMetrics: PropTypes.shape({
     turnCount: PropTypes.number,
     talkRatio: PropTypes.number,
@@ -765,6 +826,7 @@ CallAnalyticsView.propTypes = {
     userInterruptionCount: PropTypes.number,
     aiInterruptionCount: PropTypes.number,
     avgStopTimeAfterInterruptionMs: PropTypes.number,
+    durationSeconds: PropTypes.number,
   }),
 };
 

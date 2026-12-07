@@ -894,6 +894,73 @@ class TestV2SpanAttributesMerge:
 
 
 # --------------------------------------------------------------------------- #
+# 2c) An llm span with no usage keys has an unknown total, not a measured 0
+# --------------------------------------------------------------------------- #
+class TestV2UnreportedTokenUsage:
+    """The total_tokens column defaults to 0, so an llm span sent without usage
+    must read back as None while an explicitly reported 0 stays 0."""
+
+    def _result(self, **overrides):
+        row = _root_span_row(
+            observation_type="llm",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            attrs_string={"gen_ai.operation.name": "chat"},
+        )
+        row.update(overrides)
+        analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}], span_rows=[row])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            return retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+    def _total(self, **overrides):
+        result = self._result(**overrides)
+        return result["observation_spans"][0]["observation_span"]["total_tokens"]
+
+    def test_absent_usage_is_unknown(self):
+        result = self._result()
+        span = result["observation_spans"][0]["observation_span"]
+        assert span["total_tokens"] is None
+        assert result["summary"]["total_tokens"] == 0
+
+    @pytest.mark.parametrize(
+        "attrs_number",
+        [
+            {"gen_ai.usage.total_tokens": 0.0},
+            {"llm.token_count.total": 0.0},
+            {"gen_ai.usage.input_tokens": 0.0, "gen_ai.usage.output_tokens": 0.0},
+            {"gen_ai.usage.prompt_tokens": 0.0},
+        ],
+    )
+    def test_reported_zero_stays_zero(self, attrs_number):
+        assert self._total(attrs_number=attrs_number) == 0
+
+    def test_reported_zero_as_numeric_string_stays_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": " 0 "}
+        assert self._total(attrs_string=attrs) == 0
+
+    @pytest.mark.parametrize("value", ["n/a", "nan", ""])
+    def test_unparseable_usage_is_unknown(self, value):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": value}
+        assert self._total(attrs_string=attrs) is None
+
+    def test_uppercase_llm_type_is_checked(self):
+        assert self._total(observation_type="LLM") is None
+
+    @pytest.mark.parametrize("observation_type", ["chain", "tool", "unknown"])
+    def test_non_llm_span_keeps_stored_zero(self, observation_type):
+        assert self._total(observation_type=observation_type) == 0
+
+    def test_non_additive_span_keeps_stored_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "fi.usage.contribution": "none"}
+        assert self._total(attrs_string=attrs) == 0
+
+    def test_nonzero_total_is_returned(self):
+        assert self._total(total_tokens=42) == 42
+
+
+# --------------------------------------------------------------------------- #
 # 3) v1 (PG) <-> v2 (CH) response-envelope parity
 # --------------------------------------------------------------------------- #
 class TestV1V2EnvelopeParity:

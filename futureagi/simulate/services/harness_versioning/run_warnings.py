@@ -114,10 +114,10 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
     }
     if not touched:
         return []
-    members = set(
+    members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
             suite_version=suite_version
-        ).values_list("scenario_key", flat=True)
+        ).values_list("scenario_key", "content")
     )
     proofs = (
         HarnessSuiteValidation.no_workspace_objects.filter(
@@ -127,14 +127,15 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
         .first()
     ) or {}
     from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning.review_saved import touched_members
 
-    # A change names a scenario by its folder, the suite by its key: the same scenario either way once normalised.
+    # A change names a scenario by its folder, the suite by its key: a member is touched when its key, name or folder
+    # is, so a renamed or suffixed-key scenario (`late-refund-2` in folder `late_refund`) is listed too.
     tokens = {scenario_token(key) for key in touched}
     return sorted(
         key
-        for key in members
-        if scenario_token(key) in tokens
-        and not any(
+        for key in touched_members(tokens, members)
+        if not any(
             _reached(proof) and scenario_token(name) == scenario_token(key)
             for name, proof in proofs.items()
         )

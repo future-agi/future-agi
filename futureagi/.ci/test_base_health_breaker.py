@@ -18,6 +18,8 @@ ON = (
     '      - ".github/scripts/test_devflow_tick.py"',
     '      - ".github/scripts/devflow_train.py"',
     '      - ".github/scripts/test_devflow_train.py"',
+    '      - ".github/scripts/gce_route.py"',
+    '      - ".github/scripts/fixtures/devflow_gce/**"',
     '      - ".github/workflows/base-health-breaker.yml"',
 )
 # A schedule runs main's copy; a merge group runs the candidate's file.

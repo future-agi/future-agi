@@ -139,7 +139,7 @@ const SWEEP_QUERY = `query($owner: String!, $repo: String!, $after: String) {
         isDraft
         isCrossRepository
         createdAt
-        author { login }
+        author { __typename login }
         reviewRequests(first: 20) {
           nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } }
         }
@@ -161,6 +161,7 @@ function normalise(n) {
     fork: n.isCrossRepository,
     created_at: n.createdAt,
     author: n.author?.login,
+    author_type: n.author?.__typename,
     requested_reviewers: asked
       .filter((r) => r.__typename === "User")
       .map((r) => ({ login: r.login })),
@@ -357,11 +358,22 @@ async function isInternal(login) {
   return Boolean(login) && (await canPush(login));
 }
 
+// The batch train's rollups (devflow_train.py): its own checks and approval
+// job judge them, so nobody is asked to review one. Only the author, the train
+// App, marks a rollup: any writer can set its label or branch prefix.
+const TRAIN_LOGIN = "futureagi-devflow-train"; // GraphQL: no "[bot]"
+const isRollup = (pr) => pr.author_type === "Bot" && pr.author === TRAIN_LOGIN;
+
 // Writes only when this PR needs them: no reviewer and never assigned → assign;
 // the assigned reviewer is overdue → reassign. Anything else is read-only.
 // A fork is always external: without write access a branch cannot live here.
 async function sweepPr(pr, now) {
-  if (pr.draft || pr.fork || now - Date.parse(pr.created_at) > NEW_PR_MS)
+  if (
+    pr.draft ||
+    pr.fork ||
+    isRollup(pr) ||
+    now - Date.parse(pr.created_at) > NEW_PR_MS
+  )
     return;
   const current = findAssignment(pr.comments);
   if (!hasHumanReviewRequest(pr)) {

@@ -1,6 +1,9 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+import io
+from unittest.mock import Mock, patch
 
+import jwt
 import pytest
+import urllib3
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from simulate.models import AgentDefinition, AgentVersion
@@ -116,17 +119,32 @@ def test_saving_the_masked_values_back_keeps_the_stored_ones(
     assert socket_agent.websocket_headers == {**HEADERS, "X-New": "new-value"}
 
 
-def _fake_livekit_api():
-    fake_api = MagicMock()
-    fake_api.room.create_room = AsyncMock()
-    fake_api.room.delete_room = AsyncMock()
-    fake_api.aclose = AsyncMock()
-    return MagicMock(return_value=fake_api)
+def _fake_livekit_post():
+    def answer(*args, **kwargs):
+        response = Mock(status_code=200)
+        response.raw = urllib3.HTTPResponse(
+            body=io.BytesIO(b"{}"), preload_content=False
+        )
+        return response
+
+    return Mock(side_effect=answer)
+
+
+def _first_request(livekit_post):
+    """The URL and the API key of the first request sent to LiveKit."""
+    call = livekit_post.call_args_list[0]
+    token = call.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
+    claims = jwt.decode(token, options={"verify_signature": False})
+    return call.args[0], claims["iss"]
 
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
-    livekit_api = _fake_livekit_api()
-    with patch("livekit.api.LiveKitAPI", livekit_api):
+    post = _fake_livekit_post()
+    with (
+        patch("simulate.services.harness_credential_probes.requests.post", post),
+        # The .example hosts do not resolve; address checks are tested elsewhere.
+        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
+    ):
         response = _member_client(organization, workspace).post(
             VALIDATE,
             {
@@ -137,32 +155,33 @@ def _check_masked_credentials(organization, workspace, livekit_agent, url):
             },
             format="json",
         )
-    return response, livekit_api
+    return response, post
 
 
 def test_stored_livekit_credentials_go_only_to_the_stored_server(
     organization, workspace, livekit_agent
 ):
-    response, livekit_api = _check_masked_credentials(
+    response, post = _check_masked_credentials(
         organization, workspace, livekit_agent, STORED_LIVEKIT_URL
     )
 
     assert response.status_code == 200, response.content
-    sent = livekit_api.call_args.kwargs
-    assert sent["url"] == STORED_LIVEKIT_URL.replace("wss://", "https://")
-    assert sent["api_key"] == "APIstoredkey123"
+    url, api_key = _first_request(post)
+    stored_base = STORED_LIVEKIT_URL.replace("wss://", "https://")
+    assert url.startswith(f"{stored_base}/twirp/")
+    assert api_key == "APIstoredkey123"
 
 
 def test_a_check_against_a_new_server_needs_the_key_and_secret_again(
     organization, workspace, livekit_agent
 ):
-    response, livekit_api = _check_masked_credentials(
+    response, post = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
     assert response.status_code == 400, response.content
     assert "API key and secret again" in str(response.data)
-    livekit_api.assert_not_called()
+    post.assert_not_called()
 
 
 def _edit(client, agent, **fields):
@@ -383,13 +402,15 @@ def test_another_organizations_agent_lends_no_credentials(
         organization=stranger_org
     )
 
-    _, livekit_api = _check_masked_credentials(
+    _, post = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
-    sent = livekit_api.call_args.kwargs
-    assert sent["api_key"] == MASKED_VALUE
-    assert sent["api_secret"] == MASKED_VALUE
+    _url, api_key = _first_request(post)
+    assert api_key == MASKED_VALUE
+    token = post.call_args_list[0].kwargs["headers"]["Authorization"]
+    # The token is signed with the masked secret, not a stored one.
+    jwt.decode(token.removeprefix("Bearer "), MASKED_VALUE, algorithms=["HS256"])
 
 
 def test_a_new_version_on_a_new_server_needs_the_key_and_secret_again(

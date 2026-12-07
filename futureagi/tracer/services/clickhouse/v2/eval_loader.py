@@ -236,18 +236,22 @@ def filter_observation_spans_by_trace(
     the set stay lean. Pass ``None`` (default) for a fully lean load.
     """
     from tracer.models.observation_span import ObservationSpan
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+    # Refused before any read: a trace id can name another project's spans,
+    # and the fallback below must not turn a missing scope into a retry or a
+    # Postgres read.
+    if not project_id:
+        raise UnscopedSpanReadError(
+            "an eval trace-span read needs the trace's project_id"
+        )
 
     src = _read_source()
     if src != "clickhouse":
-        return list(ObservationSpan.objects.filter(trace_id=trace_id, deleted=deleted))
-
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
-
-    # Refused before the try: the fallback below must not turn a missing
-    # tenant scope into a retry or a Postgres read.
-    if not project_id:
-        raise UnscopedSpanReadError(
-            "an eval trace-span read from ClickHouse needs the trace's project_id"
+        return list(
+            ObservationSpan.objects.filter(
+                trace_id=trace_id, project_id=project_id, deleted=deleted
+            )
         )
     try:
         from tracer.services.clickhouse.v2 import get_reader
@@ -283,7 +287,12 @@ def filter_observation_spans_by_trace(
             raise EvalTelemetryReadError(
                 "Evaluation trace spans could not be loaded from ClickHouse."
             ) from e
-        return list(ObservationSpan.objects.filter(trace_id=trace_id, deleted=deleted))
+        # The same trace id can name another project's spans.
+        return list(
+            ObservationSpan.objects.filter(
+                trace_id=trace_id, project_id=project_id, deleted=deleted
+            )
+        )
 
     out = []
     for ch_row in ch_rows:
@@ -393,11 +402,16 @@ def get_trace(
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
 
+    # The same trace id can name another project's row, so no read (ClickHouse
+    # or Postgres) is made without the project.
+    if not project_id:
+        raise Trace.DoesNotExist(f"Trace {trace_id}: no project given")
+
     if _read_source() != "clickhouse":
         qs = Trace.objects
         if select_related:
             qs = qs.select_related(*select_related)
-        return qs.get(id=trace_id)
+        return qs.get(id=trace_id, project_id=project_id)
 
     try:
         if reader is not None:
@@ -428,7 +442,8 @@ def get_trace(
                 f"Trace {trace_id} not in ClickHouse for project "
                 f"{project_id or '<unscoped>'} (CH-direct; PG fallback disabled)"
             )
-        return Trace.objects.get(id=trace_id)
+        # The same trace id can name another project's row.
+        return Trace.objects.get(id=trace_id, project_id=project_id)
 
     return trace_from_ch_row(row)
 
@@ -481,7 +496,8 @@ def get_trace_session(session_id: str, *, project: Project) -> TraceSession:
     from tracer.models.trace_session import TraceSession
 
     if _read_source() != "clickhouse":
-        return TraceSession.objects.get(id=session_id)
+        # The same session id can name another project's session.
+        return TraceSession.objects.get(id=session_id, project=project)
 
     from tracer.services.clickhouse.v2.trace_session_dict_reader import (
         resolve_session_fields,
@@ -509,7 +525,7 @@ def get_trace_session(session_id: str, *, project: Project) -> TraceSession:
                 f"TraceSession {session_id} not in ClickHouse for project "
                 f"{project.id} (CH-direct; PG fallback disabled)"
             )
-        return TraceSession.objects.get(id=session_id)
+        return TraceSession.objects.get(id=session_id, project=project)
 
     obj = TraceSession(
         id=session_id,

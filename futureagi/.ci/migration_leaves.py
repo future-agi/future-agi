@@ -11,13 +11,25 @@ needs no Django, no settings and no database. Django's check stays the
 authority. Wherever this script cannot be sure, it gives no verdict for that
 app and prints a warning: it must never say "no" where Django says "yes".
 
-Usage: migration_leaves.py [ROOT]   (ROOT defaults to futureagi)
+In a merge group the clash is often between two queued pull requests, and
+"merge the latest dev" cannot fix it until the one ahead has landed. Given
+the group's checkout (--git) and the landed branch (--landed), the message
+also says which pull request added each latest migration: this entry, one
+ahead of it in the queue, or the branch itself. That reads Git history only;
+it never changes the verdict, and on any doubt the plain message stands.
+
+Usage: migration_leaves.py [ROOT] [--git REPO --landed REF]
+  ROOT defaults to futureagi. Options this copy does not know are ignored
+  with a warning: workflows pass options to the base commit's copy.
 Exit 1 if any app has more than one leaf, else 0.
 """
 
+import argparse
 import ast
 import os
 import pathlib
+import re
+import subprocess
 import sys
 
 SKIP_DIRS = {"node_modules", "site-packages", "__pycache__"}
@@ -210,8 +222,134 @@ def message(label, migrations_dir, last):
     )
 
 
+# A merge-queue merge commit; .github/scripts/merge_chain.py reads the same
+# subject. This file runs on its own, copied out of Git, so it cannot import it.
+MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+) ")
+
+
+def run_git(repo, *args):
+    """The output of one git command in repo, or None when it fails."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "--literal-pathspecs", *args],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def pull_request(subject):
+    match = MERGE_SUBJECT.match(subject)
+    return int(match[1]) if match else None
+
+
+def origins(repo, landed_ref, root, migrations_dir, last, git=run_git):
+    """(own, {leaf: origin}) for a merge group's checkout, or None when unsure.
+
+    own is the pull request the group's head commit merges. A leaf's origin is
+    the pull request whose queue merge commit added its file after the landed
+    branch, or 0 when the landed branch already has it.
+    """
+    landed = (git(repo, "merge-base", landed_ref, "HEAD") or "").strip()
+    head = (git(repo, "log", "-1", "--format=%s", "HEAD") or "").strip()
+    own = pull_request(head)
+    if not landed or own is None:
+        return None
+    found = {}
+    for leaf in last:
+        path = os.path.relpath(migrations_dir / f"{leaf}.py", root.parent)
+        added = git(
+            repo,
+            "log",
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "--no-patch",
+            "--diff-filter=A",
+            "--no-renames",
+            "--format=%s",
+            f"{landed}..HEAD",
+            "--",
+            pathlib.Path(path).as_posix(),
+        )
+        if added is None:
+            return None
+        subjects = added.splitlines()
+        if not subjects:
+            found[leaf] = 0
+            continue
+        # Newest first: the commit that added the file as it is now.
+        number = pull_request(subjects[0])
+        if number is None:
+            return None
+        found[leaf] = number
+    return own, found
+
+
+def queue_message(label, migrations_dir, last, own, origin, branch):
+    """The message for a merge group, naming who added each latest migration."""
+    parts = []
+    for leaf in last:
+        if origin[leaf] == 0:
+            parts.append(f"{leaf} (already on {branch})")
+        elif origin[leaf] == own:
+            parts.append(f"{leaf} (from #{origin[leaf]}, this entry)")
+        else:
+            parts.append(
+                f"{leaf} (from #{origin[leaf]}, ahead in the queue, "
+                f"not on {branch} yet)"
+            )
+    text = (
+        f"The app '{label}' ({migrations_dir}) has {len(last)} latest migrations "
+        f"in this merge group: {'; '.join(parts)}. "
+        "Django refuses to migrate it like this, so no test job was started. "
+    )
+    follow = (
+        "make its migration follow the other one (set dependencies to "
+        f"('{label}', '<the other migration>') and give the file the next "
+        "free number)"
+    )
+    mine = [leaf for leaf in last if origin[leaf] == own]
+    ahead = sorted({origin[leaf] for leaf in last} - {0, own})
+    if not mine:
+        return text + (
+            f"#{own} adds none of these, so its branch needs no change: the "
+            "clash is in the entries ahead of it or on the branch. If the queue "
+            f"drops #{own}, re-add it once that clash is fixed."
+        )
+    if len(mine) == len(last):
+        return text + (
+            f"What to do: #{own} adds all of them itself; {follow} in #{own}, and push."
+        )
+    if ahead:
+        others = " and ".join(f"#{number}" for number in ahead)
+        is_, has = ("is", "has") if len(ahead) == 1 else ("are", "have")
+        return text + (
+            f"Merging {branch} into #{own} will not show this yet, because "
+            f"{others} {is_} not on {branch}. What to do: wait until {others} "
+            f"{has} merged, then merge the latest {branch} into #{own}, "
+            f"{follow}, push and re-add it. Re-adding #{own} before that "
+            "fails every build that holds both again."
+        )
+    return text + (
+        f"What to do: merge the latest {branch} into #{own}, then {follow}, and push."
+    )
+
+
 def main(argv):
-    root = pathlib.Path(argv[1] if len(argv) > 1 else "futureagi")
+    parser = argparse.ArgumentParser(prog="migration_leaves.py")
+    parser.add_argument("root", nargs="?", default="futureagi")
+    parser.add_argument("--git", metavar="REPO")
+    parser.add_argument("--landed", metavar="REF")
+    args, unknown = parser.parse_known_args(argv[1:])
+    if unknown:
+        sys.stdout.write(
+            f"::warning::migration leaves: ignored unknown arguments {unknown}\n"
+        )
+    root = pathlib.Path(args.root)
     if not root.is_dir():
         sys.stdout.write(
             f"::warning::migration leaves: {root} is not a directory; nothing checked\n"
@@ -223,9 +361,18 @@ def main(argv):
             f"::warning::migration leaves: no verdict, Django's check decides: {reason}\n"
         )
     for label, migrations_dir, last in clashes:
-        sys.stdout.write(
-            f"::error title=Two latest migrations in one app::{message(label, migrations_dir, last)}\n"
-        )
+        text = message(label, migrations_dir, last)
+        if args.git and args.landed:
+            found = origins(args.git, args.landed, root, migrations_dir, last)
+            if found:
+                branch = args.landed.rsplit("/", 1)[-1]
+                text = queue_message(label, migrations_dir, last, *found, branch)
+            else:
+                sys.stdout.write(
+                    "::notice::migration leaves: could not read who added the "
+                    f"latest migrations of '{label}' from Git; plain message\n"
+                )
+        sys.stdout.write(f"::error title=Two latest migrations in one app::{text}\n")
     sys.stdout.write(
         f"migration leaves: {judged} apps read, {len(clashes)} with more than one latest migration, {len(warnings)} without a verdict\n"
     )

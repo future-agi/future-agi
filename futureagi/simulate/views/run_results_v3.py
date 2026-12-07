@@ -24,7 +24,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from simulate.constants.run_outcome import OUTCOME_STATUSES
+from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.models import CallExecution, TestExecution
 from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors.call_detail import (
@@ -43,7 +43,7 @@ from simulate.selectors.debug_failures import connected_call_count
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_cost import run_cost_summary
 from simulate.selectors.run_resume import ResumeState, resume_state
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import run_agent_version, user_executions
 from simulate.serializers.call_detail_v3 import (
     CallCallActorSerializer,
     CallParticipantSerializer,
@@ -71,7 +71,7 @@ from simulate.serializers.response.run_test import (
 )
 from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
-from simulate.serializers.trial_pass import TrialPassFieldsSerializer
+from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
 from simulate.services.harness_cancel import stop_summary
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
@@ -80,6 +80,16 @@ from simulate.services.harness_versioning.versions import actors_enabled
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_regrade import regrade_drift_for_execution
+from simulate.services.run_reliability_v3 import (
+    ScenarioRollup,
+    call_rollups,
+    cause_trial,
+    eval_choices,
+    run_ended,
+    run_scenario_totals,
+    scenario_scores,
+    trial_cause,
+)
 from simulate.services.run_results_v3 import (
     OUTCOME_LABELS,
     build_call_rows,
@@ -88,9 +98,14 @@ from simulate.services.run_results_v3 import (
     receipt_sub_goal_names,
 )
 from simulate.services.run_results_v3_page import (
+    ACTOR_GROUP,
+    SCENARIO_ORDERINGS,
+    SCENARIO_PAGE_SIZE_MAX,
     page_calls,
     page_groups,
     run_calls_page,
+    scenario_calls_query,
+    scenario_page,
 )
 from simulate.services.run_results_v3_queries import (
     GROUP_FIELDS,
@@ -141,32 +156,33 @@ class JsonObjectField(serializers.JSONField):
         return data
 
 
+CALL_ORDERINGS = [
+    "started_at",
+    "-started_at",
+    "duration_seconds",
+    "-duration_seconds",
+    "latency_ms",
+    "-latency_ms",
+    "turn_count",
+    "-turn_count",
+    "tokens",
+    "-tokens",
+    "cost_cents",
+    "-cost_cents",
+    "scenario",
+    "-scenario",
+    "goal",
+    "-goal",
+    "outcome",
+    "-outcome",
+]
+
+
 class RunCallFiltersSerializer(serializers.Serializer):
     search = serializers.CharField(default="", allow_blank=True, required=False)
     filters = JsonObjectField(default=dict, required=False)
     ordering = serializers.ChoiceField(
-        choices=[
-            "started_at",
-            "-started_at",
-            "duration_seconds",
-            "-duration_seconds",
-            "latency_ms",
-            "-latency_ms",
-            "turn_count",
-            "-turn_count",
-            "tokens",
-            "-tokens",
-            "cost_cents",
-            "-cost_cents",
-            "scenario",
-            "-scenario",
-            "goal",
-            "-goal",
-            "outcome",
-            "-outcome",
-        ],
-        default="-started_at",
-        required=False,
+        choices=CALL_ORDERINGS, default="-started_at", required=False
     )
 
     def validate_filters(self, value):
@@ -220,12 +236,65 @@ class RunCallFiltersSerializer(serializers.Serializer):
 class RunCallsV3QuerySerializer(RunCallFiltersSerializer):
     page = serializers.IntegerField(default=1, min_value=1, required=False)
     page_size = serializers.IntegerField(
-        default=50, min_value=1, max_value=500, required=False
+        default=50,
+        min_value=1,
+        max_value=500,
+        required=False,
+        help_text=f"With rows=scenarios, at most {SCENARIO_PAGE_SIZE_MAX} scenarios.",
+    )
+    rows = serializers.ChoiceField(
+        choices=["calls", "scenarios"],
+        default="calls",
+        required=False,
+        help_text="calls: one row per call; scenarios: one row per scenario, with all"
+        " of its trials. Filters pick a scenario when any of its trials matches.",
+    )
+    ordering = serializers.ChoiceField(
+        choices=[
+            *CALL_ORDERINGS,
+            *(
+                f"{sign}{one}"
+                for one in sorted(SCENARIO_ORDERINGS)
+                for sign in ("", "-")
+            ),
+        ],
+        default="-started_at",
+        required=False,
+        help_text="result and trials_passed need rows=scenarios.",
     )
     group_by = serializers.ChoiceField(
-        choices=["", *GROUP_FIELDS], allow_blank=True, required=False, default=""
+        choices=["", *GROUP_FIELDS, ACTOR_GROUP],
+        allow_blank=True,
+        required=False,
+        default="",
+        help_text="actor needs rows=scenarios.",
     )
     group_key = serializers.CharField(allow_blank=True, required=False, allow_null=True)
+
+    def validate_filters(self, value):
+        result = value.get("result")
+        value = super().validate_filters(
+            {key: one for key, one in value.items() if key != "result"}
+        )
+        if result is not None:
+            if not isinstance(result, list) or not set(result) <= set(SCENARIO_RESULTS):
+                raise serializers.ValidationError(
+                    f"Filter 'result' must be a list of {', '.join(SCENARIO_RESULTS)}."
+                )
+            value["result"] = result
+        return value
+
+    def validate(self, attrs):
+        if attrs.get("rows") != "scenarios" and (
+            "result" in attrs.get("filters", {})
+            or attrs.get("ordering", "").lstrip("-") in SCENARIO_ORDERINGS
+            or attrs.get("group_by") == ACTOR_GROUP
+        ):
+            raise serializers.ValidationError(
+                "The result filter, result and trials_passed orderings and the actor"
+                " grouping need rows=scenarios."
+            )
+        return attrs
 
 
 class RunExportV3RequestSerializer(RunCallFiltersSerializer):
@@ -406,6 +475,15 @@ class RunExecutionSerializer(serializers.Serializer):
             "run was graded; null when unchanged or not re-gradable."
         ),
     )
+    # The run's scenarios with no filter, as its runs list row counts them; sent
+    # by the calls endpoint.
+    scenarios_total = serializers.IntegerField(required=False)
+    scenarios_passed = serializers.IntegerField(required=False)
+    scenarios_flaky = serializers.IntegerField(required=False)
+    scenarios_failed = serializers.IntegerField(required=False)
+    scenarios_running = serializers.IntegerField(required=False)
+    scenarios_not_scored = serializers.IntegerField(required=False)
+    scenario_pass_rate = serializers.FloatField(allow_null=True, required=False)
     # List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment.
     cost = RunCostSummarySerializer(allow_null=True, required=False)
 
@@ -582,21 +660,120 @@ class GroupAggregatesSerializer(serializers.Serializer):
     evaluations = serializers.JSONField()
 
 
+class ScenarioResultCountsSerializer(serializers.Serializer):
+    passed = serializers.IntegerField()
+    flaky = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    running = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+
+
 class RunGroupSerializer(RunSummarySerializer):
     key = serializers.CharField()
     label = serializers.CharField()
     result_ids = serializers.ListField(child=serializers.UUIDField())
     aggregates = GroupAggregatesSerializer()
+    scenario_keys = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="rows=scenarios: the page's scenarios in this group.",
+    )
+    result_counts = ScenarioResultCountsSerializer(
+        required=False,
+        help_text="rows=scenarios: the group's scenarios by result, under every"
+        " filter but result, as the top-level result_counts.",
+    )
+    matched_result_counts = ScenarioResultCountsSerializer(
+        required=False,
+        help_text="rows=scenarios: the group's scenarios by result under every"
+        " filter, result included; they add up to total, which then counts"
+        " scenarios rather than calls.",
+    )
+
+
+class ScenarioMetricsSerializer(serializers.Serializer):
+    duration_seconds = serializers.FloatField(allow_null=True)
+    latency_ms = serializers.FloatField(allow_null=True)
+    turn_count = serializers.FloatField(allow_null=True)
+    tokens = serializers.FloatField(allow_null=True)
+    cost_cents = serializers.FloatField(allow_null=True)
+
+
+class ScenarioEvaluationSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+    type = serializers.CharField(allow_blank=True)
+    required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    passed = serializers.IntegerField(help_text="Trials that passed it.")
+    failed = serializers.IntegerField(help_text="Trials that failed it.")
+    scored = serializers.IntegerField(help_text="Trials it scored.")
+    total = serializers.IntegerField(help_text="The scenario's trials.")
+    score_mean = serializers.FloatField(
+        allow_null=True, help_text="The mean score, 0-1, of the scored trials."
+    )
+    status = serializers.CharField(
+        allow_null=True, help_text="pending while any trial's is."
+    )
+    values = serializers.DictField(
+        child=serializers.IntegerField(),
+        help_text="Trials by choice picked, for an eval with no pass or fail.",
+    )
+
+
+class RunScenarioRowSerializer(serializers.Serializer):
+    scenario_key = serializers.CharField()
+    scenario = serializers.CharField(allow_blank=True)
+    goal = serializers.CharField(allow_null=True, allow_blank=True)
+    result = serializers.ChoiceField(
+        choices=SCENARIO_RESULTS,
+        help_text="Over all of the scenario's trials in the run, never the filtered ones.",
+    )
+    trials_passed = serializers.IntegerField()
+    trials_scored = serializers.IntegerField()
+    trials_total = serializers.IntegerField()
+    trials = TrialSerializer(
+        many=True, help_text="Every trial, in trial order; each call is in results."
+    )
+    metrics = ScenarioMetricsSerializer(help_text="Averages over its trials.")
+    cause = serializers.CharField(
+        allow_null=True,
+        help_text="Why the first failed trial failed, else the first trial that did"
+        " not pass, in the reader's words; null when every trial passed.",
+    )
+    csat = serializers.FloatField(
+        allow_null=True, help_text="The mean CSAT of the scored trials."
+    )
+    csat_status = serializers.CharField(
+        allow_null=True, help_text="pending while any trial's CSAT is."
+    )
+    csat_scored = serializers.IntegerField(help_text="Trials with a CSAT.")
+    evaluations = ScenarioEvaluationSerializer(
+        many=True, help_text="Each eval over the scenario's trials."
+    )
 
 
 class RunCallsV3ResponseSerializer(serializers.Serializer):
     execution = RunExecutionSerializer()
     summary = RunCallsSummarySerializer()
-    count = serializers.IntegerField()
+    rows = serializers.ChoiceField(choices=["calls", "scenarios"])
+    count = serializers.IntegerField(
+        help_text="Calls, or scenarios with rows=scenarios."
+    )
     page = serializers.IntegerField()
     page_size = serializers.IntegerField()
     total_pages = serializers.IntegerField()
-    results = RunCallSerializer(many=True)
+    results = RunCallSerializer(
+        many=True,
+        help_text="The page's calls; with rows=scenarios, every trial of its"
+        " scenarios, scenario by scenario.",
+    )
+    scenarios = RunScenarioRowSerializer(
+        many=True, required=False, help_text="rows=scenarios: the page's scenarios."
+    )
+    result_counts = ScenarioResultCountsSerializer(
+        required=False,
+        help_text="rows=scenarios: scenarios by result under every filter but result.",
+    )
     groups = RunGroupSerializer(many=True)
     facets = RunFacetsSerializer()
     level_labels = LevelLabelsField()
@@ -658,15 +835,24 @@ class ReliabilityRowSerializer(OutcomeCountsSerializer):
     evaluated = serializers.IntegerField()
     pass_rate = serializers.FloatField(allow_null=True)
     verdict = serializers.ChoiceField(
-        choices=["passed", "failed", "flaky", "not_evaluated"]
+        choices=SCENARIO_RESULTS, help_text="The scenario's result over all its trials."
     )
-    call_ids = serializers.ListField(child=serializers.CharField())
+    trials = TrialSerializer(many=True, help_text="Every trial, in trial order.")
 
 
 class ReliabilitySerializer(serializers.Serializer):
     trials = serializers.IntegerField()
     scenarios = serializers.IntegerField()
-    consistent_pass = serializers.IntegerField()
+    consistent_pass = serializers.IntegerField(help_text="Scenarios that passed.")
+    scenarios_failed = serializers.IntegerField()
+    scenarios_running = serializers.IntegerField(
+        help_text="Scenarios with a trial still queued or in progress."
+    )
+    not_scored = serializers.IntegerField(help_text="Scenarios no trial scored.")
+    scenario_pass_rate = serializers.FloatField(
+        allow_null=True,
+        help_text="Passed scenarios over the scored ones, in percent; null when none.",
+    )
     passed_at_least_once = serializers.IntegerField()
     repeated = serializers.IntegerField()
     flaky = serializers.IntegerField()
@@ -888,7 +1074,7 @@ def _execution_payload(
     cost: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume``, ``connected_calls`` and ``cost`` let a caller of many runs batch them."""
-    version = execution.agent_version or execution.run_test.agent_version
+    version = run_agent_version(execution)
     if pinned is None:
         pinned = (
             run_version_labels([execution.id], readiness=True).get(str(execution.id))
@@ -1051,10 +1237,22 @@ class RunCallsV3View(APIView):
             return run_calls_queryset(execution, live_evals=live_evals)
 
         columns, live_eval_ids = build_evaluation_catalog(execution)
+        by_scenario = query.get("rows") == "scenarios"
+        calls_query = scenario_calls_query(query) if by_scenario else query
         calls_page = run_calls_page(
-            execution, query, columns, base_queryset, live_evals
+            execution, calls_query, columns, base_queryset, live_evals
         )
-        count = calls_page["count"]
+        ended = run_ended(execution)
+        scenarios = (
+            scenario_page(calls_page, query, columns, ended=ended)
+            if by_scenario
+            else None
+        )
+        if scenarios is not None:
+            page_size = scenarios["page_size"]
+            # The page's calls are every trial of its scenarios, matching or not.
+            calls_page = {**calls_page, "page_ids": scenarios["page_ids"]}
+        count = scenarios["count"] if scenarios is not None else calls_page["count"]
         # One clock and one runnable set per request, shared by the rows and the
         # scoring counts. A finished run's pass can be minutes old, but it holds
         # stored state only, so both still read the scoring clocks as of now.
@@ -1066,7 +1264,14 @@ class RunCallsV3View(APIView):
         }
         page_rows, columns = build_call_rows(
             execution,
-            page_calls(calls_page, execution),
+            page_calls(
+                (
+                    {**calls_page, "rows": calls_page["execution_rows"]}
+                    if scenarios is not None
+                    else calls_page
+                ),
+                execution,
+            ),
             columns,
             live_eval_ids,
             live_evals,
@@ -1096,12 +1301,15 @@ class RunCallsV3View(APIView):
             else regrade_drift_for_execution(execution, live_evals=live_evals)
         )
         response = {
-            "execution": _execution_payload(
-                execution,
-                calls_page["execution_summary"],
-                coding_agent=is_coding_agent,
-                regrade_available=regrade_available,
-            ),
+            "execution": {
+                **_execution_payload(
+                    execution,
+                    calls_page["execution_summary"],
+                    coding_agent=is_coding_agent,
+                    regrade_available=regrade_available,
+                ),
+                **run_scenario_totals(calls_page["execution_rows"], ended=ended),
+            },
             "summary": {
                 **calls_page["summary"],
                 # Counted over the pass the rest of the summary reads, so the
@@ -1116,19 +1324,50 @@ class RunCallsV3View(APIView):
                     derived={row["id"]: row["scoring_status"] for row in page_rows},
                 ),
             },
+            "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
             "page": page,
             "page_size": page_size,
             "total_pages": max(1, (count + page_size - 1) // page_size),
             "results": page_rows,
-            "groups": page_groups(
-                execution, calls_page, query, columns, base_queryset, live_evals
+            "groups": (
+                scenarios["groups"]
+                if scenarios is not None
+                else page_groups(
+                    execution, calls_page, query, columns, base_queryset, live_evals
+                )
             ),
             "facets": facets,
             "level_labels": facet_level_labels(facets),
             "status_counts": calls_page["status_counts"],
             "evaluation_columns": columns,
         }
+        if scenarios is not None:
+            # Every trial of the page's scenarios is built above, so each cause is too.
+            built = {str(row["id"]): row for row in page_rows}
+            response["scenarios"] = [
+                {
+                    **one,
+                    **scenario_scores(
+                        [
+                            built[trial["call_execution_id"]]
+                            for trial in one["trials"]
+                            if trial["call_execution_id"] in built
+                        ]
+                    ),
+                    "cause": trial_cause(
+                        built.get(
+                            cause_trial(
+                                (trial["call_execution_id"], trial["outcome"])
+                                for trial in one["trials"]
+                            )
+                            or ""
+                        )
+                    ),
+                }
+                for one in scenarios["scenarios"]
+            ]
+            response["result_counts"] = scenarios["result_counts"]
         return Response(response)
 
 
@@ -1370,13 +1609,7 @@ def _percent(score: Any) -> str | None:
 
 
 def _choice_label(value: Any) -> str | None:
-    if isinstance(value, dict):
-        value = value.get("choices", value.get("choice"))
-        if isinstance(value, str):
-            return value or None
-    if isinstance(value, list):
-        return ", ".join(str(one) for one in value if one not in (None, "")) or None
-    return None
+    return ", ".join(eval_choices(value)) or None
 
 
 def _eval_cell(evaluation: dict[str, Any] | None) -> str:
@@ -1406,13 +1639,21 @@ def _csat_cell(row: dict[str, Any]) -> Any:
 
 
 def _csv_rows(
-    rows: list[dict[str, Any]], columns: list[dict[str, str]]
+    rows: list[dict[str, Any]],
+    columns: list[dict[str, str]],
+    rollups: dict[str, ScenarioRollup] | None = None,
 ) -> Iterator[str]:
+    """``rollups``: each call's scenario over the whole run, by call id."""
+    rollups = rollups or {}
     eval_headers = [f"evaluation:{column['name']}" for column in columns]
     headers = [
         "call_id",
         "scenario",
         "trial",
+        "scenario_result",
+        "trials_passed",
+        "trials_scored",
+        "trials_total",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -1449,6 +1690,7 @@ def _csv_rows(
                 else "inconclusive"
             )
             sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+        rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -1456,6 +1698,10 @@ def _csv_rows(
                     row["id"],
                     row.get("source_scenario_key") or row["scenario"],
                     row.get("trial_index"),
+                    rollup["result"] if rollup else None,
+                    rollup["trials_passed"] if rollup else None,
+                    rollup["trials_scored"] if rollup else None,
+                    rollup["trials_total"] if rollup else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],
@@ -1487,6 +1733,8 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
     # Read once for the whole export, not once per 500-row chunk.
     runnable_ids = set(runnable_eval_config_ids(execution.run_test_id))
     now = timezone.now()
+    # Over every trial of the run, so a filtered export reads as the table does.
+    rollups = call_rollups(run_calls_queryset(execution), ended=run_ended(execution))
     yield from _csv_rows([], columns)
     iterator = run_call_rows_queryset(queryset).iterator(chunk_size=500)
     while chunk := list(islice(iterator, 500)):
@@ -1498,7 +1746,7 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
             runnable_ids=runnable_ids,
             now=now,
         )
-        chunk_rows = _csv_rows(rows, columns)
+        chunk_rows = _csv_rows(rows, columns, rollups)
         next(chunk_rows)
         yield from chunk_rows
 

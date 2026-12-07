@@ -1,7 +1,7 @@
 """Durable issue evaluator shared by publication wakes and the five-minute sweep."""
 
 import copy
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import UUID
 
@@ -12,6 +12,7 @@ from django.db.models import BigIntegerField, F, Q, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
+from temporalio import activity
 
 from tfc.temporal.drop_in import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorGroup
@@ -445,14 +446,47 @@ def evaluate_feed_issue(cluster_id: str):
     return evaluate_issue(cluster_id)
 
 
-@temporal_activity(time_limit=300, queue="tasks_s")
+SWEEP_BUDGET_SECONDS = 240
+# Room left before start-to-close to finish the issue in hand and report.
+SWEEP_TIMEOUT_MARGIN_SECONDS = 45
+
+
+def _activity_seconds_left(default: float) -> float:
+    """Seconds left of this attempt's start-to-close, counted from when the
+    activity started, not from when its thread did; ``default`` outside one.
+
+    Temporal enforces the timeout on the wall clock, so elapsed time is read
+    from the system clock, not from ``timezone.now``, which callers may pin
+    to a fixed evaluation boundary."""
+    if not activity.in_activity():
+        return default
+    info = activity.info()
+    if info.start_to_close_timeout is None:
+        return default
+    elapsed = (datetime.now(UTC) - info.started_time).total_seconds()
+    return info.start_to_close_timeout.total_seconds() - elapsed
+
+
+def _activity_cancelled() -> bool:
+    return activity.in_activity() and activity.is_cancelled()
+
+
+# A periodic sweep: never retried, and it never re-enqueues itself. Retries and
+# random-id continuations multiplied into a chain that filled the worker's
+# threads; the five-minute schedule resumes whatever is still due.
+@temporal_activity(time_limit=300, queue="tasks_s", max_retries=0)
 def sweep_feed_escalations(workspace_id: str | None = None):
-    # Drain batches within one settled boundary instead of delaying every 501st
-    # issue by five minutes. Leave time to enqueue a continuation before timeout.
     now, started = timezone.now(), monotonic()
     attempted: set[UUID] = set()
     result = {"evaluated": 0, "error": 0, "stale": 0, "skipped": 0}
-    while monotonic() - started < 240:
+    # An attempt that waited for a thread has less than its full time left.
+    budget = min(
+        SWEEP_BUDGET_SECONDS,
+        _activity_seconds_left(300) - SWEEP_TIMEOUT_MARGIN_SECONDS,
+    )
+    if budget <= 0:
+        return result
+    while monotonic() - started < budget:
         ids = list(
             _due_issues(now, workspace_id)
             .exclude(pk__in=attempted)
@@ -462,10 +496,18 @@ def sweep_feed_escalations(workspace_id: str | None = None):
         if not ids:
             return result
         for cluster_id in ids:
-            result[evaluate_issue(cluster_id, now=now)] += 1
+            if _activity_cancelled():
+                return result
+            try:
+                outcome = evaluate_issue(cluster_id, now=now)
+            except DatabaseError:
+                # A lock or statement failure ends this issue, not the sweep.
+                logger.exception(
+                    "feed_escalation_sweep_issue_failed", cluster_id=str(cluster_id)
+                )
+                outcome = "error"
+            result[outcome] += 1
             attempted.add(cluster_id)
-            if monotonic() - started >= 240:
+            if monotonic() - started >= budget:
                 break
-    if _due_issues(now, workspace_id).exclude(pk__in=attempted).exists():
-        sweep_feed_escalations.delay(workspace_id=workspace_id)
     return result

@@ -12,7 +12,7 @@ class BaseOptimizer(ABC):
     """
 
     def __init__(self) -> None:
-        self.api_key = None
+        self.api_key: str | dict[str, Any] | None = None
         super().__init__()
 
     @abstractmethod

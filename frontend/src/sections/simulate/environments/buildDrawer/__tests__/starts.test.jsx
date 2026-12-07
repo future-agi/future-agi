@@ -193,37 +193,109 @@ describe.skip("Build from scratch", () => {
   });
 });
 
-describe.skip("Build from code", () => {
-  it("opens its setup with the CLI steps, per OS, and the Python and coding agent ways", () => {
+describe("Build from code", () => {
+  it("opens its setup with verified CLI, Python SDK (0.9.0+), and coding agent snippets with zero placeholders", () => {
     render();
-    fireEvent.click(
-      within(
-        screen.getByRole("listitem", { name: "Build from code" }),
-      ).getByRole("button", { name: "Open setup" }),
-    );
+    const row = screen.getByRole("listitem", { name: "Build from code" });
+    expect(within(row).queryByText("UI only")).toBeNull();
+    const openSetupBtn = within(row).getByRole("button", {
+      name: "Open setup",
+    });
+    expect(openSetupBtn).toHaveClass("MuiButton-outlined");
+    expect(openSetupBtn).not.toHaveClass("MuiButton-contained");
+    fireEvent.click(openSetupBtn);
+
     expect(within(header()).getByText("From code")).toBeInTheDocument();
-    expect(within(header()).getByText("UI only")).toBeInTheDocument();
-    expect(screen.getByText("pip install futureagi")).toBeInTheDocument();
-    expect(screen.getByText("fai env up my-environment")).toBeInTheDocument();
-    click("Windows");
-    expect(screen.getByText("py -m pip install futureagi")).toBeInTheDocument();
+    expect(within(header()).queryByText("UI only")).toBeNull();
+    expect(screen.queryByText("This setup is unavailable.")).toBeNull();
 
-    click("Python");
+    // Tab 1: CLI (@future-agi/cli 0.3.1+)
     expect(
-      screen.getByText(/from fi\.simulate import Environment/),
+      screen.getByText("npm install -g @future-agi/cli && fagi auth login"),
     ).toBeInTheDocument();
-    expect(button("Copy code")).toBeInTheDocument();
-    expect(screen.getByText(/marked Managed in code/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "fagi sim env create --repo . --name my-environment --count 10 --yes --wait",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/fagi sim suites list --env <env-id>/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /fagi sim run --env <env-id> --suite <suite-version-id> --trials 3 --yes --wait --fail-under 0\.9/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Requires Node\.js 22\.15\+ or 23\.11\+/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Once the build finishes, the environment shows up in My environments.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
+    );
 
-    click("Your coding agent");
+    // Tab 2: Python SDK (futureagi 0.9.0+)
+    click("Python SDK");
+    expect(screen.getByText(/Needs futureagi 0\.9\.0\+/)).toBeInTheDocument();
+    expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/from fi\.platform import RequestOptions/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.jobs\.upload_sources/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/upload\.source_id/)).toBeInTheDocument();
+    expect(screen.getByText(/"kind": "archive"/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/agent=\{"connector": "auto"\}/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/artifacts=\{"level": "traces"\}/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /RequestOptions\(idempotency_key=str\(uuid\.uuid4\(\)\)\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/env_id = job\["job"\]\["job_id"\]/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.wait_for_job\(env_id\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.environments\.run/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.wait_for_run/),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
+    );
+
+    // Tab 3: Connect with MCP
+    click("Connect with MCP");
     expect(
       screen.getByText(
         "claude mcp add futureagi --transport http https://api.futureagi.com/mcp",
       ),
     ).toBeInTheDocument();
+    const mcpLink = screen.getByRole("link", { name: "Settings → MCP Server" });
+    expect(mcpLink).toHaveAttribute("href", "/dashboard/settings/mcp-server");
     expect(
-      screen.getByText(/Build an environment for my refund agent/),
+      screen.getByText(/Using your personal Future AGI key/i),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/fagi sim env create --repo \./),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/fagi sim run --env <env-id>/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
+    );
   });
 });
 
@@ -290,7 +362,9 @@ describe("Your agents", () => {
       name: "Build Returns chat",
     });
     expect(within(dialog).getByText(TWO_AGENTS[1].id)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close dialog" }),
+    );
     expect(
       screen.queryByRole("dialog", { name: "Build Returns chat" }),
     ).toBeNull();

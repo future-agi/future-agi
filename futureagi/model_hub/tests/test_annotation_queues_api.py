@@ -12,6 +12,7 @@ Tests cover:
 
 import uuid
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -19,6 +20,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -37,6 +39,7 @@ from model_hub.models.choices import (
     QueueItemStatus,
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.serializers.annotation_queues import AnnotationQueueSerializer
 from model_hub.views.annotation_queues import _related_count_subquery
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -1555,3 +1558,112 @@ class TestStatusTransitions:
         qid = self._create_and_get_id(auth_client, "No Status")
         resp = auth_client.post(queue_status_url(qid), {}, format="json")
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+
+# ---------------------------------------------------------------------------
+# Annotator ids on a request without a workspace
+# ---------------------------------------------------------------------------
+
+
+def _validate_annotators_without_workspace(user, organization, annotator_ids):
+    request = SimpleNamespace(
+        user=user,
+        organization=organization,
+        workspace=None,
+        data={},
+    )
+    serializer = AnnotationQueueSerializer(context={"request": request})
+    return serializer.validate({"annotator_ids": annotator_ids})
+
+
+@pytest.mark.django_db
+class TestAnnotatorIdsWithoutWorkspace:
+    def test_refuses_user_of_another_organization(self, user, organization):
+        """Someone who left this organization for another one. Their
+        ``User.organization`` still points here and their row here is
+        inactive; only an active membership of this organization counts."""
+        other_org = Organization.objects.create(
+            name=f"Other Org {uuid.uuid4().hex[:8]}"
+        )
+        outsider = User.objects.create_user(
+            email=f"other-org-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other Org User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [outsider.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_pending_invite(self, user, organization):
+        """An invited user whose membership is not active yet."""
+        invitee = User.objects.create_user(
+            email=f"invitee-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Invitee",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=invitee,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [invitee.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_legacy_user_without_org_membership_row(self, user, organization):
+        legacy = User.objects.create_user(
+            email=f"legacy-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Legacy User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [legacy.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_accepts_active_org_member(self, user, organization):
+        member = User.objects.create_user(
+            email=f"org-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Org Member",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=member,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        attrs = _validate_annotators_without_workspace(user, organization, [member.id])
+
+        assert attrs["annotator_ids"] == [member.id]

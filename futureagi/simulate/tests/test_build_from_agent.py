@@ -576,7 +576,7 @@ def test_build_preflight_refuses_a_version_the_build_would_refuse(
         "status": "blocked",
         "message": (
             "v1 can't be built from here: it was made before agent versions were"
-            " checked. Sync the agent to make a version that can be built"
+            " checked, and this agent's source can't be synced"
         ),
     }
     dialog_request = _body(

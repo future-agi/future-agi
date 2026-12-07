@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
@@ -890,6 +890,56 @@ describe("RunEpochDrawer: T24 linked agent, diagnosis override, fit warnings, an
     expect(screen.getByTestId("epoch-picker-link-agent")).toHaveTextContent(
       "Link agent",
     );
+  });
+
+  it("starts the suggested change from the root-cause fix, editable, and falls back to the grouping suggestion without one", async () => {
+    const user = userEvent.setup();
+    const grouping = {
+      description: "Reuses stale tool result after caller changes request.",
+      fix_hypothesis: "Call get_booking again after request changes.",
+      falsifier: null,
+    };
+    const rcaFix = "Re-read the booking before quoting a fare.";
+    plans.none = {
+      ...plan({ id: ENV, name: "Support line" }),
+      diagnosis: grouping,
+      rca_fix: rcaFix,
+    };
+    api.post.mockResolvedValue({ data: { ...reviewJob, phase: "drafting" } });
+    renderDrawer();
+
+    // Open without "Edit plan", holding the root-cause fix instead of the
+    // grouping suggestion.
+    const field = await screen.findByLabelText("Suggested change");
+    expect(field).toHaveValue(rcaFix);
+    expect(screen.getByTestId("epoch-plan-diagnosis")).not.toHaveTextContent(
+      grouping.fix_hypothesis,
+    );
+    await user.type(field, " Then quote once.");
+    await user.click(screen.getByTestId("epoch-draft-scenarios"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const [, body] = api.post.mock.calls[0];
+    expect(body.diagnosis_override).toBe(`${rcaFix} Then quote once.`);
+    expect(SimulateApiAgentFixIssuesCreateBody.parse(body)).toBeTruthy();
+
+    // Without one: today's read-only grouping suggestion, and no override sent.
+    cleanup();
+    api.post.mockClear();
+    plans.none = {
+      ...plan({ id: ENV, name: "Support line" }),
+      diagnosis: grouping,
+      rca_fix: null,
+    };
+    const again = userEvent.setup();
+    renderDrawer();
+    expect(await screen.findByTestId("epoch-plan-diagnosis")).toHaveTextContent(
+      `Suggested change: ${grouping.fix_hypothesis}`,
+    );
+    expect(screen.queryByLabelText("Suggested change")).toBeNull();
+    expect(screen.queryByLabelText("Diagnosis override")).toBeNull();
+    await again.click(screen.getByTestId("epoch-draft-scenarios"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post.mock.calls[0][1].diagnosis_override).toBeUndefined();
   });
 
   it("clears diagnosis_override when hidden in PlanForm", async () => {

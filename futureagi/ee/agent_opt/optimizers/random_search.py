@@ -68,7 +68,8 @@ class RandomSearchOptimizer(BaseOptimizer):
         else:
             self.teacher_model_kwargs = teacher_model_kwargs or {}
 
-        self.api_key = None
+        # This optimizer passes the key straight to LiteLLM, which takes a string.
+        self.api_key: str | None = None
         super().__init__()
 
     def optimize(

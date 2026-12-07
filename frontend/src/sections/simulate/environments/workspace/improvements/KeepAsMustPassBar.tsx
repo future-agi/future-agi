@@ -6,6 +6,7 @@ import Iconify from "src/components/iconify";
 import type { AgentFixRunDetailApi } from "src/generated/api-contracts/api.schemas";
 import { useAmendScenarios } from "src/api/simulate-environments/scenariosHooks";
 
+import { refusalText } from "../evals/refusalText";
 import { isReadyToShip, isShipped, winnerOf } from "./fixRunView";
 
 interface AmendPayload {
@@ -87,10 +88,11 @@ export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
       enqueueSnackbar(`Kept ${count} ${noun} as must-pass`, {
         variant: "success",
       });
-    } catch {
-      enqueueSnackbar("Could not mark scenarios as must-pass. Try again.", {
-        variant: "error",
-      });
+    } catch (error) {
+      enqueueSnackbar(
+        refusalText(error, "Could not mark scenarios as must-pass. Try again."),
+        { variant: "error" },
+      );
     }
   };
 

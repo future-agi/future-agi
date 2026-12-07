@@ -1,0 +1,669 @@
+"""Each social sign-in callback completes only a sign-in the same browser
+started.
+
+The real login view, sign-in store, callbacks and ID token verifiers run. The
+providers are played by a fake at the views' HTTP client, which records every
+call, so a refused callback can be shown never to exchange its code. The
+signing key is synthetic and seeded into the verifiers' key cache, and every
+host is under .invalid, so nothing leaves the process.
+"""
+
+import base64
+import hashlib
+import json
+import time
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
+
+import jwt
+import pytest
+import requests
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.core.cache import cache
+from django.test import RequestFactory
+from django.urls import reverse
+from django.utils.http import urlsafe_base64_decode
+from rest_framework.test import APIClient
+
+from accounts import gcp_marketplace_utils as marketplace
+from accounts.models.auth_token import AuthToken
+from accounts.models.gcp_marketplace import GCPMarketplaceAccount
+from accounts.models.organization import Organization
+from accounts.models.user import User
+from saml2_auth import oauth_state, views
+from saml2_auth.models import MicrosoftIdentityLink
+from saml2_auth.oauth_state import (
+    OAUTH_BROWSER_COOKIE,
+    OAUTH_BROWSER_COOKIE_SECURE,
+    OAUTH_LOGIN_TTL_SECONDS,
+    OAuthStateRefused,
+    browser_cookie_name,
+    consume_oauth_login,
+)
+from saml2_auth.tests.oauth_helpers import LOGIN_PATH, start_oauth_login
+
+GOOGLE_CLIENT = "synthetic-google-client"
+MICROSOFT_CLIENT = "synthetic-microsoft-client"
+GOOGLE_HOST = "google.provider.invalid"
+GITHUB_HOST = "github.provider.invalid"
+GITHUB_API = "https://api.github.provider.invalid"
+MICROSOFT_HOST = "microsoft.provider.invalid"
+GOOGLE_KEYS_URL = "https://keys.google.provider.invalid/certs"
+MICROSOFT_KEYS_URL = "https://keys.microsoft.provider.invalid/keys"
+KID = "synthetic-state-key"
+CODE = "synthetic-state-test-code"
+ACCESS_TOKEN = "synthetic-state-test-access-token"
+EMAIL = "oauth-state-owner@example.test"
+MARKETPLACE_EMAIL = "oauth-state-marketplace@example.test"
+DIRECTORY = "3f2a8c1e-5b7d-4e9a-8c6f-1a2b3c4d5e6f"
+OBJECT_ID = "b5c1e7a2-9d3f-4a6b-8e2c-0f1a2b3c4d5e"
+GENERIC = b"Unable to process OAuth callback"
+# The API's public URL (BASE_URL) on an http and an https deployment.
+HTTP_BASE_URL = "http://api.example.test"
+HTTPS_BASE_URL = "https://api.example.test"
+CALLBACKS = {
+    "google": "auth0_callback",
+    "github": "github-callback",
+    "microsoft": "microsoft-callback",
+}
+PROVIDERS = list(CALLBACKS)
+
+
+def _base64_number(number):
+    value = number.to_bytes((number.bit_length() + 7) // 8, "big")
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
+
+
+@pytest.fixture(scope="module")
+def signing_key():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = key.public_key().public_numbers()
+    public = {
+        "kty": "RSA",
+        "use": "sig",
+        "alg": "RS256",
+        "kid": KID,
+        "n": _base64_number(numbers.n),
+        "e": _base64_number(numbers.e),
+    }
+    private = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    return private, public
+
+
+class _Reply:
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+
+    def json(self):
+        return self._body
+
+
+class _Providers:
+    """Google, GitHub and Microsoft as the views' HTTP client sees them."""
+
+    RequestException = requests.RequestException
+
+    def __init__(self, private_key):
+        self._private_key = private_key
+        self.calls = []
+        self.email = EMAIL
+        # The nonce signed into the next Microsoft ID token; None leaves it out.
+        self.nonce = None
+
+    def token_exchanges(self):
+        return [url for method, url in self.calls if method == "POST"]
+
+    def _sign(self, claims):
+        return jwt.encode(
+            claims, self._private_key, algorithm="RS256", headers={"kid": KID}
+        )
+
+    def _google_tokens(self):
+        now = int(time.time())
+        claims = {
+            "iss": "https://accounts.google.com",
+            "aud": GOOGLE_CLIENT,
+            "sub": "synthetic-google-subject",
+            "email": self.email,
+            "email_verified": True,
+            "name": "Synthetic Google",
+            "iat": now,
+            "exp": now + 300,
+        }
+        return {"access_token": ACCESS_TOKEN, "id_token": self._sign(claims)}
+
+    def _microsoft_tokens(self):
+        now = int(time.time())
+        claims = {
+            "iss": f"https://login.microsoftonline.com/{DIRECTORY}/v2.0",
+            "aud": MICROSOFT_CLIENT,
+            "sub": "synthetic-pairwise-subject",
+            "tid": DIRECTORY,
+            "oid": OBJECT_ID,
+            "email": self.email,
+            "preferred_username": self.email,
+            # Microsoft vouches for the email's domain, so no Graph read runs.
+            "xms_edov": True,
+            "name": "Synthetic Microsoft",
+            "iat": now,
+            "nbf": now,
+            "exp": now + 300,
+        }
+        if self.nonce is not None:
+            claims["nonce"] = self.nonce
+        return {"access_token": ACCESS_TOKEN, "id_token": self._sign(claims)}
+
+    def post(self, url, **_kwargs):
+        self.calls.append(("POST", url))
+        host = urlparse(url).hostname
+        if host == GOOGLE_HOST:
+            return _Reply(200, self._google_tokens())
+        if host == GITHUB_HOST:
+            return _Reply(200, {"access_token": ACCESS_TOKEN})
+        if host == MICROSOFT_HOST:
+            return _Reply(200, self._microsoft_tokens())
+        return _Reply(404, {})
+
+    def get(self, url, **_kwargs):
+        self.calls.append(("GET", url))
+        if url == f"{GITHUB_API}/user":
+            return _Reply(
+                200,
+                {"email": self.email, "name": "Synthetic GitHub", "login": "synthetic"},
+            )
+        return _Reply(404, {})
+
+
+@pytest.fixture
+def providers(signing_key, settings, monkeypatch):
+    private, public = signing_key
+    fake = _Providers(private)
+    monkeypatch.setattr(views, "requests", fake)
+    monkeypatch.setattr(views, "AUTH0_DOMAIN", GOOGLE_HOST)
+    monkeypatch.setattr(views, "AUTH0_CLIENT_ID", GOOGLE_CLIENT)
+    monkeypatch.setattr(
+        views, "GOOGLE_USERINFO_API", "https://userinfo.google.provider.invalid"
+    )
+    monkeypatch.setattr(views, "GITHUB_OAUTH_URL", f"https://{GITHUB_HOST}")
+    monkeypatch.setattr(views, "GITHUB_API_ENDPOINT", GITHUB_API)
+    monkeypatch.setattr(views, "MICROSOFT_OAUTH_URL", f"https://{MICROSOFT_HOST}")
+    monkeypatch.setattr(views, "MICROSOFT_CLIENT_ID", MICROSOFT_CLIENT)
+    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", "https://graph.provider.invalid")
+    settings.GOOGLE_OAUTH_JWKS_URL = GOOGLE_KEYS_URL
+    settings.MICROSOFT_OAUTH_JWKS_URL = MICROSOFT_KEYS_URL
+    cache.clear()
+    # The verifiers read keys from their cache first, so no key fetch runs.
+    for prefix, url in (
+        ("google-oauth-jwks:", GOOGLE_KEYS_URL),
+        ("microsoft-oauth-jwks:", MICROSOFT_KEYS_URL),
+    ):
+        cache.set(prefix + hashlib.sha256(url.encode()).hexdigest(), [public], 3600)
+    # Sign-in and sign-up send product events; keep them off the network.
+    with (
+        patch("saml2_auth.views.track_mixpanel_event"),
+        patch("accounts.utils.process_post_registration"),
+        patch("accounts.utils.track_mixpanel_event"),
+        patch("accounts.utils.mixpanel_tracker"),
+    ):
+        yield fake
+    cache.clear()
+
+
+@pytest.fixture
+def owner(db):
+    org = Organization.objects.create(name="Synthetic OAuth state")
+    return User.objects.create_user(
+        email=EMAIL,
+        name="Synthetic Owner",
+        password="synthetic-password",
+        organization=org,
+    )
+
+
+def _start(client, provider, providers, **params):
+    """Start a sign-in in ``client``; Microsoft's next token gets its nonce."""
+    query = start_oauth_login(client, provider, **params)
+    if provider == "microsoft":
+        providers.nonce = query["nonce"]
+    return query
+
+
+def _callback(client, provider, state):
+    params = {"code": CODE}
+    if state is not None:
+        params["state"] = state
+    return client.get(reverse(CALLBACKS[provider]), params)
+
+
+def _signed_in(response):
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert "denied" not in query
+    assert query["sso_token"]
+    return query
+
+
+def _assert_refused(response):
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["denied"] == ["true"]
+    assert urlsafe_base64_decode(query["reason"][0]) == GENERIC
+    assert "sso_token" not in query
+
+
+def _counts():
+    return (
+        AuthToken.objects.count(),
+        User.objects.count(),
+        MicrosoftIdentityLink.objects.count(),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_sign_in_started_in_the_same_browser_completes(providers, owner, provider):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    assert query["state"]
+    # Only Microsoft's sign-in carries an OpenID Connect nonce.
+    assert ("nonce" in query) == (provider == "microsoft")
+    before = AuthToken.objects.filter(user=owner).count()
+    _signed_in(_callback(client, provider, query["state"]))
+    assert AuthToken.objects.filter(user=owner, is_active=True).count() == before + 1
+    assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize(
+    ("env_type", "base_url", "name", "secure"),
+    [
+        ("local", "http://localhost:8000", OAUTH_BROWSER_COOKIE, ""),
+        # An http self-host that runs with ENV_TYPE=production: the browser
+        # would drop a Secure cookie, so the plain name is used.
+        ("production", HTTP_BASE_URL, OAUTH_BROWSER_COOKIE, ""),
+        ("production", HTTPS_BASE_URL, OAUTH_BROWSER_COOKIE_SECURE, True),
+        # Secure follows the scheme, not ENV_TYPE.
+        ("local", HTTPS_BASE_URL, OAUTH_BROWSER_COOKIE_SECURE, True),
+    ],
+)
+def test_sign_in_start_sets_a_browser_cookie(
+    providers, settings, provider, env_type, base_url, name, secure
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    assert browser_cookie_name() == name
+    response = APIClient().get(LOGIN_PATH, {"provider": provider})
+    assert response.status_code == 200
+    url = response.json()["result"]["url"]
+    names = {OAUTH_BROWSER_COOKIE, OAUTH_BROWSER_COOKIE_SECURE}
+    assert names & set(response.cookies) == {name}
+    cookie = response.cookies[name]
+    assert cookie["httponly"] is True
+    assert cookie["samesite"] == "Lax"
+    assert cookie["secure"] == secure
+    # Path=/ so the cookie also reaches a callback published under a path
+    # prefix, and no Domain, as the __Host- prefix requires.
+    assert cookie["path"] == "/"
+    assert cookie["domain"] == ""
+    assert int(cookie["max-age"]) == OAUTH_LOGIN_TTL_SECONDS
+    # The browser value stays in the cookie; only a random state travels.
+    assert cookie.value not in url
+    state = parse_qs(urlparse(url).query)["state"][0]
+    assert state != cookie.value
+    assert len(state) >= 32
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_production_over_http_completes_with_the_plain_cookie(
+    providers, owner, settings, provider
+):
+    settings.ENV_TYPE = "production"
+    settings.BASE_URL = HTTP_BASE_URL
+    client = APIClient()
+    query = _start(client, provider, providers)
+    names = {OAUTH_BROWSER_COOKIE, OAUTH_BROWSER_COOKIE_SECURE}
+    assert names & set(client.cookies) == {OAUTH_BROWSER_COOKIE}
+    cookie = client.cookies[OAUTH_BROWSER_COOKIE]
+    assert cookie["path"] == "/"
+    assert cookie["secure"] == ""
+    _signed_in(_callback(client, provider, query["state"]))
+    assert len(providers.token_exchanges()) == 1
+
+
+COOKIE_MODES = [
+    # Non-Secure modes: only the plain name is read, so a __Host- cookie is
+    # refused.
+    ("local", "http://localhost:8000", OAUTH_BROWSER_COOKIE),
+    ("production", HTTP_BASE_URL, OAUTH_BROWSER_COOKIE),
+    # Secure mode: only the __Host- name is read, so the plain name another
+    # subdomain could set is refused.
+    ("production", HTTPS_BASE_URL, OAUTH_BROWSER_COOKIE_SECURE),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize(("env_type", "base_url", "name"), COOKIE_MODES)
+def test_only_the_cookie_name_for_the_current_mode_is_read(
+    providers, owner, settings, provider, env_type, base_url, name
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    other_name = (
+        OAUTH_BROWSER_COOKIE_SECURE
+        if name == OAUTH_BROWSER_COOKIE
+        else OAUTH_BROWSER_COOKIE
+    )
+    client = APIClient()
+    state = _start(client, provider, providers)["state"]
+    assert browser_cookie_name() == name
+    value = client.cookies[name].value
+    # The issued value under the other mode's name counts as another browser.
+    request = RequestFactory().get(reverse(CALLBACKS[provider]))
+    request.COOKIES = {other_name: value}
+    with pytest.raises(OAuthStateRefused) as refused:
+        consume_oauth_login(request, provider, state)
+    assert str(refused.value) == "browser_mismatch"
+    other = APIClient()
+    other.cookies[other_name] = value
+    _assert_refused(_callback(other, provider, state))
+    assert providers.token_exchanges() == []
+    # Neither refusal used the state up for the browser that started it.
+    _signed_in(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
+
+
+CALLBACK_URL_SETTINGS = {
+    "google": ("AUTH0_CALLBACK_URL", "/saml2_auth/auth/callback/"),
+    "github": ("GITHUB_CALLBACK_URL", "/saml2_auth/github/callback/"),
+    "microsoft": ("MICROSOFT_CALLBACK_URL", "/saml2_auth/microsoft/callback/"),
+}
+
+
+def _path_matches(cookie_path, request_path):
+    """RFC 6265 section 5.1.4: whether a browser sends a cookie with
+    ``cookie_path`` on a request for ``request_path``. Django's test client
+    sends every cookie whatever its path, so this check stands in for the
+    browser."""
+    if request_path == cookie_path:
+        return True
+    if request_path.startswith(cookie_path):
+        return cookie_path.endswith("/") or request_path[len(cookie_path)] == "/"
+    return False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_callback_under_an_api_path_prefix_still_gets_the_cookie(
+    providers, owner, settings, monkeypatch, provider, scheme
+):
+    # The API is published under /api behind a proxy that strips the prefix
+    # (deploy/README.md, single-origin topology), so BASE_URL ends in /api and
+    # the provider sends the browser to /api/saml2_auth/.../callback/.
+    prefixed_base_url = f"{scheme}://app.example.test/api"
+    settings.ENV_TYPE = "production"
+    settings.BASE_URL = prefixed_base_url
+    setting, route = CALLBACK_URL_SETTINGS[provider]
+    monkeypatch.setattr(views, setting, prefixed_base_url + route)
+    client = APIClient()
+    response = client.get(LOGIN_PATH, {"provider": provider})
+    assert response.status_code == 200
+    query = parse_qs(urlparse(response.json()["result"]["url"]).query)
+    callback_path = urlparse(query["redirect_uri"][0]).path
+    assert callback_path == "/api" + route
+    expected = (
+        OAUTH_BROWSER_COOKIE_SECURE if scheme == "https" else OAUTH_BROWSER_COOKIE
+    )
+    assert browser_cookie_name() == expected
+    cookie = response.cookies[expected]
+    assert cookie["path"] == "/"
+    # The browser sends this cookie to the prefixed callback. The path it had
+    # before, /saml2_auth/, would not have been sent there.
+    assert _path_matches(cookie["path"], callback_path)
+    assert not _path_matches("/saml2_auth/", callback_path)
+    if provider == "microsoft":
+        providers.nonce = query["nonce"][0]
+    # With the prefix stripped by the proxy, Django sees its own route.
+    _signed_in(_callback(client, provider, query["state"][0]))
+    assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("env_type", "base_url", "name"), COOKIE_MODES)
+def test_a_cookie_value_with_a_trailing_newline_is_not_reused(
+    providers, settings, env_type, base_url, name
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    assert browser_cookie_name() == name
+    client = APIClient()
+    start_oauth_login(client, "google")
+    issued = client.cookies[name].value
+    # The test client's cookie jar refuses control characters, so the value
+    # with a trailing newline is given to the request directly.
+    request = RequestFactory().get(LOGIN_PATH, {"provider": "google"})
+    request.COOKIES = {name: issued + "\n"}
+    replaced = oauth_state.begin_oauth_login(request, "google").browser_value
+    assert replaced not in (issued, issued + "\n")
+    assert len(replaced) == 43
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_each_sign_in_gets_a_new_state(providers, provider):
+    client = APIClient()
+    first = start_oauth_login(client, provider)
+    second = start_oauth_login(client, provider)
+    assert first["state"] != second["state"]
+    if provider == "microsoft":
+        assert first["nonce"] != second["nonce"]
+
+
+REFUSALS = ["missing", "blank", "forged", "other-browser", "expired", "other-provider"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("case", REFUSALS)
+def test_callback_this_browser_did_not_start_is_refused_before_token_exchange(
+    providers, owner, monkeypatch, caplog, provider, case
+):
+    client = APIClient()
+    state = _start(client, provider, providers)["state"]
+    if case == "missing":
+        state = None
+    elif case == "blank":
+        state = ""
+    elif case == "forged":
+        state = "synthetic-forged-state-value-not-issued-here"
+    elif case == "other-browser":
+        # Another browser, which started a sign-in of its own, presents this
+        # browser's state.
+        client = APIClient()
+        _start(client, provider, providers)
+    elif case == "expired":
+        started = time.time()
+        monkeypatch.setattr(
+            oauth_state, "_now", lambda: started + OAUTH_LOGIN_TTL_SECONDS + 1
+        )
+    elif case == "other-provider":
+        # A state this browser started for another provider.
+        other = PROVIDERS[(PROVIDERS.index(provider) + 1) % len(PROVIDERS)]
+        state = _start(client, other, providers)["state"]
+    counts = _counts()
+    _assert_refused(_callback(client, provider, state))
+    assert providers.token_exchanges() == []
+    assert _counts() == counts
+    if state:
+        assert state not in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_replayed_state_is_refused_before_token_exchange(providers, owner, provider):
+    client = APIClient()
+    state = _start(client, provider, providers)["state"]
+    _signed_in(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
+    counts = _counts()
+    # The same browser, the same state and code: the state is already used.
+    _assert_refused(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+def test_two_callbacks_for_one_state_complete_at_most_once(providers, owner):
+    # Two callbacks that both read the stored sign-in before either removes
+    # it: only the first to claim the state continues.
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    key = "oauth_login_state:" + hashlib.sha256(state.encode()).hexdigest()
+    stored = cache.get(key)
+    assert stored is not None
+    _signed_in(_callback(client, "google", state))
+    cache.set(key, stored, timeout=OAUTH_LOGIN_TTL_SECONDS)
+    counts = _counts()
+    _assert_refused(_callback(client, "google", state))
+    assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_state_shown_to_another_browser_still_completes_in_its_own(
+    providers, owner, provider
+):
+    started = APIClient()
+    state = _start(started, provider, providers)["state"]
+    _assert_refused(_callback(APIClient(), provider, state))
+    assert providers.token_exchanges() == []
+    # The refusal did not use the state up for the browser that started it.
+    _signed_in(_callback(started, provider, state))
+    assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("env_type", "base_url", "name"), COOKIE_MODES)
+def test_sign_ins_started_in_two_tabs_of_one_browser_both_complete(
+    providers, owner, settings, env_type, base_url, name
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    assert browser_cookie_name() == name
+    client = APIClient()
+    first = _start(client, "google", providers)["state"]
+    value = client.cookies[name].value
+    second = _start(client, "github", providers)["state"]
+    # The second start keeps the browser's cookie, so the first still matches.
+    assert client.cookies[name].value == value
+    _signed_in(_callback(client, "github", second))
+    _signed_in(_callback(client, "google", first))
+    assert len(providers.token_exchanges()) == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_secure_start_does_not_reuse_a_stale_plain_cookie(
+    providers, owner, settings, provider
+):
+    settings.ENV_TYPE = "production"
+    settings.BASE_URL = HTTPS_BASE_URL
+    client = APIClient()
+    # A well-formed plain cookie, left from an http setup or set by another
+    # subdomain. A Secure-mode start reads only the __Host- name, so it issues
+    # a new value instead of reusing this one.
+    stale = "synthetic_stale_" + "0" * 27
+    assert len(stale) == 43
+    client.cookies[OAUTH_BROWSER_COOKIE] = stale
+    state = _start(client, provider, providers)["state"]
+    issued = client.cookies[OAUTH_BROWSER_COOKIE_SECURE].value
+    assert issued != stale
+    assert client.cookies[OAUTH_BROWSER_COOKIE].value == stale
+    _signed_in(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["google", "github"])
+def test_onboarding_token_round_trips_with_the_state(providers, monkeypatch, provider):
+    org = Organization.objects.create(name="Synthetic Marketplace")
+    account = GCPMarketplaceAccount.objects.create(
+        procurement_account_id="synthetic-procurement-account",
+        organization=org,
+    )
+    token = marketplace._mint_onboarding_token(account)
+    # Only the procurement calls and post-registration jobs are replaced.
+    monkeypatch.setattr(
+        marketplace.gcp_procurement, "get_account", lambda _: {"approvals": []}
+    )
+    monkeypatch.setattr(
+        marketplace.gcp_procurement, "iter_entitlements", lambda **_: iter(())
+    )
+    monkeypatch.setattr(marketplace, "process_post_registration", lambda *_: None)
+    providers.email = MARKETPLACE_EMAIL
+    organizations_before = Organization.objects.count()
+    client = APIClient()
+    query = _start(client, provider, providers, onboarding_token=token)
+    # The onboarding token stays on the server; only the random state travels.
+    assert token not in json.dumps(query)
+    signed_in = _signed_in(_callback(client, provider, query["state"]))
+    assert signed_in["is_new_user"] == ["true"]
+    user = User.objects.get(email=MARKETPLACE_EMAIL)
+    assert user.organization_id == org.id
+    # The new user joins the marketplace organization; no other one is made.
+    assert Organization.objects.count() == organizations_before
+    account.refresh_from_db()
+    assert account.approved_at is not None
+
+
+@pytest.mark.django_db
+def test_microsoft_sign_in_still_declines_an_onboarding_token(providers):
+    response = APIClient().get(
+        LOGIN_PATH,
+        {"provider": "microsoft", "onboarding_token": "synthetic-onboarding-token"},
+    )
+    assert response.status_code == 400
+    assert browser_cookie_name() not in response.cookies
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "nonce", ["matching", "wrong", "missing", "non-string", "other-sign-in"]
+)
+def test_microsoft_id_token_must_carry_the_sign_in_nonce(providers, owner, nonce):
+    client = APIClient()
+    query = _start(client, "microsoft", providers)
+    if nonce == "wrong":
+        providers.nonce = "synthetic-wrong-nonce"
+    elif nonce == "missing":
+        providers.nonce = None
+    elif nonce == "non-string":
+        providers.nonce = 12345
+    elif nonce == "other-sign-in":
+        # The nonce of another sign-in this browser started.
+        other = start_oauth_login(client, "microsoft")
+        assert other["nonce"] != query["nonce"]
+        providers.nonce = other["nonce"]
+    counts = _counts()
+    response = _callback(client, "microsoft", query["state"])
+    if nonce == "matching":
+        _signed_in(response)
+        link = MicrosoftIdentityLink.objects.get(
+            tenant_id=DIRECTORY, object_id=OBJECT_ID
+        )
+        assert link.user == owner
+    else:
+        _assert_refused(response)
+        assert _counts() == counts
+    # The nonce is in the ID token, so it is checked after the code exchange.
+    assert len(providers.token_exchanges()) == 1

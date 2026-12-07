@@ -43,6 +43,71 @@ describe("SummaryTable Pass column", () => {
   });
 });
 
+describe("SummaryTable change from the previous run", () => {
+  it("marks scenario pass and flaky against the run before, by the server's change", () => {
+    const counts = { passed: 6, flaky: 2, failed: 2, scored: 10 };
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "b",
+            executionId: "ex-2",
+            label: "Run 2",
+            scenarioPassRate: 60,
+            scenarioCounts: counts,
+            previousRunId: "ex-1",
+            deltaScenarioPassRate: 12,
+            deltaFlaky: -1,
+          },
+          {
+            id: "a",
+            executionId: "ex-1",
+            label: "Run 1",
+            scenarioPassRate: 48,
+            scenarioCounts: counts,
+            previousRunId: null,
+            deltaScenarioPassRate: null,
+            deltaFlaky: null,
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByLabelText("+12 pts vs Run 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("−1 vs Run 1")).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/ vs /)).toHaveLength(2);
+  });
+
+  it("marks no change on a run that scored nothing", () => {
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "b",
+            executionId: "ex-2",
+            label: "Run 2",
+            scenarioPassRate: null,
+            scenarioCounts: { passed: 0, flaky: 0, failed: 0, scored: 0 },
+            previousRunId: "ex-1",
+            deltaScenarioPassRate: null,
+            deltaFlaky: -13,
+          },
+          {
+            id: "a",
+            executionId: "ex-1",
+            label: "Run 1",
+            scenarioPassRate: 40,
+            scenarioCounts: { passed: 2, flaky: 13, failed: 0, scored: 15 },
+            previousRunId: null,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByLabelText(/ vs /)).toBeNull();
+  });
+});
+
 describe("SummaryTable split runs", () => {
   it("tags a run of a split with its own locked version and split", () => {
     render(

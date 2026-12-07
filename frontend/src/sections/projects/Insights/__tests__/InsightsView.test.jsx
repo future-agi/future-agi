@@ -113,6 +113,11 @@ const configDetail = { ...sessionsConfig, runs: [sessionsConfig.latest_run] };
 
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
 
+// Preset windows read the clock and start on a whole UTC hour, so the clock
+// is fixed: the window the page computes and the one expected here are the
+// same. No zone has a local midnight between 14:37 and 15:00 UTC.
+const NOW = new Date(Date.UTC(2026, 10, 20, 14, 37, 12));
+
 function LocationProbe() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -203,6 +208,9 @@ function memoryStorage() {
 }
 
 beforeEach(() => {
+  // Only Date is fixed: timeouts, intervals and waitFor keep real time.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   setViewport(1440);
   vi.stubGlobal("localStorage", memoryStorage());
   mocks.enriched = false;
@@ -260,6 +268,7 @@ const postsTo = (url) =>
   mocks.post.mock.calls.filter(([called]) => called === url);
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -1660,7 +1669,7 @@ describe("InsightsView", () => {
     expect(counted).toEqual({
       project_id: PROJECT,
       unit: "sessions",
-      scope: { filters: [windowItem(presetWindow("7D"))] },
+      scope: { filters: [windowItem(presetWindow("7D", NOW))] },
       sample_size: 300,
     });
     fireEvent.click(screen.getByRole("button", { name: "Run report" }));
@@ -1675,10 +1684,10 @@ describe("InsightsView", () => {
       sample_size: 300,
     });
     expect(body.scope).toEqual({
-      filters: [windowItem(presetWindow("7D"))],
+      filters: [windowItem(presetWindow("7D", NOW))],
       label: "Past 7D",
       preset: "7D",
-      window: presetWindow("7D"),
+      window: presetWindow("7D", NOW),
     });
     // The server reads the rows: none collected in the browser, no cap.
     expect(body).not.toHaveProperty("population");
@@ -1889,7 +1898,7 @@ describe("InsightsView", () => {
       JSON.stringify(
         viewSeed({
           unit: "users",
-          filters: [windowItem(presetWindow("30D")), COST],
+          filters: [windowItem(presetWindow("30D", NOW)), COST],
           dateFilter: { dateOption: "30D" },
           search: "ada",
         }),
@@ -1913,7 +1922,7 @@ describe("InsightsView", () => {
     expect(mocks.collect).not.toHaveBeenCalledWith(
       expect.objectContaining({ unit: "users" }),
     );
-    const window = presetWindow("30D");
+    const window = presetWindow("30D", NOW);
     expect(postsTo("/tracer/insights/estimate/").at(-1)[1]).toEqual({
       project_id: PROJECT,
       unit: "users",
@@ -1959,11 +1968,11 @@ describe("InsightsView", () => {
     expect(body.scope).toMatchObject({
       label: "Past 30D · 1 filter",
       preset: "30D",
-      window: presetWindow("30D"),
+      window: presetWindow("30D", NOW),
     });
     expect(body.scope.filters).toEqual([
       expect.objectContaining({ column_id: "total_cost" }),
-      windowItem(presetWindow("30D")),
+      windowItem(presetWindow("30D", NOW)),
     ]);
   }, 60000);
 
@@ -2018,7 +2027,7 @@ describe("InsightsView", () => {
       .getByRole("combobox", { name: "Sample size" })
       .closest(".MuiTextField-root");
     expect(getComputedStyle(sampleField).flexShrink).toBe("0");
-    const week = presetWindow("7D");
+    const week = presetWindow("7D", NOW);
     await waitFor(() =>
       expect(postsTo("/tracer/insights/estimate/").at(-1)?.[1].scope).toEqual({
         filters: [windowItem(week)],
@@ -2167,7 +2176,7 @@ describe("InsightsView", () => {
       k.startsWith("observe-handoff:"),
     );
     const seed = JSON.parse(sessionStorage.getItem(key));
-    const week = presetWindow("7D");
+    const week = presetWindow("7D", NOW);
     expect(seed).toMatchObject({
       unit: "sessions",
       filters: [STATUS, windowItem(week)],

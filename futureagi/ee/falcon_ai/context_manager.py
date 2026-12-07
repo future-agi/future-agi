@@ -15,6 +15,8 @@ Flow:
 import structlog
 from channels.db import database_sync_to_async
 
+from ee.falcon_ai.saved_key_masking import mask_history
+
 logger = structlog.get_logger(__name__)
 
 
@@ -107,6 +109,7 @@ class ContextManager:
         if len(history_messages) <= self.KEEP_RECENT_MESSAGES:
             return history_messages
 
+        history_messages = mask_history(history_messages)
         old = history_messages[: -self.KEEP_RECENT_MESSAGES]
         recent = history_messages[-self.KEEP_RECENT_MESSAGES :]
 
@@ -231,7 +234,7 @@ class ContextManager:
         if conversation.context_summary:
             parts.append(f"Previous summary:\n{conversation.context_summary}")
 
-        for msg in old_messages:
+        for msg in mask_history(old_messages):
             role = msg.get("role", "unknown")
             content = msg.get("content", "")
             tool_calls = msg.get("tool_calls") or []
@@ -319,7 +322,7 @@ class ContextManager:
     def _enrich_history(self, history):
         """Embed tool call summaries into assistant messages for context."""
         enriched = []
-        for msg in history:
+        for msg in mask_history(history):
             role = msg.get("role", "")
             content = msg.get("content", "")
             tool_calls = msg.get("tool_calls") or []

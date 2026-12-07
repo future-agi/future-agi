@@ -18,6 +18,7 @@ from mcp_server.serializers.contracts import (
     MCPAnalyticsToolsResponseSerializer,
     MCPErrorResponseSerializer,
 )
+from mcp_server.session_manager import active_session_filter
 from tfc.utils.api_errors import build_error_envelope
 
 
@@ -43,7 +44,8 @@ class MCPAnalyticsSummaryView(APIView):
             )
 
         days = int(request.query_params.get("days", 7))
-        since = timezone.now() - timedelta(days=days)
+        now = timezone.now()
+        since = now - timedelta(days=days)
 
         usage_qs = MCPUsageRecord.objects.filter(
             organization=organization,
@@ -61,8 +63,7 @@ class MCPAnalyticsSummaryView(APIView):
         ).count()
 
         active_sessions = MCPSession.objects.filter(
-            organization=organization,
-            status="active",
+            active_session_filter(now), organization=organization
         ).count()
 
         error_count = usage_qs.filter(response_status="error").count()

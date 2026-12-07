@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { fDateTime, formatDuration } from "src/utils/format-time";
 import CustomTooltip from "src/components/tooltip";
+import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor } from "../runs.constants";
 import StatusChip from "../StatusChip";
@@ -28,6 +29,57 @@ import { format } from "../detail/analytics/DashboardCharts";
 // The dashed cell a run with no value for a column shows.
 const DASH = "-";
 
+// A value's change from the previous run: an arrow for the direction, green
+// when it got better and red when worse. Nothing when it didn't move.
+function Change({ delta, unit = "", higherIsBetter = true, vs }) {
+  const rounded = Math.round(delta ?? 0);
+  if (!rounded) return null;
+  const up = rounded > 0;
+  const color =
+    up === higherIsBetter ? "status.success.fg" : "status.danger.fg";
+  const text = `${up ? "+" : "−"}${Math.abs(rounded)}${unit}`;
+  return (
+    <CustomTooltip show title={`${text} vs ${vs}`} placement="top" arrow>
+      <Box
+        component="span"
+        tabIndex={0}
+        aria-label={`${text} vs ${vs}`}
+        sx={{
+          // On the number's baseline, as the counts beside it sit.
+          display: "inline-flex",
+          alignItems: "baseline",
+          gap: 0.25,
+          ml: 0.75,
+          color,
+        }}
+      >
+        <Iconify
+          icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
+          width={12}
+          sx={{ alignSelf: "center" }}
+        />
+        <Typography
+          component="span"
+          sx={{
+            typography: "s3",
+            fontWeight: "fontWeightSemiBold",
+            color: "inherit",
+          }}
+        >
+          {text}
+        </Typography>
+      </Box>
+    </CustomTooltip>
+  );
+}
+
+Change.propTypes = {
+  delta: PropTypes.number,
+  unit: PropTypes.string,
+  higherIsBetter: PropTypes.bool,
+  vs: PropTypes.string,
+};
+
 // The run comparison table. Real columns (pass, avg duration) plus the derived
 // eval columns render live values; Tokens and Cost have no field on the runs
 // list and show a plain dashed cell. With `onToggleSelect`, each row leads with
@@ -40,6 +92,8 @@ export default function SummaryTable({
   canSelect,
   onToggleSelect,
 }) {
+  // Scenario columns show once the server counts scenarios per run.
+  const scenarioCols = rows.some((r) => r.scenarioCounts);
   return (
     // The card no longer clips (the graph tooltip must escape it), so clip the
     // table to the card's bottom corners here; a scroll box can't clip its own
@@ -76,7 +130,13 @@ export default function SummaryTable({
               <TableCell align="right">Scenarios</TableCell>
               <TableCell align="right">Trials</TableCell>
               <TableCell align="right">Simulations</TableCell>
-              <TableCell align="right">Pass</TableCell>
+              {scenarioCols && (
+                <TableCell align="right">Scenario pass</TableCell>
+              )}
+              <TableCell align="right">
+                {scenarioCols ? "Call pass" : "Pass"}
+              </TableCell>
+              {scenarioCols && <TableCell align="right">Flaky</TableCell>}
               <TableCell align="right">Duration</TableCell>
               <TableCell align="right">Tokens</TableCell>
               <TableCell align="right">Cost</TableCell>
@@ -92,8 +152,13 @@ export default function SummaryTable({
               <SummaryRow
                 key={r.id}
                 row={r}
+                previousLabel={
+                  rows.find((one) => one.executionId === r.previousRunId)
+                    ?.label ?? "the previous run"
+                }
                 evals={evals}
                 onOpenRun={onOpenRun}
+                scenarioCols={scenarioCols}
                 selected={selectedIds.includes(r.executionId)}
                 selectable={!!canSelect?.(r)}
                 onToggleSelect={onToggleSelect}
@@ -119,8 +184,10 @@ SummaryTable.propTypes = {
 
 function SummaryRow({
   row,
+  previousLabel,
   evals,
   onOpenRun,
+  scenarioCols = false,
   selected,
   selectable,
   onToggleSelect,
@@ -266,6 +333,33 @@ function SummaryRow({
       <NumCell value={row.scenarioCount ?? DASH} />
       <NumCell value={row.trials ?? 1} />
       <NumCell value={row.tasks} />
+      {scenarioCols && (
+        <NumCell
+          value={
+            row.scenarioPassRate != null ? (
+              <>
+                {`${Math.round(row.scenarioPassRate)}%`}
+                {row.scenarioCounts?.scored ? (
+                  <Typography
+                    component="span"
+                    sx={{ typography: "s3", color: "text.secondary", ml: 0.5 }}
+                  >
+                    {`${row.scenarioCounts.passed ?? 0}/${row.scenarioCounts.scored}`}
+                  </Typography>
+                ) : null}
+                <Change
+                  delta={row.deltaScenarioPassRate}
+                  unit=" pts"
+                  vs={previousLabel}
+                />
+              </>
+            ) : (
+              DASH
+            )
+          }
+          bold
+        />
+      )}
 
       <NumCell
         value={
@@ -278,6 +372,26 @@ function SummaryRow({
         }
         bold
       />
+      {scenarioCols && (
+        <NumCell
+          value={
+            row.scenarioCounts ? (
+              <>
+                {row.scenarioCounts.flaky ?? 0}
+                <Change
+                  // A run that scored nothing has no flaky count to compare.
+                  delta={row.scenarioPassRate != null ? row.deltaFlaky : null}
+                  higherIsBetter={false}
+                  vs={previousLabel}
+                />
+              </>
+            ) : (
+              DASH
+            )
+          }
+          muted={!row.scenarioCounts?.flaky}
+        />
+      )}
       <NumCell
         value={row.durationS != null ? formatDuration(row.durationS) : DASH}
       />
@@ -299,8 +413,10 @@ function SummaryRow({
 
 SummaryRow.propTypes = {
   row: PropTypes.object.isRequired,
+  previousLabel: PropTypes.string,
   evals: PropTypes.array.isRequired,
   onOpenRun: PropTypes.func,
+  scenarioCols: PropTypes.bool,
   selected: PropTypes.bool,
   selectable: PropTypes.bool,
   onToggleSelect: PropTypes.func,

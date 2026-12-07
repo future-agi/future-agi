@@ -17,13 +17,27 @@ BUFFER_RETENTION_DAYS = 30
 REGISTRATION_CLAIM_TIMEOUT_SECONDS = 10 * 60
 
 
+_ON_VALUES = {"1", "true", "yes", "on"}
+
+
+def _env(name: str) -> str:
+    return (os.getenv(name) or "").strip().lower()
+
+
 def telemetry_is_disabled() -> bool:
-    return os.getenv("FUTURE_AGI_TELEMETRY_DISABLED", "false").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    """Whether usage analytics is off. Any off signal wins; empty means unset.
+
+    Off when DO_NOT_TRACK is set (other than "0"), when FUTURE_AGI_ANALYTICS is
+    set to anything but an on value, or on the earlier opt-out
+    FUTURE_AGI_TELEMETRY_DISABLED. When off, nothing is sent.
+    """
+    do_not_track = _env("DO_NOT_TRACK")
+    analytics = _env("FUTURE_AGI_ANALYTICS")
+    return (
+        (bool(do_not_track) and do_not_track != "0")
+        or (bool(analytics) and analytics not in _ON_VALUES)
+        or _env("FUTURE_AGI_TELEMETRY_DISABLED") in _ON_VALUES
+    )
 
 
 def get_telemetry_interval_hours() -> int:

@@ -72,6 +72,9 @@ from simulate.selectors.agent_fix_wording import (
     stored_files,
 )
 from simulate.selectors.evidence_import import MAX_SOURCES
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsSerializer,
+)
 from simulate.serializers.harness_environment import HarnessVersionPersonSerializer
 from simulate.services.harness_environment import environment_name
 
@@ -338,6 +341,7 @@ class AgentFixDiagnosisSerializer(serializers.Serializer):
 
 
 class AgentFixAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField(required=False, allow_null=True, default=None)
     name = serializers.CharField()
     kind = serializers.CharField()
     version_id = serializers.UUIDField()
@@ -1309,6 +1313,7 @@ class AgentFixLaunchDefaultsSerializer(serializers.Serializer):
     surfaces = serializers.ListField(
         child=serializers.ChoiceField(choices=[one.value for one in Surface])
     )
+    locked_paths = serializers.ListField(child=serializers.CharField(), default=list)
     budget_credits = serializers.IntegerField()
     max_minutes = serializers.IntegerField()
     # The models the run's spans show the agent called; empty when the agent is not
@@ -1379,6 +1384,13 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
     locked_version_label = serializers.CharField(
         allow_null=True,
         help_text="The label of the run's locked version; null off a locked version.",
+    )
+    agent_constraints = AgentEpochConstraintsSerializer(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Effective Epoch constraints configured on the agent; null when no"
+        " agent version is linked.",
     )
     must_pass_summary = serializers.SerializerMethodField()
 
@@ -1582,11 +1594,15 @@ class AgentFixIssueRunSerializer(AgentFixLaunchSerializer):
 
 class AgentFixIssueDefaultsSerializer(serializers.Serializer):
     surfaces = AgentFixLaunchSurfaceSerializer(many=True)
+    locked_paths = serializers.ListField(child=serializers.CharField(), default=list)
     budget_credits = serializers.IntegerField()
     budget_credits_max = serializers.IntegerField()
     max_minutes_max = serializers.IntegerField()
     reply_latency_margin_pct = serializers.IntegerField()
     cost_margin_pct = serializers.IntegerField()
+    agent_constraints = AgentEpochConstraintsSerializer(
+        allow_null=True, required=False, default=None
+    )
 
 
 class AgentFixVerifyOptionsQuerySerializer(serializers.Serializer):
