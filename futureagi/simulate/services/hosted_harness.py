@@ -4784,9 +4784,23 @@ def record_cleanup(
         )
         now = timezone.now()
         attempt.cleanup_verified_at = now
+        canceled = _keep_accepted_cancel(attempt)
+        if canceled:
+            retry_pending = False
         if attempt.state != HostedHarnessAttempt.State.SUPERSEDED:
             attempt.state = _attempt_terminal_state(attempt)
-        attempt.save(update_fields=["cleanup_verified_at", "state", "updated_at"])
+        attempt.save(
+            update_fields=[
+                "cleanup_verified_at",
+                "state",
+                "updated_at",
+                *(
+                    ["terminal_stage", "terminal_reason", "terminal_failure"]
+                    if canceled
+                    else []
+                ),
+            ]
+        )
         from simulate.services.harness_usage import record_sandbox_runtime
         from simulate.tasks.hosted_harness_usage import schedule_usage_seal
 
@@ -5200,6 +5214,26 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
+
+
+def _keep_accepted_cancel(attempt: HostedHarnessAttempt) -> bool:
+    """Record a cancel the job accepted as the ending of its current attempt, on the
+    attempt read with its job under cleanup's locks: a poll that recorded a failure
+    while the cancel was under way does not end the job failed. A completed ending
+    stands, as does an attempt a later one replaced. True when the cancel is recorded
+    here; the caller saves the attempt."""
+    job = attempt.job
+    if (
+        job.cancel_requested_at is None
+        or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or attempt.attempt_number != job.current_attempt_number
+        or attempt.terminal_stage in ("completed", "canceled")
+    ):
+        return False
+    attempt.terminal_stage = "canceled"
+    attempt.terminal_reason = job.cancel_reason
+    attempt.terminal_failure = None
+    return True
 
 
 def _attempt_terminal_state(attempt: HostedHarnessAttempt) -> str:

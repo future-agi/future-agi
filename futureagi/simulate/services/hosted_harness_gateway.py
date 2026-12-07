@@ -285,6 +285,9 @@ _DISPATCH_ASK_OWED = "ask_owed"
 # were there. Read within this many seconds, inside the hold's margin.
 _BUILD_START = "build_start"
 _BUILD_START_READ_SECONDS = 10
+# The outcome of a receipt a poll read as unreadable while the dispatch waits, kept for
+# the poll that times the wait out.
+_SEED_LAST_RECEIPT = "seed_last_receipt"
 _COMPOSITION_PATH = "/work/authoring/composition.json"
 _WORLD_SAVED_PATH = "/work/authoring/manifest.json"
 _AUTHORING_CONTRACT_PATH = "/work/authoring/contract.json"
@@ -509,8 +512,11 @@ def _ask_harness_to_build(
     endpoint_base_url: str,
     *,
     wake_on_commit: bool = False,
+    expected_revision: str | None = None,
 ) -> None:
-    """Put the build request into the environment's conversation; its harness does the build."""
+    """Put the build request into the environment's conversation; its harness does
+    the build. ``expected_revision`` is the environment revision read before the
+    caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
     content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
@@ -522,6 +528,7 @@ def _ask_harness_to_build(
         client_request_id=_build_request_id(attempt),
         endpoint_base_url=endpoint_base_url,
         wake_on_commit=wake_on_commit,
+        expected_revision=expected_revision,
     )
 
 
@@ -610,13 +617,21 @@ def _take_seed_dispatch(
     fail: Callable[[HostedHarnessAttempt], None] | None = None,
     ask: bool = False,
     let_chat_in: bool = True,
+    end_attempt: bool = False,
+    build_start: dict[str, Any] | None = None,
 ) -> bool:
     """Take a seeded build's waiting dispatch, so it is decided once: by the launch, or
     by a poll when the launch did not get that far. False when it was taken already,
-    the platform has already failed the attempt, or the job is stopping. ``fail``
-    records the attempt's failure in the same transaction. With ``ask``, the dispatch
-    is kept as a build request still owed, until _send_owed_build sends it. Without
-    ``let_chat_in``, chat stays out a little longer: see _keep_chat_out_briefly."""
+    the platform has already failed the attempt, a later attempt has replaced it, or
+    the job is stopping. ``fail`` records the attempt's failure in the same
+    transaction. With ``ask``, the dispatch is kept as a build request still owed,
+    until _send_owed_build sends it. Without ``let_chat_in``, chat stays out a little
+    longer: see _keep_chat_out_briefly. With ``end_attempt``, for a command seen to
+    refuse the reading or end, the attempt's terminal stage is set to failed in the
+    same write, unless the guest's own ending is in already: chat never starts in it
+    whatever the hold's end, and its next poll records how it ended. ``build_start``
+    is kept on the attempt by the write that takes the dispatch, unless one is there
+    already: the first one written stands."""
     with transaction.atomic():
         current = _lock_job_and_attempt(attempt)
         runtime = dict(current.sandbox_runtime or {})
@@ -627,17 +642,33 @@ def _take_seed_dispatch(
         # decision is seen here, and the dispatch is taken with no request and no
         # failure over it; one requested after it waits for this write.
         stopping = _job_stopping(current.job_id)
-        taken = not stopping and platform_set_failure(current) is None
+        taken = (
+            not stopping
+            and not _superseded(current)
+            and platform_set_failure(current) is None
+        )
         if taken and ask:
             runtime[_SEED_DISPATCH] = {**pending, "state": _DISPATCH_ASK_OWED}
         else:
             runtime.pop(_SEED_DISPATCH)
+        runtime.pop(_SEED_LAST_RECEIPT, None)
+        if build_start is not None and not isinstance(runtime.get(_BUILD_START), dict):
+            runtime[_BUILD_START] = build_start
         if stopping or not let_chat_in:
             _keep_chat_out_briefly(runtime)
         else:
             runtime.pop(_CHAT_HELD_UNTIL, None)
         current.sandbox_runtime = runtime
-        current.save(update_fields=["sandbox_runtime", "updated_at"])
+        fields = ["sandbox_runtime", "updated_at"]
+        if (
+            taken
+            and end_attempt
+            and not current.terminal_stage
+            and not current.terminal_event_received
+        ):
+            current.terminal_stage = "failed"
+            fields.append("terminal_stage")
+        current.save(update_fields=fields)
         if taken and fail is not None:
             fail(current)
     attempt.sandbox_runtime = runtime
@@ -648,9 +679,10 @@ def _take_seed_dispatch(
 
 def _keep_chat_out_briefly(runtime: dict[str, Any]) -> None:
     """Hold chat until at least the margin from now, in a write already under the
-    attempt's lock; a later end already there stands. A command seen to refuse or end,
-    or a job that is stopping, is ended by its next poll or its cancel, and chat is
-    not started into its sandbox before then."""
+    attempt's lock; a later end already there stands. A job that is stopping is ended
+    by its cancel, and chat is not started into its sandbox before then. A command
+    seen to refuse or end is ended by its next poll; its terminal stage keeps chat out
+    past this hold (see _take_seed_dispatch)."""
     until = timezone.now() + timedelta(seconds=_CHAT_HOLD_MARGIN_SECONDS)
     held = runtime.get(_CHAT_HELD_UNTIL)
     try:
@@ -675,19 +707,97 @@ def _lock_job_and_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt
     return current
 
 
+def _superseded(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a later attempt of the job has replaced ``attempt``: it was marked
+    superseded, or the job's current attempt number has moved past it. Read under the
+    job's lock, under which registration moves the number."""
+    return (
+        attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or HostedHarnessJob.no_workspace_objects.filter(
+            id=attempt.job_id, current_attempt_number__gt=attempt.attempt_number
+        ).exists()
+    )
+
+
+def _mark_running_after_submission(
+    attempt: HostedHarnessAttempt, *, hold: bool
+) -> bool:
+    """The launch's own write once the build command is submitted and its id kept:
+    the attempt is marked running only while it is still provisioning, so a state the
+    guest's own events or a retry wrote meanwhile stands. With ``hold``, the hold is
+    renewed from now in the same write. False when a later attempt has replaced it or
+    it has ended: the launch then asks nothing more of its sandbox."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        live = current.state not in _ENDED_ATTEMPT_STATES and not _superseded(current)
+        if live and current.state == HostedHarnessAttempt.State.PROVISIONING:
+            current.state = HostedHarnessAttempt.State.RUNNING
+            current.heartbeat_at = timezone.now()
+            current.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            if hold:
+                _hold_chat(current, _seed_hold_end())
+    attempt.state = current.state
+    attempt.heartbeat_at = current.heartbeat_at
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return live
+
+
+def _seed_dispatch_left_to_poll(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a seeded build whose launch raised while it settled the dispatch is left
+    to the poll and to the cancel instead of being ended by the launch, read under the
+    attempt's lock and then its job's: its dispatch is still pending (the poll decides
+    or sends it), its request is in the conversation already, the job is stopping, a
+    later attempt has replaced it, or the attempt has its terminal stage already. A
+    launch ends the attempt itself only otherwise."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        left = (
+            seed_decision_pending(current)
+            or bool(current.terminal_stage)
+            or _job_stopping(current.job_id)
+            or _superseded(current)
+            or _build_request_sent(current)
+        )
+    for name in _ATTEMPT_ENDING_FIELDS:
+        setattr(attempt, name, getattr(current, name))
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return left
+
+
+def _keep_unreadable_receipt(
+    attempt: HostedHarnessAttempt, receipt: dict[str, Any]
+) -> None:
+    """Keep on the attempt the outcome of a receipt read as unreadable, while its
+    dispatch still waits, so the poll that times the wait out names it even when that
+    poll could not read it. Only the outcome word is kept."""
+    with transaction.atomic():
+        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_WAITING:
+            return
+        runtime[_SEED_LAST_RECEIPT] = receipt["seed_outcome"]
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+    attempt.sandbox_runtime = runtime
+
+
 def _mark_running_once_submitted(attempt: HostedHarnessAttempt, *, hold: bool) -> bool:
     """Mark running an attempt still provisioning whose build command was submitted and
     its id kept, as the launch does once it has kept the id: the launch stopped before
     its own write. With ``hold``, the hold is renewed from now in the same write, as
-    the launch's is. An attempt in any other state, one the platform has failed, or one
-    whose job was asked to stop is left as it is, for its own end. True when the
-    attempt is running now."""
+    the launch's is. An attempt in any other state, one the platform has failed, one a
+    later attempt has replaced, or one whose job was asked to stop is left as it is,
+    for its own end. True when the attempt is running now."""
     with transaction.atomic():
         current = _lock_job_and_attempt(attempt)
         if (
             current.state == HostedHarnessAttempt.State.PROVISIONING
             and platform_set_failure(current) is None
             and not _job_stopping(current.job_id)
+            and not _superseded(current)
         ):
             current.state = HostedHarnessAttempt.State.RUNNING
             current.heartbeat_at = timezone.now()
@@ -722,15 +832,22 @@ def _send_owed_build(
     under the attempt's lock and the job's: it is never cleared unsent, and never sent
     and left owed. A request the platform already put into the conversation under the
     attempt's request id was sent before, whatever its content: it is cleared and not
-    asked again. For a job that is stopping, or an attempt that has ended or that the
-    platform has failed, it is dropped and nothing is asked or recorded; chat is held
-    briefly for a job that is stopping. An attempt that is not running yet, or no
-    longer, is sent nothing and the request stays owed, for the poll that marks the
-    attempt running (see _finish_seed_dispatch) or ends it. A request that cannot be
-    put into the conversation raises and stays owed; with ``fail_unsent``, it is
-    dropped and the attempt failed in the same write instead. Once a write that sends
-    the request, or finds it sent before, commits, the harness is woken. False when no
-    request was owed, or when it stays owed for an attempt that is not running."""
+    asked again. For a job that is stopping, or an attempt that has ended, that the
+    platform has failed or that a later attempt has replaced, it is dropped and nothing
+    is asked or recorded; chat is held briefly for a job that is stopping. An attempt
+    that is not running yet, or no longer, is sent nothing and the request stays owed,
+    for the poll that marks the attempt running (see _finish_seed_dispatch) or ends it.
+    A request that cannot be put into the conversation raises and stays owed; with
+    ``fail_unsent``, it is dropped and the attempt failed in the same write instead.
+    Once a write that sends the request, or finds it sent before, commits, the harness
+    is woken. False when no request was owed, or when it stays owed for an attempt that
+    is not running. The environment's revision, which may read an archive, is read
+    before the locks are taken, and the request is queued with it."""
+    from simulate.services.hosted_harness_conversation import (
+        environment_authoring_revision,
+    )
+
+    revision = environment_authoring_revision(job)
     error: HostedHarnessError | None = None
     with transaction.atomic():
         current = _lock_job_and_attempt(attempt)
@@ -741,6 +858,7 @@ def _send_owed_build(
         ended = (
             current.state in _ENDED_ATTEMPT_STATES
             or platform_set_failure(current) is not None
+            or _superseded(current)
         )
         stopping = _job_stopping(current.job_id)
         if (
@@ -762,7 +880,11 @@ def _send_owed_build(
             try:
                 with transaction.atomic():
                     _ask_harness_to_build(
-                        job, current, endpoint_base_url, wake_on_commit=True
+                        job,
+                        current,
+                        endpoint_base_url,
+                        wake_on_commit=True,
+                        expected_revision=revision,
                     )
             except HostedHarnessError as exc:
                 if not fail_unsent:
@@ -828,17 +950,22 @@ def _time_left(deadline: float, cap: int) -> int:
 
 def _file_probe(path: str) -> str:
     """A shell test that passes when ``path`` is a regular file. Otherwise it prints
-    the absence word and exits 1 only when nothing is at ``path`` and the nearest
-    directory above it that is there can be searched, so nothing can be at the path;
-    anything else at the path, or a directory above it that cannot be searched, exits
-    2: not known. Nothing of any file is read."""
+    the absence word and exits 1 only when nothing is at ``path``, the nearest
+    directory above it that is there can be searched, and looking the path up fails
+    with "No such file or directory" (ENOENT, in the C locale's words), so nothing can
+    be at the path; anything else at the path, a directory above it that cannot be
+    searched, or a lookup that fails for another reason (an I/O error or a stale
+    handle) exits 2: not known. Nothing of any file is read."""
     quoted = shlex.quote(path)
     parent = shlex.quote(posixpath.dirname(path) or ".")
     return (
         f"test -f {quoted} || {{ test -e {quoted} || test -L {quoted} || {{ "
         f"d={parent}; "
         'while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; '
-        f'test -d "$d" && test -x "$d" && echo {_PROBE_ABSENT} && exit 1; '
+        'test -d "$d" && test -x "$d" && { '
+        f"e=$(LC_ALL=C ls -d -- {quoted} 2>&1 >/dev/null); "
+        "case \"$e\" in *': No such file or directory') "
+        f"echo {_PROBE_ABSENT}; exit 1;; esac; }}; "
         "}; exit 2; }"
     )
 
@@ -853,7 +980,8 @@ def _sandbox_file_head(
     whose line breaks a provider may rewrite without changing what it decodes to. Raises
     FileNotFoundError when the probe reports the file absent, and SandboxProviderError
     for any other exit (a sandbox without base64 among them), a first line that is not
-    a count, or text that does not decode to as many bytes as counted, so a read that
+    a count, more text than a cut within the cap can be printed as, or text that does
+    not decode to as many bytes as counted, so a read that
     failed is never taken for a missing file or for what the file holds; raises as exec
     does otherwise. Only the command's standard output is taken; its result is used
     only when the provider's answer has no stdout field."""
@@ -877,6 +1005,10 @@ def _sandbox_file_head(
         raise SandboxProviderError(f"reading {path} printed no byte count")
     if int(count.strip()) > limit:
         return None
+    # Twice the text base64 makes of the cap, room for any line breaks a provider
+    # writes: longer text is not decoded, or even split.
+    if len(encoded) > 8 * (limit // 3 + 1):
+        raise SandboxProviderError(f"reading {path} printed too much text")
     try:
         body = base64.b64decode("".join(encoded.split()), validate=True)
     except ValueError as exc:
@@ -1049,19 +1181,6 @@ def _build_start(
     }
 
 
-def _record_build_start(
-    attempt: HostedHarnessAttempt, snapshot: dict[str, Any]
-) -> None:
-    with transaction.atomic():
-        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-            id=attempt.id
-        )
-        runtime = {**(current.sandbox_runtime or {}), _BUILD_START: snapshot}
-        current.sandbox_runtime = runtime
-        current.save(update_fields=["sandbox_runtime", "updated_at"])
-    attempt.sandbox_runtime = runtime
-
-
 def _recorded_build_start(attempt: HostedHarnessAttempt) -> dict[str, Any]:
     """The snapshot taken when a seeded build's wait ended, as failure details; empty
     for a build that took none."""
@@ -1087,11 +1206,13 @@ def _settle_seed_wait(
     wait that could not tell records nothing and leaves the dispatch waiting, for the
     next poll. ``probe_unknown`` marks a timeout recorded while the probes still could
     not tell. ``sandbox`` is None for a timeout recorded without asking the sandbox.
-    ``fail_unsent`` is passed to _send_owed_build."""
+    ``fail_unsent`` is passed to _send_owed_build. What the sandbox held is kept by the
+    write that takes the dispatch, so a wait that loses the dispatch to another writes
+    nothing over it. A timeout with no receipt read names the one an earlier poll read
+    as unreadable, if any (see _keep_unreadable_receipt)."""
     if wait == _SEED_UNKNOWN:
         return
     build_start = _build_start(sandbox, dispatch_payload, wait)
-    _record_build_start(attempt, build_start)
     # A cancel since the last pass: nothing is asked and no failure is recorded over it.
     if wait != _SEED_CANCELED and _cancel_requested(job.id):
         wait = _SEED_CANCELED
@@ -1099,18 +1220,25 @@ def _settle_seed_wait(
         # The hold goes when the request is owed, before it is sent: sending it starts
         # chat, which a hold would turn away. The owed request keeps chat out until it
         # is sent. A poll sends it again if this does not.
-        if _take_seed_dispatch(attempt, ask=True):
+        if _take_seed_dispatch(attempt, ask=True, build_start=build_start):
             _send_owed_build(job, attempt, endpoint_base_url, fail_unsent=fail_unsent)
     elif wait == _SEED_TIMED_OUT:
         details: dict[str, Any] = {_BUILD_START: build_start}
-        if receipt is not None:
-            details["last_receipt"] = receipt["seed_outcome"]
+        last_receipt = (
+            receipt["seed_outcome"]
+            if receipt is not None
+            else (attempt.sandbox_runtime or {}).get(_SEED_LAST_RECEIPT)
+        )
+        if isinstance(last_receipt, str):
+            details["last_receipt"] = last_receipt
         if probe_unknown:
             details["probe"] = "unknown"
         # Recorded in the write that lets chat in, so no message reaches an attempt
         # that is already ending.
         if _take_seed_dispatch(
-            attempt, fail=lambda current: fail_seed_not_accepted(current, details)
+            attempt,
+            fail=lambda current: fail_seed_not_accepted(current, details),
+            build_start=build_start,
         ):
             structlog_logger.warning(
                 "hosted_build_seed_not_accepted_in_time",
@@ -1121,7 +1249,9 @@ def _settle_seed_wait(
     elif wait == _SEED_DECIDED_OTHER and receipt is not None:
         decided = {**receipt, _BUILD_START: build_start}
         if _take_seed_dispatch(
-            attempt, fail=lambda current: fail_ignored_design(current, decided)
+            attempt,
+            fail=lambda current: fail_ignored_design(current, decided),
+            build_start=build_start,
         ):
             structlog_logger.warning(
                 "hosted_build_approved_design_ignored",
@@ -1131,9 +1261,15 @@ def _settle_seed_wait(
     else:
         # A command that refused, ended or was lost is recorded by the next poll, and a
         # stopped build by its cancel. Its hold is not let go here: it is kept until at
-        # least the margin from now, so chat is not started into a command already seen
-        # to end, even from a poll that comes after the hold's own end.
-        _take_seed_dispatch(attempt, let_chat_in=False)
+        # least the margin from now. A command that refused or ended has its terminal
+        # stage set in the same write, so chat is never started into it, even from a
+        # poll that comes after the hold's own end.
+        _take_seed_dispatch(
+            attempt,
+            let_chat_in=False,
+            end_attempt=wait != _SEED_CANCELED,
+            build_start=build_start,
+        )
 
 
 def _seed_wait_limit_passed(attempt: HostedHarnessAttempt) -> bool:
@@ -4808,25 +4944,43 @@ class HostedHarnessGateway:
             # from before the submission.
             if seeded_build:
                 seed_deadline = time.monotonic() + _SEED_ACCEPT_WAIT_SECONDS
-            with transaction.atomic():
-                attempt.state = HostedHarnessAttempt.State.RUNNING
-                attempt.heartbeat_at = timezone.now()
-                attempt.save(update_fields=["state", "heartbeat_at", "updated_at"])
-                if seeded_build:
-                    _hold_chat(attempt, _seed_hold_end())
+            if not _mark_running_after_submission(attempt, hold=seeded_build):
+                # A retry replaced this attempt, or it ended, while the command was
+                # submitted: that stands, and nothing more is asked of its sandbox.
+                structlog_logger.warning(
+                    "hosted_launch_attempt_replaced",
+                    job_id=str(job.id),
+                    attempt_id=str(attempt.id),
+                    state=str(attempt.state),
+                )
+                return attempt
             if seeded_build:
                 seed_wait, seed_receipt = _await_seed_accepted(
                     sandbox, str(command.cmd_id), deadline=seed_deadline, job_id=job.id
                 )
-                _settle_seed_wait(
-                    job,
-                    attempt,
-                    sandbox,
-                    dispatch_payload,
-                    seed_wait,
-                    seed_receipt,
-                    endpoint_base_url,
-                )
+                try:
+                    _settle_seed_wait(
+                        job,
+                        attempt,
+                        sandbox,
+                        dispatch_payload,
+                        seed_wait,
+                        seed_receipt,
+                        endpoint_base_url,
+                    )
+                except Exception as exc:
+                    # Read again under the attempt's lock and its job's: a request
+                    # still owed is sent by the poll, one another worker sent stands,
+                    # and a cancel ends the attempt; the launch fails it only when none
+                    # of them can.
+                    if not _seed_dispatch_left_to_poll(attempt):
+                        raise
+                    structlog_logger.warning(
+                        "hosted_build_dispatch_left_to_poll",
+                        job_id=str(job.id),
+                        exception_type=type(exc).__name__,
+                    )
+                    return attempt
             if harness_builds:
                 # A build from an approved design was asked for above, once decided.
                 if not seeded_build:
@@ -6738,17 +6892,7 @@ class HostedHarnessGateway:
                 .strip()
             )
         except Exception:  # noqa: BLE001 - asked again on the next poll until the limit
-            if _seed_wait_limit_passed(attempt):
-                _settle_seed_wait(
-                    job,
-                    attempt,
-                    None,
-                    job.payload or {},
-                    _SEED_TIMED_OUT,
-                    None,
-                    endpoint_base_url,
-                    probe_unknown=True,
-                )
+            self._end_seed_wait_unseen(attempt, job)
             return
         wait, receipt = _await_seed_accepted(
             sandbox,
@@ -6761,6 +6905,9 @@ class HostedHarnessGateway:
         if unknown and _seed_wait_limit_passed(attempt):
             wait = _SEED_TIMED_OUT
         elif unknown or (wait == _SEED_TIMED_OUT and chat_held(attempt)):
+            if receipt is not None:
+                # Kept for the poll that times the wait out, which may not read it.
+                _keep_unreadable_receipt(attempt, receipt)
             return
         _settle_seed_wait(
             job,
@@ -6773,6 +6920,30 @@ class HostedHarnessGateway:
             # An unreadable receipt is named by itself, not as a probe unknown.
             probe_unknown=unknown and receipt is None,
             fail_unsent=True,
+        )
+
+    @staticmethod
+    def _end_seed_wait_unseen(
+        attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> None:
+        """Time out a seeded build's dispatch still waiting once the hold's end and the
+        grace after it have passed, without the sandbox: for a poll that could not look
+        up the sandbox or the build command's id, so that the wait still ends at its
+        limit."""
+        pending = _pending_dispatch(attempt) or {}
+        if pending.get("state") != _DISPATCH_WAITING or not _seed_wait_limit_passed(
+            attempt
+        ):
+            return
+        _settle_seed_wait(
+            job,
+            attempt,
+            None,
+            job.payload or {},
+            _SEED_TIMED_OUT,
+            None,
+            str(pending.get("endpoint_base_url") or ""),
+            probe_unknown=True,
         )
 
     def reconcile_completed(
@@ -6874,6 +7045,9 @@ class HostedHarnessGateway:
                 details={"provider": self.client.name, "already_absent": True},
             )
         except SandboxProviderError as exc:
+            # A seeded build's wait still ends at its own limit, whatever the
+            # grace below.
+            self._end_seed_wait_unseen(attempt, job)
             # A provider may still report the sandbox as running while its control channel is
             # unavailable. Tolerate a short wobble, then replace it using the infrastructure
             # retry budget.
@@ -6932,6 +7106,14 @@ class HostedHarnessGateway:
                     attempt.provider_ref,
                 )
                 return None
+        except Exception:
+            # A command id that cannot be read: a seeded build's wait still ends at
+            # its own limit, and the build it failed is ended; anything else raises
+            # as before.
+            self._end_seed_wait_unseen(attempt, job)
+            if design_ignored(attempt):
+                return self._delete_and_record(attempt)
+            raise
         exit_code = observation["exit_code"]
         if exit_code is None and _pending_dispatch(attempt) is not None:
             # A seeded build's launch that did not get as far as deciding its dispatch.
