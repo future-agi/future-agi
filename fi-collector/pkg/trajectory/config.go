@@ -22,6 +22,7 @@ package trajectory
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -272,7 +273,25 @@ func (c Config) Validate() error {
 	if c.SeenRedisMaxMB < 0 {
 		return fmt.Errorf("trajectory: seen_redis_max_mb must not be negative")
 	}
+	if int64(c.SeenRedisMaxMB) > maxSeenRedisMaxMB {
+		return fmt.Errorf("trajectory: seen_redis_max_mb %d is too large (at most %d MiB)", c.SeenRedisMaxMB, maxSeenRedisMaxMB)
+	}
 	return nil
+}
+
+// maxSeenRedisMaxMB is the largest seen_redis_max_mb whose byte count fits in
+// an int64. From 2^43 MiB up the shift by 20 would wrap, and a negative byte
+// cap reads as "no absolute cap".
+const maxSeenRedisMaxMB int64 = math.MaxInt64 >> 20
+
+// seenRedisMaxBytes converts seen_redis_max_mb to bytes. Validate rejects
+// values above maxSeenRedisMaxMB; a config that skipped it saturates here
+// instead of wrapping negative.
+func seenRedisMaxBytes(mb int) int64 {
+	if int64(mb) > maxSeenRedisMaxMB {
+		return math.MaxInt64
+	}
+	return int64(mb) << 20
 }
 
 // Active reports whether dedup can run for at least one project.
@@ -332,7 +351,7 @@ func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
 		LRUSize:            cfg.LRUSize,
 		MaxReuseAge:        min(cfg.SessionTTL, cfg.MaxReuseAge),
 		ProjectMaxReuseAge: min(cfg.ProjectTTL, cfg.MaxReuseAge),
-		RedisMaxBytes:      int64(cfg.SeenRedisMaxMB) << 20,
+		RedisMaxBytes:      seenRedisMaxBytes(cfg.SeenRedisMaxMB),
 	})
 }
 
