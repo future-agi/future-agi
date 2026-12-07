@@ -72,6 +72,18 @@ EVALUATOR_CALLS = [
     APICallTypeChoices.PROTECT_FLASH_EVALUATOR.value,
 ]
 
+# Plans whose eval calls get the paid eval limits: the rate limits seeded for
+# the custom subscription tier (rate_limit_entries below), not the free-tier
+# caps of their legacy tier. Enterprise and Custom skip the limiter instead.
+PAID_PLANS_WITH_PAID_EVAL_LIMITS = frozenset(
+    {
+        PlanChoices.PAYG.value,
+        PlanChoices.BOOST.value,
+        PlanChoices.SCALE.value,
+    }
+)
+PAID_PLAN_EVAL_LIMIT_TIER = SubscriptionTierChoices.CUSTOM.value
+
 # Evaluators that run on the org's own provider key. The provider enforces its
 # own limits on that key, so these get no per-call rate limit on any plan; free
 # plans are still capped by credits (ee.usage.services.metering.check_usage).
@@ -1113,6 +1125,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
+        plan = organization_subscription.plan if organization_subscription else None
 
         # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be
         # stored — bypass for plans billing.yaml grants -1.
@@ -1133,6 +1146,29 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value,
             APICallTypeChoices.ERROR_LOCALIZER.value,
         ]
+
+        # Eval limits follow the current plan, read from the subscription row
+        # on every call (nothing cached), so an upgrade or a downgrade applies
+        # to the next call. Paid plans use the paid eval limits; every other
+        # plan keeps the limits of its legacy subscription tier.
+        if plan in PAID_PLANS_WITH_PAID_EVAL_LIMITS and api_call_type in (
+            *eval_calls,
+            *EVALUATOR_CALLS,
+        ):
+            paid_tier = SubscriptionTier.objects.filter(
+                name=PAID_PLAN_EVAL_LIMIT_TIER
+            ).first()
+            if paid_tier is None:
+                # Fails open (the call is not limited), so it is logged at
+                # error level to be alerted on. The usage code has no metrics
+                # helper; the error log is the signal.
+                logger.error(
+                    "paid_eval_limit_tier_missing",
+                    plan=plan,
+                    organization_id=str(organization.id),
+                )
+                return False, {}
+            subscription_tier = paid_tier
 
         # Evals share one budget, but retain the originally requested type in
         # the response metadata and rate-limit log.
@@ -1164,6 +1200,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                 "no_rate_limit_found",
                 api_call_type=limited_type,
                 subscription_tier=subscription_tier.name,
+                plan=plan,
                 organization_id=str(organization.id),
             )
             return False, {}
