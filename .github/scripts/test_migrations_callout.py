@@ -273,6 +273,33 @@ class MigrationsCalloutTests(unittest.TestCase):
         event["pull_request"]["merge_commit_sha"] = root
         self.check("pull_request", event, success=False, count=6)
 
+    def test_previous_release_is_found_from_the_preview_first_parent(self):
+        # main released v1.53.0 after the branch point, and the head side
+        # carries a hotfix tag. The previous release must come from the
+        # preview's first parent (main), which already ships 0002, so the head
+        # adds 0001 and 0003. Looking the tag up from the head would pick
+        # v1.52.1 and count only 0002.
+        # The merge commit itself is not asserted: git describe on a merge
+        # picks a tag by commit counts and timestamps, so that result is not
+        # stable enough for a test.
+        self.git("tag", "v1.52.0")
+        root = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "release-pr")
+        self.commit_files(["tracer/0001_head_a"])
+        self.commit_files(["tracer/0003_head_b"])
+        self.git("commit", "--allow-empty", "-qm", "Hotfix")
+        self.git("tag", "v1.52.1")
+        self.git("commit", "--allow-empty", "-qm", "Release version bump")
+        self.head_sha = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "base-main", root)
+        self.commit_files(["tracer/0002_main"])
+        self.git("tag", "v1.53.0")
+        self.git("commit", "--allow-empty", "-qm", "Main after the release")
+        self.base_sha = self.git("rev-parse", "HEAD")
+        self.check(
+            "pull_request", self.pr(self.notes("1.54.0")), success=False, count=2
+        )
+
     def test_missing_merge_preview_fails_closed(self):
         # The run's merge preview is GITHUB_SHA. A null payload preview passes
         # with it, and nothing passes without it.
