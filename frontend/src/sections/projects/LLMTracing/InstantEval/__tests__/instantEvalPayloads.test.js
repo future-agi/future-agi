@@ -3,6 +3,7 @@ import {
   ANSWER_TYPES,
   INSTANT_EVAL_MODEL,
   INSTANT_EVAL_TAG,
+  PROJECT_KINDS,
   buildEvalMapping,
   buildInstructions,
   buildTemplatePayload,
@@ -200,6 +201,34 @@ describe("helpers", () => {
     expect(readOption("sessions", "transcript_full").hint).toBe(
       "Every turn with its tool calls, their results and errors",
     );
+  });
+
+  it("words a voice project's reads for a call, and only the names", () => {
+    expect(readOption("traces", "trace_tree", PROJECT_KINDS.VOICE).label).toBe(
+      "The whole call",
+    );
+    expect(readOption("sessions", "transcript", PROJECT_KINDS.VOICE)).toEqual(
+      expect.objectContaining({
+        label: "The transcript only",
+        variables: ["transcript"],
+        mapping: { transcript: "transcript" },
+      }),
+    );
+    // Reads whose payload isn't a call's keep their own words.
+    expect(
+      readOption("traces", "input_output", PROJECT_KINDS.VOICE).label,
+    ).toBe("Input and output");
+    expect(
+      readOption("sessions", "transcript_full", PROJECT_KINDS.VOICE).label,
+    ).toBe("The whole session");
+    expect(readOption("spans", "input_output", PROJECT_KINDS.VOICE).label).toBe(
+      "Span input and output",
+    );
+    // Without a kind, nothing changes.
+    expect(readOption("traces", "trace_tree").label).toBe("The whole trace");
+    expect(buildEvalMapping("trace_tree")).toEqual({
+      whole_trace: "trace_tree",
+    });
   });
 
   it("names evaluators with a slug the template API accepts", () => {

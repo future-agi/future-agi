@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
+  Chip,
   IconButton,
   Stack,
   TextField,
@@ -19,13 +20,16 @@ import {
 } from "./instantEvalPayloads";
 
 // Each category can carry a definition: Jev's rule for when to pick it.
+// As chips, each label is a chip beside its definition and a remove button.
 function CategoryEditor({
   categories,
   definitions,
   onChange,
   maxCategories = MAX_CATEGORIES,
+  chips = false,
 }) {
   const [draft, setDraft] = useState("");
+  const labelsHint = `Up to ${maxCategories} labels. Jev picks one for each, or says it is unsure.`;
   const add = () => {
     const value = draft.trim();
     if (!value || categories.length >= maxCategories) return;
@@ -54,14 +58,26 @@ function CategoryEditor({
           alignItems="center"
           spacing={1}
         >
-          <Typography
-            variant="body2"
-            noWrap
-            title={category}
-            sx={{ width: 120, flexShrink: 0 }}
-          >
-            {category}
-          </Typography>
+          {chips ? (
+            <Box sx={{ width: 160, flexShrink: 0, display: "flex" }}>
+              <Chip
+                size="small"
+                variant="outlined"
+                label={category}
+                title={category}
+                sx={{ maxWidth: "100%" }}
+              />
+            </Box>
+          ) : (
+            <Typography
+              variant="body2"
+              noWrap
+              title={category}
+              sx={{ width: 120, flexShrink: 0 }}
+            >
+              {category}
+            </Typography>
+          )}
           <TextField
             size="small"
             fullWidth
@@ -95,8 +111,28 @@ function CategoryEditor({
         fullWidth
         placeholder={
           categories.length >= maxCategories
-            ? `Up to ${maxCategories} categories`
-            : "Type a category and press Enter"
+            ? `Up to ${maxCategories} ${chips ? "labels" : "categories"}`
+            : chips
+              ? "Add a label, then Enter"
+              : "Type a category and press Enter"
+        }
+        InputProps={
+          chips
+            ? {
+                endAdornment: (
+                  <Tooltip title={labelsHint}>
+                    <Box
+                      component="span"
+                      tabIndex={0}
+                      aria-label={labelsHint}
+                      sx={{ display: "flex", color: "text.secondary" }}
+                    >
+                      <Iconify icon="solar:info-circle-linear" width={16} />
+                    </Box>
+                  </Tooltip>
+                ),
+              }
+            : undefined
         }
         value={draft}
         disabled={categories.length >= maxCategories}
@@ -108,7 +144,10 @@ function CategoryEditor({
           }
         }}
         onBlur={add}
-        inputProps={{ "aria-label": "Add category", maxLength: 200 }}
+        inputProps={{
+          "aria-label": chips ? "Add a label" : "Add category",
+          maxLength: 200,
+        }}
       />
     </Stack>
   );
@@ -119,6 +158,7 @@ CategoryEditor.propTypes = {
   definitions: PropTypes.object,
   onChange: PropTypes.func.isRequired,
   maxCategories: PropTypes.number,
+  chips: PropTypes.bool,
 };
 
 // A toggle shows no keyboard focus of its own: ring it like the size cards.
@@ -143,8 +183,12 @@ export default function QuestionEditor({
   // A surface that holds questions to fewer categories than Jev takes (the
   // simulation run page: 8). Observe leaves it at the default.
   maxCategories = MAX_CATEGORIES,
+  // Labels a question turned to Categories starts from when it has none,
+  // shown as chips. Without them the editor is as it always was.
+  presetLabels,
 }) {
   const update = (patch) => onChange({ ...value, ...patch });
+  const chips = Boolean(presetLabels);
   return (
     <Box
       sx={{
@@ -198,7 +242,23 @@ export default function QuestionEditor({
           exclusive
           size="small"
           value={value.answerType}
-          onChange={(_, answerType) => answerType && update({ answerType })}
+          onChange={(_, answerType) => {
+            if (!answerType) return;
+            // Filled only when turned to Categories, so deleting every
+            // label leaves the list empty.
+            const preset =
+              answerType === ANSWER_TYPES.CATEGORY &&
+              presetLabels?.length &&
+              !value.categories?.length;
+            update(
+              preset
+                ? {
+                    answerType,
+                    categories: presetLabels.slice(0, maxCategories),
+                  }
+                : { answerType },
+            );
+          }}
           aria-label={`Answer type for question ${index + 1}`}
         >
           <ToggleButton value={ANSWER_TYPES.YES_NO} sx={answerTypeSx}>
@@ -216,6 +276,7 @@ export default function QuestionEditor({
             definitions={value.definitions || {}}
             onChange={update}
             maxCategories={maxCategories}
+            chips={chips}
           />
         </Box>
       )}
@@ -237,4 +298,5 @@ QuestionEditor.propTypes = {
   autoFocus: PropTypes.bool,
   placeholder: PropTypes.string,
   maxCategories: PropTypes.number,
+  presetLabels: PropTypes.arrayOf(PropTypes.string),
 };

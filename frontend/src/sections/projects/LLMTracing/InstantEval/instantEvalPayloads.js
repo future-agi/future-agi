@@ -81,11 +81,31 @@ export const UNIT_READS = {
 
 export const readsFor = (unit) => UNIT_READS[unit] || UNIT_READS.traces;
 
-export const readOption = (unit, reads) => {
+// The kinds of project whose reads are worded in their own terms.
+export const PROJECT_KINDS = { VOICE: "voice" };
+
+// A voice project's calls are traces: the same reads, named for a call. Only
+// reads whose payload is what the words say are renamed.
+const VOICE_READS = {
+  trace_tree: {
+    label: "The whole call",
+    hint: "Every step of the call: LLM calls, tool calls and results, errors",
+  },
+  transcript: {
+    label: "The transcript only",
+    hint: "What the caller and the agent said, without tool calls",
+  },
+};
+
+export const readOption = (unit, reads, kind) => {
   const base = READS[reads] || READS.input_output;
-  return unit === "spans" && SPAN_READS[reads]
-    ? { ...base, ...SPAN_READS[reads] }
-    : base;
+  const own =
+    unit === "spans" && SPAN_READS[reads]
+      ? { ...base, ...SPAN_READS[reads] }
+      : base;
+  return kind === PROJECT_KINDS.VOICE && unit !== "spans" && VOICE_READS[reads]
+    ? { ...own, ...VOICE_READS[reads] }
+    : own;
 };
 
 const VARIABLE_LABELS = {

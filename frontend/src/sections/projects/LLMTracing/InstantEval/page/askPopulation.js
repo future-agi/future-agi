@@ -1,14 +1,23 @@
 import { useMemo } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
+import { DATE_OPTIONS } from "src/sections/projects/LLMTracing/DateRangePill";
 import {
   MAX_POPULATION,
   collectPopulation,
 } from "src/sections/projects/observePopulation";
 import {
+  CUSTOM,
   datePresetOf,
+  presetWindow,
   scopeApiFilters,
+  withDate,
 } from "src/sections/projects/observeScope";
+import { formatCount } from "../instantEvalUnits";
 import { estimateAsk } from "../useInstantEval";
 
 // What a new question is about, as the server counts it: the view's rows
@@ -355,4 +364,59 @@ export function withSampleChoice(estimate, sample) {
       choice,
     ],
   };
+}
+
+// The date presets a scope's date menu offers, each of which is counted.
+const COUNTED_PRESETS = DATE_OPTIONS.map((option) => option.key).filter(
+  (key) => key !== CUSTOM,
+);
+
+/**
+ * What each date preset would hold with the scope's filters (and a Users
+ * search), as the server counts a question's rows: {"7D": "1,280"}. Read
+ * only once `enabled`, so a date menu that is never opened costs nothing; a
+ * count still being read, or that failed, is left out.
+ */
+export function usePresetCounts({ projectId, unit, scope, enabled }) {
+  const users = unit === "users";
+  const baseKey = JSON.stringify({
+    filters: scope?.filters || [],
+    search: users ? scope?.search || "" : "",
+  });
+  const results = useQueries({
+    queries: COUNTED_PRESETS.map((key) => ({
+      queryKey: ["ask-preset-count", projectId, unit, key, baseKey],
+      enabled: Boolean(enabled && projectId),
+      // The window is resolved when it is read, as a pick of it would be.
+      queryFn: ({ signal }) => {
+        const next = withDate(scope, key, presetWindow(key));
+        return estimateAsk({
+          projectId,
+          unit,
+          filters: scopeApiFilters(next),
+          search: users ? next.search || undefined : undefined,
+          datePreset: datePresetOf(key),
+          signal,
+        });
+      },
+      staleTime: 60_000,
+      // Users still being counted: read again until the count is exact.
+      refetchInterval: (current) =>
+        users && current.state.data?.population_is_lower_bound
+          ? COUNTING_POLL_MS
+          : false,
+      retry: false,
+      meta: { errorHandled: true },
+    })),
+  });
+  const counts = {};
+  COUNTED_PRESETS.forEach((key, index) => {
+    const estimate = results[index]?.data;
+    if (estimate)
+      counts[key] = formatCount(
+        estimate.population ?? 0,
+        estimate.population_is_lower_bound,
+      );
+  });
+  return counts;
 }
