@@ -11,6 +11,10 @@ from agentcc.org_config_defaults import (
     normalize_cache_config,
     normalize_cost_tracking_config,
 )
+from agentcc.services.org_config_secrets import (
+    MASKED_SECTIONS,
+    mask_org_config_secrets,
+)
 from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_settings_error,
@@ -29,6 +33,10 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrails"] = normalize_saved_guardrail_settings(
             data.get("guardrails") or {}
         )
+        # Every credential reads as the sentinel, after the normalising above;
+        # a save that sends it back keeps the stored value.
+        for section in MASKED_SECTIONS:
+            data[section] = mask_org_config_secrets(section, data.get(section))
         return data
 
     class Meta:
