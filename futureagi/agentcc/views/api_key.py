@@ -1,4 +1,5 @@
 import structlog
+from django.db.models import Q
 from django.http import Http404
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -26,12 +27,22 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        """
-        API keys are org-scoped, not workspace-scoped.  Keys created via
-        provision_key() intentionally have workspace=NULL so they're
-        visible across all workspaces in the org.  Override the default
-        workspace filter to include workspace-NULL keys when browsing
-        from a non-default workspace.
+        """The organization's API keys that this request's workspace may read.
+
+        The organization is the request's, else the user's. When neither
+        resolves, no key is read.
+
+        Keys created via provision_key() have workspace=NULL: they are
+        organization-level keys, and every member of the organization reads
+        them from whichever workspace the request is in. A key tagged with a
+        workspace is read only from that workspace.
+
+        A request with no workspace follows the shared no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every key of the organization, anyone else reads none.
+
+        Retrieve, update, revoke and destroy look the key up through this
+        queryset, so they reach the same keys.
         """
         qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
 
@@ -40,8 +51,15 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             from accounts.utils import get_user_organization
 
             organization = get_user_organization(self.request.user)
-        if organization:
-            qs = qs.filter(organization=organization)
+        if not organization:
+            return qs.none()
+        qs = qs.filter(organization=organization)
+
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is not None:
+            qs = qs.filter(Q(workspace__isnull=True) | Q(workspace_id=workspace.id))
+        elif not self._no_workspace_read_allowed(self.request):
+            return qs.none()
 
         return qs.select_related("project", "user")
 
@@ -152,6 +170,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "The gateway will be updated on next sync."
                 )
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("API key not found")
         except Exception as e:
             logger.exception("api_key_revoke_error", error=str(e))
             return self._gm.bad_request(str(e))

@@ -1,6 +1,7 @@
 import requests as http_requests
 import structlog
 from django.db import DataError, transaction
+from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
@@ -154,12 +155,29 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     _gm = GeneralMethods()
 
     def get_queryset(self):
+        """The organization's provider credentials this request's workspace reads.
+
+        A credential with workspace=NULL is an organization-level setting that
+        every member of the organization reads from any workspace. One tagged
+        with a workspace is read only from that workspace. A request with no
+        workspace follows the shared no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every credential of the organization, anyone else reads none.
+        """
         organization = getattr(self.request, "organization", None)
         queryset = AgentccProviderCredential.no_workspace_objects.filter(deleted=False)
         if organization is None:
             return queryset.none()
 
         queryset = queryset.filter(organization=organization)
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is not None:
+            queryset = queryset.filter(
+                Q(workspace__isnull=True) | Q(workspace_id=workspace.id)
+            )
+        elif not self._no_workspace_read_allowed(self.request):
+            return queryset.none()
+
         provider = self.request.query_params.get("provider_name")
         if provider:
             queryset = queryset.filter(provider_name=provider)
@@ -467,7 +485,8 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         """Fetch available models from a provider's API.
 
         Two modes:
-        - provider_name: look up stored credential by provider name for this org.
+        - provider_name: look up the saved credential of that name that this
+          request reads (see ``get_queryset``).
         - api_key + base_url + api_format: use raw values (for create-mode).
         """
         provider_name = request.data.get("provider_name")
@@ -483,11 +502,10 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if organization is None:
                 return self._gm.bad_request("Organization context is required")
 
-            cred = AgentccProviderCredential.no_workspace_objects.filter(
-                provider_name=provider_name,
-                organization=organization,
-                deleted=False,
-            ).first()
+            # Looked up through get_queryset: a credential this request does
+            # not read (one tagged with another workspace, say) answers as if
+            # none were saved.
+            cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
                 try:
                     decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
