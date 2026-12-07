@@ -8,7 +8,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("model_hub", "0132_skill_label_consequence"),
+        ("model_hub", "0133_skill_label_consequence"),
     ]
 
     operations = [
