@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0155_agent_epoch_constraints"),
+        ("simulate", "0156_harness_image_world_inspection"),
     ]
 
     operations = [

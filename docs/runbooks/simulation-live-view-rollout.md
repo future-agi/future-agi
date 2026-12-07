@@ -62,17 +62,17 @@ green.
 ### Gate G2 — Production Backend Ingestion Readiness (`LV-B1`)
 
 - [ ] Additive Live View migrations (`0156`..`0163`) applied cleanly in **both US and EU production**:
-      - `futureagi/simulate/migrations/0156_live_view_event_ingestion.py`:
+      - `futureagi/simulate/migrations/0157_live_view_event_ingestion.py`:
         - `simulate_hosted_harness_attempt.last_guest_event_at` (`TIMESTAMPTZ NULL`)
         - `simulate_hosted_harness_event.live_seq` (`BIGINT NULL`, no `CHECK` constraint so `ADD COLUMN` is metadata-only)
         - `simulate_hosted_harness_job.live_event_seq` (`BIGINT NOT NULL DEFAULT 0`, no `CHECK` constraint)
-      - `futureagi/simulate/migrations/0157_hosted_harness_event_live_indexes.py` (`idx_hevent_attempt_live_seq`, `idx_hevent_attempt_scen_lseq`, `idx_hevent_prunable_created`)
-      - `futureagi/simulate/migrations/0158_call_execution_snapshot_customer_call_id.py` (`simulate_call_execution_snapshot.customer_call_id`)
-      - `futureagi/simulate/migrations/0159_simulation_run_group.py` (`simulate_run_group`)
-      - `futureagi/simulate/migrations/0160_hostedharnessjob_run_group_index.py` (`idx_hjob_run_group`)
-      - `futureagi/simulate/migrations/0161_run_stop_record.py` (`simulate_run_stop_record`)
-      - `futureagi/simulate/migrations/0162_simulation_run_share_link.py` (`simulate_run_share_link`)
-      - `futureagi/simulate/migrations/0163_hosted_harness_attempt_uploaded_tool_traces.py`
+      - `futureagi/simulate/migrations/0158_hosted_harness_event_live_indexes.py` (`idx_hevent_attempt_live_seq`, `idx_hevent_attempt_scen_lseq`, `idx_hevent_prunable_created`)
+      - `futureagi/simulate/migrations/0159_call_execution_snapshot_customer_call_id.py` (`simulate_call_execution_snapshot.customer_call_id`)
+      - `futureagi/simulate/migrations/0160_simulation_run_group.py` (`simulate_run_group`)
+      - `futureagi/simulate/migrations/0161_hostedharnessjob_run_group_index.py` (`idx_hjob_run_group`)
+      - `futureagi/simulate/migrations/0162_run_stop_record.py` (`simulate_run_stop_record`)
+      - `futureagi/simulate/migrations/0163_simulation_run_share_link.py` (`simulate_run_share_link`)
+      - `futureagi/simulate/migrations/0164_hosted_harness_attempt_uploaded_tool_traces.py`
       - **Concurrent index recovery (`0157`/`0160`):** `0157` creates three indexes in one `atomic = False` migration and Django records the migration only after all three complete. An interruption after the first or second index completes leaves already-finished `VALID` indexes (not only `INVALID` ones) that fail a rerun with `relation already exists`. Before rerunning `migrate` after any interrupted `0157` run, drop all three `0157` index names whether valid or invalid:
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_live_seq";`
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_scen_lseq";`
@@ -82,8 +82,8 @@ green.
       - **Migration renumbering recovery (`0154`..`0161` -> `0156`..`0163`, preview/staging DBs only):**
         No production database (US or EU) ever applied the earlier PR migration numbers (`0154_live_view_event_ingestion`..`0161_hosted_harness_attempt_uploaded_tool_traces`). On any preview, local, or staging database that ran an earlier PR build before `dev` merged `0154_agent_version_skill` and `0155_agent_epoch_constraints`, Django will treat `0156`..`0163` as unapplied and fail with `already exists`. Recover as follows:
         1. Check `SELECT name FROM django_migrations WHERE app = 'simulate' AND name >= '0154_' ORDER BY name;` and verify all Live View columns/tables/indexes are already present via [Query 2.1](#query-21-post-g2-schema-verification-us-and-eu-prod).
-        2. Apply `dev`'s `0154_agent_version_skill` and `0155_agent_epoch_constraints` first if not already present (`uv run python manage.py migrate simulate 0155`), then in one transaction either rename the eight old `django_migrations` rows to their new names (`0154_live_view_event_ingestion` -> `0156_live_view_event_ingestion`, `0155_hosted_harness_event_live_indexes` -> `0157_hosted_harness_event_live_indexes`, `0156_call_execution_snapshot_customer_call_id` -> `0158_call_execution_snapshot_customer_call_id`, `0157_simulation_run_group` -> `0159_simulation_run_group`, `0158_hostedharnessjob_run_group_index` -> `0160_hostedharnessjob_run_group_index`, `0159_run_stop_record` -> `0161_run_stop_record`, `0160_simulation_run_share_link` -> `0162_simulation_run_share_link`, `0161_hosted_harness_attempt_uploaded_tool_traces` -> `0163_hosted_harness_attempt_uploaded_tool_traces`), or delete those eight orphaned old rows and run `uv run python manage.py migrate simulate 0163 --fake` after confirming the schema matches.
-        3. Verify `uv run python manage.py showmigrations simulate` shows `0154_agent_version_skill` through `0163_hosted_harness_attempt_uploaded_tool_traces` all marked `[X]` with no orphaned old names remaining.
+        2. Apply `dev`'s `0154_agent_version_skill`, `0155_agent_epoch_constraints`, and `0156_harness_image_world_inspection` first if not already present (`uv run python manage.py migrate simulate 0156`), then in one transaction either rename the eight old `django_migrations` rows to their new names (`0154_live_view_event_ingestion` -> `0157_live_view_event_ingestion`, `0155_hosted_harness_event_live_indexes` -> `0158_hosted_harness_event_live_indexes`, `0156_call_execution_snapshot_customer_call_id` -> `0159_call_execution_snapshot_customer_call_id`, `0157_simulation_run_group` -> `0160_simulation_run_group`, `0158_hostedharnessjob_run_group_index` -> `0161_hostedharnessjob_run_group_index`, `0159_run_stop_record` -> `0162_run_stop_record`, `0160_simulation_run_share_link` -> `0163_simulation_run_share_link`, `0161_hosted_harness_attempt_uploaded_tool_traces` -> `0164_hosted_harness_attempt_uploaded_tool_traces`), or delete those eight orphaned old rows and run `uv run python manage.py migrate simulate 0164 --fake` after confirming the schema matches.
+        3. Verify `uv run python manage.py showmigrations simulate` shows `0154_agent_version_skill` through `0164_hosted_harness_attempt_uploaded_tool_traces` all marked `[X]` with no orphaned old names remaining.
 - [ ] Event ingestion allow-list (`_EVENT_TYPES` in
       `futureagi/simulate/services/hosted_harness_ingestion.py`) accepts all six
       v1.4 event types (`heartbeat`, `scenario_turn`, `scenario_grading`,
@@ -203,7 +203,7 @@ primary with a short statement timeout).
 #### Query 2.1: Post-G2 Schema Verification (US and EU Prod)
 
 Run in **both US and EU production** before cutting G3. Verifies the guest-liveness
-and per-run live sequence columns from `0156_live_view_event_ingestion.py` exist
+and per-run live sequence columns from `0157_live_view_event_ingestion.py` exist
 (expect **3 rows**):
 
 ```sql

@@ -38,6 +38,9 @@ from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -370,6 +373,9 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True, required=False
+    )
     connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 

@@ -7,7 +7,7 @@ UPDATE_SCOPE = ("postgres:simulate_call_execution_snapshot",)
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0157_hosted_harness_event_live_indexes"),
+        ("simulate", "0158_hosted_harness_event_live_indexes"),
     ]
 
     operations = [
