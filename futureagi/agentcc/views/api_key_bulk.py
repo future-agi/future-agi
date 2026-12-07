@@ -8,7 +8,12 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
     APIKeyBulkResponseSerializer,
 )
-from agentcc.services.auth_bridge import gateway_key_payload, gateway_loadable_keys
+from agentcc.services.auth_bridge import (
+    gateway_key_payload,
+    gateway_loadable_keys,
+    has_live_hashless_keys,
+)
+from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -20,9 +25,11 @@ class APIKeyBulkView(APIView):
     Returns all active keys with their hashes so the gateway can restore
     its in-memory KeyStore on restart.
 
-    A successful response carries ``complete: true``: ``result`` is every key
-    the gateway should hold, so an empty list means the control plane holds
-    none. An error response never carries it.
+    A successful response carries ``complete: true`` when ``result`` is every
+    key the control plane holds, so an empty list means it holds none. While a
+    live key has no stored hash (the gateway cannot load it, so it is not in
+    ``result``) the marker is left out; an error response never carries it.
+    Both queries read the primary database.
 
     Authenticated by admin token (not user JWT).
     """
@@ -40,11 +47,14 @@ class APIKeyBulkView(APIView):
     )
     def get(self, request):
         try:
-            result = [gateway_key_payload(key) for key in gateway_loadable_keys()]
+            with force_primary():
+                result = [gateway_key_payload(key) for key in gateway_loadable_keys()]
+                complete = not has_live_hashless_keys()
             response = self._gm.success_response(result)
             # Set only once every loadable key is in result: a key that fails
             # to build raises before this line and the response is an error.
-            response.data["complete"] = True
+            if complete:
+                response.data["complete"] = True
             return response
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))

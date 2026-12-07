@@ -52,6 +52,13 @@ type APIKey struct {
 
 	// Requests using different configuration snapshots still account to the same key.
 	*keyUsage `json:"-"`
+
+	// addedSeq and addedAt mark a key this process added with Create or
+	// LoadFromHashes: the store's add sequence and its monotonic clock at the
+	// insert. Both are zero for a key from config.yaml or from a full key
+	// sync. Unlike CreatedAt, a sync never resets them.
+	addedSeq uint64
+	addedAt  time.Duration
 }
 
 type keyUsage struct {
@@ -152,13 +159,30 @@ type KeyStore struct {
 	byHash  map[string]*APIKey // SHA-256 hash → key
 	byID    map[string]*APIKey // key ID → key
 	counter int
+
+	// Key sync ordering, guarded by mu. addSeq counts the keys added with
+	// Create or LoadFromHashes; pullSeq numbers key sync pulls as they start;
+	// appliedPullSeq is the latest pull whose response was applied.
+	addSeq         uint64
+	pullSeq        uint64
+	appliedPullSeq uint64
+
+	// newKeyGrace is how long a key added before a pull started is kept
+	// through that pull's complete, empty response.
+	newKeyGrace time.Duration
+
+	// monoNow reads the store's monotonic clock. Tests replace it.
+	monoNow func() time.Duration
 }
 
 // NewKeyStore creates a KeyStore from config.
 func NewKeyStore(cfg config.AuthConfig) *KeyStore {
+	start := time.Now()
 	ks := &KeyStore{
-		byHash: make(map[string]*APIKey),
-		byID:   make(map[string]*APIKey),
+		byHash:      make(map[string]*APIKey),
+		byID:        make(map[string]*APIKey),
+		newKeyGrace: keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
+		monoNow:     func() time.Duration { return time.Since(start) },
 	}
 
 	for _, keyCfg := range cfg.Keys {
@@ -297,11 +321,36 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		CreatedAt:        time.Now(),
 		UpdatedAt:        time.Now(),
 	}
+	ks.markAddedLocked(key)
 
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
 	return key, rawKey
+}
+
+// markAddedLocked gives a key being added with Create or LoadFromHashes the
+// next add sequence and the current monotonic time. The caller holds ks.mu.
+func (ks *KeyStore) markAddedLocked(key *APIKey) {
+	ks.addSeq++
+	key.addedSeq = ks.addSeq
+	key.addedAt = ks.monoNow()
+}
+
+// keySyncNewKeyGrace converts the configured new-key grace. Config validation
+// refuses an out-of-range value; a config built in code that skips it gets
+// no grace rather than one nobody chose.
+func keySyncNewKeyGrace(seconds *int) time.Duration {
+	if seconds == nil {
+		return config.DefaultKeySyncNewKeyGraceSeconds * time.Second
+	}
+	if *seconds < 0 || *seconds > config.MaxKeySyncNewKeyGraceSeconds {
+		slog.Warn("key sync: new-key grace is out of range, using none",
+			"setting", config.EnvKeySyncNewKeyGraceSeconds,
+			"max_seconds", config.MaxKeySyncNewKeyGraceSeconds)
+		return 0
+	}
+	return time.Duration(*seconds) * time.Second
 }
 
 // clone copies the configuration but shares the live usage counters.
@@ -506,6 +555,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		ks.markAddedLocked(key)
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
@@ -519,20 +569,72 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // Keys loaded from config.yaml (Source="config") are preserved. Keys from a
 // previous sync that are no longer present in the incoming set are removed,
 // ensuring revoked keys in Django don't persist in the Go gateway forever.
-// Returns the number of keys loaded from the incoming set.
+// Returns the number of keys loaded from the incoming set. A key sync pull
+// applies its response with ApplyPulledKeys instead.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
+	loaded, _ := ks.syncFromHashesLocked(keys)
+	return loaded
+}
+
+// KeySyncPull is what a key sync pull records when it starts, before its
+// request is sent. The pull hands it back with its response, so the store
+// can tell which keys were added while the request was out and which pulls
+// started after it.
+type KeySyncPull struct {
+	seq     uint64        // the pull's place in start order
+	addSeq  uint64        // the store's add sequence when the pull started
+	started time.Duration // the store's monotonic clock when the pull started
+}
+
+// BeginKeySyncPull starts a key sync pull. Call it before the request is
+// sent, and pass the result to ApplyPulledKeys or ApplyCompleteEmptyPull.
+func (ks *KeyStore) BeginKeySyncPull() KeySyncPull {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	ks.pullSeq++
+	return KeySyncPull{seq: ks.pullSeq, addSeq: ks.addSeq, started: ks.monoNow()}
+}
+
+// pullSupersededLocked reports whether a pull that started after p has
+// already been applied, or p was never started. The caller holds ks.mu.
+func (ks *KeyStore) pullSupersededLocked(p KeySyncPull) bool {
+	return p.seq == 0 || p.seq <= ks.appliedPullSeq
+}
+
+// ApplyPulledKeys applies a pull's key set as SyncFromHashes does, under the
+// same lock as the check that no later pull has been applied. ok is false
+// when one has, and then the store is left as it is. An empty set the guard
+// refuses does not count as applied.
+func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int, ok bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	if ks.pullSupersededLocked(p) {
+		return 0, false
+	}
+	loaded, replaced := ks.syncFromHashesLocked(keys)
+	if replaced {
+		ks.appliedPullSeq = p.seq
+	}
+	return loaded, true
+}
+
+// syncFromHashesLocked is SyncFromHashes. replaced is false when the guard
+// refused an empty set. The caller holds ks.mu.
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey) (loaded int, replaced bool) {
 	// Guard: refuse to wipe all keys when the control plane returns an
 	// empty set. This protects against transient errors (DB timeout,
 	// partial response) that would otherwise cause a full blackout. Only a
 	// synced key that is not revoked counts, and the check runs under the
 	// same lock as the apply. A response that says the set is complete goes
-	// through RemoveSyncedKeys instead.
+	// through ApplyCompleteEmptyPull instead.
 	if len(keys) == 0 && ks.hasUnrevokedSyncedLocked() {
 		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-		return 0
+		return 0, false
 	}
 
 	// Remove all previously synced keys (not from config).
@@ -544,7 +646,6 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	}
 
 	// Load the new set from the control plane.
-	loaded := 0
 	for _, sk := range keys {
 		if sk.KeyHash == "" {
 			continue
@@ -569,7 +670,7 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 		loaded++
 	}
 
-	return loaded
+	return loaded, true
 }
 
 // hasUnrevokedSyncedLocked reports whether a control-plane key that is not
@@ -583,29 +684,56 @@ func (ks *KeyStore) hasUnrevokedSyncedLocked() bool {
 	return false
 }
 
-// RemoveSyncedKeys drops every control-plane key (Source="sync") from both
-// indexes under one lock and keeps config.yaml keys. It is for a sync whose
-// response says the control plane holds no keys at all; an empty set that
-// does not say so goes through SyncFromHashes and its guard. Each index entry
-// is judged by its own Source, so an entry of another source is never removed
-// through a shared hash or ID. Returns the number of keys removed.
-func (ks *KeyStore) RemoveSyncedKeys() int {
+// ApplyCompleteEmptyPull applies pull p's response saying the control plane
+// holds no keys at all; an empty set that does not say so goes through
+// ApplyPulledKeys and its guard. Under one lock it checks that no later pull
+// has been applied (ok is false, and nothing changes, when one has), then
+// drops control-plane keys (Source="sync") from both indexes and keeps
+// config.yaml keys. A synced key that is not revoked stays when it was added
+// with Create or LoadFromHashes after p started, or within the new-key grace
+// before p started: the control plane may not have stored it yet. A revoked
+// key always goes. Each index entry is judged by itself, so an entry of
+// another source is never removed through a shared hash or ID. Returns the
+// number of synced keys removed and kept, counted in the ID index.
+func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok bool) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
+	if ks.pullSupersededLocked(p) {
+		return 0, 0, false
+	}
+	ks.appliedPullSeq = p.seq
+
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" {
+		if key.Source == "sync" && !ks.keptThroughEmptyPullLocked(key, p) {
 			delete(ks.byHash, hash)
 		}
 	}
-	removed := 0
 	for id, key := range ks.byID {
-		if key.Source == "sync" {
-			delete(ks.byID, id)
-			removed++
+		if key.Source != "sync" {
+			continue
 		}
+		if ks.keptThroughEmptyPullLocked(key, p) {
+			kept++
+			continue
+		}
+		delete(ks.byID, id)
+		removed++
 	}
-	return removed
+	return removed, kept, true
+}
+
+// keptThroughEmptyPullLocked reports whether a synced key stays through pull
+// p's complete, empty response. A key with no add mark came from the control
+// plane, which no longer lists it. The caller holds ks.mu.
+func (ks *KeyStore) keptThroughEmptyPullLocked(key *APIKey, p KeySyncPull) bool {
+	if key.Status == "revoked" || key.addedSeq == 0 {
+		return false
+	}
+	if key.addedSeq > p.addSeq {
+		return true // added while the pull's request was out
+	}
+	return p.started-key.addedAt < ks.newKeyGrace
 }
 
 // idTaken reports whether id already belongs to a different key, and logs it.

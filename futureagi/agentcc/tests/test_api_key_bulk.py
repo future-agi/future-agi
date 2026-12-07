@@ -4,15 +4,19 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory
 
+from accounts.models.organization import Organization
 from agentcc.models import AgentccAPIKey
 from agentcc.serializers.contracts import (
     APIKeyBulkItemSerializer,
     APIKeyBulkResponseSerializer,
 )
+from agentcc.views.api_key_bulk import APIKeyBulkView
+from tfc import routers
 
 ADMIN_TOKEN = "agentcc-admin-secret"
 
@@ -138,17 +142,106 @@ class TestAPIKeyBulkComplete:
         assert body["complete"] is True
         assert APIKeyBulkResponseSerializer(data=body).is_valid()
 
-    def test_live_key_without_a_hash_is_outside_the_complete_set(
+    def test_live_key_without_a_hash_leaves_the_marker_out(
         self, admin_client, organization, workspace
     ):
-        # The gateway loads keys by hash only, so a key with no stored hash is
-        # not one it should hold: the list is still complete without it.
+        # The gateway loads keys by hash only, so a live key with no stored
+        # hash is not in the list, and the list is then not every key the
+        # control plane holds. The keys with a hash are still served.
         _make_key(organization, workspace, "key_no_hash", "", None)
+        _make_key(organization, workspace, "key_hashed", "3" * 64, None)
+
+        response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["status"] is True
+        ids = {item["id"] for item in body["result"]}
+        assert "key_no_hash" not in ids
+        assert "key_hashed" in ids
+        assert "complete" not in body
+        assert APIKeyBulkResponseSerializer(data=body).is_valid()
+
+    def test_live_key_without_a_hash_in_another_org_leaves_the_marker_out(
+        self, admin_client, organization, workspace
+    ):
+        # The export covers every organization, so a hashless key anywhere
+        # counts.
+        other_org = Organization.objects.create(name="Other Bulk Org")
+        AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="key_other_no_hash",
+            name="key_other_no_hash",
+            organization=other_org,
+            key_hash="",
+            status=AgentccAPIKey.ACTIVE,
+        )
 
         body = admin_client.get("/agentcc/api-keys/bulk/").json()
 
-        assert "key_no_hash" not in {item["id"] for item in body["result"]}
+        assert "key_other_no_hash" not in {item["id"] for item in body["result"]}
+        assert "complete" not in body
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            {"status": AgentccAPIKey.REVOKED},
+            {"deleted": True},
+            {"expires_at_offset": timedelta(days=-1)},
+        ],
+        ids=["revoked", "deleted", "expired"],
+    )
+    def test_hashless_key_that_is_not_live_keeps_the_marker(
+        self, admin_client, organization, workspace, row
+    ):
+        # Only a live key counts: a revoked, deleted or expired one is not a
+        # key the gateway should hold, with or without a hash.
+        offset = row.get("expires_at_offset")
+        AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="key_not_live_no_hash",
+            name="key_not_live_no_hash",
+            organization=organization,
+            workspace=workspace,
+            key_hash="",
+            status=row.get("status", AgentccAPIKey.ACTIVE),
+            deleted=row.get("deleted", False),
+            expires_at=timezone.now() + offset if offset else None,
+        )
+
+        body = admin_client.get("/agentcc/api-keys/bulk/").json()
+
+        assert "key_not_live_no_hash" not in {item["id"] for item in body["result"]}
         assert body["complete"] is True
+
+    def test_export_and_eligibility_queries_read_the_primary(
+        self, organization, workspace
+    ):
+        # Every query the view runs on the key table runs inside
+        # force_primary, so neither the list nor the check for hashless keys
+        # can read a lagging replica. The view is called without middleware,
+        # so every such query is the view's own; the router has no replica in
+        # tests, so the pin is checked while each query runs.
+        _make_key(organization, workspace, "key_primary", "4" * 64, None)
+        key_table = AgentccAPIKey._meta.db_table
+        seen = []
+
+        def record(execute, sql, params, many, context):
+            if key_table in sql:
+                seen.append((sql, routers._is_force_primary()))
+            return execute(sql, params, many, context)
+
+        request = APIRequestFactory().get(
+            "/agentcc/api-keys/bulk/", HTTP_AUTHORIZATION=f"Bearer {ADMIN_TOKEN}"
+        )
+        with connection.execute_wrapper(record):
+            response = APIKeyBulkView.as_view()(request)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["complete"] is True
+        assert len(seen) == 2  # the list and the hashless check
+        assert all(pinned for _, pinned in seen), [
+            sql for sql, pinned in seen if not pinned
+        ]
+        assert not routers._is_force_primary()  # the pin ends with the view
 
     def test_failed_export_is_never_marked_complete(
         self, admin_client, organization, workspace

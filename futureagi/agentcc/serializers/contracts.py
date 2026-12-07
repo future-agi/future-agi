@@ -550,9 +550,9 @@ class APIKeyBulkResponseSerializer(serializers.Serializer):
     result = APIKeyBulkItemSerializer(many=True)
     complete = serializers.BooleanField(
         required=False,
-        help_text="True when result is every key the gateway should hold, so "
-        "an empty result means there are none. A control plane that predates "
-        "this field omits it.",
+        help_text="True after a successful full export with no live hashless keys. "
+        "An explicit empty result then represents an empty control-plane key set. "
+        "Omitted while live hashless keys exist or by older control planes.",
     )
 
 

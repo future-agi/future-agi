@@ -735,10 +735,13 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 	}
 }
 
-// RemoveSyncedKeys clears control-plane keys from both indexes, including an
-// entry present in only one of them, and leaves config.yaml keys alone.
-func TestRemoveSyncedKeys_ClearsBothIndexesAndKeepsConfig(t *testing.T) {
+// A complete, empty pull clears control-plane keys from both indexes,
+// including an entry present in only one of them, and leaves config.yaml keys
+// alone. The minted key here was added well before the pull started, past the
+// new-key grace, so nothing keeps it.
+func TestApplyCompleteEmptyPull_ClearsBothIndexesAndKeepsConfig(t *testing.T) {
 	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config-key"}))
+	clock := withFakeClock(ks, 5*time.Second)
 	ks.SyncFromHashes([]SyncedKey{{ID: "key_a", Name: "synced-a", KeyHash: HashKey("sk-agentcc-synced-a")}})
 	_, minted := ks.Create("minted", "", nil, nil, nil)
 	ks.mu.Lock()
@@ -747,9 +750,14 @@ func TestRemoveSyncedKeys_ClearsBothIndexesAndKeepsConfig(t *testing.T) {
 	ks.byHash[HashKey("sk-agentcc-hash-only")] = &APIKey{keyUsage: &keyUsage{}, ID: "key_hash_only", Status: "active",
 		Source: "sync", KeyHash: HashKey("sk-agentcc-hash-only")}
 	ks.mu.Unlock()
+	clock.advance(time.Minute)
 
-	if removed := ks.RemoveSyncedKeys(); removed != 3 {
-		t.Errorf("RemoveSyncedKeys() = %d, want 3 (synced, minted, ID-only)", removed)
+	removed, kept, ok := ks.ApplyCompleteEmptyPull(ks.BeginKeySyncPull())
+	if !ok {
+		t.Fatal("ApplyCompleteEmptyPull: the only pull was not applied")
+	}
+	if removed != 3 || kept != 0 {
+		t.Errorf("ApplyCompleteEmptyPull() removed %d, kept %d; want 3 (synced, minted, ID-only) and 0", removed, kept)
 	}
 
 	ks.mu.RLock()

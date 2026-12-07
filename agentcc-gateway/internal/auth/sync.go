@@ -12,13 +12,22 @@ import (
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 )
 
-// keySyncHTTPClient is a shared, reusable HTTP client for key sync.
-var keySyncHTTPClient = &http.Client{Timeout: 15 * time.Second}
+// keySyncHTTPClient is a shared, reusable HTTP client for key sync. It does
+// not follow redirects: a redirect is not a key set, so it fails the sync as
+// any status other than 200 does, and the request goes nowhere else.
+var keySyncHTTPClient = &http.Client{
+	Timeout: 15 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // SyncKeysFromControlPlane fetches all active API key hashes from the Django
 // control plane and loads them into the KeyStore. A failure leaves the store
 // as it was (config.yaml seed keys only, on a fresh start) and is returned for
-// the caller to log.
+// the caller to log. Pulls may overlap (the startup and periodic syncs run
+// side by side): a response is applied only if no pull that started after it
+// has been applied already.
 func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, ks *KeyStore) error {
 	if baseURL == "" {
 		slog.Info("key sync skipped: no control plane URL configured")
@@ -26,6 +35,10 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	}
 
 	endpoint := baseURL + "/agentcc/api-keys/bulk/"
+
+	// Recorded before the request is sent and never after: a key added while
+	// the request is out is one the response may not list yet.
+	pull := ks.BeginKeySyncPull()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -94,25 +107,37 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	}
 
 	// The control plane says it holds no keys at all: synced keys go, keys
-	// from config.yaml stay.
+	// from config.yaml stay, and so do keys added while the request was out
+	// or shortly before it (see ApplyCompleteEmptyPull).
 	complete := envelope.Complete != nil && *envelope.Complete
-	if complete && len(result) == 0 && rejected == 0 {
-		removed := ks.RemoveSyncedKeys()
+	if complete && len(result) == 0 {
+		removed, kept, ok := ks.ApplyCompleteEmptyPull(pull)
+		if !ok {
+			slog.Info("key sync: a later key sync was applied first, leaving this response out")
+			return nil
+		}
 		slog.Info("key sync from control plane completed: control plane holds no keys",
 			"keys_removed", removed,
+			"new_keys_kept", kept,
 		)
 		return nil
 	}
 
 	// No keys is normal until the first one is created, and every periodic
-	// sync sees it. Without complete, SyncFromHashes keeps keys synced earlier.
+	// sync sees it. Without complete, the guard keeps keys synced earlier.
 	if len(result) == 0 {
 		slog.Debug("key sync: control plane returned empty key set",
 			"url", endpoint,
 		)
 	}
 
-	loaded := ks.SyncFromHashes(keys)
+	loaded, ok := ks.ApplyPulledKeys(pull, keys)
+	if !ok {
+		slog.Info("key sync: a later key sync was applied first, leaving this response out",
+			"keys_received", len(result),
+		)
+		return nil
+	}
 	slog.Info("key sync from control plane completed",
 		"keys_received", len(result),
 		"keys_synced", loaded,
