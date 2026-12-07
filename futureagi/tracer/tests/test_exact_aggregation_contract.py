@@ -866,7 +866,7 @@ def test_exact_system_graph_formats_nonempty_clickhouse_rows_without_loss():
 
     observed = next(point for point in payload["data"] if point["value"])
     assert observed == {
-        "timestamp": bucket.replace(tzinfo=None).isoformat(),
+        "timestamp": bucket.isoformat(),
         "value": 1085.25,
         "primary_traffic": 14,
     }
@@ -6301,7 +6301,7 @@ def test_exact_span_graph_merges_additive_partitions_only_after_all_succeed():
     nonzero = [point for point in result["data"] if point["value"]]
     assert nonzero == [
         {
-            "timestamp": start.isoformat(),
+            "timestamp": "2026-08-01T00:00:00+00:00",
             "value": 15.0,
             "primary_traffic": 2,
         }

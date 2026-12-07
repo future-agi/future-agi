@@ -159,21 +159,21 @@ _EVAL_CASES = [
         "DateTime",
         datetime(2026, 9, 24),
         "day",
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
         id="naive-day-control",
     ),
     pytest.param(
         "DateTime('UTC')",
         datetime(2026, 9, 24),
         "day",
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
         id="utc-aware-day",
     ),
     pytest.param(
         "Date",
         date(2026, 9, 21),
         "week",
-        "2026-09-21T00:00:00",
+        "2026-09-21T00:00:00+00:00",
         id="date-week",
     ),
 ]
@@ -210,6 +210,35 @@ def test_eval_graph_primary_traffic_follows_the_bucket_its_statement_returned(
 
     assert _populated(series["data"]) == [
         {"timestamp": expected, "value": 50.0, "primary_traffic": 3}
+    ]
+
+
+def test_pass_fail_null_bucket_keeps_its_gap_under_the_utc_offset():
+    from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
+        EvalMetricsQueryBuilderV2,
+    )
+
+    builder = EvalMetricsQueryBuilderV2(
+        custom_eval_config_id=EVAL_CONFIG_ID,
+        project_id=PROJECT_ID,
+        start_date=datetime(2026, 9, 24),
+        end_date=datetime(2026, 9, 24, 1),
+        interval="hour",
+        eval_output_type="PASS_FAIL",
+        eval_name="verdict",
+    )
+    rows = [
+        {
+            "time_bucket": _driver_value("DateTime('UTC')", datetime(2026, 9, 24)),
+            "value": None,
+        }
+    ]
+
+    series = builder.format_result(rows, ["time_bucket", "value"])
+
+    assert series["data"] == [
+        {"timestamp": "2026-09-24T00:00:00+00:00", "value": None},
+        {"timestamp": "2026-09-24T01:00:00+00:00", "value": 0},
     ]
 
 

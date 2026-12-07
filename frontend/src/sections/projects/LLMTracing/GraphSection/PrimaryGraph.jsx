@@ -45,7 +45,7 @@ import {
   PROPERTY_CATALOG_REQUEST_TIMEOUT_MS,
   usePropertyCatalog,
 } from "src/hooks/useDashboards";
-import { format } from "date-fns";
+import { format, isValid, parseISO } from "date-fns";
 import _ from "lodash";
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
@@ -930,14 +930,22 @@ const PrimaryGraph = ({
 
     for (const item of items) {
       if (item.timestamp == null) continue;
-      const ts = item.timestamp.replace(/\+00:00$/, "");
+      // Server timestamps are UTC; some graph routes still omit the offset.
+      const raw =
+        typeof item.timestamp === "string" &&
+        /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(item.timestamp)
+          ? `${item.timestamp}Z`
+          : item.timestamp;
+      const date = typeof raw === "string" ? parseISO(raw) : new Date(raw);
+      if (!isValid(date)) continue;
+      const ts = date.getTime();
       mData.push({
-        x: new Date(ts).getTime(),
+        x: ts,
         y: isIncompleteCost(item.cost_coverage) || item.value == null ? null : Number(item.value),
         cost_coverage: item.cost_coverage,
       });
       tData.push({
-        x: new Date(ts).getTime(),
+        x: ts,
         y: item.primary_traffic == null ? null : Number(item.primary_traffic),
       });
     }
@@ -1109,7 +1117,7 @@ const PrimaryGraph = ({
         shared: true,
         intersect: false,
         theme: theme.palette.mode,
-        x: { format: "dd MMM yyyy" },
+        x: { format: "dd MMM yyyy HH:mm" },
         y: {
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
