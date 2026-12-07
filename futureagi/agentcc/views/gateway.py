@@ -19,6 +19,7 @@ from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
+    without_client_policy_refs,
 )
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -714,6 +715,9 @@ class AgentccGatewayViewSet(ViewSet):
                 lookups = Lookups(org, request.user)
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
+                    if field == "guardrails":
+                        # Only the server links a check to a stored policy.
+                        value = without_client_policy_refs(value)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)

@@ -9,6 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
@@ -90,7 +91,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
 
             # Route guardrail credentials through AgentccGuardrailPolicy for encryption
-            guardrails = data.get("guardrails", {})
+            # Only the server links a check to a stored policy.
+            guardrails = without_client_policy_refs(data.get("guardrails", {}))
+            if guardrails:
+                data["guardrails"] = guardrails
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
 

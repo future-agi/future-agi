@@ -210,6 +210,21 @@ def _normalize_eval_ids(cfg):
         cfg.pop("eval_id", None)
 
 
+# Check config fields that say where a guardrail request is sent.
+_DESTINATION_FIELDS = (
+    "endpoint",
+    "url",
+    "base_url",
+    "api_base",
+    "api_url",
+    "host",
+    "domain",
+    "cloud",
+    "region",
+    "provider",
+)
+
+
 def _inject_guardrail_credentials(checks, org_id, *, policies=None):
     """
     Decrypt and inject real credentials into guardrail checks, replacing
@@ -238,7 +253,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
     if policies is None:
         policies = AgentccGuardrailPolicy.no_workspace_objects.filter(
             id__in=policy_ids, organization_id=org_id, deleted=False
-        ).only("id", "encrypted_check_configs")
+        ).only("id", "encrypted_check_configs", "checks")
     else:
         policies = (
             policy
@@ -248,7 +263,13 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             and not policy.deleted
         )
     decrypted_map = {}  # {policy_id: {check_name: {key: value}}}
+    stored_map = {}  # {policy_id: {check_name: stored check config}}
     for policy in policies:
+        stored_map[str(policy.id)] = {
+            check.get("name"): check.get("config") or {}
+            for check in (policy.checks or [])
+            if isinstance(check, dict) and check.get("name")
+        }
         if policy.encrypted_check_configs:
             try:
                 decrypted_map[str(policy.id)] = CredentialManager.decrypt(
@@ -274,13 +295,28 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
+        # A stored credential goes only to the destination it was saved for:
+        # the check's destination fields must equal the policy's own stored
+        # config for this check, or the sentinel is dropped unfilled.
+        stored = stored_map.get(pid, {}).get(check_name)
+        same_destination = isinstance(stored, dict) and all(
+            cfg.get(field) == stored.get(field) for field in _DESTINATION_FIELDS
+        )
+        dropped = False
         for key, value in list(cfg.items()):
             if value == ENCRYPTED_SENTINEL:
-                if key in check_secrets:
+                if same_destination and key in check_secrets:
                     cfg[key] = check_secrets[key]
                 else:
-                    # No decrypted value available — remove sentinel
+                    # No usable stored value: remove the sentinel.
                     del cfg[key]
+                    dropped = dropped or bool(check_secrets)
+        if dropped and not same_destination:
+            logger.warning(
+                "guardrail_credential_destination_mismatch",
+                policy_id=pid,
+                check=check_name,
+            )
 
 
 def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):

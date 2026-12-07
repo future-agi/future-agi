@@ -93,3 +93,29 @@ def normalize_guardrail_settings(value):
 def normalize_saved_guardrail_settings(value):
     """Canonical settings for a saved version; never refuses the document."""
     return {**_without_aliases(value), **saved_pipeline_settings(value)}
+
+
+def without_client_policy_refs(value):
+    """A guardrails section with any submitted ``_policy`` link removed.
+
+    ``_policy`` ties a check to the stored policy whose credentials it uses;
+    only the server sets it, so a saved request never carries one.
+    """
+    if not isinstance(value, dict):
+        return value
+    result = dict(value)
+    for section in ("checks", "rules"):
+        entries = result.get(section)
+        if isinstance(entries, dict):
+            result[section] = {
+                name: _without_policy(entry) for name, entry in entries.items()
+            }
+        elif isinstance(entries, list):
+            result[section] = [_without_policy(entry) for entry in entries]
+    return result
+
+
+def _without_policy(entry):
+    if isinstance(entry, dict) and "_policy" in entry:
+        return {key: item for key, item in entry.items() if key != "_policy"}
+    return entry
