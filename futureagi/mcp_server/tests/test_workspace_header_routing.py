@@ -155,13 +155,23 @@ def _make_bound_workspace_unusable(how, member, key):
         workspaces.update(is_active=False)
     elif how == "soft-deleted":
         workspaces.update(deleted=True, deleted_at=timezone.now())
+    elif how == "other organization":
+        # The member may use this workspace, so only the key's organization
+        # rules it out.
+        foreign = _joined_foreign_workspace(member)
+        OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=foreign)
     else:
         WorkspaceMembership.no_workspace_objects.filter(
             user=member, workspace_id=key.workspace_id
         ).update(is_active=False)
 
 
-BOUND_WORKSPACE_UNUSABLE = ["deactivated", "soft-deleted", "membership removed"]
+BOUND_WORKSPACE_UNUSABLE = [
+    "deactivated",
+    "soft-deleted",
+    "other organization",
+    "membership removed",
+]
 
 
 def test_bound_member_key_acts_in_its_own_workspace():
@@ -184,6 +194,26 @@ def test_bound_key_is_refused_when_its_workspace_cannot_be_used(how, with_header
 
     with pytest.raises(mcp_app.WorkspaceDenied):
         _authenticate(key, str(other.id) if with_header else None)
+
+
+@pytest.mark.parametrize("how", BOUND_WORKSPACE_UNUSABLE)
+def test_system_key_uses_the_header_when_its_workspace_cannot_be_used(how):
+    # The organization's system key acts for the whole organization, so it
+    # chooses a workspace as an unbound key does.
+    organization = make_organization()
+    member = add_user(organization, level=Level.MEMBER, days_old=3)
+    owner = add_user(organization, level=Level.OWNER, days_old=2)
+    key = make_key(organization, owner, key_type="system")
+    _grant(member, key.workspace)
+    other = _workspace(organization, owner, name="Second workspace")
+    _grant(member, other)
+    _make_bound_workspace_unusable(how, member, key)
+
+    context = _authenticate(key, str(other.id))
+
+    assert context is not None
+    assert context.user.id == member.id
+    assert context.workspace.id == other.id
 
 
 def _unusable_targets(organization, owner):

@@ -9,12 +9,11 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
-from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.api_key_user import BOUND_KEY_WORKSPACE_UNAVAILABLE
 from accounts.services.workspace_membership import create_workspace_membership
-from accounts.tests._api_key_tenant import add_user, make_key, make_organization
+from accounts.tests._api_key_tenant import add_user, join, make_key, make_organization
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import clear_workspace_context
 
@@ -122,9 +121,13 @@ def _remove_membership(key, member, _other):
 
 
 def _move_to_another_organization(key, member, _other):
-    # Not reachable through the API; the rule must still hold for such a row.
-    foreign_org = Organization.objects.create(name="Other org")
+    # Not reachable through the API; the rule must still hold for such a row. The
+    # member may use the foreign workspace, so only the key's organization rules
+    # it out.
+    foreign_org = make_organization()
+    join(member, foreign_org, level=Level.OWNER)
     foreign = _workspace(foreign_org, member, name="Foreign")
+    assert member.can_access_workspace(foreign)
     OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=foreign)
 
 
@@ -165,28 +168,50 @@ def test_bound_key_is_refused_when_its_workspace_cannot_be_used(
 
 
 @each_path
-def test_unbound_key_still_uses_the_workspace_header(authenticate):
+def test_unbound_key_uses_the_workspace_header_else_the_current_one(authenticate):
     _, _, key, other = _member_setup()
+    named = key.workspace
     OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
+    key.refresh_from_db()
+
+    assert authenticate(key, str(named.id)).workspace.id == named.id
+    clear_workspace_context()
+    assert authenticate(key).workspace.id == other.id
+
+
+def _system_key_setup():
+    """A system key acting as its organization's earliest user, a Member who
+    belongs to the key's workspace and to a second workspace."""
+    organization = make_organization()
+    member = add_user(organization, level=Level.MEMBER, days_old=3)
+    owner = add_user(organization, level=Level.OWNER, days_old=2)
+    key = make_key(organization, owner, key_type="system")
+    _grant(member, key.workspace)
+    other = _workspace(organization, owner, name="Second workspace")
+    _grant(member, other)
+    return member, key, other
+
+
+@each_path
+def test_system_key_acts_in_its_own_workspace_while_it_can_be_used(authenticate):
+    _, key, other = _system_key_setup()
+
+    request = authenticate(key, str(other.id))
+
+    assert request.workspace.id == key.workspace_id
+
+
+@each_path
+@pytest.mark.parametrize("make_unusable", UNUSABLE.values(), ids=list(UNUSABLE))
+def test_system_key_uses_the_header_when_its_workspace_cannot_be_used(
+    authenticate, make_unusable
+):
+    # The organization's system key acts for the whole organization, so it
+    # chooses a workspace as an unbound key does.
+    member, key, other = _system_key_setup()
+    make_unusable(key, member, other)
     key.refresh_from_db()
 
     request = authenticate(key, str(other.id))
 
     assert request.workspace.id == other.id
-
-
-@each_path
-def test_system_key_is_refused_when_its_user_cannot_use_its_workspace(authenticate):
-    # The earliest linked user is a Member with no membership of the key's
-    # workspace, which an Owner created; an Admin-level user would see every
-    # workspace.
-    organization = make_organization()
-    member = add_user(organization, level=Level.MEMBER, days_old=3)
-    owner = add_user(organization, level=Level.OWNER, days_old=2)
-    key = make_key(organization, owner, key_type="system")
-    other = _workspace(organization, owner, name="Second workspace")
-    _grant(member, other)
-    assert not member.can_access_workspace(key.workspace)
-
-    with pytest.raises(PermissionDenied, match=UNAVAILABLE):
-        authenticate(key, str(other.id))

@@ -69,15 +69,15 @@ def bound_key_workspace(org_api_key: OrgApiKey, user: User) -> Workspace | None:
     in the key's organization and open to ``user``. A key bound to a workspace
     acts only there, so callers refuse the request on ``None``.
     """
-    workspace: Workspace | None = (
-        Workspace.objects.select_related("organization")
-        .filter(
-            id=org_api_key.workspace_id,
-            organization_id=org_api_key.organization_id,
-            is_active=True,
-        )
-        .first()
-    )
-    if workspace is None or not user.can_access_workspace(workspace):
+    # The key's row was loaded with its workspace, deleted rows included, so each
+    # condition is checked here rather than by a second lookup.
+    workspace: Workspace | None = org_api_key.workspace
+    if (
+        workspace is None
+        or workspace.deleted
+        or not workspace.is_active
+        or workspace.organization_id != org_api_key.organization_id
+        or not user.can_access_workspace(workspace)
+    ):
         return None
     return workspace

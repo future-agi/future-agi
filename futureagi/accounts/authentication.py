@@ -726,15 +726,17 @@ class APIKeyAuthentication(BaseAuthentication):
                 )
             return workspace
 
-        # A key bound to a workspace acts only in that workspace, which must be
-        # active, in the key's organization and open to the acting user; otherwise
-        # the request is refused.
+        # A key bound to a workspace acts in that workspace while it is active, in
+        # the key's organization and open to the acting user. The organization's
+        # system key otherwise chooses a workspace as an unbound key does; any
+        # other bound key is refused.
         org_api_key = getattr(request, "org_api_key", None)
         if org_api_key is not None and org_api_key.workspace_id is not None:
             workspace = bound_key_workspace(org_api_key, user)
-            if workspace is None:
+            if workspace is not None:
+                return workspace
+            if org_api_key.type != "system":
                 raise PermissionDenied(BOUND_KEY_WORKSPACE_UNAVAILABLE)
-            return workspace
 
         # Check for workspace ID in header
         workspace_id = request.headers.get("X-Workspace-Id")

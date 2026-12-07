@@ -169,13 +169,14 @@ def _authenticate_and_set_context(
 
     workspace: Workspace | None = None
     if org_api_key.workspace_id is not None:
-        # A key bound to a workspace acts only in that workspace, which must still
-        # be active, in the key's organization and open to the acting user.
+        # A key bound to a workspace acts in that workspace while it is active, in
+        # the key's organization and open to the acting user. The organization's
+        # system key otherwise chooses one as an unbound key does.
         workspace = bound_key_workspace(org_api_key, user)
-        if workspace is None:
+        if workspace is None and org_api_key.type != "system":
             logger.warning("mcp_auth_workspace_denied", org=str(organization))
             raise WorkspaceDenied
-    elif workspace_id:
+    if workspace is None and workspace_id:
         # An unbound key may name its target workspace, as on the REST API. The
         # workspace must be active, in the key's organization and open to the
         # acting user; otherwise refuse rather than write elsewhere.
