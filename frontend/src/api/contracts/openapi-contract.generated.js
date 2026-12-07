@@ -3705,6 +3705,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
+          503: {
+            $ref: "#/definitions/AgentPlaygroundErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -67159,6 +67162,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "linked_agent",
         "agent_editable",
         "diagnosis",
+        "rca_fix",
         "fit_warnings",
       ],
       type: "object",
@@ -67203,6 +67207,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         diagnosis: {
           $ref: "#/definitions/AgentFixIssueDiagnosis",
+        },
+        rca_fix: {
+          title: "Rca fix",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         fit_warnings: {
           type: "array",
@@ -118912,6 +118922,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         trace_id: {
           title: "Trace id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
           type: "string",
           format: "uuid",
         },
