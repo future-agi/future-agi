@@ -10,7 +10,7 @@ Tests cover:
 
 import json
 import uuid
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -401,3 +401,135 @@ class TestDashboardRequestFromFalcon:
         assert "create_dashboard" in offered[0]
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
+
+
+def _model_that_creates_a_key(requests):
+    """Calls create_api_key on the first request; records every request."""
+
+    async def stream(messages, tools=None):
+        requests.append(json.dumps(messages, default=str))
+        if len(requests) == 1:
+            call = {
+                "index": 0,
+                "id": "call_key",
+                "function": {
+                    "name": "create_api_key",
+                    "arguments": json.dumps({"name": "qa-key", "key_type": "user"}),
+                },
+            }
+            yield {
+                "choices": [
+                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                ],
+                "model": "test-model",
+            }
+            return
+        yield {
+            "choices": [
+                {"delta": {"content": "Your key is ready."}, "finish_reason": "stop"}
+            ],
+            "model": "test-model",
+        }
+
+    return stream
+
+
+@pytest.mark.django_db(transaction=True)
+class TestApiKeyCreatedFromFalcon:
+    @pytest.mark.asyncio
+    async def test_new_key_pair_is_shown_once_and_kept_out_of_history(
+        self, falcon_context, conversation, auth_client
+    ):
+        from accounts.models.user import OrgApiKey
+        from ee.falcon_ai.consumers import FalconAIConsumer
+        from ee.falcon_ai.models import Message
+
+        api_value = f"synthetic-api-{uuid.uuid4().hex}"
+        secret_value = f"synthetic-secret-{uuid.uuid4().hex}"
+        sentinels = (api_value, secret_value)
+
+        def values_in(text):
+            return [value for value in sentinels if value in text]
+
+        agent = AgentLoop(falcon_context, conversation)
+        requests = []
+        agent.llm_client.stream_completion = _model_that_creates_a_key(requests)
+        send_callback = AsyncMock()
+        one_time_callback = AsyncMock()
+
+        with (
+            patch.object(OrgApiKey, "generate_api_key", return_value=api_value),
+            patch.object(OrgApiKey, "generate_secret_key", return_value=secret_value),
+        ):
+            result = await agent.run(
+                "Create a user API key named qa-key",
+                [],
+                send_callback,
+                context_page="general",
+                one_time_callback=one_time_callback,
+            )
+
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("create_api_key", "completed")
+
+        # The creator's live display receives the full pair once.
+        [shown] = [c.args[0] for c in one_time_callback.call_args_list]
+        assert shown["type"] == "tool_call_result"
+        assert shown["data"]["call_id"] == call["call_id"]
+        assert values_in(shown["data"]["result_full"]) == list(sentinels)
+
+        # The next model request, the replayable events and the result to save
+        # carry the key ID and a masked prefix only.
+        key_id = await sync_to_async(
+            lambda: str(OrgApiKey.no_workspace_objects.get(api_key=api_value).id)
+        )()
+        assert len(requests) == 2
+        assert key_id in requests[1]
+        assert f"{api_value[:8]}..." in requests[1]
+        assert values_in(requests[1]) == []
+        assert key_id in call["result_full"]
+        events = [c.args[0] for c in send_callback.call_args_list]
+        assert values_in(json.dumps(events, default=str)) == []
+        assert values_in(json.dumps(result, default=str)) == []
+
+        consumer = FalconAIConsumer()
+        consumer.user = falcon_context.user
+        consumer.organization = falcon_context.organization
+        await consumer._save_assistant_message(
+            str(conversation.id), result, mode=result["mode"]
+        )
+
+        stored = await sync_to_async(
+            lambda: list(
+                Message.objects.filter(id=result["id"]).values("content", "tool_calls")
+            )
+        )()
+        assert len(stored) == 1
+        assert values_in(json.dumps(stored, default=str)) == []
+
+        # Reopening the conversation shows no reusable credential.
+        reloaded = await sync_to_async(auth_client.get)(
+            f"/falcon-ai/conversations/{conversation.id}/"
+        )
+        assert reloaded.status_code == 200
+        assert result["id"] in reloaded.content.decode()
+        assert values_in(reloaded.content.decode()) == []
+
+        # A follow-up turn built from the saved history does not resend them.
+        _, history = await consumer._get_conversation_and_history(str(conversation.id))
+        follow_up_requests = []
+        follow_up = AgentLoop(falcon_context, conversation)
+
+        async def record_follow_up(messages, tools=None):
+            follow_up_requests.append(json.dumps(messages, default=str))
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        follow_up.llm_client.stream_completion = record_follow_up
+        await follow_up.run(
+            "What was the secret key?", history, AsyncMock(), context_page="general"
+        )
+        assert len(follow_up_requests) == 1
+        assert values_in(follow_up_requests[0]) == []
