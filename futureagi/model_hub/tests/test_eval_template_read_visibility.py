@@ -381,8 +381,7 @@ class TestPromptEvalConfigs:
         )
         assert response.status_code == status.HTTP_200_OK, response.content
         items = {
-            item["name"]: item
-            for item in response.json()["result"]["v1"]["eval_names"]
+            item["name"]: item for item in response.json()["result"]["v1"]["eval_names"]
         }
         for key in SHOWN:
             _assert_config_shown(items[f"vis-config-{key}"])

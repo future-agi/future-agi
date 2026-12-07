@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import structlog
 from django.conf import settings
@@ -3347,10 +3347,13 @@ class EvalTemplateDetailView(APIView):
                 instructions=detail_criteria,
                 model=detail_model,
                 jev_mapping=config.get("jev_mapping"),
-                output_type=(
-                    template.output_type_normalized
-                    if template.output_type_normalized
-                    else derive_output_type(template)
+                output_type=cast(
+                    Literal["pass_fail", "percentage", "deterministic"],
+                    (
+                        template.output_type_normalized
+                        if template.output_type_normalized
+                        else derive_output_type(template)
+                    ),
                 ),
                 pass_threshold=(
                     template.pass_threshold
