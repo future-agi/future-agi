@@ -2507,3 +2507,39 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
     assert "20 executions" in refused.value.message
+
+
+def test_sandbox_preflight_answers_every_declared_field():
+    from simulate.serializers.harness_job import HarnessPreflightResponseSerializer
+    from simulate.services.harness_provider import _sandbox_preflight_body
+
+    body = _sandbox_preflight_body(
+        {
+            "source": {"kind": "github"},
+            "agent": {"connector": "auto"},
+            "runtime": {"parallelism": 1},
+        },
+        {
+            "ready_to_submit": True,
+            "credentials": {
+                "requirements": [
+                    {
+                        "environment_name": "GOOGLE_APPLICATION_CREDENTIALS",
+                        "kind": "file",
+                        "required": True,
+                        "status": "configured",
+                    }
+                ]
+            },
+            "packaging": {},
+        },
+    )
+
+    declared = {
+        name
+        for name, field in HarnessPreflightResponseSerializer().fields.items()
+        if field.required
+    }
+    assert declared <= set(body)
+    assert body["rejected"] == []
+    assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]

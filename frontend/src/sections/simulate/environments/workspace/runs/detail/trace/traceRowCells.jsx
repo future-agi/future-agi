@@ -12,9 +12,10 @@ import {
   REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
+  callRowOutcome,
   isCallLive,
+  isCallNotStarted,
   numCellSx,
-  runOutcome,
   subGoalLabel,
   subGoalOutcome,
 } from "./traceTable.constants";
@@ -140,7 +141,13 @@ SubGoalVerdicts.propTypes = {
 };
 
 function CallDetailsBody({ task: t, durationAdornment }) {
-  const outcome = runOutcome(t.status);
+  const notStarted = isCallNotStarted(t);
+  const outcome = callRowOutcome(t);
+  const reasonLine = notStarted
+    ? "Not charged"
+    : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
+      ? t.outcomeReason
+      : null;
   return (
     <Box minWidth={0}>
       <Stack
@@ -177,12 +184,12 @@ function CallDetailsBody({ task: t, durationAdornment }) {
       </Stack>
       <Stack direction="row" alignItems="center" spacing={0.75}>
         <StatusBadge
-          status={t.status}
+          status={outcome.status}
           label={outcome.label}
           role={outcome.role}
           variant="dot"
         />
-        {t.durationMs != null && (
+        {!notStarted && t.durationMs != null && (
           <>
             <Box
               sx={{
@@ -199,7 +206,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           </>
         )}
       </Stack>
-      {t.outcomeReason && (
+      {reasonLine && (
         <Typography
           sx={{
             typography: "s3",
@@ -207,7 +214,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             wordBreak: "break-word",
           }}
         >
-          {t.outcomeReason}
+          {reasonLine}
         </Typography>
       )}
       {t.requiredEvalsFailed?.length > 0 && (
@@ -338,9 +345,7 @@ export function TraceCell({
           onClick={open}
           {...span}
         >
-          <SubTasksCell
-            subTasks={(t.subGoalResults || []).map(subGoalLabel)}
-          />
+          <SubTasksCell subTasks={(t.subGoalResults || []).map(subGoalLabel)} />
         </TableCell>
       );
     case "idealOutcome":

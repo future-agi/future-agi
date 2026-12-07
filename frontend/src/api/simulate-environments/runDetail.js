@@ -264,7 +264,12 @@ export function useRunDetail(
                   : summary?.outcomes?.passed > 0
                     ? "passed"
                     : "failed",
-      runState: runStateFor(runStateStatus, execution.stop),
+      runState: runStateFor(runStateStatus, execution.stop, {
+        errored: summary?.outcomes?.error ?? 0,
+        passed: summary?.outcomes?.passed ?? 0,
+        failed: summary?.outcomes?.failed ?? 0,
+        connectedCalls: execution?.connected_calls ?? 0,
+      }),
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable:
@@ -304,6 +309,9 @@ export function useRunDetail(
             history: execution.resume.history ?? [],
           }
         : null,
+      // List-rate run cost summary (running, provisional or final), limit state,
+      // and late-usage adjustment; null when not applicable.
+      cost: execution.cost ?? null,
       // Re-gradable eval changes or tool-call evaluation turned on since this
       // run was graded; null when nothing changed or the run can't be re-graded.
       regradeAvailable: execution.regrade_available

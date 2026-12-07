@@ -346,7 +346,7 @@ export default function BrowserSitesCard({
               fontWeight={600}
               sx={{ display: "block", mb: 1 }}
             >
-              SURFACE READINESS CHECKS
+              Surface readiness checks
             </Typography>
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
               {readinessChecks.map((check) => {
