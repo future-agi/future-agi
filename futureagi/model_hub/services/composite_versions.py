@@ -21,6 +21,23 @@ _MAX_EVAL_NAME_UTF16_UNITS = 80
 _ELLIPSIS = "\u2026"
 _MIN_INT4 = -(2**31)
 _MAX_INT4 = 2**31 - 1
+_AXIS_MISMATCH_REASONS: dict[str, str] = {
+    "code": "is not a code eval. This composite only accepts Code evals.",
+    "choices": (
+        "does not have labelled choice scores. "
+        "This composite only accepts Choices evals."
+    ),
+    "pass_fail": (
+        "is not a Pass/Fail eval. This composite only accepts Pass/Fail evals."
+    ),
+    "percentage": "is not a Score eval. This composite only accepts Score evals.",
+}
+
+
+class _InvalidChildPinError(ValueError):
+    def __init__(self, message: str, *, child_id: str) -> None:
+        super().__init__(message)
+        self.child_id = child_id
 
 
 def _utf16_len(text: str) -> int:
@@ -155,8 +172,9 @@ def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
             child_uuid = uuid.UUID(child_id)
             version_uuid = uuid.UUID(version_id)
         except ValueError as exc:
-            raise ValueError(
-                f"Pinned version {version_id} is invalid for child template {child_id}."
+            raise _InvalidChildPinError(
+                f"Pinned version {version_id} is invalid for child template {child_id}.",
+                child_id=child_id,
             ) from exc
         parsed_uuids[child_id] = (child_uuid, version_uuid)
 
@@ -177,8 +195,9 @@ def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
             continue
         matched_version = versions_by_key.get(parsed_uuids[child_id])
         if matched_version is None:
-            raise ValueError(
-                f"Pinned version {version_id} is invalid for child template {child_id}."
+            raise _InvalidChildPinError(
+                f"Pinned version {version_id} is invalid for child template {child_id}.",
+                child_id=child_id,
             )
         resolved[child_id] = matched_version
     return resolved
@@ -226,13 +245,6 @@ def find_composite_children(
         id__in=valid_ids, deleted=False
     ).filter(owner_q)
     return {str(child.id): child for child in children}
-
-
-def _name_for_failed_pin(error_text: str, recorded_names: dict[str, str]) -> str:
-    for child_id, child_name in recorded_names.items():
-        if error_text.endswith(f"for child template {child_id}."):
-            return child_name
-    return next(iter(recorded_names.values()), "unknown")
 
 
 def _validate_and_apply_restore(
@@ -334,18 +346,6 @@ def _validate_and_apply_restore(
             )
         )
 
-    max_desc_len = getattr(
-        EvalTemplate._meta.get_field("description"), "max_length", None
-    )
-    if (
-        version.criteria is not None
-        and max_desc_len is not None
-        and len(version.criteria) > max_desc_len
-    ):
-        raise CompositeVersionNotRestorable(
-            f"This version's description exceeds the {max_desc_len}-character limit."
-        )
-
     found_children = find_composite_children(
         child_ids,
         organization=organization,
@@ -362,7 +362,9 @@ def _validate_and_apply_restore(
     for child in ordered_children:
         if child.template_type == "composite":
             raise CompositeVersionNotRestorable(
-                "Composite evaluators cannot contain other composite evaluators."
+                f"Evaluator '{_format_eval_name(child.name)}' is a composite "
+                "evaluator; composite evaluators cannot contain other composite "
+                "evaluators."
             )
 
     if "composite_child_axis" in snapshot:
@@ -379,7 +381,15 @@ def _validate_and_apply_restore(
             try:
                 _validate_child_matches_axis(child, axis)
             except ValueError as exc:
-                raise CompositeVersionNotRestorable(str(exc)) from exc
+                reason = _AXIS_MISMATCH_REASONS.get(axis)
+                if reason is not None:
+                    raise CompositeVersionNotRestorable(
+                        f"Evaluator '{_format_eval_name(child.name)}' {reason}"
+                    ) from exc
+                raise CompositeVersionNotRestorable(
+                    f"Composite child axis '{_format_eval_name(axis)}' is not "
+                    "supported."
+                ) from exc
 
     pin_map = {
         cid: pinned_version_id
@@ -389,13 +399,15 @@ def _validate_and_apply_restore(
     resolved_pins: dict[str, EvalTemplateVersion | None] = {}
     if pin_map:
         try:
-            resolved_pins = _resolve_child_pinned_versions(child_ids, pin_map)
-        except ValueError as exc:
-            failed_name = _name_for_failed_pin(str(exc), recorded_names)
+            resolved_pins = _resolve_child_pinned_versions(child_ids, pin_map) or {}
+        except _InvalidChildPinError as exc:
+            failed_name = recorded_names.get(exc.child_id, exc.child_id)
             raise CompositeVersionNotRestorable(
                 f"Evaluator '{_format_eval_name(failed_name)}' has a pinned "
                 "version that no longer exists."
             ) from exc
+        except ValueError as exc:
+            raise CompositeVersionNotRestorable(str(exc)) from exc
 
     if "aggregation_enabled" in snapshot and not isinstance(
         snapshot["aggregation_enabled"], bool
@@ -458,10 +470,10 @@ def _validate_and_apply_restore(
 def _lock_parent_and_version(
     parent, version, *, organization
 ) -> tuple[EvalTemplate, EvalTemplateVersion]:
-    if parent is None or getattr(parent, "pk", None) is None:
-        raise CompositeVersionNotRestorable("Composite evaluator no longer exists.")
-    if version is None or getattr(version, "pk", None) is None:
-        raise CompositeVersionNotRestorable("This version no longer exists.")
+    if organization is None:
+        raise CompositeVersionNotRestorable(
+            "Organization is required to restore a composite version."
+        )
 
     locked_parent = (
         EvalTemplate.no_workspace_objects.select_for_update(of=("self",))
@@ -494,10 +506,6 @@ def _lock_parent_and_version(
 
 
 def set_composite_default(parent, version, *, organization, user_child_scope) -> None:
-    if organization is None:
-        raise CompositeVersionNotRestorable(
-            "Organization is required to restore a composite version."
-        )
     with transaction.atomic():
         locked_parent, locked_version = _lock_parent_and_version(
             parent, version, organization=organization
@@ -518,10 +526,6 @@ def set_composite_default(parent, version, *, organization, user_child_scope) ->
 def restore_composite_as_new_version(
     parent, source_version, *, organization, user_child_scope, user
 ) -> EvalTemplateVersion:
-    if organization is None:
-        raise CompositeVersionNotRestorable(
-            "Organization is required to restore a composite version."
-        )
     with transaction.atomic():
         locked_parent, locked_version = _lock_parent_and_version(
             parent, source_version, organization=organization

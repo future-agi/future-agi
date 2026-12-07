@@ -278,7 +278,10 @@ class Command(BaseCommand):
 
     def _dry_run(self, template_id, database):
         """Report scope without writing anything (no v1 creation either)."""
-        from model_hub.models.evals_metric import EvalTemplate
+        from django.db.models import Exists, OuterRef
+
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+        from model_hub.services.eval_template_as_of import COMPOSITE
 
         try:
             from ee.usage.models.usage import APICallLog  # noqa: F401
@@ -292,7 +295,22 @@ class Command(BaseCommand):
         templates = EvalTemplate.objects.filter(deleted=False, owner="user")
         if template_id:
             templates = templates.filter(id=template_id)
-        source_ids = [str(pk) for pk in templates.values_list("id", flat=True)]
+        has_version = Exists(
+            EvalTemplateVersion.objects.filter(
+                eval_template_id=OuterRef("pk"), deleted=False
+            )
+        )
+        template_rows = list(
+            templates.annotate(_has_version=has_version).values_list(
+                "id", "template_type", "_has_version"
+            )
+        )
+        source_ids = [str(pk) for pk, _, _ in template_rows]
+        stampable_ids = [
+            str(pk)
+            for pk, template_type, has_ver in template_rows
+            if template_type != COMPOSITE or has_ver
+        ]
         self.stdout.write(f"Templates to scan: {len(source_ids)}")
 
         with connection.cursor() as cursor:
@@ -314,11 +332,15 @@ class Command(BaseCommand):
                 f"Double-encoded configs to unwrap: {cursor.fetchone()[0]}"
             )
             if source_ids:
-                cursor.execute(
-                    "SELECT count(*) FROM usage_apicalllog "
-                    "WHERE deleted = false AND source_id = ANY(%s) "
-                    "  AND jsonb_typeof(config) = 'object' "
-                    "  AND COALESCE(config ->> 'version_id', '') = ''",
-                    [source_ids],
-                )
-                self.stdout.write(f"Rows pending version stamp: {cursor.fetchone()[0]}")
+                if stampable_ids:
+                    cursor.execute(
+                        "SELECT count(*) FROM usage_apicalllog "
+                        "WHERE deleted = false AND source_id = ANY(%s) "
+                        "  AND jsonb_typeof(config) = 'object' "
+                        "  AND COALESCE(config ->> 'version_id', '') = ''",
+                        [stampable_ids],
+                    )
+                    pending_stamp = cursor.fetchone()[0]
+                else:
+                    pending_stamp = 0
+                self.stdout.write(f"Rows pending version stamp: {pending_stamp}")

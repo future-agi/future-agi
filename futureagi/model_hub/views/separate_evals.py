@@ -4923,7 +4923,6 @@ class CompositeEvalDetailView(APIView):
                     else (parent.composite_child_axis or "")
                 )
 
-                preloaded_links: list[CompositeEvalChild] | None = None
                 # If the axis is changing and the caller did not supply a new
                 # child list, every current child must still fit the new axis.
                 # Check this BEFORE mutating anything so we fail cleanly on 400.
@@ -4932,12 +4931,11 @@ class CompositeEvalDetailView(APIView):
                     and req.composite_child_axis != (parent.composite_child_axis or "")
                     and req.child_template_ids is None
                 ):
-                    preloaded_links = list(
+                    for link in (
                         CompositeEvalChild.objects.filter(parent=parent, deleted=False)
-                        .select_related("child", "pinned_version")
+                        .select_related("child")
                         .order_by("order")
-                    )
-                    for link in preloaded_links:
+                    ):
                         try:
                             _validate_child_matches_axis(
                                 link.child, req.composite_child_axis
@@ -5032,16 +5030,10 @@ class CompositeEvalDetailView(APIView):
                     or req.child_pinned_versions is not None
                     or req.child_configs is not None
                 ):
-                    existing_links = (
-                        preloaded_links
-                        if preloaded_links is not None
-                        else list(
-                            CompositeEvalChild.objects.filter(
-                                parent=parent, deleted=False
-                            )
-                            .select_related("child", "pinned_version")
-                            .order_by("order")
-                        )
+                    existing_links = list(
+                        CompositeEvalChild.objects.filter(parent=parent, deleted=False)
+                        .select_related("child", "pinned_version")
+                        .order_by("order")
                     )
                     try:
                         pinned_versions = _resolve_child_pinned_versions(
@@ -5051,35 +5043,38 @@ class CompositeEvalDetailView(APIView):
                     except ValueError as ve:
                         return self._gm.bad_request(str(ve))
 
+                    changed_links: list[CompositeEvalChild] = []
+                    update_fields: set[str] = set()
                     for link in existing_links:
                         cid = str(link.child_id)
-                        update_fields = []
+                        changed = False
                         if req.child_weights is not None and cid in req.child_weights:
                             link.weight = req.child_weights[cid]
-                            update_fields.append("weight")
+                            update_fields.add("weight")
+                            changed = True
                         if pinned_versions is not None and cid in pinned_versions:
                             link.pinned_version = pinned_versions.get(cid)
-                            update_fields.append("pinned_version")
+                            update_fields.add("pinned_version")
+                            changed = True
                         if req.child_configs is not None and cid in req.child_configs:
                             link.config = req.child_configs[cid] or {}
-                            update_fields.append("config")
-                        if update_fields:
-                            link.save(update_fields=update_fields)
+                            update_fields.add("config")
+                            changed = True
+                        if changed:
+                            changed_links.append(link)
+                    if changed_links:
+                        CompositeEvalChild.objects.bulk_update(
+                            changed_links, sorted(update_fields)
+                        )
                     links = existing_links
 
                 parent.save(update_fields=parent_update_fields)
 
                 if links is None:
-                    links = (
-                        preloaded_links
-                        if preloaded_links is not None
-                        else list(
-                            CompositeEvalChild.objects.filter(
-                                parent=parent, deleted=False
-                            )
-                            .select_related("child", "pinned_version")
-                            .order_by("order")
-                        )
+                    links = list(
+                        CompositeEvalChild.objects.filter(parent=parent, deleted=False)
+                        .select_related("child", "pinned_version")
+                        .order_by("order")
                     )
 
                 config_snapshot = composite_versions.composite_version_snapshot(

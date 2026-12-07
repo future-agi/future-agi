@@ -1828,34 +1828,6 @@ def test_refuses_non_finite_weight_before_writes(
     assert _live_links_state(parent) == links_before
 
 
-@pytest.mark.parametrize("action", ["set_default", "restore"])
-def test_refuses_overlong_version_criteria_before_writes(
-    organization, workspace, user, action
-):
-    data = _make_composite_with_two_versions(organization, workspace, user)
-    parent, v1 = data["parent"], data["v1"]
-    v1.criteria = "x" * 1001
-    v1.save(update_fields=["criteria"])
-
-    links_before = _live_links_state(parent)
-    parent_before = _parent_state(parent)
-    versions_before = _versions_state(parent)
-
-    with pytest.raises(CompositeVersionNotRestorable):
-        _call_action(
-            action,
-            parent,
-            v1,
-            organization=organization,
-            scope=Q(workspace=workspace),
-            user=user,
-        )
-
-    assert _live_links_state(parent) == links_before
-    assert _parent_state(parent) == parent_before
-    assert _versions_state(parent) == versions_before
-
-
 def test_whitespace_only_child_name_falls_back_to_child_id_in_refusal(
     organization, workspace, user
 ):
