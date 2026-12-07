@@ -1,4 +1,5 @@
-"""Session mapping in the playground resolves only the caller's org sessions."""
+"""Session mapping in the playground resolves only the caller's org sessions,
+and trace content it cannot read in full answers the typed 503."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -10,7 +11,11 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.views import separate_evals as playground
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.eval_loader import SpanContentUnavailable
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+)
 
 pytestmark = pytest.mark.unit
 SESSION_ID, OWN_PROJECT_ID, OTHER_PROJECT_ID = (str(uuid4()) for _ in range(3))
@@ -176,3 +181,53 @@ def test_own_org_session_reaches_mapping_with_its_project(preview):
     assert template_id == UUID(preview.template_id)
     preview.run_eval.assert_called_once()
     assert preview.run_eval.call_args.args[1] == {"input": "resolved"}
+
+
+_RETRYABLE = TrajectoryHydrationUnavailable("items_not_yet_visible")
+_DETERMINISTIC = TrajectoryHydrationUnavailable("items_query_row_cap")
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry_after"),
+    [
+        (_RETRYABLE, "service_unavailable", "5"),
+        (_DETERMINISTIC, "trace_content_unsupported", None),
+        (
+            SpanContentUnavailable("span-1", ["input"]),
+            "trace_content_unsupported",
+            None,
+        ),
+    ],
+    ids=["retryable", "deterministic", "content_gone"],
+)
+def test_session_mapping_content_failure_is_the_typed_503(
+    preview, error, code, retry_after
+):
+    # The session's span content could not be read in full: the answer is
+    # the typed 503 the other trace read surfaces give, never a 400.
+    preview.process_mapping.side_effect = error
+
+    response = preview.post()
+
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == code
+    assert response.headers.get("Retry-After") == retry_after
+    preview.run_eval.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry_after"),
+    [
+        (_RETRYABLE, "service_unavailable", "5"),
+        (_DETERMINISTIC, "trace_content_unsupported", None),
+    ],
+    ids=["retryable", "deterministic"],
+)
+def test_evaluator_content_failure_is_the_typed_503(preview, error, code, retry_after):
+    preview.run_eval.side_effect = error
+
+    response = preview.post()
+
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == code
+    assert response.headers.get("Retry-After") == retry_after

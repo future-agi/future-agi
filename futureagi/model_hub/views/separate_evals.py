@@ -7664,6 +7664,9 @@ class EvalPlayGroundAPIView(APIView):
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
+                from tracer.services.clickhouse.v2.eval_loader import (
+                    SpanContentUnavailable,
+                )
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
                 )
@@ -7724,6 +7727,16 @@ class EvalPlayGroundAPIView(APIView):
                     )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
+                except SpanContentUnavailable as exc:
+                    # A mapped span's full content is gone, and its preview is
+                    # never evaluated: the global handler answers the typed
+                    # 503, as for a span or trace row, not a 400.
+                    raise TrajectoryContentUnavailable(
+                        f"{EVAL_PLAYGROUND_CONSUMER}: full content unavailable "
+                        "for a mapped session span",
+                        span_ids=(exc.span_id,),
+                        surface=EVAL_PLAYGROUND_CONSUMER,
+                    ) from exc
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={
@@ -7912,6 +7925,10 @@ class EvalPlayGroundAPIView(APIView):
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
                 return self._gm.bad_request(exc.user_message)
+            except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+                # Trace content the evaluator read could not be read in full:
+                # the global handler answers 503, never a retry-me 400.
+                raise
             except Exception as exc:
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
