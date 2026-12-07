@@ -190,6 +190,90 @@ _AUTO_CONTEXT_PATTERN = re.compile(
 _MAX_CONTEXT_CHARS = 200000
 
 
+def _nonneg_int(value: Any) -> int | None:
+    """Return a valid non-negative integer, or None."""
+    if isinstance(value, bool):
+        return None
+    try:
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                return None
+            number = int(value)
+            if str(number) != value:
+                return None
+        elif isinstance(value, int):
+            number = value
+        elif isinstance(value, float) and math.isfinite(value):
+            if not value.is_integer():
+                return None
+            number = int(value)
+        else:
+            return None
+        return number if number >= 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _nonneg_float(value: Any) -> float | None:
+    """Return a finite, non-negative float, or None."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        if math.isfinite(number) and number >= 0:
+            return round(number, 3)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _summarize_root_data(data: Any) -> dict[str, Any]:
+    """Build a sanitized, typed summary of dataset context."""
+    if not isinstance(data, dict):
+        return {}
+    summary = {}
+    span_count = _nonneg_int(data.get("span_count"))
+    trace_count = _nonneg_int(data.get("trace_count"))
+    if span_count is not None:
+        summary["span_count"] = span_count
+        error_count = _nonneg_int(data.get("error_count", 0))
+        if error_count is not None:
+            summary["error_count"] = error_count
+        latency_ms = _nonneg_float(data.get("total_latency_ms", 0))
+        if latency_ms is not None:
+            summary["total_latency_ms"] = latency_ms
+        spans = data.get("spans")
+        if isinstance(spans, list) and spans:
+            type_counts = {}
+            for span in spans:
+                if not isinstance(span, dict):
+                    continue
+                observation_type = span.get("observation_type")
+                if (
+                    isinstance(observation_type, str)
+                    and 0 < len(observation_type) <= 32
+                    and observation_type.replace("_", "").replace("-", "").isalnum()
+                ):
+                    type_counts[observation_type] = type_counts.get(observation_type, 0) + 1
+                else:
+                    type_counts["other"] = type_counts.get("other", 0) + 1
+            if type_counts:
+                summary["span_types"] = type_counts
+    elif trace_count is not None:
+        summary["trace_count"] = trace_count
+        total_spans = _nonneg_int(data.get("total_spans", 0))
+        if total_spans is not None:
+            summary["total_spans"] = total_spans
+        error_count = _nonneg_int(data.get("error_count", 0))
+        if error_count is not None:
+            summary["error_count"] = error_count
+        duration_s = _nonneg_float(data.get("duration_seconds"))
+        if duration_s is not None:
+            summary["duration_seconds"] = duration_s
+    return summary
+
+
 def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
     """Return the set of auto-context roots referenced in the prompt.
 
@@ -1108,6 +1192,9 @@ class AgentEvaluator:
         # no XML tags. Forwarded to `_run_agent` and appended to system_prompt.
         tool_scaffolding = ""
 
+        context_data_summary: dict[str, dict[str, Any]] = {}
+
+        # Inject few-shot feedback examples into the rendered prompt
         # Few-shot feedback examples follow the rendered prompt. They are kept
         # apart until the first message is fitted (`_run_agent`), where they
         # give way first if the message would otherwise be cut.
@@ -1163,17 +1250,14 @@ class AgentEvaluator:
         _has_trace_data = False
         self._has_context_data = False
 
-        # Auto-context: load every root the prompt references into the
-        # shared context store so the agent can call `explore_trace` with
-        # the matching `root` arg and navigate large data on demand.
-        # Bare-reference large-data markers emitted by _render_prompt now
-        # actually point at something real.
+        # Auto-context: load every root referenced by the prompt.
         if auto_roots:
             import json as _json
 
             from ai_tools.tools.web.trace_explorer import load_context_data
 
             _loaded_roots_info: list[tuple[str, int]] = []
+            # Load context data into the shared context store.
             for _root in auto_roots:
                 _ctx_key = _AUTO_CONTEXT_KWARGS[_root]
                 _data = kwargs.get(_ctx_key)
@@ -1192,21 +1276,20 @@ class AgentEvaluator:
             logger.info(
                 "agent_eval_auto_context_loaded",
                 eval_id=self._current_eval_id,
-                loaded_roots={r: s for r, s in _loaded_roots_info},
+                loaded_roots=dict(_loaded_roots_info),
             )
+            # Build typed dataset summaries separately from system instructions.
+            for _root, _size in _loaded_roots_info:
+                _data = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                if _data is None and _root == "row":
+                    _data = kwargs.get("row_context")
+                _summary = _summarize_root_data(_data)
+                if _summary:
+                    context_data_summary[_root] = _summary
 
-            # Append a single discoverability block telling the agent
-            # exactly how to use the tool. This replaces the old
-            # trace-specific marker in _render_prompt for the bare case,
-            # but _render_prompt's per-root pointer is still there and
-            # now points at a tool that's actually wired.
+            # Context definitions and exploration instructions belong in system scaffolding.
             if _loaded_roots_info:
-                import json as _json_disc
-
-                _loaded_root_names = {r for r, _ in _loaded_roots_info}
-
-                # Context definitions — only for loaded roots. Strings live
-                # in module-level CONTEXT_REF_BY_ROOT for readability.
+                _loaded_root_names = {root for root, _ in _loaded_roots_info}
                 tool_scaffolding += "## Context Reference\n"
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
@@ -1216,40 +1299,6 @@ class AgentEvaluator:
                     f"\n## Eval Context — How to Explore\n"
                     f'eval_id="{self._current_eval_id}"\n\n'
                 )
-
-                # Build a quick data summary for each loaded root
-                for _root, _size in _loaded_roots_info:
-                    _rd = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
-                    tool_scaffolding += f"**{_root}**:\n"
-                    # Add quick stats if trace/session shaped
-                    if isinstance(_rd, dict):
-                        if _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Latency: {_rd.get('total_latency_ms', 0)}ms\n"
-                            )
-                            # Show span type breakdown if spans loaded
-                            _spans_list = _rd.get("spans", [])
-                            if _spans_list:
-                                _type_counts = {}
-                                for _sp in _spans_list:
-                                    _t = _sp.get("observation_type", "?")
-                                    _type_counts[_t] = _type_counts.get(_t, 0) + 1
-                                tool_scaffolding += (
-                                    f"  Span types: {_json_disc.dumps(_type_counts)}\n"
-                                )
-                        elif _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Total spans: {_rd.get('total_spans', 0)}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Duration: {_rd.get('duration_seconds', '?')}s\n"
-                            )
-
-                # Action menu + per-root traversal recipes. Strings live in
-                # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
-                _loaded_root_names = {r for r, _ in _loaded_roots_info}
                 tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
@@ -1263,6 +1312,7 @@ class AgentEvaluator:
         if not auto_roots:
             # Only do this if auto-context didn't already handle it
             import json as _json_explicit
+            import json as _json
 
             from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
 
@@ -1299,36 +1349,20 @@ class AgentEvaluator:
                     f"\n## How to Use the `explore_trace` Tool\n"
                     f'eval_id="{self._current_eval_id}". The tool reads the '
                     f"context loaded above AND fetches full span content from the "
-                    f"database on demand. The summaries below carry only counts "
-                    f"and metadata — for actual conversation content (user "
+                    f"database on demand. For actual conversation content (user "
                     f"messages, agent replies, tool I/O) you MUST call "
                     f"`span_detail` on the relevant span_id. Metadata alone is "
                     f"rarely sufficient to judge quality.\n\n"
                 )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
-                    _rd = kwargs.get(_kwarg, {})
-                    tool_scaffolding += f"**{_root}**:\n"
-                    if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
-                                f"  Path: iterate `trace_context.spans[N]` (each has "
-                                f"`id`, `name`, `observation_type`, `status`) → "
-                                f'`span_detail` query="<id>" for input/output.\n'
-                            )
-                        elif _root == "session" and _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Spans: {_rd.get('total_spans', 0)}\n"
-                                f"  Path: iterate `session_context.traces[N].spans[M]` "
-                                f'(IDs already inlined) → `span_detail` query="<id>" '
-                                f"for actual user/agent messages. Drill into multiple "
-                                f"traces when judging multi-turn behavior.\n"
-                            )
-                        elif _root in EXPLICIT_PATH_BY_ROOT:
-                            tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
+                    _data = kwargs.get(_kwarg, {})
+                    _summary = _summarize_root_data(_data)
+                    if _summary:
+                        context_data_summary[_root] = _summary
+                    if _root in EXPLICIT_PATH_BY_ROOT:
+                        tool_scaffolding += f"**{_root}**:\n"
+                        tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
 
         if row_context and has_full_row:
             import json as _json
@@ -1365,6 +1399,17 @@ class AgentEvaluator:
                 row_data = "\n\n## Row Data\n" + fit_row_to_context(
                     row_context, max_chars=_MAX_CONTEXT_CHARS
                 )
+
+        # Dataset-derived values belong in the user message as JSON data,
+        # never in the evaluator's system instructions.
+        if context_data_summary:
+            rendered_prompt += (
+                "\n\n## Context Data (JSON)\n"
+                + _json.dumps(
+                    context_data_summary,
+                    ensure_ascii=False,
+                )
+            )
 
         # Auto-detect media URLs alongside any image_urls kwarg; fail fast on unreachable URLs.
         image_urls = kwargs.get("image_urls", [])
