@@ -4,6 +4,33 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
 
+const KEY_CHECKS = new Set([
+  "credentials_present",
+  "credentials_valid",
+  "connected_agent_keys",
+]);
+
+const isKeyProbe = (probe) => {
+  const provider = String(probe?.provider || "");
+  return !provider.endsWith("_target") && provider !== "livekit_routing";
+};
+
+export const uncheckedKeys = (result) => {
+  if (!result || result.ready_to_submit === true) return null;
+  const failed = (result.checks || []).filter(
+    (item) => item.status === "failed",
+  );
+  if (!failed.length || !failed.every((item) => KEY_CHECKS.has(item.id))) {
+    return null;
+  }
+  const probed = (result.credentials?.probe || [])
+    .filter((probe) => !probe.ok && isKeyProbe(probe))
+    .flatMap((probe) => probe.aliases || []);
+  return [
+    ...new Set([...failed.flatMap((item) => item.missing || []), ...probed]),
+  ];
+};
+
 export default function useConnectPreflight() {
   const preflight = useRuntimePreflight();
   const { mutate, reset: resetPreflight } = preflight;
@@ -49,11 +76,16 @@ export default function useConnectPreflight() {
           ? "done"
           : "idle";
 
+  const ready = preflight.data?.ready_to_submit === true;
+  const keysUnchecked =
+    status === "done" ? uncheckedKeys(preflight.data) : null;
+
   return {
     status,
     result: preflight.data,
     error: preflight.error,
-    ready: preflight.data?.ready_to_submit === true,
+    ready,
+    keysUnchecked,
     run,
     reset,
   };

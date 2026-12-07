@@ -525,10 +525,10 @@ describe("storedAgentRows", () => {
 
   it("says when no framework is used or none was detected", () => {
     expect(withFramework({ name: "none", version: null }).value).toBe(
-      "No framework",
+      "No agent framework",
     );
     expect(withFramework({ name: "unknown", version: null }).value).toBe(
-      "Framework not detected",
+      "Couldn't tell the framework",
     );
   });
 

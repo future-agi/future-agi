@@ -17,7 +17,8 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
-import { TextLink } from "./connectBits";
+import useSoleAgentPick from "./useSoleAgentPick";
+import { KeysNotChecked, TextLink } from "./connectBits";
 import {
   clearConnectDraft,
   credentialsOf,
@@ -33,6 +34,7 @@ import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
 import {
+  PROJECT_KEPT_ON_RECONNECT,
   parseProjectLinkConflict,
   tracingProjectRequestFields,
 } from "../connected/detail/autoTracerCatalog";
@@ -184,6 +186,15 @@ export default function UploadConnectFlow({
     findAgentsNow.current();
   }, [stage, sourceId, uploading, canConnect]);
 
+  useSoleAgentPick({
+    scan: scanId ? scan.data : null,
+    scanId,
+    picked,
+    manual,
+    onPick: setPicked,
+    settledScanId: draft.scanId || null,
+  });
+
   const envNames = manual ? [] : picked?.envNames || [];
   const chosenEntry = manual ? "" : picked?.entry || "";
   const selection = selectionKey(source, scanId, chosenEntry, manual);
@@ -235,6 +246,7 @@ export default function UploadConnectFlow({
 
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
+  const connectable = check.ready || Boolean(check.keysUnchecked);
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -253,7 +265,9 @@ export default function UploadConnectFlow({
           clearConnectDraft(UPLOAD_SOURCE, draftKey);
           enqueueSnackbar(
             data.exists
-              ? "This agent is already connected"
+              ? tracingProject?.mode === "none"
+                ? PROJECT_KEPT_ON_RECONNECT
+                : "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
@@ -316,7 +330,10 @@ export default function UploadConnectFlow({
           <Typography sx={{ typography: "s1" }}>
             {`We connect ${folder?.name || "the upload"} as one agent and read it from the top of the folder.`}
           </Typography>
-          <TextLink onClick={() => setManual(false)}>
+          <TextLink
+            onClick={() => setManual(false)}
+            sx={{ alignSelf: "flex-start" }}
+          >
             Back to the agents we found
           </TextLink>
         </Stack>
@@ -429,13 +446,16 @@ export default function UploadConnectFlow({
           result={check.result}
           error={check.error}
         />
+        {!check.ready && check.keysUnchecked && (
+          <KeysNotChecked names={check.keysUnchecked} />
+        )}
       </>
     );
     hint = !name.trim()
       ? "Name the agent"
       : projectMissing
         ? "Pick a tracing project"
-        : !check.ready
+        : !connectable
           ? check.status === "done" || check.status === "error"
             ? "Fix what preflight found, then run it again"
             : "Run preflight first"
@@ -447,7 +467,7 @@ export default function UploadConnectFlow({
         disabled={
           !name.trim() ||
           projectMissing ||
-          !check.ready ||
+          !connectable ||
           !canConnect ||
           connect.isPending ||
           Boolean(projectConflict?.activePoller)

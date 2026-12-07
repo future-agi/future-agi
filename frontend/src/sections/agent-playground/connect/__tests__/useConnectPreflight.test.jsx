@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { preflightHarnessJob } from "src/api/harness/harness";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
-import useConnectPreflight from "../useConnectPreflight";
+import useConnectPreflight, { uncheckedKeys } from "../useConnectPreflight";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/pages/dashboard/harness/harnessShared", () => ({
@@ -73,5 +73,63 @@ describe("useConnectPreflight inside a flow that resets on input changes", () =>
 
     await waitFor(() => expect(result.current.status).toBe("idle"));
     expect(result.current.ready).toBe(false);
+  });
+});
+
+const failed = (id, missing = []) => ({ id, status: "failed", missing });
+const passed = (id) => ({ id, status: "passed", missing: [] });
+
+describe("uncheckedKeys", () => {
+  it("names the keys when they are all that failed", () => {
+    expect(
+      uncheckedKeys({
+        ready_to_submit: false,
+        checks: [
+          passed("source"),
+          failed("credentials_present", ["OPENAI_API_KEY"]),
+          failed("credentials_valid", ["VAPI_API_KEY"]),
+        ],
+        credentials: {
+          probe: [
+            {
+              provider: "anthropic",
+              ok: false,
+              unverified: true,
+              aliases: ["ANTHROPIC_API_KEY"],
+            },
+            { provider: "vapi_target", ok: false, aliases: ["VAPI_AGENT"] },
+          ],
+        },
+      }),
+    ).toEqual(["OPENAI_API_KEY", "VAPI_API_KEY", "ANTHROPIC_API_KEY"]);
+  });
+
+  it("counts keys stored on the connected agent as keys", () => {
+    expect(
+      uncheckedKeys({
+        ready_to_submit: false,
+        checks: [failed("connected_agent_keys", ["RETELL_API_KEY"])],
+      }),
+    ).toEqual(["RETELL_API_KEY"]);
+  });
+
+  it("is null when the source, packaging or agent lookup failed too", () => {
+    ["source", "packaging", "provider_target", "credential_files"].forEach(
+      (id) =>
+        expect(
+          uncheckedKeys({
+            ready_to_submit: false,
+            checks: [failed("credentials_present", ["X_KEY"]), failed(id)],
+          }),
+        ).toBeNull(),
+    );
+  });
+
+  it("is null when preflight passed or reported no failed check", () => {
+    expect(uncheckedKeys({ ready_to_submit: true, checks: [] })).toBeNull();
+    expect(
+      uncheckedKeys({ ready_to_submit: false, checks: [passed("source")] }),
+    ).toBeNull();
+    expect(uncheckedKeys(undefined)).toBeNull();
   });
 });

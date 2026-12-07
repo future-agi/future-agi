@@ -51,6 +51,7 @@ vi.mock("src/api/agents/agentConnect", () => ({
 
 const checkState = vi.hoisted(() => ({
   ready: true,
+  keysUnchecked: null,
   status: "idle",
   result: undefined,
   error: null,
@@ -90,6 +91,24 @@ const TWO_AGENTS = {
     { name: "y", subfolder: "", entry: "y.py", envNames: ["Y_KEY"] },
   ],
 };
+const ONE_AGENT = {
+  status: "found",
+  commitSha: null,
+  agents: [{ name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] }],
+};
+const WITH_FOLDER = {
+  status: "found",
+  commitSha: null,
+  agents: [
+    ...TWO_AGENTS.agents,
+    {
+      name: "support_bot",
+      subfolder: "agents/support",
+      entry: "agents/support/main.py",
+      envNames: ["SUPPORT_KEY"],
+    },
+  ],
+};
 
 const startAt = (draft, props = {}) => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -124,6 +143,9 @@ const connectBody = () => {
 beforeEach(() => {
   sessionStorage.clear();
   checkState.ready = true;
+  checkState.keysUnchecked = null;
+  checkState.status = "idle";
+  checkState.result = undefined;
   checkState.run.mockReset();
   mockConnect.mockReset();
   mockStartScan.mockReset();
@@ -160,6 +182,177 @@ describe("GitHubConnectFlow", () => {
     expect(
       screen.getByRole("button", { name: /^Connect agent/ }),
     ).toBeInTheDocument();
+  });
+
+  it("lists the agents found as one radio group named by each agent", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    const group = screen.getByRole("radiogroup", { name: "Agents found" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios).toHaveLength(2);
+    radios.forEach((radio) =>
+      expect(radio).toHaveAttribute("name", "found-agent"),
+    );
+    expect(within(group).getByRole("radio", { name: "y" })).not.toBeChecked();
+  });
+
+  it("picks the only agent a finished scan found", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    scanState.data = ONE_AGENT;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+
+    expect(screen.getByRole("radio", { name: "x" })).toBeChecked();
+    expect(continueButton()).toBeEnabled();
+  });
+
+  it("leaves the choice to the user when the scan found several agents", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    scanState.data = TWO_AGENTS;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+
+    expect(screen.getByRole("radio", { name: "x" })).not.toBeChecked();
+    expect(continueButton()).toBeDisabled();
+  });
+
+  it("says leaving the link field also finds its agents", () => {
+    startAt({ mode: "link", link: "", stage: "pick" });
+
+    expect(
+      screen.getByText(
+        "Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names a typed folder after its last segment and asks for the values the scan found there", () => {
+    scanState.data = WITH_FOLDER;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+      { target: { value: "agents/support/" } },
+    );
+    next();
+
+    expect(screen.getByPlaceholderText("Support agent")).toHaveValue("support");
+    expect(screen.getByTestId("env-value-SUPPORT_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-value-X_KEY")).toBeNull();
+  });
+
+  it("asks for the values preflight names when the scan found nothing in a typed folder", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+      { target: { value: "bots/billing" } },
+    );
+    next();
+
+    expect(screen.getByPlaceholderText("Support agent")).toHaveValue("billing");
+    expect(screen.queryByTestId("env-value-BILLING_KEY")).toBeNull();
+
+    checkState.status = "done";
+    checkState.ready = false;
+    checkState.result = {
+      ready_to_submit: false,
+      checks: [],
+      credentials: {
+        requirements: [
+          {
+            environment_name: "BILLING_KEY",
+            purpose: "API key the agent's code reads",
+            required: true,
+            status: "missing",
+          },
+          {
+            environment_name: "SA_JSON",
+            purpose: "Agent service-account credential file",
+            required: true,
+            status: "missing",
+            kind: "file",
+          },
+        ],
+      },
+    };
+    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
+      target: { value: "Billing" },
+    });
+
+    expect(screen.getByTestId("env-value-BILLING_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-value-SA_JSON")).toBeNull();
+  });
+
+  it("connects with a warning when only the keys failed preflight", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keysUnchecked = ["X_KEY"];
+    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
+      target: { value: "x agent" },
+    });
+
+    expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
+      "Keys not checked: X_KEY. You can connect now and add working keys before building.",
+    );
+    expect(connectBody()).toMatchObject({ entry: "x.py", name: "x agent" });
+  });
+
+  it("connects with no tracing project when None is chosen", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    const line = screen.getByTestId("connect-tracing-project-line");
+    fireEvent.click(within(line).getByRole("button", { name: "Change" }));
+    fireEvent.click(
+      within(line).getByRole("radio", { name: /No tracing project/ }),
+    );
+
+    expect(line).toHaveTextContent("None. You can link one later");
+    const body = connectBody();
+    expect(body.reserve_project).toBeUndefined();
+    expect(body.production_project_id).toBeUndefined();
+    expect(body.production_project_name).toBeUndefined();
   });
 
   it("drops a scan of a repository that was changed while it ran", () => {

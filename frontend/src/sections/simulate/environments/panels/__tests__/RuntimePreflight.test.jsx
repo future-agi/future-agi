@@ -4,12 +4,21 @@ import { screen } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 import RuntimePreflight from "../RuntimePreflight";
 
-const LIVEKIT_ALIASES = ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"];
+const LIVEKIT_ALIASES = [
+  "LIVEKIT_URL",
+  "LIVEKIT_API_KEY",
+  "LIVEKIT_API_SECRET",
+];
 
 function preflight(probe) {
   return {
     ready_to_submit: false,
-    credentials: { scanned_files: 0, requirements: [], credential_choices: [], probe },
+    credentials: {
+      scanned_files: 0,
+      requirements: [],
+      credential_choices: [],
+      probe,
+    },
   };
 }
 
@@ -28,10 +37,12 @@ describe("RuntimePreflight", () => {
             message: "Couldn't reach LiveKit (ConnectTimeout); try again",
           },
         ])}
-      />
+      />,
     );
 
-    expect(screen.getByText("Couldn't finish the credential check, try again")).toBeInTheDocument();
+    expect(
+      screen.getByText("Couldn't finish the credential check, try again"),
+    ).toBeInTheDocument();
     expect(screen.getByText("LiveKit: not checked")).toBeInTheDocument();
     expect(screen.queryByText("Credentials need attention")).toBeNull();
   });
@@ -46,7 +57,8 @@ describe("RuntimePreflight", () => {
             label: "LiveKit",
             aliases: LIVEKIT_ALIASES,
             ok: false,
-            message: "LiveKit rejected LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP 401)",
+            message:
+              "LiveKit rejected LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP 401)",
           },
           {
             provider: "livekit_target",
@@ -57,11 +69,65 @@ describe("RuntimePreflight", () => {
             message: "Couldn't reach LiveKit (ConnectionError); try again",
           },
         ])}
-      />
+      />,
     );
 
     expect(screen.getByText("Credentials need attention")).toBeInTheDocument();
     expect(screen.getByText("LiveKit: failed")).toBeInTheDocument();
     expect(screen.getByText("LiveKit agent: not checked")).toBeInTheDocument();
+  });
+
+  it("names purposes, statuses and connectors in plain words", () => {
+    render(
+      <RuntimePreflight
+        status="done"
+        result={{
+          ready_to_submit: false,
+          credentials: {
+            scanned_files: 4,
+            detected_connectors: ["livekit", "some_new_thing"],
+            requirements: [
+              {
+                environment_name: "LIVEKIT_API_KEY",
+                purpose: "target_provider",
+                required: true,
+                status: "missing",
+              },
+              {
+                environment_name: "OPENAI_API_KEY",
+                purpose: "API key the agent's code reads",
+                required: true,
+                status: "configured",
+              },
+              {
+                environment_name: "EXTRA_KEY",
+                purpose: "warm_cache",
+                required: false,
+                status: "configured",
+              },
+            ],
+            credential_choices: [],
+            probe: [],
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "4 code files scanned · Detected: LiveKit, Some new thing",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Key for the agent's provider"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("API key the agent's code reads"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Warm cache")).toBeInTheDocument();
+    expect(screen.getByText("Missing")).toBeInTheDocument();
+    expect(screen.getAllByText("Provided")).toHaveLength(2);
+    expect(screen.queryByText("target_provider")).toBeNull();
+    expect(screen.queryByText("missing")).toBeNull();
   });
 });

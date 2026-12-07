@@ -1,5 +1,12 @@
 import PropTypes from "prop-types";
-import { Box, ButtonBase, Radio, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  ButtonBase,
+  Radio,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { PANEL_SX, focusRing } from "./connectStyles";
 
@@ -63,6 +70,18 @@ TextLink.propTypes = {
   onClick: PropTypes.func,
   children: PropTypes.node,
   sx: PropTypes.object,
+};
+
+export function KeysNotChecked({ names }) {
+  const listed = names.length ? `: ${names.join(", ")}` : "";
+  return (
+    <Alert severity="warning" data-testid="keys-not-checked">
+      {`Keys not checked${listed}. You can connect now and add working keys before building.`}
+    </Alert>
+  );
+}
+KeysNotChecked.propTypes = {
+  names: PropTypes.arrayOf(PropTypes.string).isRequired,
 };
 
 export function OptionCard({ icon, label, short, selected, onSelect }) {

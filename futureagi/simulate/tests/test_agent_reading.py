@@ -170,6 +170,40 @@ def test_a_failure_file_wins_over_the_result_files():
     assert reading.agent is None and reading.failure["retryable"] is False
 
 
+def _model_error(status):
+    return {
+        "domain": "infrastructure",
+        "stage": "understanding_agent",
+        "code": "agent_reading_model_error",
+        "message": "The model provider failed while the agent was being read.",
+        "retryable": False,
+        "details": {"status": status},
+    }
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 503])
+def test_our_model_gateway_failing_leaves_the_reading_retryable(status):
+    reading = collect_reading(_sandbox({FAILURE_FILE: _model_error(status)}))
+
+    assert reading.failure["code"] == "agent_reading_model_error"
+    assert reading.failure["retryable"] is True
+
+
+@pytest.mark.parametrize("status", [400, 404, None])
+def test_other_model_errors_keep_the_retryable_flag_they_were_written_with(status):
+    reading = collect_reading(_sandbox({FAILURE_FILE: _model_error(status)}))
+
+    assert reading.failure["retryable"] is False
+
+
+def test_a_refusal_with_a_gateway_status_is_not_made_retryable():
+    refusal = {**REFUSAL, "details": {"status": 401}}
+
+    reading = collect_reading(_sandbox({FAILURE_FILE: refusal}))
+
+    assert reading.failure["retryable"] is False
+
+
 def test_a_malformed_failure_file_is_not_read_as_success():
     with pytest.raises(ReadingResultInvalid) as raised:
         collect_reading(

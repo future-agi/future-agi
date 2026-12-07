@@ -46,6 +46,7 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", () => ({
 
 const checkState = vi.hoisted(() => ({
   ready: true,
+  keysUnchecked: null,
   status: "idle",
   result: undefined,
   error: null,
@@ -104,6 +105,8 @@ const pick = (name) =>
 
 beforeEach(() => {
   checkState.ready = true;
+  checkState.keysUnchecked = null;
+  checkState.status = "idle";
   sessionStorage.clear();
   mockConnect.mockReset();
   mockUpload.mockReset();
@@ -271,6 +274,70 @@ describe("UploadConnectFlow", () => {
     expect(startScanState.mutate).toHaveBeenCalledTimes(1);
   });
 
+  it("picks the only agent found and doesn't pick it again after the whole folder is chosen", async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+
+    pickFolder("support-agent");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-9" }),
+    );
+
+    expect(screen.getByRole("radio", { name: "support" })).toBeChecked();
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByText("Back to the agents we found"));
+
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+  });
+
+  it("connects with a warning when only the keys failed preflight", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keysUnchecked = ["X_KEY"];
+
+    const body = connectBody();
+
+    expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
+      "Keys not checked: X_KEY.",
+    );
+    expect(body).toMatchObject({ entry: "x.py" });
+  });
+
+  it("keeps Connect off when more than the keys failed preflight", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: [] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+    checkState.ready = false;
+    checkState.status = "done";
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
+  });
+
   it("lists the agents under the folder as soon as it is uploaded", async () => {
     mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
     renderUpload();
@@ -291,8 +358,6 @@ describe("UploadConnectFlow", () => {
 
     expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
     const next = screen.getByRole("button", { name: /^Continue/ });
-    expect(next).toBeDisabled();
-    pick("support");
     expect(next).toBeEnabled();
     fireEvent.click(next);
     expect(
