@@ -49,6 +49,7 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import Case, Count, Q, Value, When
 from django.utils import timezone
 
+from evaluations.engine.refusals import input_too_large_refusal
 from model_hub.views.utils.evals import run_eval_func
 from simulate.ee_boundary import (
     agent_criteria_read_context,
@@ -315,6 +316,8 @@ def typed_question(
 # --- a configured eval ----------------------------------------------------------------
 
 AGENT_EVALUATOR = "AgentEvaluator"
+# Stands for "not read yet": None is a template that has no current version.
+_READ_VERSION: Any = object()
 # The head of the one block added after a configured eval's own criteria, naming each
 # input they don't name, so the evaluator passes it whole.
 CONFIGURED_BLOCK_HEAD = "The inputs to judge, each given in full:"
@@ -335,14 +338,22 @@ def _required_keys(template) -> list[str]:
     return sorted(str(k) for k in keys) if isinstance(keys, list) else []
 
 
+def suggested_kind(key: str, modality: str) -> Kind | None:
+    """The kind an eval's key starts on, on a run of this modality: the one table's
+    answer, never the recording (the step sends text only). None where no kind is a
+    sure suggestion, and the person chooses what the key reads."""
+    kind = kind_for_key(key, modality)
+    return None if kind is None or kind == Kind.AUDIO else kind
+
+
 def proposed_mapping(template, modality: str) -> dict[str, Kind]:
     """The mapping the check proposes: each of the eval's own keys read as the kind
     the one table gives it on a run of this modality. A key no kind fills, or that
     only the recording fills, is left out: the person chooses what it reads."""
     proposed: dict[str, Kind] = {}
     for key in _required_keys(template):
-        kind = kind_for_key(key, modality)
-        if kind is not None and kind != Kind.AUDIO:
+        kind = suggested_kind(key, modality)
+        if kind is not None:
             proposed[key] = kind
     return proposed
 
@@ -399,6 +410,7 @@ def configured_eval(
     *,
     modality: str,
     mapping: Mapping[str, Any] | None = None,
+    current_version: Any = _READ_VERSION,
 ) -> Definition:
     """A configured eval as a definition: its own keys, each read as the one kind the
     ``mapping`` gives it; its own criteria, with one block after them naming any input
@@ -407,7 +419,11 @@ def configured_eval(
     changed.
 
     There is one path and it takes a mapping. With none, the mapping the check
-    proposes is used, and an eval it cannot map every key of is not offered."""
+    proposes is used, and an eval it cannot map every key of is not offered.
+
+    ``current_version`` is the template's current version when the caller has read
+    it already (a caller of many templates reads them all at once); left out, it is
+    read here."""
     # The code first: without it every check below that asks the evaluator answers
     # "not offered", which would hide why.
     refuse_without_agent_evaluator()
@@ -427,7 +443,7 @@ def configured_eval(
     keys = _required_keys(template)
     if not keys:
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    own, held_by_version = _own_criteria(template)
+    own, held_by_version = _own_criteria(template, current_version)
     if not own or not own.strip():
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
     if agent_criteria_read_context(own, config.get("data_injection")):
@@ -482,13 +498,15 @@ def _labels_of(template) -> tuple[str, ...]:
     return tuple(template.choices or list((template.choice_scores or {}).keys()))
 
 
-def _own_criteria(template) -> tuple[str | None, bool]:
+def _own_criteria(template, current: Any = _READ_VERSION) -> tuple[str | None, bool]:
     """The criteria the evaluator reads for this template, and whether its current
-    version holds them (that text then replaces whatever is sent)."""
+    version holds them (that text then replaces whatever is sent). ``current`` is the
+    version when the caller has it; otherwise it is read."""
     from model_hub.models.evals_metric import EvalTemplateVersion
     from model_hub.utils.prompt_migration import prompt_messages_to_flat_config
 
-    current = EvalTemplateVersion.objects.get_default(template)
+    if current is _READ_VERSION:
+        current = EvalTemplateVersion.objects.get_default(template)
     if current is not None:
         held = prompt_messages_to_flat_config(current.prompt_messages or [])
         if held.get("rule_prompt") is not None:
@@ -570,6 +588,8 @@ _VERSION_FIELDS_COMPARED: tuple[str, ...] = (
     "criteria",
     "model",
     "choice_scores",
+    "choices",
+    "multi_choice",
     "pass_threshold",
     "output_type_normalized",
     "error_localizer_enabled",
@@ -627,6 +647,8 @@ def _version_matches_built(version, built) -> bool:
         "criteria": built.criteria,
         "model": built.model,
         "choice_scores": built.choice_scores,
+        "choices": built.choices,
+        "multi_choice": built.multi_choice,
         "pass_threshold": built.pass_threshold,
         "output_type_normalized": built.output_type_normalized,
         "error_localizer_enabled": built.error_localizer_enabled,
@@ -820,6 +842,7 @@ def _persist_question_template(
         user=user,
         organization=organization,
         workspace=_workspace(workspace_id),
+        make_default=True,
     )
     return built, version.version_number
 
@@ -1712,6 +1735,10 @@ _RATE_LIMITED = "The evaluator's rate limit was reached. Ask again in a little w
 
 
 def _failure(failed: Exception) -> dict[str, Any]:
+    if input_too_large_refusal(failed) is not None:
+        # The agent evaluator refused the input before any model call, as the
+        # ask's own size check would have: too large to grade, not a failure.
+        return {"state": RESULT.UNMEASURED, "cause": "too_large"}
     described = describe_jev_error(failed)
     if not described:
         logger.warning("simulate_ask_grading_failed", error_type=type(failed).__name__)

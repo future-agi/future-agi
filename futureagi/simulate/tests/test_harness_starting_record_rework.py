@@ -128,11 +128,24 @@ def _save(storage, command, body):
 
 
 def _land(
-    environment, user, *, starts_from, holds=True, proved_at=None, first_name="Priya"
+    environment,
+    user,
+    *,
+    starts_from,
+    holds=True,
+    proved=None,
+    blocked_reason=None,
+    kept_as_written=False,
+    proved_at=None,
+    first_name="Priya",
 ):
-    """The builder's turn saving the reworked scenario and its proof."""
+    """The builder's turn saving the reworked scenario and its proof, as the harness writes it now (format 2)."""
     proof = {
+        "format": 2,
         "holds": holds,
+        "proved": holds if proved is None else proved,
+        "kept_as_written": kept_as_written,
+        "blocked_reason": blocked_reason,
         "why": "" if holds else "the check never passes",
         "proved_at": proved_at,
     }
@@ -209,6 +222,27 @@ def _turn_ends(environment, message, *, outcome="success", published=True):
             None,
             "refused",
         ),
+        # The proof holds, but its checks also pass a wrong way of handling it: not a proof of the rework.
+        (
+            {},
+            {
+                "starts_from": "rdr_priya",
+                "proved": False,
+                "blocked_reason": "negative_control_passed",
+            },
+            "refused",
+        ),
+        # Kept as written: it runs, but its checks were never proved.
+        (
+            {},
+            {
+                "starts_from": "rdr_priya",
+                "proved": False,
+                "blocked_reason": "solution_assumed",
+                "kept_as_written": True,
+            },
+            "refused",
+        ),
     ],
     ids=[
         "running",
@@ -222,6 +256,8 @@ def _turn_ends(environment, message, *, outcome="success", published=True):
         "answered then save refused",
         "invented",
         "cannot hold",
+        "holds but a wrong way passes",
+        "kept as written",
     ],
 )
 def test_the_served_state_follows_the_builder_s_turn(
@@ -299,6 +335,13 @@ def test_the_served_state_follows_the_builder_s_turn(
             rework["reason"]
             == "first_name is Priyanka in the scenario, but users rdr_priya is seeded with Priya."
         )
+    if landed is not None and landed.get("blocked_reason"):
+        # Not proven, as the Scenarios tab reads the same proof, and said in its words, never the code.
+        assert rework["reason"].startswith(
+            "Kept as written:"
+            if landed.get("kept_as_written")
+            else "The checks pass a wrong way of handling it"
+        )
     if reply is not None:
         # The line is a short sentence of the server's own; the builder's words come whole, to show apart.
         assert (
@@ -316,15 +359,12 @@ def test_a_rework_is_proven_only_by_the_record_at_the_path_it_asked_about(
     assert _rework(auth_client, environment).status_code == 202
     message = _requests(environment).get()
     made = (message.created_at + timedelta(seconds=1)).isoformat()
+    proof = {"format": 2, "holds": True, "proved": True, "why": "", "proved_at": made}
     _author(
         environment,
         user,
         fixture={**FIXTURE, "caller": {"rider_id": "rdr_priya", "first_name": "Priya"}},
-        extra={
-            "proofs.json": json.dumps(
-                {KEY: {"holds": True, "why": "", "proved_at": made}}
-            )
-        },
+        extra={"proofs.json": json.dumps({KEY: proof})},
     )
     _turn_ends(environment, message)
 
