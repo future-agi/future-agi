@@ -101,12 +101,20 @@ export function worldTableCount(env) {
     .filter((table) => table?.name && !table.internal).length;
 }
 
+// An agent with its own database can have no seeded rows yet still a world: its
+// tables are in the contract's schema and its tools are answered by the world.
+const contractHasWorld = (env) =>
+  Object.keys(env?.dataSchema || {}).length > 0 ||
+  (Array.isArray(env?.toolStatus) &&
+    env.toolStatus.some((tool) => tool?.status === "simulated"));
+
 export function hasNoWorld(env) {
   if (isConnectOnly(env)) return true;
   return (
     Boolean(env?.detailReady) &&
     env?.buildStatus === "ready" &&
-    worldTableCount(env) === 0
+    worldTableCount(env) === 0 &&
+    !contractHasWorld(env)
   );
 }
 
