@@ -80,6 +80,7 @@ export default function RunResultsHeader({
   onOpenCost = null,
   shareSlot = null,
   onShare = null,
+  reliability = null,
   reliabilitySlot = null,
   actions = null,
   renderCostDrawer = true,
@@ -95,8 +96,8 @@ export default function RunResultsHeader({
   const statusTooltip = formatRunStatusTooltip(run);
 
   const summary = useMemo(
-    () => deriveResultsSummary(run, trials),
-    [run, trials],
+    () => deriveResultsSummary(run, trials, reliability),
+    [run, trials, reliability],
   );
 
   const resolvedExecutionId = executionId ?? run?.test_execution_id ?? null;
@@ -168,6 +169,13 @@ export default function RunResultsHeader({
   const refetchCost = shouldFetchCost ? () => costQuery.refetch() : undefined;
   const sublineText = sublineSegments.fullText;
   const breakdownTooltip = formatBreakdownTooltip(summary);
+  const trialsPerScenario = reliability?.k ?? reliability?.trials ?? 1;
+  const passRateTooltip =
+    summary.passRateSource === "scenario" &&
+    summary.scenarioCounts &&
+    trialsPerScenario > 1
+      ? `${summary.scenarioCounts.passed ?? 0} of ${summary.scenarioCounts.scored ?? 0} scenarios passed all ${trialsPerScenario} trials · ${breakdownTooltip}`
+      : breakdownTooltip;
   const evaluatedLabel = formatEvaluatedOfRequested(
     summary.evaluated,
     summary.requested,
@@ -271,15 +279,18 @@ export default function RunResultsHeader({
                 </Box>
               ))}
 
-            {(summary.scored > 0 || summary.evaluated > 0 || reliabilitySlot) && (
+            {(summary.passRatePct != null ||
+              summary.scored > 0 ||
+              summary.evaluated > 0 ||
+              reliabilitySlot) && (
               <Stack
                 direction="row"
                 alignItems="center"
                 spacing={0.5}
                 sx={{ flexShrink: 0 }}
               >
-                {summary.scored > 0 ? (
-                  <Tooltip arrow title={breakdownTooltip}>
+                {summary.passRatePct != null ? (
+                  <Tooltip arrow title={passRateTooltip}>
                     <Chip
                       size="small"
                       variant="outlined"
@@ -561,6 +572,7 @@ RunResultsHeader.propTypes = {
   onOpenCost: PropTypes.func,
   shareSlot: PropTypes.node,
   onShare: PropTypes.func,
+  reliability: PropTypes.object,
   reliabilitySlot: PropTypes.node,
   actions: PropTypes.node,
   renderCostDrawer: PropTypes.bool,

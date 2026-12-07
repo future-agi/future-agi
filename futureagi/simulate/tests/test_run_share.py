@@ -1451,3 +1451,199 @@ def test_shared_report_populates_trial_duration_ms_from_receipt_and_call_fallbac
     trials_by_id = {row["call_execution_id"]: row for row in report["trials"]}
     assert trials_by_id[str(call_receipt.id)]["duration_ms"] == 4200
     assert trials_by_id[str(call_fallback.id)]["duration_ms"] == 18000
+
+
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_shared_report_never_leaks_description_summary_or_evidence_for_machine_key_scenario(
+    auth_client, api_client, user, workspace
+):
+    from simulate.models import HostedHarnessScenario
+
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("evidence-5c9e632b011d", "case-002"),
+        job_state=HostedHarnessJob.State.COMPLETED,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("source_scenario", "call_execution", "call_execution__scenario")
+        .order_by("execution_key")
+    )
+    by_key = {row.source_scenario.scenario_key: row for row in executions}
+    leaky_exec = by_key["evidence-5c9e632b011d"]
+    safe_exec = by_key["case-002"]
+
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=leaky_exec.source_scenario_id
+    ).update(name="evidence-5c9e632b011d")
+    Scenarios.no_workspace_objects.filter(
+        id=leaky_exec.call_execution.scenario_id
+    ).update(
+        metadata={
+            "description": "PRIVATE_SCENARIO_META_DESCRIPTION",
+            "summary": "PRIVATE_SCENARIO_META_SUMMARY",
+            "evidence": {
+                "title": "PRIVATE_SCENARIO_EVIDENCE_TITLE",
+                "description": "PRIVATE_SCENARIO_EVIDENCE_DESC",
+            },
+        }
+    )
+    CallExecution.no_workspace_objects.filter(id=leaky_exec.call_execution_id).update(
+        call_metadata={
+            **(leaky_exec.call_execution.call_metadata or {}),
+            "description": "PRIVATE_CALL_META_DESCRIPTION",
+            "summary": "PRIVATE_CALL_META_SUMMARY",
+            "evidence": {
+                "title": "PRIVATE_CALL_EVIDENCE_TITLE",
+                "summary": "PRIVATE_CALL_EVIDENCE_SUMMARY",
+            },
+        }
+    )
+
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=safe_exec.source_scenario_id
+    ).update(name="case-002")
+    CallExecution.no_workspace_objects.filter(id=safe_exec.call_execution_id).update(
+        call_metadata={
+            **(safe_exec.call_execution.call_metadata or {}),
+            "description": "PRIVATE_SAFE_CALL_DESCRIPTION",
+            "display_name": "Public Refund Policy Check",
+        }
+    )
+
+    for row in executions:
+        row.call_execution.refresh_from_db()
+        _attach_receipt(run, row.call_execution, receipt_status="passed", turns=2)
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.content
+    report = api_client.get(
+        f"/simulate/v3/shared-runs/{create_resp.json()['token']}/"
+    ).json()
+    assert SharedRunReportResponseSerializer(data=report).is_valid(), report
+
+    serialized = json.dumps(report)
+    for secret in (
+        "PRIVATE_SCENARIO_META_DESCRIPTION",
+        "PRIVATE_SCENARIO_META_SUMMARY",
+        "PRIVATE_SCENARIO_EVIDENCE_TITLE",
+        "PRIVATE_SCENARIO_EVIDENCE_DESC",
+        "PRIVATE_CALL_META_DESCRIPTION",
+        "PRIVATE_CALL_META_SUMMARY",
+        "PRIVATE_CALL_EVIDENCE_TITLE",
+        "PRIVATE_CALL_EVIDENCE_SUMMARY",
+        "PRIVATE_SAFE_CALL_DESCRIPTION",
+    ):
+        assert secret not in serialized
+
+    names_by_call = {
+        row["call_execution_id"]: row["scenario_name"] for row in report["trials"]
+    }
+    assert names_by_call[str(leaky_exec.call_execution_id)] == "evidence-5c9e632b011d"
+    assert (
+        names_by_call[str(safe_exec.call_execution_id)] == "Public Refund Policy Check"
+    )
+
+
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_scenario_name_precedence_matches_across_results_live_view_and_shared_report(
+    auth_client, api_client, user, workspace
+):
+    from simulate.models import HostedHarnessScenario
+    from simulate.selectors.live_run import build_live_run_snapshot
+    from simulate.services.run_results_v3 import build_call_rows
+
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("edited-script-case", "suite-placeholder-case"),
+        job_state=HostedHarnessJob.State.COMPLETED,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("source_scenario", "call_execution", "call_execution__scenario")
+        .order_by("execution_key")
+    )
+    by_key = {row.source_scenario.scenario_key: row for row in executions}
+    script_exec = by_key["edited-script-case"]
+    dataset_exec = by_key["suite-placeholder-case"]
+
+    edited_script_scenario = Scenarios.objects.create(
+        name="Edited Per-Call Refund Title",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    CallExecution.no_workspace_objects.filter(id=script_exec.call_execution_id).update(
+        scenario=edited_script_scenario
+    )
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=script_exec.source_scenario_id
+    ).update(name="Original Suite Refund Title")
+
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=dataset_exec.source_scenario_id
+    ).update(name="Authoritative Suite Scenario Title")
+    Scenarios.no_workspace_objects.filter(
+        id=dataset_exec.call_execution.scenario_id
+    ).update(
+        name="Suite Placeholder Name",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+    )
+
+    for row in executions:
+        _attach_receipt(run, row.call_execution, receipt_status="passed", turns=2)
+
+    test_execution = TestExecution.no_workspace_objects.get(id=run.test_execution_id)
+    calls = list(
+        CallExecution.no_workspace_objects.filter(
+            test_execution=test_execution
+        ).select_related("scenario")
+    )
+    results_rows, _ = build_call_rows(test_execution, calls)
+    results_by_id = {row["id"]: row["scenario"] for row in results_rows}
+
+    live_snapshot = build_live_run_snapshot(test_execution)
+    live_by_id = {
+        row["call_execution_id"]: row["scenario_name"]
+        for row in live_snapshot["trials"]
+    }
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.content
+    shared_report = api_client.get(
+        f"/simulate/v3/shared-runs/{create_resp.json()['token']}/"
+    ).json()
+    share_by_id = {
+        row["call_execution_id"]: row["scenario_name"]
+        for row in shared_report["trials"]
+    }
+
+    script_call_id = str(script_exec.call_execution_id)
+    dataset_call_id = str(dataset_exec.call_execution_id)
+
+    assert results_by_id[script_call_id] == "Edited Per-Call Refund Title"
+    assert live_by_id[script_call_id] == "Edited Per-Call Refund Title"
+    assert share_by_id[script_call_id] == "Edited Per-Call Refund Title"
+
+    assert results_by_id[dataset_call_id] == "Authoritative Suite Scenario Title"
+    assert live_by_id[dataset_call_id] == "Authoritative Suite Scenario Title"
+    assert share_by_id[dataset_call_id] == "Authoritative Suite Scenario Title"

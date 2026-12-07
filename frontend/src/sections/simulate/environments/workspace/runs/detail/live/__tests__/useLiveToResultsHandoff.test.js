@@ -589,4 +589,42 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
       }),
     ).toBeNull();
   });
+
+  it("projects finishedOnly scenarioStatusCounts from run-wide server totals instead of collapsing to the current page", () => {
+    const projected = projectFinishedOnlyRunCalls({
+      tasks: [
+        { id: "c1", status: "passed", scenarioResult: "passed" },
+        { id: "c2", status: "failed", scenarioResult: "failed" },
+        { id: "c3", status: "cancelled", scenarioResult: "not_scored" },
+        { id: "c4", status: "running", scenarioResult: "running" },
+      ],
+      groups: [],
+      count: 98,
+      statusCounts: { passed: 60, failed: 12, inconclusive: 8, running: 15, cancelled: 3 },
+      scenarioStatusCounts: {
+        passed: 60,
+        failed: 12,
+        flaky: 3,
+        not_scored: 8,
+        running: 15,
+      },
+      totalPages: 2,
+      pageSize: 50,
+      trials: [
+        { call_execution_id: "c1", state: LIVE_TRIAL_STATE.DONE },
+        { call_execution_id: "c2", state: LIVE_TRIAL_STATE.DONE },
+        { call_execution_id: "c3", state: LIVE_TRIAL_STATE.INTERRUPTED },
+        { call_execution_id: "c4", state: LIVE_TRIAL_STATE.INTERRUPTED },
+      ],
+      serverFinishedFiltered: false,
+    });
+
+    expect(projected.tasks.map((task) => task.id)).toEqual(["c1", "c2"]);
+    expect(projected.scenarioStatusCounts).toEqual({
+      passed: 60,
+      failed: 12,
+      flaky: 3,
+      not_scored: 7,
+    });
+  });
 });

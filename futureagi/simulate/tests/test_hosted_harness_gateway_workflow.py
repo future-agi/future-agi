@@ -592,3 +592,60 @@ async def test_legacy_dev_histories_replay_without_nondeterminism(
             history_b = await handle.fetch_history()
 
     await replayer.replay_workflow(history_b)
+
+
+@pytest.mark.asyncio
+async def test_legacy_dev_history_ignores_mixed_version_poll_cancel_requested(
+    temporal_test_server_options,
+):
+    class MixedVersionActivities:
+        def __init__(self) -> None:
+            self.poll_calls = 0
+
+        @activity.defn(name="launch_hosted_harness_job")
+        async def launch(
+            self, _: HostedHarnessGatewayInput
+        ) -> HostedHarnessLaunchOutput:
+            return HostedHarnessLaunchOutput(attempt_id="attempt-mixed")
+
+        @activity.defn(name="poll_hosted_harness_attempt")
+        async def poll(self, _: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
+            self.poll_calls += 1
+            if self.poll_calls == 1:
+                return HostedHarnessPollOutput(
+                    done=False, state="running", cancel_requested=True
+                )
+            return HostedHarnessPollOutput(done=True, state="completed")
+
+    acts = MixedVersionActivities()
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyDevGatewayWorkflow],
+            activities=[acts.launch, acts.poll],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _LegacyDevGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-legacy-mixed-poll-cancel",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=4,
+                ),
+                id=f"legacy-mixed-poll-cancel-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await asyncio.wait_for(handle.result(), timeout=30)
+            assert result.state == "completed"
+            history = await handle.fetch_history()
+
+    replayer = Replayer(
+        workflows=[HostedHarnessGatewayWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+    await replayer.replay_workflow(history)

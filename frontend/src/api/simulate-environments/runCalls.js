@@ -125,11 +125,10 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    // A scenario row (`rows=scenarios`) stands for every trial, so omit plain
-    // `Trial N` unless a retried attempt (`attemptNumber > 1`) distinguishes it.
+    // A scenario row (`rows=scenarios`) stands for every trial, so keep its
+    // name plain; show `Trial N` / `attempt M` only on call or trial rows.
     scenario:
-      trialAttemptLabel &&
-      (!row?.scenario_result || (attemptNumber != null && attemptNumber > 1))
+      trialAttemptLabel && !row?.scenario_result
         ? `${scenarioName} · ${trialAttemptLabel}`
         : scenarioName,
     sourceScenario: scenarioName,
@@ -413,6 +412,8 @@ export function toScenarioRows(data) {
       ...(calls.get(firstId) ?? {}),
       ...Object.fromEntries(figures),
       id: firstId,
+      trial_index: null,
+      attempt_number: null,
       scenario_result: scenario.result,
       trials_passed: scenario.trials_passed,
       trials_run: scenario.trials_total,

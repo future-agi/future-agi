@@ -6,7 +6,7 @@ platform backend, Temporal runner workers, and the Agent Learning Kit (ALK)
 hosted sandbox runtime.
 
 > **Runbook status:** Grounded in the merged Simulation Live View implementation
-> on `feat/live-view` (migrations `0156`..`0163`, `api_contracts/harness/live-view.md`,
+> on `feat/live-view` (migrations `0157`..`0164`, `api_contracts/harness/live-view.md`,
 > and `api_contracts/harness/outbound-channels.md` v1.4). Every migration filename,
 > column/table name, Python helper, Redis cache prefix, close code, Temporal schedule,
 > and structured log event in this runbook is verified against HEAD.
@@ -61,7 +61,7 @@ green.
 
 ### Gate G2 — Production Backend Ingestion Readiness (`LV-B1`)
 
-- [ ] Additive Live View migrations (`0156`..`0163`) applied cleanly in **both US and EU production**:
+- [ ] Additive Live View migrations (`0157`..`0164`) applied cleanly in **both US and EU production**:
       - `futureagi/simulate/migrations/0157_live_view_event_ingestion.py`:
         - `simulate_hosted_harness_attempt.last_guest_event_at` (`TIMESTAMPTZ NULL`)
         - `simulate_hosted_harness_event.live_seq` (`BIGINT NULL`, no `CHECK` constraint so `ADD COLUMN` is metadata-only)
@@ -73,17 +73,19 @@ green.
       - `futureagi/simulate/migrations/0162_run_stop_record.py` (`simulate_run_stop_record`)
       - `futureagi/simulate/migrations/0163_simulation_run_share_link.py` (`simulate_run_share_link`)
       - `futureagi/simulate/migrations/0164_hosted_harness_attempt_uploaded_tool_traces.py`
-      - **Concurrent index recovery (`0157`/`0160`):** `0157` creates three indexes in one `atomic = False` migration and Django records the migration only after all three complete. An interruption after the first or second index completes leaves already-finished `VALID` indexes (not only `INVALID` ones) that fail a rerun with `relation already exists`. Before rerunning `migrate` after any interrupted `0157` run, drop all three `0157` index names whether valid or invalid:
+      - **Concurrent index recovery (`0158`/`0161`):** `0158` creates three indexes in one `atomic = False` migration and Django records the migration only after all three complete. An interruption after the first or second index completes leaves already-finished `VALID` indexes (not only `INVALID` ones) that fail a rerun with `relation already exists`. Before rerunning `migrate` after any interrupted `0158` run, drop all three `0158` index names whether valid or invalid:
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_live_seq";`
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_attempt_scen_lseq";`
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hevent_prunable_created";`
-        Similarly, after any interrupted `0160` run, drop its index whether valid or invalid before rerunning `migrate`:
+        Similarly, after any interrupted `0161` run, drop its index whether valid or invalid before rerunning `migrate`:
         `DROP INDEX CONCURRENTLY IF EXISTS "idx_hjob_run_group";`
-      - **Migration renumbering recovery (`0154`..`0161` -> `0156`..`0163`, preview/staging DBs only):**
-        No production database (US or EU) ever applied the earlier PR migration numbers (`0154_live_view_event_ingestion`..`0161_hosted_harness_attempt_uploaded_tool_traces`). On any preview, local, or staging database that ran an earlier PR build before `dev` merged `0154_agent_version_skill` and `0155_agent_epoch_constraints`, Django will treat `0156`..`0163` as unapplied and fail with `already exists`. Recover as follows:
+      - **Migration renumbering recovery (`0154`..`0161` or `0156`..`0163` -> `0157`..`0164`, preview/staging/local DBs only):**
+        No production database (US or EU) ever applied the earlier PR migration numbers. On any preview, local, or staging database that ran an earlier PR build — either a round-1..3 build (`0154_live_view_event_ingestion`..`0161_hosted_harness_attempt_uploaded_tool_traces`, before `dev` merged `0154_agent_version_skill`, `0155_agent_epoch_constraints`, and `0156_harness_image_world_inspection`) or a round-4 build (`0156_live_view_event_ingestion`..`0163_hosted_harness_attempt_uploaded_tool_traces`, before `dev` merged `0156_harness_image_world_inspection`) — Django will treat `0157`..`0164` as unapplied and fail with `already exists`. Always match `django_migrations` rows by **exact full migration `name`** (e.g. `WHERE app = 'simulate' AND name IN (...)`), **NEVER by numeric prefix**, so `dev`'s `0154_agent_version_skill`, `0155_agent_epoch_constraints`, and `0156_harness_image_world_inspection` rows are never touched. Recover as follows:
         1. Check `SELECT name FROM django_migrations WHERE app = 'simulate' AND name >= '0154_' ORDER BY name;` and verify all Live View columns/tables/indexes are already present via [Query 2.1](#query-21-post-g2-schema-verification-us-and-eu-prod).
-        2. Apply `dev`'s `0154_agent_version_skill`, `0155_agent_epoch_constraints`, and `0156_harness_image_world_inspection` first if not already present (`uv run python manage.py migrate simulate 0156`), then in one transaction either rename the eight old `django_migrations` rows to their new names (`0154_live_view_event_ingestion` -> `0157_live_view_event_ingestion`, `0155_hosted_harness_event_live_indexes` -> `0158_hosted_harness_event_live_indexes`, `0156_call_execution_snapshot_customer_call_id` -> `0159_call_execution_snapshot_customer_call_id`, `0157_simulation_run_group` -> `0160_simulation_run_group`, `0158_hostedharnessjob_run_group_index` -> `0161_hostedharnessjob_run_group_index`, `0159_run_stop_record` -> `0162_run_stop_record`, `0160_simulation_run_share_link` -> `0163_simulation_run_share_link`, `0161_hosted_harness_attempt_uploaded_tool_traces` -> `0164_hosted_harness_attempt_uploaded_tool_traces`), or delete those eight orphaned old rows and run `uv run python manage.py migrate simulate 0164 --fake` after confirming the schema matches.
-        3. Verify `uv run python manage.py showmigrations simulate` shows `0154_agent_version_skill` through `0164_hosted_harness_attempt_uploaded_tool_traces` all marked `[X]` with no orphaned old names remaining.
+        2. Apply `dev`'s `0154_agent_version_skill`, `0155_agent_epoch_constraints`, and `0156_harness_image_world_inspection` first if not already present (`uv run python manage.py migrate simulate 0156_harness_image_world_inspection`). Then, in one transaction matching **exact full `name` values only** (`WHERE app = 'simulate' AND name = ...` or `name IN (...)`), either rename the eight old Live View `django_migrations` rows to `0157`..`0164` using the applicable mapping below, or delete only those exact eight orphaned Live View rows and run `uv run python manage.py migrate simulate 0164_hosted_harness_attempt_uploaded_tool_traces --fake` after confirming the schema matches:
+           - **Round-1..3 builds (`0154`..`0161` -> `0157`..`0164`):** `0154_live_view_event_ingestion` -> `0157_live_view_event_ingestion`, `0155_hosted_harness_event_live_indexes` -> `0158_hosted_harness_event_live_indexes`, `0156_call_execution_snapshot_customer_call_id` -> `0159_call_execution_snapshot_customer_call_id`, `0157_simulation_run_group` -> `0160_simulation_run_group`, `0158_hostedharnessjob_run_group_index` -> `0161_hostedharnessjob_run_group_index`, `0159_run_stop_record` -> `0162_run_stop_record`, `0160_simulation_run_share_link` -> `0163_simulation_run_share_link`, `0161_hosted_harness_attempt_uploaded_tool_traces` -> `0164_hosted_harness_attempt_uploaded_tool_traces`.
+           - **Round-4 builds (`0156`..`0163` -> `0157`..`0164`):** `0156_live_view_event_ingestion` -> `0157_live_view_event_ingestion`, `0157_hosted_harness_event_live_indexes` -> `0158_hosted_harness_event_live_indexes`, `0158_call_execution_snapshot_customer_call_id` -> `0159_call_execution_snapshot_customer_call_id`, `0159_simulation_run_group` -> `0160_simulation_run_group`, `0160_hostedharnessjob_run_group_index` -> `0161_hostedharnessjob_run_group_index`, `0161_run_stop_record` -> `0162_run_stop_record`, `0162_simulation_run_share_link` -> `0163_simulation_run_share_link`, `0163_hosted_harness_attempt_uploaded_tool_traces` -> `0164_hosted_harness_attempt_uploaded_tool_traces`.
+        3. Verify `uv run python manage.py showmigrations simulate` shows `0154_agent_version_skill`, `0155_agent_epoch_constraints`, `0156_harness_image_world_inspection`, and `0157_live_view_event_ingestion` through `0164_hosted_harness_attempt_uploaded_tool_traces` all marked `[X]` with no orphaned old names remaining.
 - [ ] Event ingestion allow-list (`_EVENT_TYPES` in
       `futureagi/simulate/services/hosted_harness_ingestion.py`) accepts all six
       v1.4 event types (`heartbeat`, `scenario_turn`, `scenario_grading`,
@@ -778,7 +780,7 @@ or security containment event.
 2. **Roll web and ASGI/WebSocket deployments** so Django reloads settings on all
    pods.
 3. **Why zero DB rollback is needed:**
-   - All Live View migrations (`0156`..`0163`)
+   - All Live View migrations (`0157`..`0164`)
      are additive/nullable or defaulted.
    - Active runs keep executing and sealing result receipts normally; receipts
      remain the authoritative source for verdicts, evaluations, and billing.

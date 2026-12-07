@@ -353,7 +353,7 @@ export function TraceCell({
     case "scenario":
       return (
         <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
-          <Box sx={clampSx}>{t.scenario || "-"}</Box>
+          <Box sx={clampSx}>{t.sourceScenario || t.scenario || "-"}</Box>
         </TableCell>
       );
     case "situation":

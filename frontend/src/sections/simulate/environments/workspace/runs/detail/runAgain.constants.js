@@ -10,12 +10,10 @@ export const RUN_AGAIN_COPY = Object.freeze({
   flakyLabel: (count) =>
     count > 0 ? `Re-run flaky (${count})` : "Re-run flaky",
   failedHint: Object.freeze({
-    untickable: "This run can only be re-run in full",
     none: "No failed scenarios in this run",
     ready: "Re-run only the scenarios that failed",
   }),
   flakyHint: Object.freeze({
-    untickable: "This run can only be re-run in full",
     needsTrials: "Needs repeat trials to detect flaky scenarios",
     none: "No flaky scenarios in this run",
     ready: "Re-run scenarios with mixed trial results",

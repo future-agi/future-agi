@@ -92,6 +92,7 @@ vi.mock("src/api/simulate-environments/fixRuns", () => ({
 
 vi.mock("src/api/simulate-environments/runAnalytics", () => ({
   exportRunResults: vi.fn(),
+  useRunReliability: () => ({ data: null }),
 }));
 
 vi.mock("src/api/simulate-environments/rerunScenarios", () => ({

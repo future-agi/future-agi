@@ -46,7 +46,6 @@ export interface RunAgainMenuProps {
   canRun: boolean;
   finished?: boolean;
   runStarting?: boolean;
-  hasTickableCalls?: boolean | null;
   trials?: number;
   scenarioIds?: string[];
   statsFailed?: number;
@@ -82,7 +81,6 @@ export default function RunAgainMenu({
   canRun,
   finished = true,
   runStarting = false,
-  hasTickableCalls = null,
   trials = 1,
   scenarioIds,
   statsFailed,
@@ -138,19 +136,16 @@ export default function RunAgainMenu({
       : 0;
   const flakyTrials = flakyTrialsOf(trials);
 
-  const untickable = hasTickableCalls === false;
-  const failedDisabled = untickable || failedCount === 0;
-  const flakyDisabled = untickable || flakyCount === 0;
+  const failedDisabled = failedCount === 0;
+  const flakyDisabled = flakyCount === 0;
 
-  const failedHint = untickable
-    ? RUN_AGAIN_COPY.failedHint.untickable
-    : failedCount === 0
+  const failedHint =
+    failedCount === 0
       ? RUN_AGAIN_COPY.failedHint.none
       : RUN_AGAIN_COPY.failedHint.ready;
 
-  const flakyHint = untickable
-    ? RUN_AGAIN_COPY.flakyHint.untickable
-    : flakyCount === 0
+  const flakyHint =
+    flakyCount === 0
       ? trials < 2
         ? RUN_AGAIN_COPY.flakyHint.needsTrials
         : RUN_AGAIN_COPY.flakyHint.none

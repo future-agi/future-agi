@@ -357,7 +357,7 @@ class HostedHarnessGatewayWorkflow:
                         timedelta(seconds=15), interruptible=live_view_cancel
                     )
                     continue
-                if outcome.cancel_requested:
+                if live_view_cancel and outcome.cancel_requested:
                     self.cancel_requested = True
                     continue
                 if outcome.done:

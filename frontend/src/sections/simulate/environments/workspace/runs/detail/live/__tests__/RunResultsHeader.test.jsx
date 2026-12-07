@@ -460,4 +460,63 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     const sublineTrailing = screen.getByTestId("run-results-subline-trailing");
     expect(sublineTrailing).toHaveStyle({ flexShrink: "0" });
   });
+
+  it("uses reliability.scenario_pass_rate on multi-trial runs when scenario_result_counts is present and falls back to trial pass rate when absent", async () => {
+    const user = userEvent.setup();
+    const multiTrialRun = buildRun({
+      counts: {
+        total: 12,
+        queued: 0,
+        running: 0,
+        grading: 0,
+        done: 12,
+        passed: 9,
+        failed: 3,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+      },
+    });
+    const reliability = {
+      k: 3,
+      scenario_pass_rate: 50,
+      scenario_result_counts: {
+        passed: 2,
+        failed: 1,
+        flaky: 1,
+        not_scored: 0,
+        scored: 4,
+      },
+      trials_passed: 9,
+      trials_evaluated: 12,
+    };
+
+    const { rerender } = renderHeader(
+      {
+        run: multiTrialRun,
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        reliability,
+      },
+      queryClient,
+    );
+
+    // 9/12 trials passed (75%), but only 2/4 scenarios passed all 3 trials (50%).
+    const passRateChip = screen.getByTestId("run-results-pass-rate");
+    expect(passRateChip).toHaveTextContent("50% passed");
+    await user.hover(passRateChip);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("2 of 4 scenarios passed all 3 trials");
+
+    // Without scenario_result_counts, falls back to trial-level pass rate (75%).
+    rerender(
+      createElement(RunResultsHeader, {
+        run: multiTrialRun,
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        reliability: { k: 3, scenario_pass_rate: null, scenario_result_counts: null },
+      }),
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "75% passed",
+    );
+  });
 });

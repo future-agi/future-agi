@@ -276,15 +276,15 @@ test(
         });
         const resultsTableAfterRetry = page.getByRole('table').first();
         await expect(
-          resultsTableAfterRetry
-            .getByText(`${seeded.scenarioNames[1]} · Trial 1 · attempt 2`, { exact: false })
-            .first(),
+          resultsTableAfterRetry.getByText(seeded.scenarioNames[1], { exact: false }).first(),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await expect(
-          resultsTableAfterRetry.getByText(`${seeded.scenarioNames[0]} · Trial 1 · attempt 2`, {
-            exact: false,
-          }),
+          resultsTableAfterRetry.getByText(/Trial 1 · attempt 2/i),
         ).toHaveCount(0);
+        const retriedTrialAfter = completedAfterRetry.trials.find(
+          (trial) => trial.scenario_key !== finishedBefore!.scenario_key,
+        );
+        expect(retriedTrialAfter?.attempt_number).toBe(2);
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-resumed-completed');
 
         const finishedAfter = completedAfterRetry.trials.find(

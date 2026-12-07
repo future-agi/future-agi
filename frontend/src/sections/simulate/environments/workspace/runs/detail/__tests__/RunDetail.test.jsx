@@ -256,15 +256,12 @@ const TABLE_QUERY = {
   groupBy: "goal",
 };
 
-// Whether the stubbed table reports a call that can be ticked for a re-run.
-let stubTickable = true;
 // The stubbed table's calls-request error, as it reports it up.
 let stubLoadError = null;
 
 // The per-call table owns its own network hook, so stub it to a marker that
 // reports its query, can open a call, and shows which call/page it follows.
 function RunTraceTableStub({
-  onTickableChange,
   onLoadErrorChange,
   onOpenCall,
   onQueryChange,
@@ -282,9 +279,6 @@ function RunTraceTableStub({
     onQueryChange?.(TABLE_QUERY);
     return () => onQueryChange?.(null);
   }, [onQueryChange]);
-  useEffect(() => {
-    onTickableChange?.(stubTickable);
-  }, [onTickableChange]);
   useEffect(() => {
     onLoadErrorChange?.(stubLoadError);
   }, [onLoadErrorChange]);
@@ -323,7 +317,6 @@ function RunTraceTableStub({
   );
 }
 RunTraceTableStub.propTypes = {
-  onTickableChange: PropTypes.func,
   onLoadErrorChange: PropTypes.func,
   initialFilters: PropTypes.object,
   onOpenCall: PropTypes.func,
@@ -1032,7 +1025,6 @@ describe("RunDetail", () => {
   });
 
   it("offers no Re-run or Debug failures on a fix's check run", () => {
-    stubTickable = false;
     const fixRun = { id: "fix-1", label: "c2-target" };
     useRunDetail.mockReturnValue({
       identity: { ...IDENTITY, fixRun },
@@ -1045,7 +1037,6 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("button", { name: "rerun ticked" })).toBeNull();
     expect(screen.queryByText("rerun-in-run")).toBeNull();
     expect(screen.queryByRole("button", { name: "Debug failures" })).toBeNull();
-    stubTickable = true;
   });
 
   it("shows Cancelling in the header while a stopped run winds down", () => {
@@ -1610,7 +1601,6 @@ describe("RunDetail", () => {
   });
 
   it("re-runs the whole run from the header", async () => {
-    stubTickable = false;
     const user = userEvent.setup();
     const onStartRun = vi.fn();
     useRunDetail.mockReturnValue({
@@ -1628,11 +1618,9 @@ describe("RunDetail", () => {
         suite: undefined,
       },
     });
-    stubTickable = true;
   });
 
   it("re-runs with the versions the run was pinned to pre-selected", async () => {
-    stubTickable = false;
     const user = userEvent.setup();
     const onStartRun = vi.fn();
     useRunDetail.mockReturnValue({
@@ -1651,11 +1639,9 @@ describe("RunDetail", () => {
     expect(onStartRun).toHaveBeenCalledWith(["scenario-a", "scenario-b"], 3, {
       initialPicks: { agent: "a4", environment: "e1", suite: "s2" },
     });
-    stubTickable = true;
   });
 
   it("re-runs a split run on its split", async () => {
-    stubTickable = false;
     const user = userEvent.setup();
     const onStartRun = vi.fn();
     useRunDetail.mockReturnValue({
@@ -1677,7 +1663,6 @@ describe("RunDetail", () => {
       suite: "s2",
       split: "test",
     });
-    stubTickable = true;
   });
 
   it("opens ticked calls of a split run on All scenarios, the split still offered", async () => {
@@ -1813,7 +1798,6 @@ describe("RunDetail", () => {
   });
 
   it("keeps the header Run again off while a run is starting", () => {
-    stubTickable = false;
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
       stats: STATS,
@@ -1822,7 +1806,6 @@ describe("RunDetail", () => {
     renderDetail({ onStartRun: vi.fn(), runStarting: true });
 
     expect(screen.getByRole("button", { name: /Run again/ })).toBeDisabled();
-    stubTickable = true;
   });
 
   it("does not invent a critical-failure classification", () => {

@@ -1158,4 +1158,58 @@ describe("toScenarioRows", () => {
       not_scored: 0,
     });
   });
+
+  it("keeps scenario rows plain even when trial 1 was retried on attempt 2, while call rows keep Trial N · attempt M", () => {
+    const scenarioData = {
+      rows: "scenarios",
+      results: [
+        {
+          id: "c1",
+          outcome: "passed",
+          scenario: "Refuse expired refund request",
+          source_scenario_key: "case-004",
+          trial_index: 1,
+          attempt_number: 2,
+          evaluations: [],
+        },
+        {
+          id: "c2",
+          outcome: "failed",
+          scenario: "Refuse expired refund request",
+          source_scenario_key: "case-004",
+          trial_index: 2,
+          attempt_number: 1,
+          evaluations: [],
+        },
+      ],
+      scenarios: [
+        {
+          scenario_key: "case-004",
+          result: "flaky",
+          trials_passed: 1,
+          trials_total: 2,
+          trials: [
+            { trial_index: 1, call_execution_id: "c1", outcome: "passed" },
+            { trial_index: 2, call_execution_id: "c2", outcome: "failed" },
+          ],
+          metrics: {},
+        },
+      ],
+      groups: [],
+      result_counts: { passed: 0, flaky: 1, failed: 0, not_scored: 0 },
+    };
+
+    const scenarioTask = mapCallRow(toScenarioRows(scenarioData).results[0], []);
+    expect(scenarioTask.scenario).toBe("Refuse expired refund request");
+    expect(scenarioTask.sourceScenario).toBe("Refuse expired refund request");
+    expect(scenarioTask.trialIndex).toBeNull();
+    expect(scenarioTask.attemptNumber).toBeNull();
+
+    const callTask = mapCallRow(scenarioData.results[0], []);
+    expect(callTask.scenario).toBe(
+      "Refuse expired refund request · Trial 1 · attempt 2",
+    );
+    expect(callTask.sourceScenario).toBe("Refuse expired refund request");
+    expect(callTask.attemptNumber).toBe(2);
+  });
 });

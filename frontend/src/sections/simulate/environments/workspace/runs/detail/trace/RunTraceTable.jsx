@@ -633,28 +633,17 @@ export default function RunTraceTable({
         totalPages: rawTotalPages,
       };
     }
-    const next = projectFinishedOnlyRunCalls({
+    return projectFinishedOnlyRunCalls({
       tasks: rawTasks,
       groups: rawGroups,
       count: rawCount,
       statusCounts: rawServerStatusCounts,
+      scenarioStatusCounts: rawScenarioStatusCounts,
       totalPages: rawTotalPages,
       pageSize: PAGE_SIZE,
       trials: liveTrials ?? [],
       serverFinishedFiltered,
     });
-    let nextScenarioStatusCounts = rawScenarioStatusCounts;
-    if (
-      rawScenarioStatusCounts != null &&
-      (!serverFinishedFiltered || next.tasks.length !== rawTasks.length)
-    ) {
-      nextScenarioStatusCounts = next.tasks.reduce((acc, task) => {
-        const key = task.scenarioResult;
-        if (key) acc[key] = (acc[key] ?? 0) + 1;
-        return acc;
-      }, {});
-    }
-    return { ...next, scenarioStatusCounts: nextScenarioStatusCounts };
   }, [
     emptyFinishedScope,
     finishedOnly,

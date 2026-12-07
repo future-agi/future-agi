@@ -24,13 +24,11 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
-    Scenarios,
     SimulateEvalConfig,
     TestExecution,
 )
 from simulate.selectors.live_run_status import (
-    is_machine_scenario_name,
-    resolve_human_scenario_name,
+    resolve_call_scenario_name,
 )
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.services.call_provider import (
@@ -624,24 +622,15 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
     scenario_name = call.scenario.name
     if harness_scenario is not None:
         suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
-        is_suite_placeholder = (
-            call.scenario.scenario_type == Scenarios.ScenarioTypes.DATASET
-            or call.scenario.dataset_id is not None
-        )
-        preferred_name = (
-            harness_scenario.name or None
-            if is_suite_placeholder
-            or not call.scenario.name
-            or is_machine_scenario_name(call.scenario.name)
-            else call.scenario.name
-        )
-        scenario_name = resolve_human_scenario_name(
-            raw_name=preferred_name,
+        scenario_name = resolve_call_scenario_name(
+            source_scenario_name=harness_scenario.name or None,
+            call_scenario_name=call.scenario.name,
+            call_scenario_type=call.scenario.scenario_type,
+            call_scenario_dataset_id=call.scenario.dataset_id,
             scenario_key=(
                 harness_scenario.scenario_key
                 or str(metadata.get("harness_scenario_key") or "")
             ),
-            fallback_name=None if is_suite_placeholder else call.scenario.name,
             suite_doc=suite_doc,
             scenario_metadata=sources.scenario_metadata,
             call_metadata=metadata,

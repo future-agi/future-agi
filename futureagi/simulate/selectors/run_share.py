@@ -34,12 +34,10 @@ from simulate.models import (
 from simulate.selectors.live_run_status import (
     derive_canceled_live_run_status,
     fallback_transcript_turn_counts,
+    resolve_call_scenario_name,
     resolve_call_turn_count,
 )
-from simulate.selectors.run_resume import (
-    _pinned_scenario_docs,
-    resolve_human_scenario_name,
-)
+from simulate.selectors.run_resume import _pinned_scenario_docs
 from simulate.selectors.runs import user_runs
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.services.harness_cancel import (
@@ -810,10 +808,20 @@ def _build_shared_report_in_context(
             if source_scenario is not None
             else str(metadata.get("harness_scenario_key") or "")
         )
-        scenario_name = resolve_human_scenario_name(
-            raw_name=source_scenario.name if source_scenario is not None else None,
+        scenario_name = resolve_call_scenario_name(
+            source_scenario_name=(
+                source_scenario.name if source_scenario is not None else None
+            ),
+            call_scenario_name=call.scenario.name
+            if call.scenario is not None
+            else None,
+            call_scenario_type=(
+                call.scenario.scenario_type if call.scenario is not None else None
+            ),
+            call_scenario_dataset_id=(
+                call.scenario.dataset_id if call.scenario is not None else None
+            ),
             scenario_key=scenario_key,
-            fallback_name=call.scenario.name if call.scenario is not None else None,
             suite_doc=pinned_docs.get(authored_key) or pinned_docs.get(scenario_key),
             scenario_metadata=(
                 call.scenario.metadata
@@ -822,6 +830,7 @@ def _build_shared_report_in_context(
                 else None
             ),
             call_metadata=metadata,
+            allow_description_fallback=False,
         )
         scenario_id = (
             str(source_scenario.id)

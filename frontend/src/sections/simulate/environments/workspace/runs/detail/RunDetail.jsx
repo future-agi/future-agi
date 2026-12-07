@@ -30,7 +30,10 @@ import {
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
 import { runSummaryKey } from "src/api/simulate-environments/runCalls";
-import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
+import {
+  exportRunResults,
+  useRunReliability,
+} from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
   compareRunsKeyPrefix,
@@ -404,6 +407,9 @@ export default function RunDetail({
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
+  const { data: runReliability } = useRunReliability(executionId, {
+    enabled: showLiveResultsHeader && !!identity && !live,
+  });
   const showLiveView =
     liveSnapshotActive ||
     (liveSnapshotPending && (!identity || live || isStaleLiveRun));
@@ -780,6 +786,7 @@ export default function RunDetail({
             trials={matchedLiveTrials}
             envName={env?.name}
             onBack={back}
+            reliability={runReliability ?? null}
             reliabilitySlot={
               <ReliabilityHeadline
                 executionId={executionId}

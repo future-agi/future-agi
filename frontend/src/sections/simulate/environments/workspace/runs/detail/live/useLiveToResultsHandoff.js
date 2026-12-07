@@ -290,6 +290,7 @@ export function projectFinishedOnlyRunCalls({
   groups = EMPTY_LIST,
   count = 0,
   statusCounts = {},
+  scenarioStatusCounts = null,
   totalPages = 1,
   pageSize = 50,
   trials = EMPTY_LIST,
@@ -377,6 +378,34 @@ export function projectFinishedOnlyRunCalls({
     }
   }
 
+  let filteredScenarioStatusCounts = null;
+  if (scenarioStatusCounts && typeof scenarioStatusCounts === "object") {
+    filteredScenarioStatusCounts = {};
+    for (const [bucketKey, bucketValue] of Object.entries(
+      scenarioStatusCounts,
+    )) {
+      if (!NON_FINISHED_STATUS_COUNT_KEYS.has(bucketKey)) {
+        filteredScenarioStatusCounts[bucketKey] = Number(bucketValue) || 0;
+      }
+    }
+    for (const droppedTask of droppedTasks) {
+      const droppedResult = String(
+        droppedTask?.scenarioResult ?? droppedTask?.scenario_result ?? "",
+      ).toLowerCase();
+      if (
+        !droppedResult ||
+        NON_FINISHED_STATUS_COUNT_KEYS.has(droppedResult) ||
+        typeof filteredScenarioStatusCounts[droppedResult] !== "number"
+      ) {
+        continue;
+      }
+      filteredScenarioStatusCounts[droppedResult] = Math.max(
+        0,
+        filteredScenarioStatusCounts[droppedResult] - 1,
+      );
+    }
+  }
+
   const baseCount = Number(count) || 0;
   const baseTotalPages = Math.max(
     1,
@@ -405,17 +434,48 @@ export function projectFinishedOnlyRunCalls({
     groups: filteredGroups,
     count: filteredCount,
     statusCounts: filteredStatusCounts,
+    scenarioStatusCounts: filteredScenarioStatusCounts,
     totalPages: filteredTotalPages,
+  };
+}
+
+function applyScenarioPassRate(trialSummary, reliability) {
+  const scenarioCounts =
+    reliability?.scenario_result_counts &&
+    typeof reliability.scenario_result_counts === "object"
+      ? reliability.scenario_result_counts
+      : null;
+  if (!scenarioCounts) {
+    return trialSummary;
+  }
+  const scenarioScored = Number(scenarioCounts.scored) || 0;
+  const scenarioPassRate = reliability.scenario_pass_rate;
+  const hasScenarioPassRate =
+    scenarioScored > 0 &&
+    typeof scenarioPassRate === "number" &&
+    Number.isFinite(scenarioPassRate);
+  return {
+    ...trialSummary,
+    passRatePct: hasScenarioPassRate ? Math.round(scenarioPassRate) : null,
+    scenarioCounts,
+    passRateSource: "scenario",
   };
 }
 
 /**
  * Derives consistent results header counts and pass rate from run counts or trials.
+ * When scenario-level reliability counts are available, uses `scenario_pass_rate`
+ * so multi-trial runs match ReliabilityHeadline, the Runs list, and Compare.
  * Unfinished and unmeasured trials never penalize the agent pass rate.
  * @param {Object | null | undefined} run
  * @param {Array<Object>} trials
+ * @param {Object | null | undefined} [reliability]
  */
-export function deriveResultsSummary(run, trials = EMPTY_LIST) {
+export function deriveResultsSummary(
+  run,
+  trials = EMPTY_LIST,
+  reliability = null,
+) {
   const counts = run?.counts;
   if (counts && typeof counts === "object") {
     const passed = Number(counts.passed) || 0;
@@ -430,19 +490,22 @@ export function deriveResultsSummary(run, trials = EMPTY_LIST) {
     const requested = Number(counts.total) || 0;
     const scored = passed + failed;
     const unfinished = interrupted + notStarted;
-    return {
-      requested,
-      evaluated,
-      passed,
-      failed,
-      notScored,
-      interrupted,
-      notStarted,
-      unfinished,
-      scored,
-      passRatePct: scored > 0 ? Math.round((passed / scored) * 100) : null,
-      isPartial: requested > 0 && evaluated < requested,
-    };
+    return applyScenarioPassRate(
+      {
+        requested,
+        evaluated,
+        passed,
+        failed,
+        notScored,
+        interrupted,
+        notStarted,
+        unfinished,
+        scored,
+        passRatePct: scored > 0 ? Math.round((passed / scored) * 100) : null,
+        isPartial: requested > 0 && evaluated < requested,
+      },
+      reliability,
+    );
   }
 
   const { finishedTrials, interruptedTrials, notStartedTrials } =
@@ -468,19 +531,22 @@ export function deriveResultsSummary(run, trials = EMPTY_LIST) {
   const requested = Array.isArray(trials) ? trials.length : 0;
   const scored = passed + failed;
 
-  return {
-    requested,
-    evaluated,
-    passed,
-    failed,
-    notScored,
-    interrupted,
-    notStarted,
-    unfinished,
-    scored,
-    passRatePct: scored > 0 ? Math.round((passed / scored) * 100) : null,
-    isPartial: requested > 0 && evaluated < requested,
-  };
+  return applyScenarioPassRate(
+    {
+      requested,
+      evaluated,
+      passed,
+      failed,
+      notScored,
+      interrupted,
+      notStarted,
+      unfinished,
+      scored,
+      passRatePct: scored > 0 ? Math.round((passed / scored) * 100) : null,
+      isPartial: requested > 0 && evaluated < requested,
+    },
+    reliability,
+  );
 }
 
 /**

@@ -67,6 +67,7 @@ from simulate.selectors.live_run_status import (
     VOICE_AGENT_TURN_ROLES,
     derive_canceled_live_run_status,
     fallback_transcript_turn_counts,
+    resolve_call_scenario_name,
     resolve_call_turn_count,
 )
 from simulate.selectors.run_resume import (
@@ -75,7 +76,6 @@ from simulate.selectors.run_resume import (
     SETTLED_RUN_STATUSES,
     _pinned_scenario_docs,
     compute_retried_count,
-    resolve_human_scenario_name,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_cancel import (
@@ -1365,6 +1365,8 @@ def _load_trial_sources(
                 "call_execution__completed_at",
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
+                "call_execution__scenario__scenario_type",
+                "call_execution__scenario__dataset_id",
                 "call_execution__scenario__metadata",
                 "call_execution__conversation_metrics_data",
             )[:MAX_LIVE_VIEW_TRIALS]
@@ -1399,6 +1401,8 @@ def _load_trial_sources(
                 "call_execution__completed_at",
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
+                "call_execution__scenario__scenario_type",
+                "call_execution__scenario__dataset_id",
                 "call_execution__scenario__metadata",
                 "call_execution__conversation_metrics_data",
             )[:MAX_LIVE_VIEW_TRIALS]
@@ -1426,6 +1430,8 @@ def _load_trial_sources(
             "completed_at",
             "ended_reason",
             "scenario__name",
+            "scenario__scenario_type",
+            "scenario__dataset_id",
             "scenario__metadata",
             "conversation_metrics_data",
         )[:MAX_LIVE_VIEW_TRIALS]
@@ -1460,6 +1466,8 @@ def _trial_source_from_execution_row(
         call_completed_at,
         call_ended_reason,
         call_scenario_name,
+        call_scenario_type,
+        call_scenario_dataset_id,
         call_scenario_metadata,
         call_conversation_metrics_data,
     ) = row
@@ -1479,10 +1487,12 @@ def _trial_source_from_execution_row(
     suite_doc = (suite_docs_by_key or {}).get(source_scenario_key) or (
         suite_docs_by_key or {}
     ).get(execution_key)
-    scenario_name = resolve_human_scenario_name(
-        raw_name=source_scenario_name,
+    scenario_name = resolve_call_scenario_name(
+        source_scenario_name=source_scenario_name,
+        call_scenario_name=call_scenario_name if call_scenario_id else None,
+        call_scenario_type=call_scenario_type if call_scenario_id else None,
+        call_scenario_dataset_id=call_scenario_dataset_id if call_scenario_id else None,
         scenario_key=source_scenario_key,
-        fallback_name=call_scenario_name if call_scenario_id else None,
         suite_doc=suite_doc,
         scenario_metadata=call_scenario_metadata,
         call_metadata=call_metadata,
@@ -1529,6 +1539,8 @@ def _trial_source_from_registration_row(
         call_completed_at,
         call_ended_reason,
         call_scenario_name,
+        call_scenario_type,
+        call_scenario_dataset_id,
         call_scenario_metadata,
         call_conversation_metrics_data,
     ) = row
@@ -1545,10 +1557,12 @@ def _trial_source_from_registration_row(
         scenario_metadata=call_scenario_metadata,
         conversation_metrics_data=call_conversation_metrics_data,
     )
-    scenario_name = resolve_human_scenario_name(
-        raw_name=registration_name,
+    scenario_name = resolve_call_scenario_name(
+        source_scenario_name=registration_name,
+        call_scenario_name=call_scenario_name if call_scenario_id else None,
+        call_scenario_type=call_scenario_type if call_scenario_id else None,
+        call_scenario_dataset_id=call_scenario_dataset_id if call_scenario_id else None,
         scenario_key=registration_key,
-        fallback_name=call_scenario_name if call_scenario_id else None,
         suite_doc=(suite_docs_by_key or {}).get(registration_key),
         scenario_metadata=call_scenario_metadata,
         call_metadata=call_metadata,
@@ -1589,6 +1603,8 @@ def _trial_source_from_call_row(
         call_completed_at,
         call_ended_reason,
         call_scenario_name,
+        call_scenario_type,
+        call_scenario_dataset_id,
         call_scenario_metadata,
         call_conversation_metrics_data,
     ) = row
@@ -1607,8 +1623,11 @@ def _trial_source_from_call_row(
     )
     metadata = call_metadata if isinstance(call_metadata, Mapping) else {}
     scenario_key = str(metadata.get("harness_scenario_key") or call_id)[:255]
-    scenario_name = resolve_human_scenario_name(
-        raw_name=call_scenario_name if call_scenario_id else None,
+    scenario_name = resolve_call_scenario_name(
+        source_scenario_name=None,
+        call_scenario_name=call_scenario_name if call_scenario_id else None,
+        call_scenario_type=call_scenario_type if call_scenario_id else None,
+        call_scenario_dataset_id=call_scenario_dataset_id if call_scenario_id else None,
         scenario_key=scenario_key,
         suite_doc=(suite_docs_by_key or {}).get(scenario_key),
         scenario_metadata=call_scenario_metadata,
