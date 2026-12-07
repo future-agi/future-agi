@@ -1233,6 +1233,28 @@ class HarnessRunCreateSerializer(serializers.Serializer):
             "if one is configured; a value above the workspace maximum is refused."
         ),
     )
+    source_run_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Re-run this run of the environment (its test execution or run id) with"
+            " the versions it was pinned to. With `only`, the server picks its"
+            " scenarios; scenario_ids, trials and agent_version_id still win."
+        ),
+    )
+    only = serializers.ChoiceField(
+        choices=("failed", "flaky"),
+        required=False,
+        help_text="The source run's scenarios to re-run, by their result over all trials.",
+    )
+
+    def validate(self, attrs):
+        if ("only" in attrs) != ("source_run_id" in attrs):
+            raise serializers.ValidationError(
+                "source_run_id and only are given together."
+            )
+        # Absent trials re-run the source run's count; the field default cannot tell.
+        attrs["trials_given"] = "trials" in self.initial_data
+        return attrs
 
 
 class HarnessRunPinnedVersionsSerializer(serializers.Serializer):

@@ -1,4 +1,5 @@
 import { visibleScenarioTest } from "./reviewedScenarioText";
+import { normalizeContainerImage } from "./containerImageWorlds";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -237,6 +238,7 @@ export function harnessDetailToEnvironment(detail) {
     source: settings.source ?? null,
     agentMode: settings.agent?.mode ?? null,
     connector: settings.agent?.connector ?? null,
+    containerImage: normalizeContainerImage(overview.container_image),
     // Real per-table field types, when ALK read them from source. Empty for
     // provider agents, which have none.
     dataSchema: withoutTables(contract?.data_schema, internalTables),

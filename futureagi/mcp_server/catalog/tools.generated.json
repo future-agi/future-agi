@@ -13687,7 +13687,8 @@
             "type": "integer",
             "default": 1,
             "minimum": 1,
-            "maximum": 20
+            "maximum": 20,
+            "description": "Trials per scenario."
           }
         },
         "additionalProperties": false,
@@ -13843,6 +13844,21 @@
               }
             ]
           },
+          "source_run_id": {
+            "title": "Source run id",
+            "description": "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "only": {
+            "title": "Only",
+            "description": "The source run's scenarios to re-run, by their result over all trials.",
+            "type": "string",
+            "enum": [
+              "failed",
+              "flaky"
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -13879,7 +13895,9 @@
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
-            "max_credits"
+            "max_credits",
+            "source_run_id",
+            "only"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -17860,9 +17878,14 @@
               "goal",
               "-goal",
               "outcome",
-              "-outcome"
+              "-outcome",
+              "result",
+              "-result",
+              "trials_passed",
+              "-trials_passed"
             ],
-            "default": "-started_at"
+            "default": "-started_at",
+            "description": "result and trials_passed need rows=scenarios."
           },
           "page": {
             "type": "integer",
@@ -17873,7 +17896,17 @@
             "type": "integer",
             "default": 50,
             "minimum": 1,
-            "maximum": 100
+            "maximum": 100,
+            "description": "With rows=scenarios, at most 50 scenarios."
+          },
+          "rows": {
+            "type": "string",
+            "enum": [
+              "calls",
+              "scenarios"
+            ],
+            "default": "calls",
+            "description": "calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches."
           },
           "group_by": {
             "type": "string",
@@ -17885,9 +17918,11 @@
               "age",
               "attack",
               "task",
-              "status"
+              "status",
+              "actor"
             ],
-            "default": ""
+            "default": "",
+            "description": "actor needs rows=scenarios."
           },
           "group_key": {
             "anyOf": [
@@ -17924,6 +17959,7 @@
             "ordering",
             "page",
             "page_size",
+            "rows",
             "group_by",
             "group_key"
           ],

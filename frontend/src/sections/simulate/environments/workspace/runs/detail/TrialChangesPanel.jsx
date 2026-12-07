@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Link, Stack, Typography } from "@mui/material";
+import { Box, Link, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { Callout, Count, GridTable, Section } from "./trialChangesParts";
 import {
@@ -16,6 +16,39 @@ import { RecordsSection } from "./RecordChange";
 // A start that differs is reported among the notices instead.
 // Same insets as the Transcript tab in the drawer.
 const ROOT_SX = { px: 2, pt: 1.25, pb: 2 };
+
+const bar = (width, height = 12) => (
+  <Skeleton
+    variant="rounded"
+    animation="wave"
+    width={width}
+    height={height}
+    sx={{ bgcolor: "divider" }}
+  />
+);
+const SKELETON_COLS = "minmax(96px, 1.2fr) repeat(2, minmax(64px, 1fr))";
+
+/** The tab loading: sections shaped like the call changes and records it becomes. */
+export function TrialChangesSkeleton() {
+  return (
+    <Stack spacing={2} sx={ROOT_SX} aria-label="Loading world state" aria-busy>
+      {bar("60%")}
+      {[3, 2].map((rows, s) => (
+        <Section key={s} title={bar(s ? 72 : 96)}>
+          <GridTable
+            cols={SKELETON_COLS}
+            head={[bar(56, 10), bar(48, 10), bar(48, 10)]}
+            rows={Array.from({ length: rows }, () => [
+              bar("80%"),
+              bar("60%"),
+              bar("50%"),
+            ])}
+          />
+        </Section>
+      ))}
+    </Stack>
+  );
+}
 
 export default function TrialChangesPanel({
   trialState,
