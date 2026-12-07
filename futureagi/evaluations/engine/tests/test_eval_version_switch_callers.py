@@ -1057,12 +1057,19 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
                 )
             ),
         )
+        previous_updated_at = metric.updated_at - timedelta(minutes=5)
+        UserEvalMetric.objects.filter(id=metric.id).update(
+            updated_at=previous_updated_at
+        )
+        metric.refresh_from_db()
+        previous_updated_at = metric.updated_at
         with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
             user_eval_task_module.process_evaluation_single_task._original_func(
                 {"type": "single", "eval_id": str(metric.id)}
             )
         metric.refresh_from_db()
         assert metric.status == StatusType.NOT_STARTED.value
+        assert metric.updated_at > previous_updated_at
 
 
 @pytest.mark.django_db(transaction=True)

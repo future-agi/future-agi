@@ -14,6 +14,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import Q
+from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
 from tfc.utils.media_tools import MediaToolUnavailable
@@ -392,9 +393,12 @@ def process_single_evaluation(user_eval_metric):
                 "process_single_evaluation_skipped_dependent_prompt",
                 eval_id=str(user_eval_metric.id),
             )
+            now = timezone.now()
             user_eval_metric.status = StatusType.NOT_STARTED.value
+            user_eval_metric.updated_at = now
             UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
-                status=StatusType.NOT_STARTED.value
+                status=StatusType.NOT_STARTED.value,
+                updated_at=now,
             )
     except Exception as e:
         logger.exception(
