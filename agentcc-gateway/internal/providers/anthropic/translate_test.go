@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
 // ---------------------------------------------------------------------------
@@ -316,6 +317,33 @@ func decodeTool(t *testing.T, raw json.RawMessage) anthropicTool {
 		t.Fatalf("decoding tool %s: %v", raw, err)
 	}
 	return tool
+}
+
+func TestTranslateRequest_ValidatedGeminiFunctionWithNoArguments(t *testing.T) {
+	body := `{"contents":[{"role":"user","parts":[{"text":"synthetic"}]}],"tools":[{"functionDeclarations":[{"name":"first"}]}],"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}}}`
+	req, _, err := geminitrans.New().RequestToCanonical([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ar.Tools) != 1 {
+		t.Fatalf("tools = %s, want one declaration", ar.Tools)
+	}
+	var tool struct {
+		Name   string         `json:"name"`
+		Strict bool           `json:"strict"`
+		Schema map[string]any `json:"input_schema"`
+	}
+	if err := json.Unmarshal(ar.Tools[0], &tool); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
+	if tool.Name != "first" || !tool.Strict || !reflect.DeepEqual(tool.Schema, want) {
+		t.Fatalf("expected a strict zero-argument tool, got %s", ar.Tools[0])
+	}
 }
 
 func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,51 @@ func TestGenAIResponseSchemaCarriedOverResponses(t *testing.T) {
 	}
 	if f := sent.Text.Format; f.Type != "json_schema" || f.Name != "response" || len(f.Schema) == 0 {
 		t.Errorf("text.format = %+v, want a json_schema named response with the schema", f)
+	}
+}
+
+func TestGenAIValidatedToolsOverResponses(t *testing.T) {
+	const schema = `{"type":"object","properties":{"city":{"type":"string","enum":["PARIS"]}},"required":["city"],"additionalProperties":false}`
+	const typed = `{"type":"OBJECT","properties":{"city":{"type":"STRING","enum":["PARIS"]}},"required":["city"],"additionalProperties":false}`
+	for _, tc := range []struct {
+		name, declaration, extraTool string
+	}{
+		{"JSON Schema", `"parametersJsonSchema":` + schema, ""},
+		{"native types", `"parameters":` + typed, ""},
+		{"server tool", `"parametersJsonSchema":` + schema, `,{"googleSearch":{}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, upstream := newResponsesBridgeServer(t)
+			body := `{"contents":[{"role":"user","parts":[{"text":"Weather?"}]}],"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}},"tools":[{"functionDeclarations":[{"name":"get_weather",` + tc.declaration + `}]}` + tc.extraTool + `]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gpt-5.6-terra:generateContent", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			if tc.extraTool != "" && w.Header().Get("x-agentcc-translation-drops") != "google_search_unsupported" {
+				t.Errorf("missing server-tool omission notice: %v", w.Header())
+			}
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+			}
+			checkHits(t, upstream, 0, 1)
+			var sent struct {
+				Tools []struct {
+					Name       string         `json:"name"`
+					Strict     bool           `json:"strict"`
+					Parameters map[string]any `json:"parameters"`
+				} `json:"tools"`
+			}
+			if err := json.Unmarshal(upstream.body("/v1/responses"), &sent); err != nil {
+				t.Fatal(err)
+			}
+			var want map[string]any
+			if err := json.Unmarshal([]byte(schema), &want); err != nil {
+				t.Fatal(err)
+			}
+			if len(sent.Tools) != 1 || sent.Tools[0].Name != "get_weather" || !sent.Tools[0].Strict || !reflect.DeepEqual(sent.Tools[0].Parameters, want) {
+				t.Fatalf("Responses tools = %+v, want strict get_weather with schema %s", sent.Tools, schema)
+			}
+		})
 	}
 }
 

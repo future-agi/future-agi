@@ -512,13 +512,19 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		var serverTools []geminiToolDeclarations
 		for _, t := range tools {
 			if t.IsFunction() {
+				params := t.Function.Parameters
 				if t.Function.Strict != nil && *t.Function.Strict {
-					strictDecls++
+					// Preflight checked that this schema can be sent unchanged.
+					if len(params) > 0 {
+						strictDecls++
+					}
+				} else {
+					params = normalizeToolSchema(params)
 				}
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,
 					Description:          t.Function.Description,
-					ParametersJSONSchema: normalizeToolSchema(t.Function.Parameters),
+					ParametersJSONSchema: params,
 				})
 				continue
 			}
@@ -555,7 +561,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// of every function, so it is used only when all of them ask for strict.
 	// A mixed set is forwarded as before, without schema enforcement.
 	if len(decls) > 0 && strictDecls == len(decls) {
-		if len(req.ToolChoice) == 0 {
+		if len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
 		} else if gr.ToolConfig != nil && gr.ToolConfig.FunctionCallingConfig.Mode == "AUTO" {
 			gr.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"

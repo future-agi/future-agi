@@ -3,6 +3,8 @@ package gemini
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -104,14 +106,40 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	// ── 5. tools[] ───────────────────────────────────────────────────────────
-	for _, toolDecl := range req.Tools {
-		for _, fn := range toolDecl.FunctionDeclarations {
+	for _, entry := range req.Tools {
+		var raw json.RawMessage
+		for _, key := range slices.Sorted(maps.Keys(entry)) {
+			switch {
+			case key == "functionDeclarations" || key == "function_declarations":
+				if raw != nil {
+					return nil, nil, fmt.Errorf("gemini inbound: duplicate functionDeclarations")
+				}
+				raw = entry[key]
+			case models.IsBuiltinCapability(key):
+				drops = append(drops, models.CanonicalCapability(key)+"_unsupported")
+			default:
+				// Drop names become HTTP headers: never echo an unknown key.
+				drops = append(drops, "server_tool_unsupported")
+			}
+		}
+		if raw == nil {
+			continue
+		}
+		var decls []geminiFuncDecl
+		if err := json.Unmarshal(raw, &decls); err != nil {
+			return nil, nil, fmt.Errorf("gemini inbound: invalid function declarations: %w", err)
+		}
+		for _, fn := range decls {
+			params, err := fn.canonicalParameters()
+			if err != nil {
+				return nil, nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
+			}
 			out.Tools = append(out.Tools, models.Tool{
 				Type: "function",
 				Function: models.ToolFunction{
 					Name:        fn.Name,
 					Description: fn.Description,
-					Parameters:  fn.Parameters,
+					Parameters:  params,
 				},
 			})
 		}
@@ -120,8 +148,11 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	// ── 6. toolConfig → tool_choice ──────────────────────────────────────────
 	// Keep allowedFunctionNames as a restriction, not a translation drop. Every
 	// provider can then either enforce the canonical subset or refuse it.
-	if req.ToolConfig != nil && req.ToolConfig.FunctionCallingConfig != nil {
-		fc := req.ToolConfig.FunctionCallingConfig
+	fc, err := req.functionCallingConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	if fc != nil {
 		switch fc.Mode {
 		case "NONE":
 			out.ToolChoice = json.RawMessage(`"none"`)
@@ -134,7 +165,18 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			if fc.Mode == "VALIDATED" {
 				strict := true
 				for i := range out.Tools {
-					out.Tools[i].Function.Strict = &strict
+					fn := &out.Tools[i].Function
+					if len(fn.Parameters) == 0 {
+						// Gemini omits parameters for zero-argument functions. A
+						// strict destination needs a schema that admits only {}.
+						fn.Parameters = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
+					} else {
+						var schema map[string]json.RawMessage
+						if json.Unmarshal(fn.Parameters, &schema) != nil || len(schema) == 0 {
+							return nil, nil, fmt.Errorf("gemini inbound: VALIDATED function %q needs a nonempty parameter schema", fn.Name)
+						}
+					}
+					fn.Strict = &strict
 				}
 			}
 			if len(fc.AllowedFunctionNames) == 0 {

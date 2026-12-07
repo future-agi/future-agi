@@ -2,6 +2,8 @@ package cohere
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -231,54 +233,60 @@ func TestTranslateRequest_Tools(t *testing.T) {
 	}
 }
 
-// Cohere v2's tool function has no per-tool strict field, so strict is
-// dropped on purpose whatever its value; the tool itself still goes upstream.
-func TestTranslateRequest_ToolStrictDropped(t *testing.T) {
-	strictTrue, strictFalse := true, false
+// Cohere v2 supports strictness only at request scope.
+func TestChatCompletion_ToolStrictOnWire(t *testing.T) {
+	sent := make(chan json.RawMessage, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		sent <- body
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant"}}`))
+	}))
+	defer server.Close()
+	p := newTestProvider(t, server.URL)
+	strict, loose := true, false
+	names := []string{"web_search", "lookup"}
 	for _, tc := range []struct {
-		name   string
-		strict *bool
+		flags []*bool
+		want  bool
 	}{
-		{name: "true", strict: &strictTrue},
-		{name: "false", strict: &strictFalse},
-		{name: "omitted", strict: nil},
+		{[]*bool{&strict}, true}, {[]*bool{&loose}, false}, {[]*bool{nil}, false},
+		{[]*bool{&strict, &strict}, true}, {[]*bool{&strict, &loose}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := &models.ChatCompletionRequest{
-				Model:    "command-r-plus",
-				Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}},
-				Tools: []models.Tool{{
-					Type: "function",
-					Function: models.ToolFunction{
-						Name:       "web_search",
-						Parameters: rawJSON(`{"type":"object"}`),
-						Strict:     tc.strict,
-					},
-				}},
+		req := &models.ChatCompletionRequest{Model: "command-r-plus", Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}}}
+		for i, flag := range tc.flags {
+			req.Tools = append(req.Tools, models.Tool{Type: "function", Function: models.ToolFunction{
+				Name: names[i], Parameters: rawJSON(`{"type":"object"}`), Strict: flag,
+			}})
+		}
+		if _, err := p.ChatCompletion(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		body := <-sent
+		var wire struct {
+			StrictTools bool `json:"strict_tools"`
+			Tools       []struct {
+				Function struct {
+					Name   string          `json:"name"`
+					Strict json.RawMessage `json:"strict"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(body, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire.StrictTools != tc.want || len(wire.Tools) != len(tc.flags) {
+			t.Errorf("want %d functions and strict_tools=%v, got %s", len(tc.flags), tc.want, body)
+			continue
+		}
+		for i, tool := range wire.Tools {
+			if tool.Function.Name != names[i] || tool.Function.Strict != nil {
+				t.Errorf("want %s without per-tool strict, got %s", names[i], body)
 			}
-			cr := translateRequest(req)
-			if len(cr.Tools) != 1 {
-				t.Fatalf("Tools length: got %d, want 1", len(cr.Tools))
-			}
-			encoded, err := json.Marshal(cr)
-			if err != nil {
-				t.Fatalf("encoding request: %v", err)
-			}
-			var wire struct {
-				Tools []struct {
-					Function map[string]json.RawMessage `json:"function"`
-				} `json:"tools"`
-			}
-			if err := json.Unmarshal(encoded, &wire); err != nil {
-				t.Fatalf("decoding request %s: %v", encoded, err)
-			}
-			if _, ok := wire.Tools[0].Function["strict"]; ok {
-				t.Errorf("tool function carries strict, want it dropped: %s", encoded)
-			}
-			if string(wire.Tools[0].Function["name"]) != `"web_search"` {
-				t.Errorf("function.name = %s, want \"web_search\"", wire.Tools[0].Function["name"])
-			}
-		})
+		}
 	}
 }
 

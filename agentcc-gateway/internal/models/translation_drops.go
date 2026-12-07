@@ -84,14 +84,25 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 			return nil, nil
 		}
 	}
+	var choice string
+	_ = json.Unmarshal(req.ToolChoice, &choice)
 	var parallel, callers bool
 	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(tools) > 0 {
-		var choice string
-		_ = json.Unmarshal(req.ToolChoice, &choice)
 		// NONE already permits zero calls, satisfying the restriction.
 		if choice != "none" {
 			parallel = true
 			params = append(params, "parallel_tool_calls")
+		}
+	}
+	// Gemini's AUTO (including the default) can be upgraded to VALIDATED
+	// only for a set of strict functions with schemas. ANY enforces schemas
+	// already, and NONE allows no call.
+	auto := len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" || choice == "auto" || (allowed != nil && allowed.Mode == "auto")
+	var notValidated, droppedStrict bool
+	for _, tool := range tools {
+		if tool.IsFunction() && (tool.Function.Strict == nil || !*tool.Function.Strict || len(tool.Function.Parameters) == 0) {
+			notValidated = true
+			break
 		}
 	}
 	for _, tool := range tools {
@@ -99,13 +110,18 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 			continue
 		}
 		restricted := tool.HasNonDirectCallerPolicy()
-		if parallel || restricted {
+		strict := auto && notValidated && tool.Function.Strict != nil && *tool.Function.Strict
+		if parallel || restricted || strict {
 			names = append(names, tool.Function.Name)
 		}
+		droppedStrict = droppedStrict || strict
 		callers = callers || restricted
 	}
 	if callers {
 		params = append(params, "allowed_callers")
+	}
+	if droppedStrict {
+		params = append(params, "strict")
 	}
 	return params, names
 }

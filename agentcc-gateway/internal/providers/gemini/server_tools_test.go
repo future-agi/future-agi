@@ -167,17 +167,25 @@ func TestChatCompletion_FunctionsAndAServerToolTogether(t *testing.T) {
 // Strict functions are sent with VALIDATED; a mixed set still goes upstream
 // as it did before, with no toolConfig and no error.
 func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
+	const schema = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"]}`
 	for _, tc := range []struct {
-		name      string
-		tools     string
-		wantDecls int
-		wantMode  string // "" when no toolConfig is sent
+		name       string
+		tools      string
+		wantSearch bool
+		wantDecls  int
+		wantMode   string // "" when no toolConfig is sent
 	}{
 		{
-			name:      "strict beside a server tool",
-			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"google_search":{}}`,
+			name:       "strict beside a server tool",
+			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + schema + `}},{"google_search":{}}`,
+			wantSearch: true,
+			wantDecls:  1,
+			wantMode:   "VALIDATED",
+		},
+		{
+			name:      "no schema to validate",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}}`,
 			wantDecls: 1,
-			wantMode:  "VALIDATED",
 		},
 		{
 			name:      "mixed strict and omitted",
@@ -191,17 +199,27 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sent := requestSentFor(t, `{
-				"model": "gemini-3.6-flash",
-				"messages": [{"role":"user","content":"hi"}],
-				"tools": [`+tc.tools+`]
-			}`)
+			body := `{"model":"gemini-3.6-flash","messages":[{"role":"user","content":"hi"}],"tools":[` + tc.tools + `]`
+			sent := requestSentFor(t, body+`}`)
+			entries := toolsEntries(t, sent)
+			if tc.wantSearch {
+				if len(entries) != 2 || entries[1]["googleSearch"] == nil {
+					t.Fatalf("expected the strict declaration and googleSearch, got %s", sent["tools"])
+				}
+				withNull := requestSentFor(t, body+`,"tool_choice":null}`)
+				if string(withNull["toolConfig"]) != string(sent["toolConfig"]) {
+					t.Errorf("null tool choice: toolConfig = %s, omission gives %s", withNull["toolConfig"], sent["toolConfig"])
+				}
+			}
 			var decls []geminiFuncDecl
-			if err := json.Unmarshal(toolsEntries(t, sent)[0]["functionDeclarations"], &decls); err != nil {
+			if err := json.Unmarshal(entries[0]["functionDeclarations"], &decls); err != nil {
 				t.Fatalf("reading function declarations: %v", err)
 			}
 			if len(decls) != tc.wantDecls {
 				t.Fatalf("function declarations = %+v, want %d", decls, tc.wantDecls)
+			}
+			if tc.wantSearch && string(decls[0].ParametersJSONSchema) != schema {
+				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, schema)
 			}
 			raw, ok := sent["toolConfig"]
 			if tc.wantMode == "" {
@@ -226,12 +244,13 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 // asked for.
 func TestChatCompletion_UnsupportedToolIsRefused(t *testing.T) {
 	tests := []struct {
-		name  string
-		tools string
+		name, tools, code string
 	}{
-		{"an unknown bare key", `[{"web_search": {}}]`},
-		{"an anthropic server tool", `[{"type":"web_search_20250305","max_uses":5}]`},
-		{"a legacy assistants type that also names a function", `[{"type":"retrieval","function":{"name":"r"}}]`},
+		{"an unknown bare key", `[{"web_search": {}}]`, "unsupported_tool"},
+		{"an anthropic server tool", `[{"type":"web_search_20250305","max_uses":5}]`, "unsupported_tool"},
+		{"a legacy assistants type that also names a function", `[{"type":"retrieval","function":{"name":"r"}}]`, "unsupported_tool"},
+		{"strict referenced enum", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"city":{"$ref":"#/$defs/city"}},"required":["city"],"$defs":{"city":{"type":"string","enum":["Paris"]}}}}}]`, "unsupported_tool_schema"},
+		{"strict const", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"n":{"type":"integer","const":7}},"required":["n"]}}}]`, "unsupported_tool_schema"},
 	}
 
 	for _, tc := range tests {
@@ -262,8 +281,8 @@ func TestChatCompletion_UnsupportedToolIsRefused(t *testing.T) {
 			if apiErr.Status != http.StatusBadRequest {
 				t.Errorf("status = %d, want %d", apiErr.Status, http.StatusBadRequest)
 			}
-			if apiErr.Code != "unsupported_tool" {
-				t.Errorf("code = %q, want %q", apiErr.Code, "unsupported_tool")
+			if apiErr.Code != tc.code {
+				t.Errorf("code = %q, want %q", apiErr.Code, tc.code)
 			}
 			if reached {
 				t.Error("the upstream was called for a request the gateway cannot serve")

@@ -22,6 +22,7 @@ type cohereRequest struct {
 	StopSequences  []string          `json:"stop_sequences,omitempty"`
 	Stream         bool              `json:"stream,omitempty"`
 	Tools          []cohereTool      `json:"tools,omitempty"`
+	StrictTools    bool              `json:"strict_tools,omitempty"`
 	ResponseFormat *cohereRespFormat `json:"response_format,omitempty"`
 }
 
@@ -140,13 +141,14 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 
 	// Translate tools.
 	if len(req.Tools) > 0 {
+		strictCount := 0
 		for _, t := range req.Tools {
 			if t.Type != "function" {
 				continue
 			}
-			// strict is not forwarded on purpose: Cohere v2's tool function
-			// has no per-tool strict field, and its request-wide strict_tools
-			// would apply to every tool, so one tool's flag is not mapped.
+			if t.Function.Strict != nil && *t.Function.Strict {
+				strictCount++
+			}
 			cr.Tools = append(cr.Tools, cohereTool{
 				Type: "function",
 				Function: cohereToolFunction{
@@ -156,6 +158,7 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 				},
 			})
 		}
+		cr.StrictTools = strictCount > 0 && strictCount == len(cr.Tools)
 	}
 
 	// Response format.

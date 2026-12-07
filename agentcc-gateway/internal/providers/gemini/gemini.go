@@ -276,9 +276,24 @@ func validateToolPolicy(req *models.ChatCompletionRequest) error {
 	if err != nil {
 		return models.ErrBadRequest("invalid_tool_choice", err.Error())
 	}
+	tools := req.Tools
 	if allowed != nil {
-		if _, err := allowed.Filter(req.Tools); err != nil {
+		tools, err = allowed.Filter(tools)
+		if err != nil {
 			return models.ErrBadRequest("invalid_tool_choice", err.Error())
+		}
+	}
+	for _, tool := range tools {
+		fn := tool.Function
+		if !tool.IsFunction() || fn.Strict == nil || !*fn.Strict || len(fn.Parameters) == 0 {
+			continue
+		}
+		// Best-effort normalization is only appropriate for non-strict tools.
+		var schema map[string]any
+		decoder := json.NewDecoder(bytes.NewReader(fn.Parameters))
+		decoder.UseNumber()
+		if decoder.Decode(&schema) != nil || len(schema) == 0 || stripUnsupportedSchemaKeywords(schema) {
+			return models.ErrBadRequest("unsupported_tool_schema", fmt.Sprintf("gemini cannot preserve the strict schema for function %q", fn.Name))
 		}
 	}
 	return nil
