@@ -36,6 +36,14 @@ class GraphVersion(BaseModel):
     )
     tags = models.JSONField(default=list)
     commit_message = models.TextField(null=True, blank=True)
+    base_version = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="derived_versions",
+        help_text="Version this one was created from; the diff baseline",
+    )
 
     class Meta:
         db_table = "agent_playground_graph_version"
@@ -95,6 +103,12 @@ class GraphVersion(BaseModel):
         if existing:
             raise ValidationError("Only one active version allowed per graph")
 
+    def _validate_base_version_same_graph(self) -> None:
+        """Validate that the base version belongs to the same graph."""
+        base = self.base_version
+        if base is not None and base.graph_id != self.graph_id:
+            raise ValidationError("Base version must belong to the same graph.")
+
     def _validate_template_port_completeness(self) -> None:
         """Validate that STRICT and EXTENSIBLE mode nodes have all required template keys."""
         from agent_playground.models.node import Node
@@ -134,6 +148,7 @@ class GraphVersion(BaseModel):
 
     def clean(self):
         super().clean()
+        self._validate_base_version_same_graph()
 
         self._validate_unique_exposed_port_display_names()
 
