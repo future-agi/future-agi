@@ -701,6 +701,40 @@ def _ask(
     raise _CheckpointFault(last)
 
 
+def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
+    """One tiny completion before the first sandbox boots: None when the checkpoint answers,
+    else the code the evaluation stops with. A 400 or 422 still proves it is up (some servers
+    refuse ``max_tokens``); the real turns judge its answers."""
+    from agentcc.services.url_safety import build_ssrf_safe_session
+
+    http = build_ssrf_safe_session("the checkpoint endpoint is not a public address")
+    fault = "checkpoint_unreachable"
+    for attempt in range(2):
+        if attempt:
+            time.sleep(CHECKPOINT_RETRY_SECONDS)
+        try:
+            response = http.post(
+                f"{evaluation.policy_base_url}/chat/completions",
+                json={
+                    "model": evaluation.policy_model,
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "max_tokens": 1,
+                },
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=(10, int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)),
+                allow_redirects=False,
+            )
+        except (requests.ConnectionError, requests.Timeout):
+            continue
+        response.close()
+        if response.status_code < 300 or response.status_code in (400, 422):
+            return None
+        if response.status_code == 429 or response.status_code >= 500:
+            continue
+        return "checkpoint_refused"
+    return fault
+
+
 def _last_start(claimed_at: datetime) -> float:
     """The latest monotonic time a new checkpoint turn or tool call may start. Measured from the
     claim, as the lost timer is, so time spent waiting in the queue counts: the slowest turn (two
@@ -760,6 +794,11 @@ def _play(
     if not evaluation.policy_secret or secret is None:
         raise _PlatformFault("policy_key_missing")
     key = secret.get_value()
+    if not evaluation.trial_rows.filter(state=Trial.State.GRADED).exists():
+        # Until one trial is graded, prove the checkpoint answers before booting a sandbox:
+        # a checkpoint that is down fails the evaluation now, with nothing booted.
+        if (fault := _preflight(evaluation, key)) is not None:
+            raise _Stop(fault)
 
     session = _open(trial, evaluation, playable)
     try:

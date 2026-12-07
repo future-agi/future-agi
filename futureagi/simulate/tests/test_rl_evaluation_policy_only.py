@@ -123,8 +123,16 @@ class _Checkpoint:
         self.script = list(script or [])
         self.status = status
         self.seen = []
+        # The one-token check before the first boot: an HTTP status, or an exception class.
+        self.preflight = 200
+        self.preflights = 0
 
     def post(self, url, json=None, headers=None, **kwargs):
+        if (json or {}).get("max_tokens") == 1:
+            self.preflights += 1
+            if isinstance(self.preflight, type) and issubclass(self.preflight, Exception):
+                raise self.preflight("checkpoint down")
+            return SimpleNamespace(status_code=self.preflight, close=lambda: None)
         self.seen.append({"url": url, "body": json, "headers": headers, **kwargs})
         step = self.script.pop(0) if self.script else {"content": None}
         if isinstance(step, type) and issubclass(step, Exception):
@@ -739,3 +747,58 @@ def test_trials_waiting_for_a_test_place_are_shown_as_waiting(
     # Trials still playing or not started are not ungraded: none has finished yet.
     assert view["ungraded"] == 0
     assert view["graded"] + view["ungraded"] + view["running"] + view["waiting"] == view["total"]
+
+
+@pytest.mark.parametrize(
+    "down, code",
+    [
+        (requests.ConnectionError, "checkpoint_unreachable"),
+        (requests.Timeout, "checkpoint_unreachable"),
+        (503, "checkpoint_unreachable"),
+        (401, "checkpoint_refused"),
+    ],
+)
+def test_a_down_checkpoint_fails_the_evaluation_before_any_sandbox_boots(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch, down, code
+):
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    checkpoint.preflight = down
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    evaluation.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", code)
+    assert evaluation.stop_reason == code
+    # Every unplayed trial is ungraded with the same code; the ones already claimed end on
+    # their own when their worker sees the stop.
+    assert set(evaluation.trial_rows.values_list("state", "ungraded_code")) <= {
+        ("ungraded", code),
+        ("running", ""),
+    }
+    assert not evaluation.trial_rows.filter(state="pending").exists()
+    # One check (a fault is retried once, a refusal is not), and no sandbox: nothing booted,
+    # nothing charged.
+    assert checkpoint.preflights == (1 if code == "checkpoint_refused" else 2)
+    assert checkpoint.seen == []
+    assert provider.server is None
+    assert not RlSession.no_workspace_objects.filter(
+        test_evaluation=evaluation
+    ).exclude(boot_started_at=None).exists()
+
+
+def test_a_checkpoint_that_answers_the_check_is_played_and_checked_only_until_a_grade(
+    trainer, lock, provider, checkpoint, kicked
+):
+    checkpoint.preflight = 400  # up, but refuses max_tokens
+    evaluation = _evaluation(_start(trainer))
+    first = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(first.id), first.claimed_at)
+
+    first.refresh_from_db()
+    assert first.state == "graded"
+    assert checkpoint.preflights == 1
+    assert evaluation.trial_rows.filter(state="graded").exists()
