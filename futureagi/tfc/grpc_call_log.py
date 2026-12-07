@@ -72,46 +72,53 @@ _UNSET_STATUSES = frozenset({"OK", "UNKNOWN", "CANCELLED"})
 # Writing lines off the calling thread
 # ---------------------------------------------------------------------------
 
-_queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=QUEUE_SIZE)
-_writer: threading.Thread | None = None
-_writer_lock = threading.Lock()
-_counts_lock = threading.Lock()
+
+class _WriterState:
+    """The writer thread, its queue and locks, and whether the warning was
+    written. One instance, never rebound; functions change its attributes."""
+
+    def __init__(self) -> None:
+        self.queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=QUEUE_SIZE)
+        self.writer: threading.Thread | None = None
+        self.writer_lock = threading.Lock()
+        self.counts_lock = threading.Lock()
+        self.warned = False
+
+
+_STATE = _WriterState()
 _counts = {"dropped": 0, "failed": 0}
-_warned = False
 
 
 def stats() -> dict[str, int]:
     """Lines dropped because the queue was full, and writes that failed."""
-    with _counts_lock:
+    with _STATE.counts_lock:
         return dict(_counts)
 
 
 def _count(name: str) -> None:
-    with _counts_lock:
+    with _STATE.counts_lock:
         _counts[name] += 1
 
 
 def _start_writer() -> None:
-    global _writer
-    writer = _writer
+    writer = _STATE.writer
     if writer is not None and writer.is_alive():
         return
-    with _writer_lock:
-        if _writer is None or not _writer.is_alive():
-            _writer = threading.Thread(
+    with _STATE.writer_lock:
+        if _STATE.writer is None or not _STATE.writer.is_alive():
+            _STATE.writer = threading.Thread(
                 target=_write_lines, name="grpc-call-log", daemon=True
             )
-            _writer.start()
+            _STATE.writer.start()
 
 
 def _reset_after_fork() -> None:
     # A forked child has no writer thread, and the parent's queue and locks may
     # have been held mid-operation when it forked.
-    global _queue, _writer, _writer_lock, _counts_lock
-    _queue = queue.Queue(maxsize=QUEUE_SIZE)
-    _writer = None
-    _writer_lock = threading.Lock()
-    _counts_lock = threading.Lock()
+    _STATE.queue = queue.Queue(maxsize=QUEUE_SIZE)
+    _STATE.writer = None
+    _STATE.writer_lock = threading.Lock()
+    _STATE.counts_lock = threading.Lock()
 
 
 if hasattr(os, "register_at_fork"):
@@ -122,10 +129,10 @@ def _enqueue(record: dict[str, Any]) -> None:
     """Hand a line to the writer thread. Never waits."""
     try:
         _start_writer()
-        _queue.put_nowait(record)
+        _STATE.queue.put_nowait(record)
     except queue.Full:
         _count("dropped")
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort call log; never fails the RPC
         _count("failed")
 
 
@@ -134,13 +141,12 @@ def _emit(record: dict[str, Any]) -> None:
 
 
 def _warn_once() -> None:
-    global _warned
-    if _warned:
+    if _STATE.warned:
         return
     counts = stats()
     if not (counts["dropped"] or counts["failed"]):
         return
-    _warned = True
+    _STATE.warned = True
     with contextlib.suppress(Exception):
         contextvars.Context().run(logger.warning, WARNING_EVENT, **counts)
 
@@ -150,14 +156,14 @@ def _write_one(record: dict[str, Any]) -> None:
         # An empty context: nothing a call bound for its own logging (user,
         # organization) can reach the line.
         contextvars.Context().run(_emit, record)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a failing log handler is counted, not raised
         _count("failed")
     _warn_once()
 
 
 def _write_lines() -> None:
     while True:
-        work = _queue
+        work = _STATE.queue
         record = work.get()
         try:
             _write_one(record)
@@ -167,7 +173,7 @@ def _write_lines() -> None:
 
 def flush(timeout: float = 1.0) -> bool:
     """Wait up to ``timeout`` seconds for queued lines to be written."""
-    work = _queue
+    work = _STATE.queue
     with work.all_tasks_done:
         return work.all_tasks_done.wait_for(lambda: not work.unfinished_tasks, timeout)
 
@@ -192,7 +198,7 @@ def _status_name(code: object) -> str | None:
 def _context_status(context: Any) -> str | None:
     try:
         return _status_name(context.code())
-    except Exception:
+    except Exception:  # noqa: BLE001 - any context, even None; never fails the RPC
         return None
 
 
@@ -226,8 +232,8 @@ def _method_name(handler_call_details: Any) -> str:
             method = method.decode("utf-8", "replace")
         if isinstance(method, str):
             return method[:_MAX_METHOD_LENGTH]
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - unreadable name is logged as unknown
+        return UNKNOWN_METHOD
     return UNKNOWN_METHOD
 
 
@@ -240,7 +246,7 @@ def _key_present(handler_call_details: Any) -> bool:
                 name = name.decode("ascii", "replace")
             if isinstance(name, str) and name.lower() == API_KEY_HEADER:
                 return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - unreadable headers count as no key
         return False
     return False
 
@@ -296,7 +302,7 @@ class _Call:
                 context.add_done_callback(lambda _context: self.ended())
                 return True
             return context.add_callback(self.ended) is True
-        except Exception:
+        except Exception:  # noqa: BLE001 - the handler's exit writes the line
             return False
 
     def _converted(self, status: str) -> str:
@@ -476,7 +482,7 @@ def _served(handler: Any, call: _Call) -> Any:
         return None
     try:
         return _wrap_handler(handler, call)
-    except Exception:
+    except Exception:  # noqa: BLE001 - serve the call unwrapped, never fail it
         return handler
 
 

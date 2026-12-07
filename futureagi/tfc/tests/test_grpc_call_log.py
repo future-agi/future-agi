@@ -224,7 +224,7 @@ def _settled_writer(monkeypatch):
     assert grpc_call_log.flush(WAIT)
     structlog.contextvars.clear_contextvars()
     monkeypatch.setattr(grpc_call_log, "_counts", {"dropped": 0, "failed": 0})
-    monkeypatch.setattr(grpc_call_log, "_warned", False)
+    monkeypatch.setattr(grpc_call_log._STATE, "warned", False)
     yield
     assert grpc_call_log.flush(WAIT)
     structlog.contextvars.clear_contextvars()
