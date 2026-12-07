@@ -817,6 +817,16 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# The Topics explore reads on a self-hosted install: their APIs answer 404
+# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
+# ignores this and reads the topicsExplore PostHog flag for the organization
+# instead.
+TOPICS_EXPLORE = os.environ.get("TOPICS_EXPLORE", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
@@ -866,6 +876,18 @@ CELERY_IMPORTS = [
 # When enabled, test executions use Temporal workflows instead of Celery tasks
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+
+# Start the run summary and Fix My Agent jobs under MarksFailedTaskWorkflow,
+# which marks a job's row failed when the job dies. Off: they start under the
+# shared TaskRunnerWorkflow, as before. Read only where a job is started (web).
+# Turn it on only once every worker of tasks_l runs a release that has the
+# class (workers register it whatever this says). Before rolling those workers
+# back past that release: turn it off, then wait out the longest of the two
+# jobs (the Fix My Agent job, OPTIMISER_RUN_TIME_LIMIT_SECONDS plus its queue
+# wait) so no run started under the class is left on a worker without it.
+TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED = os.getenv(
+    "TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 # Let the eval-task recovery sweep restart FAILED tasks as well as pending and
