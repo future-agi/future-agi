@@ -32,9 +32,9 @@ def scoped_client(user, workspace, monkeypatch):
 
     @asynccontextmanager
     async def connect(scope):
-        from mcp_server.oauth_utils import generate_oauth_token
+        from mcp_server.tests._oauth_fixtures import live_oauth_token
 
-        token, _ = await sync_to_async(generate_oauth_token)(
+        token, _ = await sync_to_async(live_oauth_token)(
             user.id, user.organization_id, workspace.id, "scope-test-client", scope
         )
         monkeypatch.setattr(mcp_app, "_streamable_app", None)

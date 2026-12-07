@@ -25,6 +25,7 @@ import time
 
 import pytest
 from django.core.cache import cache
+from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 
 from mcp_server.oauth_provider import (
@@ -349,6 +350,100 @@ class TestExchangeRefreshToken:
 
         refresh = cache.get(f"{REFRESH_PREFIX}{token.refresh_token}")
         assert refresh["connection_id"] == "connection-1"
+
+    async def test_refresh_token_exchanged_twice_mints_once(
+        self, monkeypatch, provider, client
+    ):
+        mints = _count_access_mints(monkeypatch)
+        rt = _refresh()
+        _store_refresh(rt)
+        loaded = await provider.load_refresh_token(client, rt.token)
+        assert loaded is not None
+
+        first = await provider.exchange_refresh_token(client, loaded, ["read"])
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, loaded, ["read"])
+
+        assert first.access_token
+        assert refused.value.error == "invalid_grant"
+        assert len(mints) == 1
+
+    async def test_revoke_between_load_and_exchange_mints_nothing(
+        self, monkeypatch, provider, client
+    ):
+        mints = _count_access_mints(monkeypatch)
+        rt = _refresh()
+        _store_refresh(rt)
+        loaded = await provider.load_refresh_token(client, rt.token)
+        assert loaded is not None
+
+        await provider.revoke_token(loaded)
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, loaded, ["read"])
+
+        assert refused.value.error == "invalid_grant"
+        assert mints == []
+
+    async def test_access_revoke_between_load_and_exchange_mints_nothing(
+        self, monkeypatch, provider, client
+    ):
+        """Revoking the paired access token marks the refresh token revoked but
+        cannot delete its entry, so the exchange still consumes the entry and
+        must check the mark before minting."""
+        code = _code()
+        _store_code(code)
+        issued = await provider.exchange_authorization_code(client, code)
+        loaded = await provider.load_refresh_token(client, issued.refresh_token)
+        access = await provider.load_access_token(issued.access_token)
+        assert loaded is not None and access is not None
+
+        mints = _count_access_mints(monkeypatch)
+        refresh_mints = _count_calls(
+            monkeypatch, "mcp_server.oauth_utils", "generate_refresh_token"
+        )
+        live_records = _count_calls(
+            monkeypatch, "mcp_server.oauth_provider", "_record_access_token_live"
+        )
+        await provider.revoke_token(access)
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, loaded, ["read"])
+
+        assert refused.value.error == "invalid_grant"
+        assert mints == []
+        assert refresh_mints == []
+        assert live_records == []
+
+
+def _count_calls(monkeypatch, module_path, name):
+    """Record each call of a module attribute, passing it through."""
+    import importlib
+
+    module = importlib.import_module(module_path)
+    calls = []
+    original = getattr(module, name)
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, counting)
+    return calls
+
+
+def _count_access_mints(monkeypatch):
+    """Record each access token the provider mints. The provider imports the
+    generator when it is called, so patching the module attribute reaches it."""
+    from mcp_server import oauth_utils
+
+    mints = []
+    generate = oauth_utils.generate_oauth_token
+
+    def counting(*args, **kwargs):
+        mints.append(kwargs.get("user_id"))
+        return generate(*args, **kwargs)
+
+    monkeypatch.setattr(oauth_utils, "generate_oauth_token", counting)
+    return mints
 
 
 class TestLoadAccessToken:

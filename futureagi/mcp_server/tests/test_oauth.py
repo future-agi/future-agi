@@ -15,6 +15,7 @@ from mcp_server.oauth_utils import (
     hash_client_secret,
     verify_client_secret,
 )
+from mcp_server.tests._oauth_fixtures import grant_connection
 
 
 class TestGenerateAuthorizationCode:
@@ -255,6 +256,8 @@ class TestAuthorizationCodeConsumption:
             redirect_uri="https://example.com/callback",
             scope=["evaluations"],
         )
+        # The exchange uses the user's enabled connection and never makes one.
+        grant_connection(user.id, user.organization_id, workspace.id)
         return client
 
     def _exchange(self, code_value, client_id):
@@ -396,6 +399,8 @@ def _code_exchange_fixture(user, workspace, *, client_id, code_value, secret):
         redirect_uri="https://example.com/callback",
         scope=["evaluations"],
     )
+    # The exchange uses the user's enabled connection and never makes one.
+    grant_connection(user.id, user.organization_id, workspace.id)
     return client, code
 
 

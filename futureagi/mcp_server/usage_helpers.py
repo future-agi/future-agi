@@ -14,6 +14,14 @@ from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 logger = structlog.get_logger(__name__)
 
 
+def connection_turned_off(user, workspace) -> bool:
+    """Whether the user turned off their MCP connection to this workspace. A
+    user with no connection yet is on first use and is let through."""
+    return MCPConnection.no_workspace_objects.filter(
+        user=user, workspace=workspace, deleted=False, is_active=False
+    ).exists()
+
+
 def get_or_create_connection(user, organization, workspace):
     """Get or create an MCPConnection for the given user + workspace."""
     connection, _ = MCPConnection.no_workspace_objects.get_or_create(

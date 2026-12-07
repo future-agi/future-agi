@@ -60,9 +60,39 @@ def test_deleted_key_is_refused():
     assert _authenticate(key) is None
 
 
+@pytest.mark.parametrize("active", [True, False], ids=["on", "turned-off"])
+def test_key_follows_the_users_mcp_connection_setting(active):
+    # Turning MCP access off in settings stops key access to that workspace
+    # too; a connection left on, or none yet, lets the key through.
+    from mcp_server.models.connection import MCPConnection
+
+    key, user = user_key_tenant(key_type="mcp", active=True)
+    MCPConnection.no_workspace_objects.create(
+        user=user,
+        organization=key.organization,
+        workspace=key.workspace,
+        is_active=active,
+    )
+
+    assert (_authenticate(key) is not None) is active
+
+
 @pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
 def test_system_key_acts_as_its_user(case):
+    from accounts.services.workspace_membership import create_workspace_membership
+    from tfc.constants.levels import Level
+
     key, expected = system_key_tenant(case)
+    if expected is not None and not expected.can_access_workspace(key.workspace):
+        # A key acts only in a workspace its user can open, so a Member gets
+        # a membership of the key's workspace, as an invite would give.
+        create_workspace_membership(
+            workspace=key.workspace,
+            user=expected,
+            role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
 
     context = _authenticate(key)
 

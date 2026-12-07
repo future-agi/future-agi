@@ -95,6 +95,8 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``connection_id`` is the MCP connection an OAuth token is bound to; such a
+    caller uses that connection only and never creates one.
     """
 
     user: Any
@@ -102,6 +104,7 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    connection_id: Any = None
 
 
 class DjangoAPIExecutor:

@@ -82,7 +82,8 @@ class APIKeyExpired(Exception):
 
 
 class WorkspaceDenied(Exception):
-    """An unbound key named a workspace it may not use."""
+    """An unbound key named a workspace it may not use, or a token's user can
+    no longer open the token's workspace."""
 
 
 def _authenticate_and_set_context(
@@ -96,6 +97,7 @@ def _authenticate_and_set_context(
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
+    from mcp_server.usage_helpers import connection_turned_off
 
     try:
         # Use .all() to skip BaseModelManager workspace filtering. Not
@@ -180,7 +182,7 @@ def _authenticate_and_set_context(
             )
         except (ValueError, ValidationError):
             workspace = None
-        if workspace is None or not user.can_access_workspace(workspace):
+        if workspace is None:
             logger.warning("mcp_auth_workspace_denied", org=str(organization))
             raise WorkspaceDenied
     if workspace is None:
@@ -189,6 +191,21 @@ def _authenticate_and_set_context(
             .filter(organization=organization, is_default=True, is_active=True)
             .first()
         )
+    # However the workspace was resolved (named, stored on the key, or the
+    # default), it must still be active and open to the acting user. tools/list
+    # never reaches the executor, which checks this for tool calls.
+    if workspace is not None and (
+        workspace.deleted
+        or not workspace.is_active
+        or workspace.organization_id != organization.id
+        or not user.can_access_workspace(workspace)
+    ):
+        logger.warning("mcp_auth_workspace_denied", org=str(organization))
+        raise WorkspaceDenied
+    # Turning the connection off in settings stops key access too.
+    if connection_turned_off(user, workspace):
+        logger.warning("mcp_auth_connection_inactive", user_id=str(user.id))
+        return None
 
     return _bind_context(
         MCPRequestContext(
@@ -205,8 +222,13 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from accounts.models.organization import Organization
     from accounts.models.user import User
     from accounts.models.workspace import Workspace
-    from mcp_server.oauth_provider import access_token_is_revoked
+    from mcp_server.models.connection import MCPConnection
+    from mcp_server.oauth_provider import (
+        access_token_connection_id,
+        access_token_is_revoked,
+    )
     from mcp_server.oauth_utils import decrypt_oauth_token
+    from mcp_server.usage_helpers import connection_turned_off
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
@@ -271,12 +293,43 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
             .first()
         )
 
+    # The token must still be on record, and so must the connection it is bound
+    # to: a provider token until it is revoked, bound to the connection its
+    # grant named; a token from the legacy views while its connection still
+    # holds it. A deleted connection is never replaced for a bearer.
+    connections = MCPConnection.no_workspace_objects.filter(user=user, deleted=False)
+    bound_id = access_token_connection_id(token)
+    try:
+        if bound_id is not None:
+            connection = connections.filter(id=bound_id).first()
+        else:
+            connection = connections.filter(
+                is_active=True, oauth_token_encrypted=token
+            ).first()
+    except (ValueError, ValidationError):
+        connection = None
+    if connection is None:
+        logger.warning("mcp_oauth_token_not_on_record", user_id=str(user.id))
+        return None
+    if workspace is not None and not user.can_access_workspace(workspace):
+        logger.warning("mcp_oauth_workspace_denied", user_id=str(user.id))
+        raise WorkspaceDenied
+    if not connection.is_active or connection_turned_off(user, workspace):
+        logger.warning("mcp_oauth_connection_inactive", user_id=str(user.id))
+        return None
+    # A grant bound to another workspace (the default moved since consent) is
+    # refused, never switched to this one.
+    if connection.workspace_id != (workspace.id if workspace else None):
+        logger.warning("mcp_oauth_connection_workspace_mismatch", user_id=str(user.id))
+        return None
+
     return _bind_context(
         MCPRequestContext(
             user=user,
             organization=organization,
             workspace=workspace,
             oauth_scopes=_parse_oauth_scopes(payload.get("scope")),
+            connection_id=connection.id,
         )
     )
 
@@ -330,11 +383,25 @@ def _current_context() -> MCPRequestContext | None:
 
 
 def _enabled_tools_for_context(context: MCPRequestContext):
+    from mcp_server.models.connection import MCPConnection
     from mcp_server.usage_helpers import get_enabled_tools, get_or_create_connection
 
-    connection = get_or_create_connection(
-        context.user, context.organization, context.workspace
-    )
+    if context.oauth_scopes is not None or context.connection_id is not None:
+        # A bearer lists and calls through the connection its grant is bound
+        # to and never creates one. Deleted, turned off, or for another
+        # workspace than the request acts in: nothing.
+        connection = MCPConnection.no_workspace_objects.filter(
+            id=context.connection_id,
+            workspace=context.workspace,
+            deleted=False,
+            is_active=True,
+        ).first()
+        if connection is None:
+            return None, set()
+    else:
+        connection = get_or_create_connection(
+            context.user, context.organization, context.workspace
+        )
     enabled = get_enabled_tools(connection)
     if context.oauth_scopes is not None:
         enabled = {
@@ -618,6 +685,14 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     base_url = os.environ.get("MCP_SERVER_BASE_URL", "http://localhost:8000")
     www_auth = f'Bearer resource_metadata="{base_url}/.well-known/oauth-protected-resource/mcp"'
 
+    async def deny_workspace():
+        response = StarletteResponse(
+            content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
+            status_code=403,
+            headers={"Content-Type": "application/json"},
+        )
+        await response(scope, receive, send)
+
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
 
@@ -625,7 +700,11 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     auth_header = headers_str.get("authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
-        context = await sync_to_async(_authenticate_via_oauth)(token)
+        try:
+            context = await sync_to_async(_authenticate_via_oauth)(token)
+        except WorkspaceDenied:
+            await deny_workspace()
+            return
         if not context:
             response = StarletteResponse(
                 content='{"error":"invalid_token","error_description":"Invalid or expired token"}',
@@ -660,12 +739,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
                 api_key, secret_key, headers_str.get("x-workspace-id") or None
             )
         except WorkspaceDenied:
-            response = StarletteResponse(
-                content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
-                status_code=403,
-                headers={"Content-Type": "application/json"},
-            )
-            await response(scope, receive, send)
+            await deny_workspace()
             return
         except APIKeyExpired:
             response = StarletteResponse(

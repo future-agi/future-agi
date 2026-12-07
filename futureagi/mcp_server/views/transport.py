@@ -20,6 +20,7 @@ from mcp_server.serializers.contracts import (
     MCPToolListResponseSerializer,
 )
 from mcp_server.usage_helpers import (
+    connection_turned_off,
     get_enabled_tools,
     get_or_create_connection,
     get_or_create_session,
@@ -30,6 +31,15 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
+
+
+def _turned_off_response():
+    # The user turned MCP access off for this workspace in settings. Checked
+    # before any connection, session or usage row is written.
+    return Response(
+        build_error_envelope("MCP access is turned off", status_code=403),
+        status=403,
+    )
 
 
 class MCPToolCallView(APIView):
@@ -65,6 +75,8 @@ class MCPToolCallView(APIView):
                 build_error_envelope("No organization context", status_code=403),
                 status=403,
             )
+        if connection_turned_off(user, workspace):
+            return _turned_off_response()
 
         # Get tool from registry
         tool = registry.get(tool_name)
@@ -206,6 +218,8 @@ class MCPToolListView(APIView):
                 build_error_envelope("No organization context", status_code=403),
                 status=403,
             )
+        if connection_turned_off(user, workspace):
+            return _turned_off_response()
 
         connection = get_or_create_connection(user, organization, workspace)
         enabled_tools = get_enabled_tools(connection)

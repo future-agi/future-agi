@@ -10,17 +10,16 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RefusesApiKey, RequiresIndependentAuth
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.models.tool_config import MCPToolGroupConfig
-from mcp_server.oauth_provider import _principal_is_active
+from mcp_server.oauth_provider import _connection_is_active, _principal_is_active
 from mcp_server.oauth_utils import (
     decrypt_oauth_token,
-    generate_authorization_code,
     generate_oauth_token,
     generate_refresh_token,
     is_allowed_redirect_uri,
@@ -192,7 +191,7 @@ class MCPOAuthAuthorizeView(APIView):
 class MCPOAuthConsentView(APIView):
     """POST /mcp/oauth/consent/ — Process user consent decision."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, RefusesApiKey]
 
     @validated_request(
         request_serializer=MCPOAuthConsentRequestSerializer,
@@ -208,13 +207,11 @@ class MCPOAuthConsentView(APIView):
         organization = getattr(request, "organization", None) or getattr(
             user, "organization", None
         )
-        workspace = getattr(request, "workspace", None)
 
         client_id = request.validated_data["client_id"]
         redirect_uri = request.validated_data["redirect_uri"]
         state = request.validated_data.get("state", "")
         approved = request.validated_data.get("approved", False)
-        selected_groups = request.validated_data.get("selected_groups", [])
 
         if not organization:
             return Response(
@@ -237,37 +234,12 @@ class MCPOAuthConsentView(APIView):
                 status=400,
             )
 
-        # Denied
-        if not approved:
-            params = urlencode({"error": "access_denied", "state": state})
-            return Response(
-                {
-                    "status": True,
-                    "result": {"redirect_url": f"{redirect_uri}?{params}"},
-                }
-            )
-
-        # Approved — generate authorization code
-        code_value = generate_authorization_code()
-        MCPOAuthCode.objects.create(
-            code=code_value,
-            client=client,
-            user=user,
-            organization=organization,
-            workspace=workspace,
-            redirect_uri=redirect_uri,
-            scope=selected_groups,
-            state=state,
-        )
-
-        params = urlencode({"code": code_value, "state": state})
-        logger.info(
-            "oauth_code_issued",
-            client_id=client_id,
-            user_id=str(user.id),
-            scope=selected_groups,
-        )
-
+        # Legacy consent is turned off and issues no codes: an approval answers
+        # temporarily_unavailable, a denial access_denied.
+        error = "temporarily_unavailable" if approved else "access_denied"
+        if approved:
+            logger.info("oauth_legacy_consent_refused", client_id=client_id)
+        params = urlencode({"error": error, "state": state})
         return Response(
             {
                 "status": True,
@@ -464,19 +436,28 @@ class MCPOAuthTokenView(APIView):
                 status=400,
             )
 
-        connection, created = MCPConnection.no_workspace_objects.get_or_create(
-            user=auth_code.user,
-            workspace=auth_code.workspace,
-            deleted=False,
-            defaults={
-                "organization": auth_code.organization,
-                "is_active": True,
-            },
-        )
-        # A connection the user turned off stays off: consent does not turn it
+        # A code outlives the account, its membership and its workspace
+        # access, so they are checked again. The code stays spent.
+        if not _principal_is_active(auth_code.user_id, auth_code.organization_id) or (
+            auth_code.workspace is not None
+            and not auth_code.user.can_access_workspace(auth_code.workspace)
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="authorization_code_principal_inactive",
+            )
+
+        # The exchange never makes a connection: only an existing, enabled one
+        # is used, so a code cannot outlive its connection's deletion. A
+        # connection the user turned off stays off: consent does not turn it
         # back on, whenever the code was issued. The user turns it on again in
         # settings.
-        if not connection.is_active:
+        connection = MCPConnection.no_workspace_objects.filter(
+            user=auth_code.user, workspace=auth_code.workspace, deleted=False
+        ).first()
+        if connection is None or not connection.is_active:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
@@ -601,6 +582,14 @@ class MCPOAuthTokenView(APIView):
                 status=400,
                 reason="refresh_principal_inactive",
             )
+        # The connection's workspace must still be open to the user.
+        if not _connection_is_active(user_id, connection.pk):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_connection_inactive",
+            )
 
         clear_invalid_token_attempts(request)
 
@@ -622,12 +611,22 @@ class MCPOAuthTokenView(APIView):
             scope=scope,
         )
 
-        # Update stored token
-        connection.oauth_token_encrypted = access_token
-        connection.oauth_token_expires_at = expires_at
-        connection.save(
-            update_fields=["oauth_token_encrypted", "oauth_token_expires_at"]
-        )
+        # Store the token only while the connection is enabled and still holds
+        # this refresh token, in one UPDATE. A turn-off or a new consent that
+        # lands during the refresh stays, and this token is not handed out.
+        stored = MCPConnection.no_workspace_objects.filter(
+            pk=connection.pk,
+            is_active=True,
+            deleted=False,
+            oauth_refresh_token_encrypted=refresh_token,
+        ).update(oauth_token_encrypted=access_token, oauth_token_expires_at=expires_at)
+        if not stored:
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_connection_inactive",
+            )
 
         logger.info(
             "oauth_token_refreshed",
