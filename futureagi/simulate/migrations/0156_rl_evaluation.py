@@ -209,7 +209,7 @@ class Migration(migrations.Migration):
                     "evaluation",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
-                        related_name="trials",
+                        related_name="trial_rows",
                         to="simulate.rlevaluation",
                     ),
                 ),

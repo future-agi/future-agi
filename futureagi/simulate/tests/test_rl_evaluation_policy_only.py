@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from django.test import TestCase
 from django.utils import timezone
 
 from simulate.models import (
@@ -19,8 +20,11 @@ from simulate.models import (
 )
 from simulate.services import rl_evaluations, rl_test_trials
 from simulate.tests.test_rl_front_door import BASE, ENV, FakeSandbox, _Response
+from simulate.tests.test_rl_front_door import provider as _provider_fixture
 
 pytestmark = pytest.mark.django_db
+
+provider = _provider_fixture
 
 KEY = "sk-checkpoint-SENTINEL-po11"
 POLICY = {
@@ -143,6 +147,12 @@ def _test_tasks(lock):
 
 
 def _start(client, body=None):
+    # The request's commit runs its on_commit work (the first kick), as in production.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return _post(client, body)
+
+
+def _post(client, body=None):
     return client.post(
         f"{BASE}/evaluations",
         json.dumps(
@@ -165,7 +175,8 @@ def _evaluation(response):
 
 def _claim(evaluation):
     """Dispatch as ``advance`` does, and return the claimed trials with their claims."""
-    rl_evaluations.advance_one(evaluation.id)
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        rl_evaluations.advance_one(evaluation.id)
     return list(
         RlEvaluationTrial.no_workspace_objects.filter(
             evaluation=evaluation, state="running"
@@ -468,3 +479,78 @@ def test_a_lost_worker_is_retried_once_then_ungraded(trainer, lock, kicked, sett
         trial.refresh_from_db()
         assert trial.state == expected
     assert (trial.attempts, trial.ungraded_code) == (2, "worker_lost")
+
+
+# --- keys and environments that are refused -------------------------------------------------
+
+
+def test_a_coding_agent_key_is_refused(lock, user, workspace, kicked):
+    from accounts.models.user import OrgApiKey
+    from simulate.tests.test_rl_front_door import _Client
+
+    key = OrgApiKey.no_workspace_objects.create(
+        name="coding agent",
+        organization=workspace.organization,
+        workspace=workspace,
+        type="coding_agent",
+        minted_by=user,
+        simulation_environment_id=lock.environment_id,
+    )
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+    response = _start(client)
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "coding_agent_route_refused"
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+
+def test_a_voice_environment_is_refused(trainer, lock, kicked, monkeypatch):
+    import simulate.services.hosted_harness as hosted_harness
+
+    monkeypatch.setattr(
+        hosted_harness, "_resolve_scenario_modality", lambda job, scenario: "voice"
+    )
+
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (
+        422,
+        "environment_not_chat",
+    )
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+
+def test_no_judge_reason_reaches_the_trainer(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+
+    assert set(body["ungraded_by"]) <= {
+        "not_graded",
+        "task_unservable",
+        "checkpoint_timeout",
+        "checkpoint_unreachable",
+        "checkpoint_refused",
+        "checkpoint_bad_output",
+        "sandbox_failed",
+        "worker_lost",
+        "evaluation_timeout",
+        "canceled",
+        "out_of_credits",
+    }
+
+    def keys(value):
+        if isinstance(value, dict):
+            for name, inner in value.items():
+                yield name
+                yield from keys(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                yield from keys(inner)
+
+    # Counts and codes only (Rishav D5): no field carries a judge's reasons.
+    assert not {"reason", "reasons", "judge_reason", "explanation"} & set(keys(body))

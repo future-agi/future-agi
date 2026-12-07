@@ -132,7 +132,7 @@ class RlEvaluationTrial(BaseModel):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     evaluation = models.ForeignKey(
-        RlEvaluation, on_delete=models.CASCADE, related_name="trials"
+        RlEvaluation, on_delete=models.CASCADE, related_name="trial_rows"
     )
     task = models.CharField(max_length=255)
     trial_index = models.PositiveSmallIntegerField()

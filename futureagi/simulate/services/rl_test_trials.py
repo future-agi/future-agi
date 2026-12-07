@@ -189,7 +189,7 @@ def _begin_stop(evaluation: RlEvaluation, reason: str) -> None:
     sessions end. Trials still running finish on their own; ``advance`` then ends it."""
     evaluation.stop_reason = reason
     evaluation.save(update_fields=["stop_reason"])
-    evaluation.trials.filter(state=Trial.State.PENDING).update(
+    evaluation.trial_rows.filter(state=Trial.State.PENDING).update(
         state=Trial.State.UNGRADED, ungraded_code=_code_for(reason)
     )
     if reason in CANCEL_REASONS:
@@ -206,7 +206,7 @@ def counts(evaluation: RlEvaluation):
     from simulate.services.rl_evaluations import Counts
 
     result = Counts()
-    for state, reward, code in evaluation.trials.filter(
+    for state, reward, code in evaluation.trial_rows.filter(
         state__in=(Trial.State.GRADED, Trial.State.UNGRADED)
     ).values_list("state", "reward", "ungraded_code"):
         result.add(reward if state == Trial.State.GRADED else None, code)
@@ -256,7 +256,7 @@ def advance(evaluation: RlEvaluation) -> None:
             reason = "evaluation_timeout"
         if reason is not None:
             _begin_stop(evaluation, reason)
-    trials = evaluation.trials
+    trials = evaluation.trial_rows
     for lost in trials.filter(
         state=Trial.State.RUNNING, claimed_at__lt=now - LOST_AFTER
     ).select_related("session"):
@@ -331,6 +331,8 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
     evaluation = trial.evaluation
     try:
         reward, code = _play(trial, evaluation)
+        # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
+        _close(trial)
         _settle(trial, reward=reward, code=code)
     except _Wait as wait:
         trial.state, trial.claimed_at = Trial.State.PENDING, None
@@ -465,7 +467,8 @@ def _boot(session: RlSession) -> RlSession:
         time.sleep(rl_sessions.STARTING_RETRY_SECONDS)
         session = _touch(session)
         ready = session.state == RlSession.State.READY
-    return session
+    # The relay addresses the sandbox the boot recorded on the row.
+    return _touch(session)
 
 
 def _relay(session, method: str, path: str, body: bytes = b"", query: str = ""):
