@@ -1,4 +1,4 @@
-"""Shards may restore only a dump whose dev push job checked and saved it."""
+"""Shards may restore only a dump whose trusted run's job checked and saved it."""
 
 import contextlib
 import hashlib
@@ -6,14 +6,16 @@ import io
 import itertools
 import json
 import os
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-import e2e_db
-import fetch_migrated_db as fetcher
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import e2e_db  # noqa: E402
+import fetch_migrated_db as fetcher  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "migrated-db-v3-" + "1" * 40
@@ -117,7 +119,7 @@ def artifact(artifact_id, run_id, raw, day, **overrides):
 
 
 class EligibleRunTest(unittest.TestCase):
-    def test_a_dev_push_of_this_repository_whose_dump_job_succeeded(self):
+    def test_a_push_or_pull_request_of_this_repository_whose_dump_job_succeeded(self):
         good = {
             "jobs": [job(1, "changes"), job(1)],
             "producer": BACKEND,
@@ -125,16 +127,22 @@ class EligibleRunTest(unittest.TestCase):
         }
         self.assertTrue(fetcher.eligible(run_row(1), "owner/repo", **good))
         # The run's own outcome is not read: still going, or red elsewhere.
+        # A pull request whose head is this repository, on any branch, too.
         for change in (
             {"status": "in_progress", "conclusion": None},
             {"status": "completed", "conclusion": "failure"},
+            {"event": "pull_request", "head_branch": "feature"},
+            {"head_branch": "main"},
         ):
             run = run_row(1, **change)
             self.assertTrue(fetcher.eligible(run, "owner/repo", **good), change)
+        # A merge group can hold a fork's pull request yet names this
+        # repository as its head: never trusted, whatever its workflow.
         for change in (
-            {"event": "pull_request"},
+            {"event": "merge_group"},
+            {"event": "merge_group", "path": ".github/workflows/backend-queue-ci.yml"},
             {"event": "workflow_dispatch"},
-            {"head_branch": "main"},
+            {"event": "pull_request", "head_repository": {"full_name": "fork/repo"}},
             {"path": ".github/workflows/other.yml"},
             {"head_repository": {"full_name": "fork/repo"}},
             {"head_repository": None},
@@ -151,31 +159,42 @@ class EligibleRunTest(unittest.TestCase):
         good = {"jobs": [job(1)], "producer": BACKEND, "artifact": SAVED}
         self.assertEqual(fetcher.rejected(run_row(1), "owner/repo", **good), [])
         fork = "fork or other repository"
+        event = "not a push or pull request"
         for change, reasons in (
-            ({"event": "pull_request"}, ["not a push"]),
-            ({"event": "workflow_dispatch"}, ["not a push"]),
-            ({"head_branch": "main"}, ["not dev"]),
+            ({"event": "merge_group"}, [event]),
+            ({"event": "workflow_dispatch"}, [event]),
             ({"path": ".github/workflows/other.yml"}, ["other workflow"]),
             ({"head_repository": {"full_name": "fork/repo"}}, [fork]),
             ({"head_repository": None}, [fork]),
             ({"repository": {"full_name": "other/repo"}}, ["other repository"]),
             (
-                {"event": "pull_request", "head_branch": "main", "conclusion": None},
-                ["not a push", "not dev"],
+                {"event": "merge_group", "head_repository": None, "conclusion": None},
+                [event, fork],
             ),
         ):
             run = run_row(1, **change)
             with self.subTest(change=change):
                 self.assertEqual(fetcher.rejected(run, "owner/repo", **good), reasons)
                 self.assertFalse(fetcher.eligible(run, "owner/repo", **good))
-        # Another workflow's dumps: the same rule, with its own path and job.
+        # Another workflow's dumps: its own path and job, and dev pushes only.
         good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
         run = run_row(1, path=E2E)
         self.assertEqual(fetcher.rejected(run, "owner/repo", E2E, **good), [])
-        self.assertEqual(
-            fetcher.rejected(run_row(1), "owner/repo", E2E, **good),
-            ["other workflow"],
-        )
+        for change, reasons in (
+            ({"path": fetcher.WORKFLOW}, ["other workflow"]),
+            ({"event": "pull_request"}, ["not a push"]),
+            ({"head_branch": "main"}, ["not dev"]),
+            (
+                {"event": "pull_request", "head_branch": "main", "conclusion": None},
+                ["not a push", "not dev"],
+            ),
+        ):
+            run = run_row(1, **{"path": E2E, **change})
+            with self.subTest(workflow=E2E, change=change):
+                self.assertEqual(
+                    fetcher.rejected(run, "owner/repo", E2E, **good), reasons
+                )
+                self.assertFalse(fetcher.eligible(run, "owner/repo", E2E, **good))
 
     def test_each_refusal_by_the_dump_job_is_a_fixed_token(self):
         unreadable = "producer jobs unreadable"
@@ -249,12 +268,12 @@ class EligibleRunTest(unittest.TestCase):
         # eligible() accepts exactly the runs rejected() has no reason for, so
         # the two cannot drift.
         for workflow, producer, name, accepted in (
-            (fetcher.WORKFLOW, BACKEND, DUMP_JOB, 12),
+            (fetcher.WORKFLOW, BACKEND, DUMP_JOB, 48),
             (E2E, STANDALONE, E2E_JOB, 12),
             (E2E, None, E2E_JOB, 0),
         ):
             variants = {
-                "event": ["push", "pull_request", None],
+                "event": ["push", "pull_request", "merge_group", None],
                 "head_branch": ["dev", "main"],
                 "status": ["completed", "in_progress"],
                 "conclusion": ["success", "failure", None],
@@ -298,9 +317,11 @@ class EligibleRunTest(unittest.TestCase):
                         ok,
                         fetcher.rejected(run, "owner/repo", workflow, **kw) == [],
                     )
-            # Not a vacuous match: a dev push of this repository and workflow,
-            # any run status or conclusion, either list with one good dump job,
-            # and only the dump saved while that job ran.
+            # Not a vacuous match: a trusted run of this repository and
+            # workflow (the backend's pushes and pull requests on either
+            # branch, E2E's dev pushes), any run status or conclusion, either
+            # list with one good dump job, and only the dump saved while that
+            # job ran.
             self.assertEqual(count, accepted, workflow)
 
 
@@ -468,7 +489,7 @@ class AnotherWorkflowTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
         self.assertEqual(recipe, E2E_NAME + "-pg160004")
-        self.assertIn("dev run `301`", source)
+        self.assertIn("run `301`", source)
 
     def test_a_stack_whose_shard_3_failed_or_never_expanded_is_refused(self):
         failed = job(301, E2E_JOB, "completed", "failure")
@@ -490,6 +511,31 @@ class AnotherWorkflowTest(unittest.TestCase):
                     caught.exception.summary,
                 )
                 self.assertFalse(self.target.exists())
+
+    def test_another_branch_is_dropped_before_any_lookup(self):
+        # E2E trusts dev pushes only: a branch's dump costs no run lookup.
+        raw = record()
+        branch = {
+            "id": 301,
+            "head_branch": "feature",
+            "repository_id": 7,
+            "head_repository_id": 7,
+        }
+        listing = f"{API}/artifacts?name={E2E_NAME}&per_page=100"
+        calls = []
+
+        def api(endpoint):
+            calls.append(endpoint)
+            found = {**artifact(31, 301, raw, 3, workflow_run=branch), "name": E2E_NAME}
+            return json.dumps({"artifacts": [found]}).encode()
+
+        self.enterContext(mock.patch.object(fetcher, "api", api))
+        with self.assertRaises(fetcher.MissError) as caught:
+            fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
+        self.assertEqual(calls, [listing])
+        self.assertIn(
+            "| 31 | 301 | - | other | - | - | not dev |", caught.exception.summary
+        )
 
     def test_a_run_of_any_other_workflow_is_not_eligible(self):
         good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
@@ -562,7 +608,7 @@ class FetchTest(unittest.TestCase):
         self.enterContext(mock.patch.object(fetcher, "api", api))
         return calls
 
-    def test_the_newest_eligible_dev_push_wins_over_newer_forks_and_failures(self):
+    def test_the_newest_eligible_run_wins_over_newer_merge_groups_and_failures(self):
         good, newer = record(), record(**{"dump.sql.gz": b"newer"})
         calls = self.serve(
             {
@@ -574,7 +620,11 @@ class FetchTest(unittest.TestCase):
                         artifact(11, 101, newer, 2),
                     ]
                 },
-                f"{API}/runs/102": run_row(102, event="pull_request"),
+                f"{API}/runs/102": run_row(
+                    102,
+                    event="merge_group",
+                    path=".github/workflows/backend-queue-ci.yml",
+                ),
                 f"{API}/runs/101": run_row(101, conclusion="failure"),
                 jobs_at(101): jobs_reply(job(101, conclusion="failure")),
                 f"{API}/runs/100": run_row(100),
@@ -584,26 +634,21 @@ class FetchTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target)
         self.assertEqual(recipe, RECIPE)
-        self.assertIn("dev run `100`", source)
+        self.assertIn("run `100`", source)
         self.assertEqual((self.target / "dump.sql.gz").read_bytes(), b"dump")
         self.assertNotIn(f"{API}/runs/103", calls)
         self.assertNotIn(f"{API}/artifacts/12/zip", calls)
-        # A pull request's jobs are never read.
+        # A merge group's jobs are never read.
         self.assertNotIn(jobs_at(102), calls)
 
-    def test_other_names_forks_and_other_branches_are_dropped_before_any_lookup(self):
+    def test_other_names_and_forks_are_dropped_before_any_lookup(self):
         good = record()
+        # A fork's branch can be called dev: only the repository ids count.
         fork = {
             "id": 109,
             "head_branch": "dev",
             "repository_id": 7,
             "head_repository_id": 8,
-        }
-        branch = {
-            "id": 108,
-            "head_branch": "feature",
-            "repository_id": 7,
-            "head_repository_id": 7,
         }
         crowd = [
             artifact(20 + i, 200 + i, good, 10 + i, workflow_run=fork)
@@ -614,7 +659,6 @@ class FetchTest(unittest.TestCase):
                 LISTING: {
                     "artifacts": [
                         *crowd,
-                        artifact(19, 108, good, 9, workflow_run=branch),
                         artifact(18, 107, good, 8, name=NAME + "0"),
                         artifact(10, 100, good, 1),
                     ]
@@ -633,6 +677,40 @@ class FetchTest(unittest.TestCase):
                 f"{API}/runs/100/jobs?filter=latest&per_page=100&page=1",
                 f"{API}/artifacts/10/zip",
             ],
+        )
+
+    def test_a_pull_request_of_this_repository_saves_a_dump_any_later_run_uses(self):
+        # A pull request's dump, on its own branch, is newer than the last
+        # dev push's: it is used, and no older one is looked up.
+        good, older = record(), record(**{"dump.sql.gz": b"older"})
+        branch = {
+            "id": 108,
+            "head_branch": "feature",
+            "repository_id": 7,
+            "head_repository_id": 7,
+        }
+        calls = self.serve(
+            {
+                LISTING: {
+                    "artifacts": [
+                        artifact(19, 108, good, 9, workflow_run=branch),
+                        artifact(10, 100, older, 1),
+                    ]
+                },
+                f"{API}/runs/108": run_row(
+                    108, event="pull_request", head_branch="feature"
+                ),
+                jobs_at(108): done(108),
+                f"{API}/artifacts/19/zip": good,
+            }
+        )
+        recipe, source = fetcher.fetch(self.target)
+        self.assertEqual(recipe, RECIPE)
+        self.assertIn("run `108`", source)
+        self.assertEqual((self.target / "dump.sql.gz").read_bytes(), b"dump")
+        self.assertEqual(
+            calls,
+            [LISTING, f"{API}/runs/108", jobs_at(108), f"{API}/artifacts/19/zip"],
         )
 
     def test_only_the_newest_candidates_are_looked_up_and_size_is_capped(self):
@@ -691,7 +769,7 @@ class FetchTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target)
         self.assertEqual(recipe, RECIPE)
-        self.assertIn("dev run `100`", source)
+        self.assertIn("run `100`", source)
         self.assertEqual(
             calls,
             [LISTING, f"{API}/runs/100", jobs_at(100), f"{API}/artifacts/10/zip"],
@@ -796,7 +874,7 @@ class FetchTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target)
         self.assertEqual(recipe, RECIPE)
-        self.assertIn("dev run `100`", source)
+        self.assertIn("run `100`", source)
         self.assertNotIn(f"{API}/artifacts/11/zip", calls)
 
     def test_a_rerun_dump_job_does_not_vouch_for_an_earlier_attempts_dump(self):
@@ -900,7 +978,9 @@ class FetchTest(unittest.TestCase):
         self.serve(
             {
                 LISTING: {"artifacts": [artifact(12, 102, record(), 3)]},
-                f"{API}/runs/102": run_row(102, head_branch="feature"),
+                f"{API}/runs/102": run_row(
+                    102, head_repository={"full_name": "fork/repo"}
+                ),
             }
         )
         out = io.StringIO()
@@ -928,7 +1008,8 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(
             summary.read_text(),
             f"### Database dump: no artifact for `{NAME}`\n\n"
-            "No `.github/workflows/backend-ci.yml` dev push has saved a dump under"
+            "No `.github/workflows/backend-ci.yml` push or pull request has saved a"
+            " dump under"
             " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n",
         )
         self.assertFalse(self.target.exists())
@@ -998,7 +1079,8 @@ class FetchTest(unittest.TestCase):
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
             "5 candidate artifacts under these migrate inputs; none from a"
-            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " `.github/workflows/backend-ci.yml` push or pull request of this"
+            " repository whose"
             " dump job succeeded. Shards migrate from zero.\n"
             "2 more under this key were not listed: only the first page is read.\n"
             "\n"
@@ -1009,7 +1091,7 @@ class FetchTest(unittest.TestCase):
             "| 11 | 101 | push | dev | completed | failure"
             " | producer job not successful |\n"
             "| 10 | 100 | workflow_dispatch | dev | completed | success"
-            " | not a push, other repository |\n"
+            " | not a push or pull request, other repository |\n"
             "| 9 | 99 | - | dev | - | - | fork or other repository |\n"
             "| 8 | 98 | - | dev | - | - | expired |\n"
             "\n",
@@ -1050,11 +1132,11 @@ class FetchTest(unittest.TestCase):
             self.assertNotIn("<b>", text)
         self.assertEqual(out.count("\n"), 1)
         self.assertIn(
-            "| 10 | 100 | other | other | other | other | not a push, not dev |",
+            "| 10 | 100 | other | other | other | other | not a push or pull request |",
             report,
         )
         self.assertIn(
-            "| 9 | 99 | - | other | - | - | not dev, fork or other repository |",
+            "| 9 | 99 | - | other | - | - | fork or other repository |",
             report,
         )
 
@@ -1114,7 +1196,8 @@ class FetchTest(unittest.TestCase):
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
             "4 candidate artifacts under these migrate inputs; none from a"
-            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " `.github/workflows/backend-ci.yml` push or pull request of this"
+            " repository whose"
             " dump job succeeded. Shards migrate from zero.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
@@ -1164,12 +1247,14 @@ class FetchTest(unittest.TestCase):
             summary.read_text(),
             "earlier\n"
             f"### Database dump: no artifact for `{NAME}`\n\n"
-            "No `.github/workflows/backend-ci.yml` dev push has saved a dump under"
+            "No `.github/workflows/backend-ci.yml` push or pull request has saved a"
+            " dump under"
             " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n"
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
             "1 candidate artifact under these migrate inputs; none from a"
-            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " `.github/workflows/backend-ci.yml` push or pull request of this"
+            " repository whose"
             " dump job succeeded. Shards migrate from zero.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
@@ -1213,7 +1298,7 @@ class FetchTest(unittest.TestCase):
         summary = self.summary_file()
         code, out = self.main()
         self.assertEqual(code, 0, out)
-        self.assertIn("Saved database dump from dev run `100`", out)
+        self.assertIn("Saved database dump from run `100`", out)
         self.assertFalse(summary.exists())
 
         def api(endpoint):
