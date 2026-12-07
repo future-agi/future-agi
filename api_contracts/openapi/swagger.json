@@ -6891,6 +6891,12 @@
                             "$ref": "#/definitions/AgentPlaygroundErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -89519,7 +89525,7 @@
         "/simulate/test-executions/{test_execution_id}/eval-explanation-summary/": {
             "get": {
                 "operationId": "simulate_test-executions_eval-explanation-summary_list",
-                "description": "Fetch the evaluation explanation summary from the database.\nIf not present, trigger async calculation and return empty response.",
+                "description": "Return the stored summary and its status; write and queue nothing.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -89587,7 +89593,19 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -109643,6 +109661,92 @@
             },
             "parameters": []
         },
+        "/tracer/why/events/": {
+            "get": {
+                "operationId": "tracer_why_events_list",
+                "description": "Prompt and model changes in a window, and which lanes were checked.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "kinds",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyEventsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/usage/admin/custom-plan/": {
             "get": {
                 "operationId": "usage_admin_custom-plan_list",
@@ -120969,6 +121073,11 @@
             "properties": {
                 "trace_id": {
                     "title": "Trace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid"
                 }
@@ -184714,6 +184823,10 @@
                     "title": "Eval explanation summary status",
                     "type": "string",
                     "x-nullable": true
+                },
+                "eval_explanation_summary_requested": {
+                    "title": "Eval explanation summary requested",
+                    "type": "boolean"
                 }
             }
         },
@@ -185066,6 +185179,10 @@
                     "title": "Eval explanation summary status",
                     "type": "string",
                     "x-nullable": true
+                },
+                "eval_explanation_summary_requested": {
+                    "title": "Eval explanation summary requested",
+                    "type": "boolean"
                 },
                 "total_pages": {
                     "title": "Total pages",
@@ -185769,6 +185886,95 @@
                 }
             }
         },
+        "AgentEpochModelConstraint": {
+            "required": [
+                "mode",
+                "approved"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "locked",
+                        "approved"
+                    ]
+                },
+                "approved": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    },
+                    "maxItems": 50
+                }
+            }
+        },
+        "AgentEpochConstraints": {
+            "required": [
+                "surfaces",
+                "locked_paths",
+                "model",
+                "budget_credits",
+                "max_minutes",
+                "cost_margin_pct",
+                "reply_latency_margin_pct"
+            ],
+            "type": "object",
+            "properties": {
+                "surfaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "prompt",
+                            "tools",
+                            "settings",
+                            "code"
+                        ]
+                    }
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "model": {
+                    "$ref": "#/definitions/AgentEpochModelConstraint"
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "max_minutes": {
+                    "title": "Max minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "cost_margin_pct": {
+                    "title": "Cost margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                },
+                "reply_latency_margin_pct": {
+                    "title": "Reply latency margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                }
+            }
+        },
         "AgentDefinitionResponse": {
             "type": "object",
             "properties": {
@@ -186026,6 +186232,9 @@
                     "title": "Livekit max concurrency",
                     "type": "string",
                     "readOnly": true
+                },
+                "epoch_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
                 }
             }
         },
@@ -186191,6 +186400,48 @@
                     "x-nullable": true
                 }
             }
+        },
+        "AgentMustPassEnvironment": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 0
+                }
+            }
+        },
+        "AgentMustPassSummary": {
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 0
+                },
+                "environments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentMustPassEnvironment"
+                    },
+                    "readOnly": true
+                }
+            },
+            "x-nullable": true
         },
         "AgentDefinitionDetailResponse": {
             "type": "object",
@@ -186450,6 +186701,9 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "epoch_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
+                },
                 "versions": {
                     "type": "array",
                     "items": {
@@ -186533,6 +186787,9 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "must_pass_summary": {
+                    "$ref": "#/definitions/AgentMustPassSummary"
                 }
             }
         },
@@ -186621,6 +186878,83 @@
                     "minLength": 1
                 }
             }
+        },
+        "AgentEpochModelConstraintPatch": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "locked",
+                        "approved"
+                    ]
+                },
+                "approved": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    },
+                    "maxItems": 50
+                }
+            }
+        },
+        "AgentEpochConstraintsPatch": {
+            "type": "object",
+            "properties": {
+                "surfaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "prompt",
+                            "tools",
+                            "settings",
+                            "code"
+                        ]
+                    }
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "model": {
+                    "$ref": "#/definitions/AgentEpochModelConstraintPatch"
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "max_minutes": {
+                    "title": "Max minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "cost_margin_pct": {
+                    "title": "Cost margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                },
+                "reply_latency_margin_pct": {
+                    "title": "Reply latency margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
         },
         "AgentDefinitionEditRequest": {
             "type": "object",
@@ -186785,6 +187119,9 @@
                     "maximum": 25,
                     "minimum": 1,
                     "x-nullable": true
+                },
+                "epoch_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraintsPatch"
                 }
             }
         },
@@ -192814,6 +193151,14 @@
                         "$ref": "#/definitions/AgentFixLaunchSurface"
                     }
                 },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer"
@@ -192833,6 +193178,9 @@
                 "cost_margin_pct": {
                     "title": "Cost margin pct",
                     "type": "integer"
+                },
+                "agent_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
                 }
             }
         },
@@ -193074,6 +193422,7 @@
                 "linked_agent",
                 "agent_editable",
                 "diagnosis",
+                "rca_fix",
                 "fit_warnings"
             ],
             "type": "object",
@@ -193118,6 +193467,12 @@
                 },
                 "diagnosis": {
                     "$ref": "#/definitions/AgentFixIssueDiagnosis"
+                },
+                "rca_fix": {
+                    "title": "Rca fix",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "fit_warnings": {
                     "type": "array",
@@ -193335,6 +193690,12 @@
             ],
             "type": "object",
             "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
@@ -194725,6 +195086,14 @@
                         ]
                     }
                 },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer"
@@ -194937,6 +195306,9 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "agent_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
                 },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentFixMustPassSummary"
@@ -267483,6 +267855,164 @@
                     "title": "Service",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "WhySource": {
+            "required": [
+                "source",
+                "state",
+                "origin"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "not_connected",
+                        "unavailable"
+                    ]
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string"
+                }
+            }
+        },
+        "WhyRampPoint": {
+            "required": [
+                "t",
+                "share"
+            ],
+            "type": "object",
+            "properties": {
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyEvent": {
+            "required": [
+                "id",
+                "kind",
+                "at",
+                "label",
+                "ramp",
+                "origin",
+                "ref",
+                "diff"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ramp": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyRampPoint"
+                    },
+                    "x-nullable": true
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string"
+                },
+                "diff": {
+                    "title": "Diff",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyEventsResult": {
+            "required": [
+                "sources",
+                "events"
+            ],
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhySource"
+                    }
+                },
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyEvent"
+                    }
+                }
+            }
+        },
+        "WhyEventsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyEventsResult"
                 }
             }
         },

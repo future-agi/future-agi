@@ -282,7 +282,7 @@ def _default_agent_id(job: HostedHarnessJob) -> Any:
     return job.agent_version_id
 
 
-def _agent_definition_id(job: HostedHarnessJob) -> Any:
+def environment_agent_definition_id(job: HostedHarnessJob) -> Any:
     if job.agent_version_id:
         definition_id = (
             AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -321,7 +321,7 @@ def agent_in_lineage(job: HostedHarnessJob, agent_id: Any) -> bool:
     from a request scopes it here."""
     from simulate.services.harness_agent_versions import lineage_version_ids
 
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if (
         definition_id is None
         or not AgentVersion.no_workspace_objects.filter(
@@ -345,7 +345,7 @@ def _agent_versions(
     so a stray pin never lists another workspace's versions. The environment's pinned
     version is always listed, even soft-deleted, so a pin always has its default row.
     """
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if definition_id is None:
         return []
     scope = {
