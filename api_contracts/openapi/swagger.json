@@ -207773,7 +207773,10 @@
                 "source_kind": {
                     "title": "Source kind",
                     "type": "string",
-                    "minLength": 1,
+                    "enum": [
+                        "bundle",
+                        "platform"
+                    ],
                     "x-nullable": true
                 },
                 "bundle_digest": {
@@ -213173,7 +213176,10 @@
                 "source_kind": {
                     "title": "Source kind",
                     "type": "string",
-                    "minLength": 1,
+                    "enum": [
+                        "bundle",
+                        "platform"
+                    ],
                     "x-nullable": true
                 },
                 "bundle_digest": {
@@ -220829,7 +220835,7 @@
                 "size": {
                     "title": "Size",
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 0
                 }
             }
         },

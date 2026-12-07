@@ -91861,7 +91861,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         size: {
           title: "Size",
           type: "integer",
-          minimum: 1,
+          minimum: 0,
         },
       },
     },
@@ -140304,7 +140304,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_kind: {
           title: "Source kind",
           type: "string",
-          minLength: 1,
+          enum: ["bundle", "platform"],
           "x-nullable": true,
         },
         bundle_digest: {
@@ -142709,7 +142709,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_kind: {
           title: "Source kind",
           type: "string",
-          minLength: 1,
+          enum: ["bundle", "platform"],
           "x-nullable": true,
         },
         bundle_digest: {
