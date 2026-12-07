@@ -10,6 +10,7 @@ import json
 import os
 import time
 from contextvars import ContextVar
+from types import SimpleNamespace
 
 import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
@@ -33,13 +34,16 @@ from mcp_server.generated_registry import registry
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
+    close_request_scope,
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    open_request_scope,
     set_workspace_context,
 )
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.workspace_scope import workspace_reads_closed
 
 logger = structlog.get_logger(__name__)
 
@@ -303,10 +307,20 @@ def _tool_in_token_scope(context: MCPRequestContext, tool) -> bool:
 
 
 def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
+    level = None
+    if context.workspace is None and context.organization is not None:
+        level = context.user.get_membership_level(context.organization)
+    resolved = SimpleNamespace(
+        organization=context.organization,
+        workspace=context.workspace,
+        organization_level=level,
+    )
     set_workspace_context(
         workspace=context.workspace,
         organization=context.organization,
         user=context.user,
+        organization_level=level,
+        reads_closed=workspace_reads_closed(resolved),
     )
     _request_context.set(context)
     return context
@@ -585,6 +599,7 @@ async def mcp_streamable_with_auth(scope, receive, send):
 
     async with ThreadSensitiveContext():
         _clear_context()
+        scope_tokens = open_request_scope()
         await sync_to_async(close_old_connections)()
         # Import view modules before this request's workspace is bound; see
         # ensure_urlconf_loaded for why the order matters on a cold worker.
@@ -592,6 +607,7 @@ async def mcp_streamable_with_auth(scope, receive, send):
         try:
             await _mcp_streamable_with_auth(scope, receive, send)
         finally:
+            close_request_scope(scope_tokens)
             _clear_context()
             await sync_to_async(close_old_connections)()
 

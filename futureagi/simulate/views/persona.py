@@ -24,6 +24,7 @@ from tfc.utils.api_serializers import (
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.workspace_scope import closed_without_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -34,10 +35,13 @@ def accessible_persona_queryset(request):
     organization = getattr(request, "organization", None) or user.organization
 
     workspace = getattr(request, "workspace", None)
+    queryset = Persona.no_workspace_objects.all()
+    if closed_without_workspace(workspace):
+        # Built-in personas only: authentication declined every workspace.
+        return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
     if not workspace and user:
         workspace = getattr(user, "workspace", None)
 
-    queryset = Persona.no_workspace_objects.all()
     if workspace and organization:
         return queryset.filter(
             Q(persona_type=Persona.PersonaType.SYSTEM)
@@ -367,6 +371,8 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         if workspace:
             queryset = queryset.filter(workspace=workspace)
+        elif closed_without_workspace():
+            queryset = queryset.none()
 
         serializer = PersonaListSerializer(queryset, many=True)
         return self._gm.success_response(serializer.data)

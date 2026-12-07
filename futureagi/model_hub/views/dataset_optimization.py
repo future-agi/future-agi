@@ -51,6 +51,7 @@ from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 
 logger = structlog.get_logger(__name__)
@@ -65,7 +66,7 @@ class DatasetOptimizationPagination(ExtendedPageNumberPagination):
 def _request_workspace_filter(request, field_name="column__dataset__workspace"):
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return Q()
+        return no_rows_q() if closed_without_workspace() else Q()
     if getattr(workspace, "is_default", False):
         organization = getattr(workspace, "organization", None)
         query = Q(**{field_name: workspace})

@@ -24,6 +24,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
     MonitorMetricTypeChoices,
@@ -140,7 +141,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            return no_rows_q() if closed_without_workspace() else Q()
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -976,7 +977,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            return no_rows_q() if closed_without_workspace() else Q()
         if getattr(workspace, "is_default", False):
             return (
                 Q(alert__workspace=workspace)
@@ -991,7 +992,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            return no_rows_q() if closed_without_workspace() else Q()
         if getattr(workspace, "is_default", False):
             return (
                 Q(workspace=workspace)

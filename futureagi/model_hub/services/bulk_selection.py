@@ -58,6 +58,7 @@ from simulate.utils.persona_filtering import (
     is_persona_filter_column,
 )
 from tfc.settings.runtime_setting_specs import bounded_bulk_worst_case_query_count
+from tfc.utils.workspace_scope import closed_without_workspace
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.list_cursor import ListCursor, frozen_window_filter
@@ -470,7 +471,7 @@ def _validate_user_scoped_filters(filters, user):
 
 def _project_matches_workspace(project, workspace):
     if workspace is None:
-        return True
+        return not closed_without_workspace()
     project_workspace_id = getattr(project, "workspace_id", None)
     if project_workspace_id == getattr(workspace, "id", None):
         return True
@@ -1708,6 +1709,8 @@ def resolve_filtered_call_execution_ids(
     )
     if workspace is not None:
         qs = qs.filter(test_execution__agent_definition__workspace=workspace)
+    elif closed_without_workspace():
+        return ResolveResult(ids=[], total_matching=0, truncated=False)
 
     if filters:
         qs, remaining = apply_created_at_filters(qs, filters)

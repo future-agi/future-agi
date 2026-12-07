@@ -12,16 +12,19 @@ from __future__ import annotations
 
 from django.db.models import Q, QuerySet
 
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
+
 
 def project_workspace_scope_q(organization_id, workspace) -> Q:
     """Rows whose ``project`` lies in ``workspace``.
 
     The default workspace also owns the organization's projects that sit in no
     workspace, and those of any other default workspace in the organization. No
-    workspace narrows nothing — the organization filter is the caller's.
+    workspace narrows nothing — the organization filter is the caller's —
+    unless the current request's reads with no workspace are closed.
     """
     if not workspace:
-        return Q()
+        return no_rows_q() if closed_without_workspace() else Q()
     if getattr(workspace, "is_default", False):
         return (
             Q(project__workspace=workspace)

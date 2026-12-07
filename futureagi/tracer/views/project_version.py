@@ -40,6 +40,7 @@ from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.db_routing import DATABASE_FOR_PROJECT_VERSION_IDS
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -74,7 +75,7 @@ def _get_request_organization(request):
 def _project_workspace_scope_q(request, project_prefix="project__"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        return no_rows_q() if closed_without_workspace() else Q()
 
     workspace_field = f"{project_prefix}workspace"
     organization_field = f"{project_prefix}organization_id"

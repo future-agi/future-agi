@@ -49,8 +49,10 @@ class PromptLabel(BaseModel):
         from tfc.middleware.workspace_context import (
             clear_workspace_context,
             get_current_organization,
+            get_current_organization_level,
             get_current_user,
             get_current_workspace,
+            get_workspace_reads_closed,
             set_workspace_context,
         )
 
@@ -59,6 +61,8 @@ class PromptLabel(BaseModel):
         current_workspace = get_current_workspace()
         current_organization = get_current_organization()
         current_user = get_current_user()
+        current_level = get_current_organization_level()
+        current_closed = get_workspace_reads_closed()
         clear_workspace_context()
         try:
             for label_name in default_labels:
@@ -80,6 +84,8 @@ class PromptLabel(BaseModel):
                 workspace=current_workspace,
                 organization=current_organization,
                 user=current_user,
+                organization_level=current_level,
+                reads_closed=current_closed,
             )
         return created_labels
 

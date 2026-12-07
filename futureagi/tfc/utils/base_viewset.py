@@ -1,6 +1,44 @@
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
+from tfc.utils.workspace_scope import workspace_reads_closed
+
+
+def _workspace_lookup(model):
+    """The lookup that names a row's workspace, or None when there is none."""
+    if hasattr(model, "workspace"):
+        return "workspace"
+    try:
+        related_field_names = [
+            f.name for f in model._meta.get_fields() if getattr(f, "is_relation", False)
+        ]
+        if "project" in related_field_names:
+            return "project__workspace"
+    except Exception:
+        pass
+    return None
+
+
+def _apply_workspace_scope(queryset, model, request):
+    """Limit ``queryset`` to the request's workspace.
+
+    With no workspace, a request whose organization level is below Admin
+    sees no rows of a model that has a workspace lookup.
+    """
+    workspace = getattr(request, "workspace", None)
+    workspace_lookup = _workspace_lookup(model)
+    if not workspace_lookup:
+        return queryset
+    if workspace:
+        if getattr(workspace, "is_default", False):
+            return queryset.filter(
+                _default_workspace_q(workspace, workspace_lookup, model)
+            )
+        return queryset.filter(**{workspace_lookup: workspace})
+    if workspace_reads_closed(request):
+        return queryset.none()
+    return queryset
+
 
 def _has_organization_id(model):
     return any(
@@ -90,30 +128,9 @@ class BaseModelViewSetMixin:
             )
 
         # Apply workspace filtering from the per-request attribute
-        workspace = getattr(getattr(self, "request", None), "workspace", None)
-        if workspace:
-            workspace_lookup = None
-            if hasattr(model, "workspace"):
-                workspace_lookup = "workspace"
-            else:
-                try:
-                    related_field_names = [
-                        f.name
-                        for f in model._meta.get_fields()
-                        if getattr(f, "is_relation", False)
-                    ]
-                    if "project" in related_field_names:
-                        workspace_lookup = "project__workspace"
-                except Exception:
-                    pass
-
-            if workspace_lookup:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        _default_workspace_q(workspace, workspace_lookup, model)
-                    )
-                else:
-                    queryset = queryset.filter(**{workspace_lookup: workspace})
+        queryset = _apply_workspace_scope(
+            queryset, model, getattr(self, "request", None)
+        )
 
         # Apply organization filtering (request.organization first, membership fallback)
         if hasattr(model, "organization"):
@@ -165,30 +182,9 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
             model = self.serializer_class.Meta.model
 
         # Apply workspace filtering from the per-request attribute
-        workspace = getattr(getattr(self, "request", None), "workspace", None)
-        if workspace:
-            workspace_lookup = None
-            if hasattr(model, "workspace"):
-                workspace_lookup = "workspace"
-            else:
-                try:
-                    related_field_names = [
-                        f.name
-                        for f in model._meta.get_fields()
-                        if getattr(f, "is_relation", False)
-                    ]
-                    if "project" in related_field_names:
-                        workspace_lookup = "project__workspace"
-                except Exception:
-                    pass
-
-            if workspace_lookup:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        _default_workspace_q(workspace, workspace_lookup, model)
-                    )
-                else:
-                    queryset = queryset.filter(**{workspace_lookup: workspace})
+        queryset = _apply_workspace_scope(
+            queryset, model, getattr(self, "request", None)
+        )
 
         # Apply soft delete filter
         queryset = queryset.filter(deleted=False)

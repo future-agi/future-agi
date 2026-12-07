@@ -10,11 +10,12 @@ from agentic_eval.core_evals.run_prompt.other_services.manager import (
 )
 from model_hub.models.tts_voices import TTSVoice
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 
 
 def _workspace_scope(workspace):
     if workspace is None:
-        return Q()
+        return no_rows_q() if closed_without_workspace() else Q()
     if getattr(workspace, "is_default", False):
         return (
             Q(workspace=workspace)

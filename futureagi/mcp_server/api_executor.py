@@ -24,8 +24,10 @@ from mcp_server.usage_helpers import is_redacted_param, redact_params
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
+    get_current_organization_level,
     get_current_user,
     get_current_workspace,
+    get_workspace_reads_closed,
     set_workspace_context,
     workspace_context,
 )
@@ -39,8 +41,9 @@ def ensure_urlconf_loaded() -> None:
     during that import. Django's HTTP path clears the workspace context before
     resolving; the MCP path binds the caller's workspace first, so a cold worker
     whose first request is an MCP call would pin those querysets to one tenant.
+    A request bound with no workspace below Admin would pin them to no rows.
     """
-    if get_current_workspace() is not None:
+    if get_current_workspace() is not None or get_workspace_reads_closed():
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -53,14 +56,21 @@ def load_urlconf_outside_workspace() -> None:
     tool call, so they cannot use ``ensure_urlconf_loaded`` directly.
     """
     saved = (get_current_workspace(), get_current_organization(), get_current_user())
-    if saved[0] is None:
+    level, closed = get_current_organization_level(), get_workspace_reads_closed()
+    if saved[0] is None and not closed:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
     try:
         ensure_urlconf_loaded()
     finally:
-        set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
+        set_workspace_context(
+            workspace=saved[0],
+            organization=saved[1],
+            user=saved[2],
+            organization_level=level,
+            reads_closed=closed,
+        )
 
 
 _NAME_ONLY_VALIDATORS = frozenset(

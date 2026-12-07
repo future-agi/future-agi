@@ -38,8 +38,27 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.workspace_scope import workspace_reads_closed
 
 logger = structlog.get_logger(__name__)
+
+
+def _closed_lookup_response(gm, request, data):
+    """The not-found reply when the request reads nothing with no workspace.
+
+    Run tests are read through the model manager, which already returns
+    nothing then; executions and calls are looked up through joins it does
+    not filter. Returns None when the read may go ahead.
+    """
+    if not workspace_reads_closed(request):
+        return None
+    if data.get("call_execution_id"):
+        key = "ANALYTICS_CALL_EXECUTION_NOT_FOUND"
+    elif data.get("execution_id"):
+        key = "ANALYTICS_EXECUTION_NOT_FOUND"
+    else:
+        key = "ANALYTICS_RUN_TEST_NOT_FOUND"
+    return gm.not_found(get_error_message(key))
 
 
 def _compute_latency_percentiles_sql(execution_id):
@@ -108,6 +127,9 @@ class SimulationMetricsView(APIView):
                 )
 
             data = request.validated_query_data
+            closed = _closed_lookup_response(self._gm, request, data)
+            if closed is not None:
+                return closed
             run_test_name = data.get("run_test_name")
             execution_id = data.get("execution_id")
             call_execution_id = data.get("call_execution_id")
@@ -292,6 +314,9 @@ class SimulationRunsView(APIView):
                 )
 
             data = request.validated_query_data
+            closed = _closed_lookup_response(self._gm, request, data)
+            if closed is not None:
+                return closed
             run_test_name = data.get("run_test_name")
             execution_id = data.get("execution_id")
             call_execution_id = data.get("call_execution_id")
@@ -490,6 +515,9 @@ class SimulationAnalyticsView(APIView):
                 )
 
             data = request.validated_query_data
+            closed = _closed_lookup_response(self._gm, request, data)
+            if closed is not None:
+                return closed
             run_test_name = data.get("run_test_name")
             execution_id = data.get("execution_id")
             eval_names = data.get("eval_name")

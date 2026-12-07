@@ -114,6 +114,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import calculate_column_average
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 
 logger = structlog.get_logger(__name__)
 
@@ -154,7 +155,7 @@ _DEFAULT_EXPERIMENT_COMPARISON_WEIGHTS = {
 def _request_workspace_filter(request, field_name="dataset__workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        return no_rows_q() if closed_without_workspace() else Q()
     if getattr(workspace, "is_default", False):
         return (
             Q(**{field_name: workspace})

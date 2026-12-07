@@ -18,6 +18,7 @@ from integrations.serializers.sync_log import SyncLogSerializer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.workspace_scope import closed_without_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -51,6 +52,8 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
         workspace = getattr(self.request, "workspace", None)
         if workspace:
             queryset = queryset.filter(connection__workspace=workspace)
+        elif closed_without_workspace():
+            return SyncLog.objects.none()
 
         query_data = getattr(self.request, "validated_query_data", {})
         connection_id = query_data.get(
