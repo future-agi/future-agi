@@ -73,7 +73,7 @@ def _answers(*statuses, create_reply=None):
     def answer(url, **kwargs):
         status_code = pending.pop(0) if len(pending) > 1 else pending[0]
         headers = (
-            {"Location": "http://169.254.169.254/latest/meta-data/"}
+            {"Location": "https://elsewhere.example/"}
             if 300 <= status_code < 400
             else {}
         )
@@ -287,7 +287,7 @@ class TestValidateCredentials:
             )
         return response, fetch, resolved
 
-    def test_a_public_wss_server_gets_three_posts_to_its_checked_address(
+    def test_a_public_wss_server_gets_three_posts_checked_under_the_same_rules(
         self, auth_client
     ):
         response, fetch, resolved = self._post(auth_client, agent_name="support")
@@ -535,8 +535,7 @@ class TestValidateCredentials:
         resolved.assert_not_called()
         fetch.assert_not_called()
 
-    # These use the real resolver: the C library reads numeric host forms
-    # itself, without any lookup, and they all mean 127.0.0.1.
+    # Numeric host forms are refused; these use the real resolver.
     @pytest.mark.parametrize("private_allowed", [False, True])
     @pytest.mark.parametrize(
         "livekit_url",

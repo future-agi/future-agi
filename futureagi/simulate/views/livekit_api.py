@@ -1026,8 +1026,8 @@ class ValidateLiveKitCredentialsView(APIView):
         if not all([livekit_url, api_key, api_secret]):
             return self.gm.bad_request("All credential fields are required.")
 
-        # The request URL and the stored one pass the same rules, and every
-        # request goes to the address that was checked, never redirected.
+        # The request URL and the stored one pass the same rules, and each
+        # request goes to an address checked under those rules, never redirected.
         allow_private = private_provider_urls_allowed()
         try:
             target = _livekit_target(
