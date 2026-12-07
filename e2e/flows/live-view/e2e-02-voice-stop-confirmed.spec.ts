@@ -111,6 +111,7 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.stopDialogTitle)).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await captureUiReviewScreenshot(page, testInfo, 'voice-stop-confirm-dialog');
         const cancelPromise = page.waitForResponse(
           (response) =>
             new URL(response.url()).pathname === LIVE_VIEW_PATHS.cancel(testExecutionId) &&
@@ -155,14 +156,14 @@ test(
           await page.getByText('Expand all', { exact: true }).click();
         }
         const resultsTable = page.getByRole('table');
-        const finishedKey = seeded.scenarioKeys[0];
+        const finishedName = seeded.scenarioNames[0];
         await expect(
-          resultsTable.getByText(finishedKey, { exact: false }).first(),
+          resultsTable.getByText(finishedName, { exact: false }).first(),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        const unfinishedKeys = seeded.scenarioKeys.slice(1);
-        expect(unfinishedKeys.length).toBe(stoppedSnapshot.run.counts.total - 1);
-        for (const unfinishedKey of unfinishedKeys) {
-          await expect(resultsTable.getByText(unfinishedKey, { exact: false })).toHaveCount(0);
+        const unfinishedNames = seeded.scenarioNames.slice(1);
+        expect(unfinishedNames.length).toBe(stoppedSnapshot.run.counts.total - 1);
+        for (const unfinishedName of unfinishedNames) {
+          await expect(resultsTable.getByText(unfinishedName, { exact: false })).toHaveCount(0);
         }
         await captureUiReviewScreenshot(page, testInfo, 'voice-stop-confirmed');
 
@@ -286,6 +287,7 @@ test(
     await test.step('ui: Stop requires confirm dialog before sending cancel', async () => {
       await page.getByRole('button', { name: LIVE_VIEW_COPY.stopButton }).click({ timeout: UI_READY_TIMEOUT_MS });
       await expect(page.getByText(LIVE_VIEW_COPY.stopDialogTitle)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await captureUiReviewScreenshot(page, testInfo, 'voice-stop-confirm-dialog');
       expect(controller.counters.cancelPosts).toBe(0);
       await page.getByRole('button', { name: LIVE_VIEW_COPY.stopConfirmAction, exact: true }).click();
       await expect.poll(() => controller.counters.cancelPosts).toBe(1);

@@ -195,11 +195,11 @@ test(
           page.getByText(`1 evaluated of ${stoppedSnapshot.run.counts.total} requested`),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await waitForTerminalResultsLoaded(page, {
-          expectedScenarioKeys: [finishedReceiptBefore.scenarioKey],
+          expectedScenarioNames: [seeded.scenarioNames[0]],
         });
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-confirmed');
 
-        updateFakeGuestJobScript(created.job_id, FakeGuestScript.CHAT_CODE_AGENT_HAPPY, 4);
+        updateFakeGuestJobScript(created.job_id, FakeGuestScript.CHAT_CODE_AGENT_HAPPY, 0.5);
 
         await page.getByRole('button', { name: LIVE_VIEW_COPY.runAgain }).click({
           timeout: UI_READY_TIMEOUT_MS,
@@ -249,6 +249,10 @@ test(
           unfinished_only: true,
         });
         await expect(page).toHaveURL(new RegExp(executionUrl), { timeout: UI_READY_TIMEOUT_MS });
+        await expect(
+          page.getByTestId('live-scenario-list').getByText(/Trial 1 · attempt 2/i).first(),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'sandbox-retry-live-attempt-2');
 
         const completedAfterRetry = await pollLiveSnapshot(
           actor.api,
@@ -268,8 +272,19 @@ test(
           ),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await waitForTerminalResultsLoaded(page, {
-          expectedScenarioKeys: seeded.scenarioKeys,
+          expectedScenarioNames: seeded.scenarioNames,
         });
+        const resultsTableAfterRetry = page.getByRole('table').first();
+        await expect(
+          resultsTableAfterRetry
+            .getByText(`${seeded.scenarioNames[1]} · Trial 1 · attempt 2`, { exact: false })
+            .first(),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(
+          resultsTableAfterRetry.getByText(`${seeded.scenarioNames[0]} · Trial 1 · attempt 2`, {
+            exact: false,
+          }),
+        ).toHaveCount(0);
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-resumed-completed');
 
         const finishedAfter = completedAfterRetry.trials.find(
@@ -459,7 +474,12 @@ test(
       stops: [confirmedStop],
       resume: { resumable: false, finished: 1, unfinished: 3, history: [] },
       listenLive: { available: false, reason: LiveListenUnavailableReason.PROVIDER_UNSUPPORTED },
-      trials,
+      trials: [
+        trials[0],
+        { ...trials[1], attempt_number: 2 },
+        { ...trials[2], attempt_number: 2 },
+        { ...trials[3], attempt_number: 2 },
+      ],
     });
 
     const rerunPayloads: Record<string, unknown>[] = [];
@@ -526,6 +546,10 @@ test(
     });
     await expect(page).toHaveURL(new RegExp(executionUrl), { timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.chipRunning)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await expect(
+      page.getByTestId('live-scenario-list').getByText(/Trial 1 · attempt 2/i).first(),
+    ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await captureUiReviewScreenshot(page, testInfo, 'sandbox-retry-live-attempt-2');
     await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },

@@ -31,6 +31,7 @@ import {
   RunPlanReadinessRows,
 } from "../RunPlanChecksSection";
 import { boxSx, lineSx } from "./readinessStyles";
+import { asLine } from "./readinessView";
 import { READY_TO_RUN_COPY as COPY } from "./readiness.constants";
 
 // The check state's dot: info while it waits or runs, danger when it holds the run, warning when it couldn't settle.
@@ -581,7 +582,7 @@ export default function ReadyToRunSection({
             key={line.area}
             direction="row"
             spacing={1}
-            alignItems="center"
+            alignItems="flex-start"
             data-testid="known-limit"
             sx={dimSx}
           >
@@ -593,9 +594,12 @@ export default function ReadyToRunSection({
               sx={{ flexShrink: 0 }}
             />
             <Typography
-              noWrap
-              title={line.reason}
-              sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
+              sx={{
+                typography: "s3",
+                color: "text.tertiary",
+                minWidth: 0,
+                flex: 1,
+              }}
             >
               {line.reason}
             </Typography>
@@ -627,6 +631,18 @@ export default function ReadyToRunSection({
   function card() {
     const blockedFromStarting =
       blockers > 0 || view.holdsRun || runHeld || selection?.running === 0;
+    const heldSubtitle = verdict.rest
+      ? asLine(verdict.rest)
+      : selection?.running === 0
+        ? COPY.nothingCanRun
+        : COPY.runHeld;
+    const cardSubtitle = checking
+      ? COPY.checkingPair
+      : blockers > 0
+        ? COPY.blockers(blockers)
+        : blockedFromStarting
+          ? heldSubtitle
+          : COPY.blockers(blockers);
     return (
       <>
         <Stack
@@ -640,7 +656,7 @@ export default function ReadyToRunSection({
               {blockedFromStarting ? COPY.cantStartTitle : COPY.title}
             </Box>
             <Box component="span" sx={{ color: "text.secondary" }}>
-              {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}
+              {` · ${cardSubtitle}`}
             </Box>
           </Typography>
           <Button

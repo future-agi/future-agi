@@ -356,10 +356,10 @@ test(
             await page.getByText('Expand all', { exact: true }).click();
           }
           await expect(
-            page.getByRole('table').getByText('case-001', { exact: false }).first(),
+            page.getByRole('table').getByText(completedSeeded.scenarioNames[0], { exact: false }).first(),
           ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
           await expect(
-            page.getByRole('table').getByText('case-002', { exact: false }).first(),
+            page.getByRole('table').getByText(completedSeeded.scenarioNames[1], { exact: false }).first(),
           ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
 
           await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: true });

@@ -105,15 +105,19 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(resultsStatusChip).not.toHaveText(LIVE_VIEW_COPY.chipStopUnconfirmed);
+        const stopBanner = page.getByTestId('live-stop-banner');
+        await expect(stopBanner).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(stopBanner).toHaveAttribute('role', 'alert');
+        await expect(stopBanner).toHaveClass(/Warning/i);
         await expect(page.getByText(LIVE_VIEW_COPY.endpointCantBeConfirmedLine).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
-        await waitForTerminalResultsLoaded(page, { expectedScenarioKeys: ['case-001'] });
+        await waitForTerminalResultsLoaded(page, { expectedScenarioNames: [seeded.scenarioNames[0]] });
         await expect(page.getByText('Cancelling the run')).toHaveCount(0, {
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await captureUiReviewScreenshot(page, testInfo, 'endpoint-stop-not-confirmed');
+        await captureUiReviewScreenshot(page, testInfo, 'endpoint-stop-cant-be-confirmed');
         await monitor.assertClean({ minSamples: 1 });
       } finally {
         monitor.dispose();
@@ -171,7 +175,7 @@ test(
       runTestId,
       testExecutionId,
       cursor: '26',
-      status: LiveRunStatus.STOP_REQUESTED,
+      status: LiveRunStatus.STOP_UNCONFIRMED,
       endedAt: FIXTURE_TIMESTAMPS.endedAt,
       typeStage: LiveStageType.CHAT,
       connector: LiveAgentConnector.REMOTE,
@@ -205,6 +209,8 @@ test(
     await expect(page.getByText(LIVE_VIEW_COPY.endpointCantBeConfirmedLine)).toBeVisible({
       timeout: UI_READY_TIMEOUT_MS,
     });
+    const mockStopBanner = page.getByTestId('live-stop-banner');
+    await expect(mockStopBanner).toHaveClass(/Warning/i);
     await expect(page.getByText(LIVE_VIEW_COPY.endpointOwnUrlLine)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
     await captureUiReviewScreenshot(page, testInfo, 'endpoint-stop-cant-be-confirmed');

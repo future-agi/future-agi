@@ -303,6 +303,7 @@ export interface LiveTrialRow {
   scenario_name: string;
   persona_label: string;
   trial_index: number;
+  attempt_number?: number;
   critical: boolean;
   state: LiveTrialStateValue;
   verdict: LiveTrialVerdictValue | null;
@@ -636,7 +637,7 @@ export const LIVE_VIEW_COPY = {
   cleanupFailedLine: /Cleanup failed:\s*the stop wasn't confirmed|cleanup failed/i,
   endpointCantBeConfirmedLine: /can't be confirmed/i,
   endpointOwnUrlLine: /This agent runs at its own URL, so we can't see it stop\./i,
-  providerPauseBanner: /Paused\s*[—-]\s*Vapi returned 429.*Retrying in \d+\s*s.*queued calls hold.*Not counted against the agent/i,
+  providerPauseBanner: /Paused\s*[—-]\s*Vapi returned 429.*(?:Retrying in [1-9]\d*\s*s|Retrying now…).*queued calls hold.*Not counted against the agent/i,
   stalledLine: /No heartbeat for \d+\s*s\s*[—-]\s*the run may be stalled/i,
   backToRunningCall: 'Back to the running call',
   showTranscript: 'Show transcript',
@@ -934,6 +935,7 @@ export interface SeededFakeGuestEnvironment {
   environmentVersionId: string;
   suiteVersionId: string;
   scenarioKeys: string[];
+  scenarioNames: string[];
   script: FakeGuestScriptName;
   jobId?: string;
   runTestId?: string;
@@ -1241,11 +1243,11 @@ export function inspectRunReceipts(jobId: string): {
 export async function waitForTerminalResultsLoaded(
   page: Page,
   options: {
-    expectedScenarioKeys?: string[];
+    expectedScenarioNames?: string[];
     expandAll?: boolean;
   } = {},
 ): Promise<void> {
-  const { expectedScenarioKeys = [], expandAll = expectedScenarioKeys.length > 0 } = options;
+  const { expectedScenarioNames = [], expandAll = expectedScenarioNames.length > 0 } = options;
   await expect(page.getByText(/Loading calls/i)).toHaveCount(0, {
     timeout: UI_READY_TIMEOUT_MS,
   });
@@ -1263,8 +1265,8 @@ export async function waitForTerminalResultsLoaded(
       await page.getByText(/^Expand all$/i).first().click({ timeout: UI_READY_TIMEOUT_MS });
     }
   }
-  for (const scenarioKey of expectedScenarioKeys) {
-    await expect(resultsTable.getByText(scenarioKey, { exact: false }).first()).toBeVisible({
+  for (const scenarioName of expectedScenarioNames) {
+    await expect(resultsTable.getByText(scenarioName, { exact: false }).first()).toBeVisible({
       timeout: UI_READY_TIMEOUT_MS,
     });
   }

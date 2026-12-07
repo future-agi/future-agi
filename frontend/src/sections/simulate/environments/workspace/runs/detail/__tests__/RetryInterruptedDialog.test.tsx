@@ -137,7 +137,7 @@ describe("RetryInterruptedDialog (T21)", () => {
     renderDialog({ unfinishedCount: 1 });
 
     expect(
-      await screen.findByText("These restart from their seed."),
+      await screen.findByText("This restarts from its seed."),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/that finished aren't charged again/),
@@ -387,5 +387,39 @@ describe("RetryInterruptedDialog (T21)", () => {
     axiosGet.mockImplementationOnce(() => new Promise(() => {}));
     renderDialog({ unfinishedCount: null });
     expect(screen.getByText("Retry unfinished trials?")).toBeInTheDocument();
+  });
+
+  it("uses singular body copy when exactly 1 trial is unfinished", async () => {
+    const singlePlan = {
+      unfinished: [LIVE_VIEW_FIXTURES.resumePlan.unfinished[0]],
+      finished_count: 1,
+      external_action_tools: ["send_refund_email"],
+    };
+    axiosGet.mockResolvedValueOnce({ data: singlePlan });
+
+    const { unmount } = renderDialog({ unfinishedCount: 1 });
+    expect(
+      await screen.findByText(
+        "This restarts from its seed. The 1 that finished isn't charged again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Retrying restarts this trial from its seed. These live-system tools could act again:",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    axiosGet.mockResolvedValueOnce({
+      data: {
+        unfinished: [LIVE_VIEW_FIXTURES.resumePlan.unfinished[0]],
+        finished_count: 0,
+        external_action_tools: [],
+      },
+    });
+    renderDialog({ unfinishedCount: 1 });
+    expect(
+      await screen.findByText("This restarts from its seed."),
+    ).toBeInTheDocument();
   });
 });

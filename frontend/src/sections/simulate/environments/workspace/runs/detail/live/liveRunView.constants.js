@@ -3,9 +3,10 @@ import {
   LIVE_RUN_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
+  formatTrialAttemptLabel,
 } from "src/api/simulate-environments/liveRun.constants";
 
-export { LIVE_EVAL_STATUS };
+export { LIVE_EVAL_STATUS, formatTrialAttemptLabel };
 import {
   LIVE_AGENT_CONNECTOR,
   LIVE_STAGE_TYPE,
@@ -71,18 +72,6 @@ export function formatProviderName(rawProvider) {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-export function formatTrialAttemptLabel(trialIndex, attemptNumber) {
-  if (trialIndex == null) return null;
-  if (
-    typeof attemptNumber === "number" &&
-    Number.isFinite(attemptNumber) &&
-    attemptNumber > 1
-  ) {
-    return `Trial ${trialIndex} · attempt ${Math.floor(attemptNumber)}`;
-  }
-  return `Trial ${trialIndex}`;
-}
-
 export function formatAgentSummary(agent) {
   if (!agent) return null;
   const source = agent.provider || agent.connector;
@@ -132,8 +121,13 @@ export const LIVE_RUN_COPY = Object.freeze({
   banners: Object.freeze({
     stalledLine: (seconds) =>
       `No heartbeat for ${seconds}s — the run may be stalled`,
-    providerPauseLine: ({ provider, statusCode, retryAfterSeconds }) =>
-      `Paused — ${provider} returned ${statusCode} (rate limited). Retrying in ${retryAfterSeconds} s; queued calls hold. Not counted against the agent.`,
+    providerPauseLine: ({ provider, statusCode, retryAfterSeconds }) => {
+      const retryPhrase =
+        retryAfterSeconds > 0
+          ? `Retrying in ${retryAfterSeconds} s`
+          : "Retrying now…";
+      return `Paused — ${provider} returned ${statusCode} (rate limited). ${retryPhrase}; queued calls hold. Not counted against the agent.`;
+    },
   }),
   columns: Object.freeze({
     scenariosTitle: (total) => `Scenarios (${total})`,

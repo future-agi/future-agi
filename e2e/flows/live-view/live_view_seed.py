@@ -659,6 +659,7 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         "environmentVersionId": str(environment.environment_version_id),
         "suiteVersionId": str(environment.suite_version_id),
         "scenarioKeys": [doc["scenario_key"] for doc in documents],
+        "scenarioNames": [doc["name"] for doc in documents],
     }
 
     if epoch_review_issue_id:

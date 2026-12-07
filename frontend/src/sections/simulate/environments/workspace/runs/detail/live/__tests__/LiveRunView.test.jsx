@@ -255,6 +255,16 @@ describe("LiveRunView", () => {
       "Paused — Vapi returned 429 (rate limited). Retrying in 17 s; queued calls hold. Not counted against the agent.",
     );
 
+    act(() => {
+      vi.advanceTimersByTime(17000);
+    });
+    expect(screen.getByTestId("live-provider-pause-banner")).toHaveTextContent(
+      "Paused — Vapi returned 429 (rate limited). Retrying now…; queued calls hold. Not counted against the agent.",
+    );
+    expect(
+      screen.getByTestId("live-provider-pause-banner").textContent,
+    ).not.toContain("Retrying in 0 s");
+
     const resumedSnapshot = {
       ...pausedSnapshot,
       server_now: "2026-12-04T10:16:20.000Z",

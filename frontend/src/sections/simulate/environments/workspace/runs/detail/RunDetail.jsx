@@ -414,6 +414,7 @@ export default function RunDetail({
     ? LIVE_STOP_BANNER_VARIANT.LIVE
     : LIVE_STOP_BANNER_VARIANT.RESULTS;
   const effectiveStop = matchedLiveRun?.stop ?? identity?.stop ?? null;
+  const effectiveRunStatus = matchedLiveRun?.status ?? null;
   const effectiveVoice = Boolean(
     identity?.voice ||
       matchedLiveRun?.agent?.type_stage === LIVE_STAGE_TYPE.CALL,
@@ -421,6 +422,7 @@ export default function RunDetail({
   const hasStopNotice = Boolean(
     effectiveStop &&
       resolveStopBannerModel(effectiveStop, {
+        runStatus: effectiveRunStatus,
         voice: effectiveVoice,
         variant: stopBannerVariant,
       }),
@@ -1018,6 +1020,7 @@ export default function RunDetail({
         >
           <LiveStopBanner
             stop={effectiveStop}
+            runStatus={effectiveRunStatus}
             voice={effectiveVoice}
             variant={stopBannerVariant}
           />

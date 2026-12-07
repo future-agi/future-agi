@@ -653,7 +653,57 @@ describe("applyLiveEventsToSnapshot reducer", () => {
     );
     expect(retriedTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
     expect(retriedTrial.turn_count).toBe(2);
+    expect(retriedTrial.attempt_number).toBe(2);
     assertCountInvariants(updated);
+  });
+
+  it("updates attempt_number immediately on scenario_retried with explicit attempt_number or implicit ALK increment", () => {
+    const base = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    const targetTrial = base.trials.find(
+      (trial) => trial.scenario_key === "cancel-subscription__t1",
+    );
+    targetTrial.state = LIVE_TRIAL_STATE.RUNNING;
+    targetTrial.turn_count = 0;
+    targetTrial.attempt_number = 1;
+
+    // ALK scenario_retried payload carries from_world/to_world/cause with no explicit attempt number.
+    const afterImplicitRetry = applyLiveEventsToSnapshot(base, [
+      {
+        seq: 30,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED,
+        at: "2026-12-04T10:15:35Z",
+        scenario_key: "cancel-subscription__t1",
+        payload: {
+          scenario_key: "cancel-subscription__t1",
+          from_world: 0,
+          to_world: 1,
+          cause: "provider_rate_limited",
+        },
+      },
+    ]);
+    const implicitTrial = afterImplicitRetry.trials.find(
+      (trial) => trial.scenario_key === "cancel-subscription__t1",
+    );
+    expect(implicitTrial.attempt_number).toBe(2);
+    expect(implicitTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
+
+    // Explicit attempt_number advances directly even when turn_count is already 0.
+    const afterExplicitRetry = applyLiveEventsToSnapshot(afterImplicitRetry, [
+      {
+        seq: 31,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED,
+        at: "2026-12-04T10:15:40Z",
+        scenario_key: "cancel-subscription__t1",
+        payload: {
+          scenario_key: "cancel-subscription__t1",
+          attempt_number: 4,
+        },
+      },
+    ]);
+    const explicitTrial = afterExplicitRetry.trials.find(
+      (trial) => trial.scenario_key === "cancel-subscription__t1",
+    );
+    expect(explicitTrial.attempt_number).toBe(4);
   });
 
   it("counts distinct turn indices across gaps instead of max(turn_count, turn + 1)", () => {

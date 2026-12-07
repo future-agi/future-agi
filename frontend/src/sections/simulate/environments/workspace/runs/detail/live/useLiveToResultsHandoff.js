@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import * as notistack from "notistack";
 import {
   LIVE_RUN_STATUS,
   LIVE_TRIAL_STATE,
@@ -16,7 +15,7 @@ import {
 } from "src/api/simulate-environments/runEvals";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { stopChipOf } from "../../runStop";
-import { RUN_STOP_KIND, cancellingRunToastKey } from "./liveStop.constants";
+import { RUN_STOP_KIND } from "./liveStop.constants";
 import {
   LIVE_RUN_VIEW_MODE,
   TERMINAL_RUN_STATUS_META,
@@ -537,15 +536,6 @@ export function useLiveToResultsHandoff({
     if (!isTerminalLiveRunStatus(status)) {
       setHasHandedOff(false);
       return;
-    }
-
-    const toastKey = cancellingRunToastKey(executionId);
-    if (
-      toastKey &&
-      Object.prototype.hasOwnProperty.call(notistack, "closeSnackbar") &&
-      typeof notistack.closeSnackbar === "function"
-    ) {
-      notistack.closeSnackbar(toastKey);
     }
 
     const transitionedFromActive =

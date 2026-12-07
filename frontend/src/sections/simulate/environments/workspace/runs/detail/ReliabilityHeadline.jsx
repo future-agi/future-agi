@@ -136,18 +136,31 @@ export default function ReliabilityHeadline({
 
   if (compact) {
     const tooltipContent = (
-      <Stack spacing={0.5} sx={{ py: 0.25 }}>
+      <Stack spacing={0.75} sx={{ py: 0.25 }}>
         {stats.map((stat) => (
-          <Typography
-            key={stat.key}
-            sx={{
-              typography: "s3",
-              color: "inherit",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {`${stat.label}: ${stat.value}`}
-          </Typography>
+          <Box key={stat.key}>
+            <Typography
+              sx={{
+                typography: "s3",
+                fontWeight: 600,
+                color: "inherit",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {`${stat.label}: ${stat.value}`}
+            </Typography>
+            {stat.help && (
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: "inherit",
+                  opacity: 0.85,
+                }}
+              >
+                {stat.help}
+              </Typography>
+            )}
+          </Box>
         ))}
       </Stack>
     );

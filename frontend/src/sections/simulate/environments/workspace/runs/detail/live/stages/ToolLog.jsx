@@ -214,7 +214,9 @@ export default function ToolLog({
     formatLatencyMs(totalLatencyMs) || TOOL_LOG_COPY.zeroDuration;
 
   const isEvidencePending = Boolean(
-    (isLoading || isFetching) && !evidence && rows.length === 0,
+    !evidence &&
+      rows.length === 0 &&
+      (isLoading || (trial && !isEvidenceError)),
   );
   const showEvidenceError = Boolean(
     isEvidenceError && !isEvidencePending && rows.length === 0,

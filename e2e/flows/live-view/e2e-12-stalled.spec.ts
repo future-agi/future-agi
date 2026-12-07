@@ -165,7 +165,7 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
         await waitForTerminalResultsLoaded(page, {
-          expectedScenarioKeys: seeded.scenarioKeys,
+          expectedScenarioNames: seeded.scenarioNames,
         });
         await captureUiReviewScreenshot(page, testInfo, 'stalled-resumed-completed');
         await monitor.assertClean({ minSamples: 3 });

@@ -134,17 +134,28 @@ export default function RunResultsHeader({
       ? RUN_COST_COPY.header.creditsTooltipFinal
       : RUN_COST_COPY.header.creditsTooltipProvisional);
 
-  const sublineParts = useMemo(() => {
+  const sublineSegments = useMemo(() => {
     const versions = run?.versions;
     const timestamp = run?.ended_at ?? run?.started_at ?? null;
-    return [
+    const versionParts = [
       versions?.agent_label ? `agent ${versions.agent_label}` : null,
       versions?.environment_label ? `env ${versions.environment_label}` : null,
       versions?.suite_label ? `suite ${versions.suite_label}` : null,
-      envName || null,
+    ].filter(Boolean);
+    const trailingParts = [
       formatUnfinishedSubline(summary),
       timestamp ? fToNow(timestamp) : null,
     ].filter(Boolean);
+    const envLabel = envName || null;
+    const fullText = [...versionParts, envLabel, ...trailingParts]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      prefixText: versionParts.join(" · "),
+      envLabel,
+      suffixText: trailingParts.join(" · "),
+      fullText,
+    };
   }, [run, envName, summary]);
 
   const handleOpenCost = () => {
@@ -155,7 +166,7 @@ export default function RunResultsHeader({
   };
 
   const refetchCost = shouldFetchCost ? () => costQuery.refetch() : undefined;
-  const sublineText = sublineParts.join(" · ");
+  const sublineText = sublineSegments.fullText;
   const breakdownTooltip = formatBreakdownTooltip(summary);
   const evaluatedLabel = formatEvaluatedOfRequested(
     summary.evaluated,
@@ -167,9 +178,9 @@ export default function RunResultsHeader({
       <Stack
         direction="row"
         alignItems="center"
-        spacing={1.5}
+        spacing={1}
         sx={{
-          px: 3,
+          px: 2,
           py: 1.5,
           borderBottom: "1px solid",
           borderColor: "divider",
@@ -196,7 +207,7 @@ export default function RunResultsHeader({
           <Stack
             direction="row"
             alignItems="center"
-            spacing={1}
+            spacing={0.75}
             data-testid="run-results-primary-line"
             sx={{ minWidth: 0, flexWrap: "nowrap" }}
           >
@@ -215,11 +226,13 @@ export default function RunResultsHeader({
 
             <Typography
               noWrap
+              title={resolvedRunLabel}
+              data-testid="run-results-run-label"
               sx={{
                 typography: "m1",
                 fontWeight: 600,
                 color: "text.primary",
-                flexShrink: 0,
+                minWidth: 0,
               }}
             >
               {resolvedRunLabel}
@@ -305,8 +318,9 @@ export default function RunResultsHeader({
                     typography: "s1",
                     color: "text.secondary",
                     fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
                     cursor: "default",
-                    minWidth: 0,
                   }}
                 >
                   {evaluatedLabel}
@@ -373,17 +387,85 @@ export default function RunResultsHeader({
 
           {sublineText && (
             <Tooltip arrow placement="bottom-start" title={sublineText}>
-              <Typography
-                noWrap
+              <Stack
+                direction="row"
+                alignItems="center"
                 data-testid="run-results-subline"
                 sx={{
-                  typography: "s3",
-                  color: "text.subtitle",
+                  minWidth: 0,
                   mt: 0.375,
+                  overflow: "hidden",
                 }}
               >
-                {sublineText}
-              </Typography>
+                {sublineSegments.prefixText && (
+                  <Typography
+                    component="span"
+                    noWrap
+                    sx={{
+                      typography: "s3",
+                      color: "text.subtitle",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {sublineSegments.prefixText}
+                  </Typography>
+                )}
+                {sublineSegments.prefixText && sublineSegments.envLabel && (
+                  <Typography
+                    component="span"
+                    sx={{
+                      typography: "s3",
+                      color: "text.subtitle",
+                      flexShrink: 0,
+                      whiteSpace: "pre",
+                    }}
+                  >
+                    {" · "}
+                  </Typography>
+                )}
+                {sublineSegments.envLabel && (
+                  <Typography
+                    component="span"
+                    noWrap
+                    data-testid="run-results-subline-env"
+                    sx={{
+                      typography: "s3",
+                      color: "text.subtitle",
+                      minWidth: 0,
+                    }}
+                  >
+                    {sublineSegments.envLabel}
+                  </Typography>
+                )}
+                {(sublineSegments.prefixText || sublineSegments.envLabel) &&
+                  sublineSegments.suffixText && (
+                    <Typography
+                      component="span"
+                      sx={{
+                        typography: "s3",
+                        color: "text.subtitle",
+                        flexShrink: 0,
+                        whiteSpace: "pre",
+                      }}
+                    >
+                      {" · "}
+                    </Typography>
+                  )}
+                {sublineSegments.suffixText && (
+                  <Typography
+                    component="span"
+                    noWrap
+                    data-testid="run-results-subline-trailing"
+                    sx={{
+                      typography: "s3",
+                      color: "text.subtitle",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {sublineSegments.suffixText}
+                  </Typography>
+                )}
+              </Stack>
             </Tooltip>
           )}
         </Box>
@@ -392,7 +474,7 @@ export default function RunResultsHeader({
           <Stack
             direction="row"
             alignItems="center"
-            spacing={0.75}
+            spacing={0.5}
             sx={{
               flexShrink: 0,
               "& .MuiButton-root": { whiteSpace: "nowrap" },

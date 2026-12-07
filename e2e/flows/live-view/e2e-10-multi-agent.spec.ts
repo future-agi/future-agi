@@ -110,6 +110,17 @@ test(
         await expect(
           page.locator('[data-lane-role="worker"][data-lane-name="Billing Worker"]'),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const laneLabels = page.getByTestId('call-timeline-lane-labels');
+        await expect(laneLabels.getByText('Shipping Worker', { exact: true })).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(laneLabels.getByText('Billing Worker', { exact: true })).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        const shippingLabelFontPx = await laneLabels
+          .getByText('Shipping Worker', { exact: true })
+          .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+        expect(shippingLabelFontPx).toBeGreaterThanOrEqual(11);
         await expect
           .poll(() => page.getByTestId('call-handoff-arrow').count(), { timeout: UI_READY_TIMEOUT_MS })
           .toBeGreaterThanOrEqual(2);

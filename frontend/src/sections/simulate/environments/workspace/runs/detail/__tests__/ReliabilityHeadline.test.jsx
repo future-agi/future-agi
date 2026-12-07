@@ -49,9 +49,13 @@ describe("ReliabilityHeadline", () => {
     expect(screen.queryByText("Trials passed")).not.toBeInTheDocument();
   });
 
-  it("folds reliability, 95% range, and inconclusive counts into a single compact tooltip trigger when compact is enabled", async () => {
+  it("folds reliability, 95% range, inconclusive counts, and each stat help note into the compact tooltip", async () => {
     const user = userEvent.setup();
-    serve({ inconclusive: 1, excluded_not_comparable: 2 });
+    serve({
+      inconclusive: 1,
+      excluded_not_comparable: 2,
+      pass_hat_k_excluded: 1,
+    });
     render(<ReliabilityHeadline executionId="execution-1" enabled compact />);
 
     expect(screen.queryByText("Reliability (errors excluded)")).toBeNull();
@@ -60,8 +64,17 @@ describe("ReliabilityHeadline", () => {
 
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("Reliability (errors excluded): 2 / 2");
+    expect(tooltip).toHaveTextContent(
+      "Pooled across conclusive trials. pass^1 is shown as a rate from 10 scenarios.",
+    );
     expect(tooltip).toHaveTextContent("pass^2: 1 / 1 scenario");
+    expect(tooltip).toHaveTextContent(
+      "1 scenario with an inconclusive trial is left out, so this can differ from pass^1's scenario set.",
+    );
     expect(tooltip).toHaveTextContent("95% range: -");
+    expect(tooltip).toHaveTextContent(
+      "Needs 10 or more scenarios with a conclusive trial; this run has 1.",
+    );
     expect(tooltip).toHaveTextContent("Inconclusive: 1 trial");
     expect(tooltip).toHaveTextContent("Not comparable: 2 trials");
   });

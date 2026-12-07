@@ -273,6 +273,13 @@ describe("Multi-agent CallPlayer worker lanes and hand-off Moments", () => {
         .filter((node) => node.getAttribute("data-lane-role") === "worker")
         .map((node) => node.getAttribute("data-lane-name")),
     ).toEqual(["Escalations", "Shipping specialist"]);
+    const laneLabelsContainer = screen.getByTestId("call-timeline-lane-labels");
+    expect(
+      within(laneLabelsContainer).getByText("Escalations"),
+    ).toBeInTheDocument();
+    expect(
+      within(laneLabelsContainer).getByText("Shipping specialist"),
+    ).toBeInTheDocument();
 
     const handoffArrows = screen.getAllByTestId("call-handoff-arrow");
     expect(handoffArrows).toHaveLength(4);

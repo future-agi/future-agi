@@ -1,32 +1,11 @@
 import PropTypes from "prop-types";
 import { Alert, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import StatusChip from "../../StatusChip";
-import { stopTipOf } from "../../runStop";
 import {
   LIVE_STOP_BANNER_VARIANT,
   RUN_STOP_PROP_TYPE,
-  resolveLiveStopChipStatus,
   resolveStopBannerModel,
 } from "./liveStop.constants";
-
-export function LiveStopStatusChip({ runStatus = null, stop = null, label }) {
-  const chipStatus = resolveLiveStopChipStatus(runStatus, stop);
-  if (!chipStatus) return null;
-  return (
-    <StatusChip
-      status={chipStatus}
-      label={label}
-      tip={stop ? stopTipOf(stop) : ""}
-    />
-  );
-}
-
-LiveStopStatusChip.propTypes = {
-  runStatus: PropTypes.string,
-  stop: RUN_STOP_PROP_TYPE,
-  label: PropTypes.string,
-};
 
 export default function LiveStopBanner({
   stop = null,

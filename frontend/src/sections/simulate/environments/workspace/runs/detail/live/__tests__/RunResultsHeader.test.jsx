@@ -419,4 +419,45 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     expect(statusChip).toHaveTextContent("Stop requested");
     expect(statusChip).not.toHaveTextContent("Stop not confirmed");
   });
+
+  it("keeps evaluated count non-shrinking on line 1, lets runLabel shrink, and isolates envName truncation on line 2", () => {
+    renderHeader(
+      {
+        run: buildRun({
+          counts: {
+            total: 4,
+            done: 4,
+            passed: 3,
+            failed: 1,
+            not_scored: 0,
+            interrupted: 0,
+            not_started: 0,
+          },
+        }),
+        runLabel: "Run 12 · Very Long Custom Simulation Run Title",
+        envName: "e2e-lv-chat_code_agent_happy-very-long-environment-name-0001",
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+      },
+      queryClient,
+    );
+
+    const runLabelEl = screen.getByTestId("run-results-run-label");
+    expect(runLabelEl).toHaveStyle({ minWidth: "0" });
+    expect(runLabelEl).not.toHaveStyle({ flexShrink: "0" });
+
+    const evaluatedEl = screen.getByTestId("run-results-evaluated-requested");
+    expect(evaluatedEl).toHaveStyle({
+      whiteSpace: "nowrap",
+      flexShrink: "0",
+    });
+
+    const sublineEnv = screen.getByTestId("run-results-subline-env");
+    expect(sublineEnv).toHaveTextContent(
+      "e2e-lv-chat_code_agent_happy-very-long-environment-name-0001",
+    );
+    expect(sublineEnv).toHaveStyle({ minWidth: "0" });
+
+    const sublineTrailing = screen.getByTestId("run-results-subline-trailing");
+    expect(sublineTrailing).toHaveStyle({ flexShrink: "0" });
+  });
 });
