@@ -195,3 +195,57 @@ describe("The copy's design", () => {
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 });
+
+describe("Validation progress and timeout recovery", () => {
+  it("shows real counts without claiming the copy is ready", () => {
+    const job = jobOf("provisioning");
+    job.conversation = {
+      events: [
+        {
+          kind: "authoring_activity",
+          sequence: 4,
+          payload: {
+            event_type: "design_validation_progress",
+            event: {
+              phase: "postgres",
+              completed: 36,
+              total: 100,
+              state: "running",
+            },
+          },
+        },
+      ],
+    };
+    render(job);
+    expect(screen.getByText(/36 of 100 scenarios checked/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "36",
+    );
+    expect(screen.queryByText(/Your copy is ready/)).not.toBeInTheDocument();
+  });
+
+  it("offers Continue only when the server confirms a recoverable checkpoint", async () => {
+    render(
+      jobOf(
+        "failed",
+        { customization_can_continue: true },
+        { message: "Timed out" },
+      ),
+    );
+    expect(
+      screen.getByText(/Your saved design is available/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() =>
+      expect(continueHarnessCustomization).toHaveBeenCalledWith("copy-job"),
+    );
+  });
+
+  it("does not offer Continue for a failed build without a checkpoint", () => {
+    render(jobOf("failed", {}, { message: "Timed out" }));
+    expect(
+      screen.queryByRole("button", { name: "Continue" }),
+    ).not.toBeInTheDocument();
+  });
+});
