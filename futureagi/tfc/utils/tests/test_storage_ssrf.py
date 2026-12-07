@@ -3,6 +3,7 @@
 import io
 from unittest.mock import MagicMock, patch
 
+import httpcore
 import pytest
 from PIL import Image
 
@@ -360,3 +361,82 @@ async def test_recording_rehost_blocks_ssrf_url_and_fails_open():
     assert s3_url == blocked
     assert size == 0
     mock_dl.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The recording rehost's download connects to the address checked as the
+# connection is made, never through a proxy from the environment.
+# ---------------------------------------------------------------------------
+class _Connected(Exception):
+    """Raised by the stand-in network backend once a connection is attempted."""
+
+
+def _resolving(*addresses):
+    """A getaddrinfo that answers each lookup with the next address, then the
+    last one."""
+    answers = iter(addresses)
+
+    def resolve(host, *_args, **_kwargs):
+        return [(2, 1, 6, "", (next(answers, addresses[-1]), 0))]
+
+    return resolve
+
+
+@pytest.fixture
+def connections(monkeypatch):
+    seen = []
+
+    async def connect_tcp(self, host, port, **kwargs):
+        seen.append((host, port))
+        raise _Connected(host)
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect_tcp)
+    return seen
+
+
+async def test_recording_rehost_connects_to_the_checked_address_without_a_proxy(
+    monkeypatch, connections
+):
+    """The check before the download and the check as it connects both see a
+    public address: the connection goes to that address, whatever the name
+    answers next, and never to a proxy from the environment."""
+    from simulate.temporal.utils import async_storage
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.1:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://10.0.0.1:3128")
+    url = "https://recordings.example.com/rec.mp3"
+    with (
+        patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            _resolving("93.184.216.34", "93.184.216.34", "10.0.0.5"),
+        ),
+        patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
+    ):
+        s3_url, size = await async_storage.convert_audio_url_to_s3_async_with_size(
+            "call-1", url, "recording", provider="bland"
+        )
+
+    assert connections == [("93.184.216.34", 443)]
+    assert (s3_url, size) == (url, 0)
+
+
+async def test_recording_rehost_refuses_an_address_that_turns_private(connections):
+    """A name that answers a public address at the check before the download and
+    a private one as the download connects is refused: nothing is connected to,
+    and the original URL is kept with 0 bytes."""
+    from simulate.temporal.utils import async_storage
+
+    url = "https://recordings.example.com/rec.mp3"
+    with (
+        patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            _resolving("93.184.216.34", "10.0.0.5"),
+        ),
+        patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
+    ):
+        s3_url, size = await async_storage.convert_audio_url_to_s3_async_with_size(
+            "call-1", url, "recording", provider="bland"
+        )
+
+    assert connections == []
+    assert (s3_url, size) == (url, 0)

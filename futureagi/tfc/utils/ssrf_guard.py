@@ -44,6 +44,12 @@ class HostNotResolved(SsrfBlocked):
     base error keeps working; callers that show a message can tell it apart."""
 
 
+class BodyTooLarge(ValueError):
+    """The response body is over the caller's byte limit. A ValueError, so every
+    existing handler keeps working; callers can tell it from a failed
+    connection."""
+
+
 class IPClass(enum.Enum):
     """What an address is to a request made on someone else's say-so."""
 
@@ -202,13 +208,14 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
     """Raise SsrfBlocked unless `url`'s host resolves entirely to public IPs.
 
-    A pre-flight guard for streaming/async callers that do their own fetch and
-    only need the reject, not safe_fetch's buffered body. Because the fetch
-    re-resolves at connect time this keeps a small DNS-rebinding TOCTOU gap that
-    safe_fetch closes — acceptable when the URL is provider-returned over
-    authenticated TLS (e.g. a recording URL inside a provider's API response).
-    `deadline` (a time.monotonic() value) bounds the lookup as safe_fetch's
-    does; past it, TimeoutError is raised. None keeps the unbounded lookup.
+    A pre-flight check only; it connects to nothing. The request itself goes
+    through safe_fetch or a tfc.utils.ssrf_httpx client, which check the
+    address again as they connect and connect to that same address, with no
+    proxy from the environment. A vendor client that opens its own connections
+    is the exception (see model_hub.utils.api_column_request
+    .check_client_address). `deadline` (a time.monotonic() value) bounds the
+    lookup as safe_fetch's does; past it, TimeoutError is raised. None keeps
+    the unbounded lookup.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -558,7 +565,7 @@ def safe_fetch(
                         _remaining(deadline)
                     buffer.extend(chunk)
                     if len(buffer) > max_bytes:
-                        raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
+                        raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
                 content = bytes(buffer)
 
             if deadline is not None:

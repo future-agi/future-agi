@@ -118,6 +118,7 @@ async def download_audio_from_url_async(
     api_key: Optional[str] = None,
     call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
+    pinned: bool = False,
 ) -> bytes:
     """
     Async version of download_audio_from_url using httpx.
@@ -129,6 +130,9 @@ async def download_audio_from_url_async(
         audio_url: URL to download audio from
         max_retries: Number of retry attempts
         timeout: Request timeout in seconds
+        pinned: Connect only to a public address, checked as each connection
+            is made and connected to as checked, with no proxy from the
+            environment (``tfc.utils.ssrf_httpx.pinned_async_client``).
 
     Returns:
         bytes: Raw audio data
@@ -154,7 +158,14 @@ async def download_audio_from_url_async(
 
     last_error = None
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    if pinned:
+        from tfc.utils.ssrf_httpx import pinned_async_client
+
+        http_client = pinned_async_client(timeout=timeout)
+    else:
+        http_client = httpx.AsyncClient(timeout=timeout)
+
+    async with http_client as client:
         for attempt in range(max_retries):
             try:
                 # Stream the response to handle large files
@@ -240,9 +251,11 @@ async def _convert_audio_url_to_s3_async_with_size(
         # a tampered/unexpected value must not reach an internal or cloud-metadata
         # endpoint. Reuses the shared ssrf_guard classifier. Skips the
         # authenticated-provider download (fixed host, no free-form URL) and our
-        # own storage (already returned above). Only the converter is guarded:
-        # the raw download_audio_from_url_async intentionally stays open because
-        # the LiveKit egress path fetches internal storage through it.
+        # own storage (already returned above). The download below is pinned:
+        # it connects to the address checked as the connection is made, with no
+        # proxy from the environment. Only the converter is guarded: the raw
+        # download_audio_from_url_async stays open by default because the
+        # LiveKit egress path fetches internal storage through it.
         if audio_url and not vapi_authenticated:
             import asyncio
 
@@ -259,6 +272,7 @@ async def _convert_audio_url_to_s3_async_with_size(
             api_key=api_key,
             call_id=auth_call_id,
             artifact_type=artifact_type,
+            pinned=True,
         )
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
