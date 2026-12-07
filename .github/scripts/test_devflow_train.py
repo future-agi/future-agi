@@ -10,16 +10,33 @@ that records each call.
 
 import base64
 import json
+import os
 import pathlib
 import re
 import sys
 import time
 import unittest
+from unittest import mock
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
 import devflow_train as train
+
+# The live job runs this file as a self-test with the repository's variables
+# in its environment. No test may read them: a test that needs one sets it.
+TRAIN_ENV = ("APPROVAL_MODE_TIGHT", "AUTO_APPROVE_LOGINS", "SLACK_WEBHOOK_URL", "GITHUB_STEP_SUMMARY")
+_clean_env = mock.patch.dict(os.environ)
+
+
+def setUpModule():
+    _clean_env.start()
+    for key in [k for k in os.environ if k.startswith("DEVFLOW_") or k in TRAIN_ENV]:
+        del os.environ[key]
+
+
+def tearDownModule():
+    _clean_env.stop()
 
 REQUIRED = [
     {"context": c, "app_id": 15368}
@@ -3346,6 +3363,34 @@ class Adoption(unittest.TestCase):
         self.assertEqual(opened, [[1, 2, 3]])
         self.assertEqual(self.names(app), [])
         self.assertEqual([a["done"] for a in out["adopt"]], ["left in the queue"] * 2)
+
+    def test_a_failed_give_back_keeps_the_rollup_open(self):
+        # #120 is out of the queue and its enqueue fails: closing the rollup
+        # would leave it in neither place.
+        class Stuck(FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                if "dequeuePullRequest" in query and variables["id"] == "PR_119":
+                    raise RuntimeError("Resource not accessible by integration")
+                if "enqueuePullRequest" in query:
+                    raise RuntimeError("Something went wrong")
+                return {}
+
+        app = Stuck({})
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        train.execute(out, self.spy()("o/r", app, Queued([120, 119]), self.config()), {})
+        self.assertIn(("enqueuePullRequest", "PR_120"), self.names(app))
+        self.assertFalse([c for c in app.calls if c[0] == "PATCH" and c[1] == "repos/o/r/pulls/80"])
+        self.assertEqual(out["adopt"][0]["done"], "rollup #80: could not enqueue it again")
+        self.assertEqual(out["adopt"][1]["done"], "left in the queue")
+
+    def test_tick_hands_the_loops_conflict_memory_to_the_plan(self):
+        # Without it the live loop would pick a conflicting adoptee every tick.
+        app = RedReader(self.payload(), [("graphql", {"data": {}}), ("repos/o/r/issues/", {})])
+        live = self.spy()("o/r", app, Queued([120, 119]), self.config())
+        live.adopt_conflicts[120] = (sha(120), DEV)
+        out = train.tick(RedReader(self.payload(), []), REQUIRED, self.config(), live)
+        self.assertEqual([a["pr"] for a in out["adopt"]], [119, 118])
 
     def test_give_back_survives_a_network_error(self):
         class Down(FakeGitHub):

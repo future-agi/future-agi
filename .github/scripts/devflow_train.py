@@ -77,7 +77,8 @@ One tick reads GitHub, plans, and (live mode only) acts:
    its head first and dequeues it after, then comments where it went, so a
    kill leaves it queued or in a rollup. A merge conflict leaves it queued
    with no label. A failed dequeue pauses adoption for ADOPT_PAUSE_SECONDS,
-   gives back the batch's dequeued ones and closes the rollup.
+   gives back the batch's dequeued ones and closes the rollup (it stays
+   open if one cannot be enqueued again).
 
 Dark mode (the default) only prints the plan. Live mode needs the train App
 (TRAIN_APP_ID, TRAIN_APP_PRIVATE_KEY: branch, merges, pull request, labels,
@@ -2296,8 +2297,9 @@ class Live:
         point leaves each one in the queue or in the open rollup, and the next
         tick rebuilds a rollup with a queued member without it
         (stale_members). If one cannot be taken, the ones already taken go
-        back to the queue first, then the rollup closes; if its state cannot
-        be read, the rollup stays open for that rule."""
+        back to the queue first, then the rollup closes. If its state cannot
+        be read, or one cannot be enqueued again, the rollup stays open for
+        that rule."""
         number = out.get("opened")
         inside = [e for e in entries if number and e["pr"] in out.get("included", ())]
         for e in entries:
@@ -2338,18 +2340,27 @@ class Live:
                     e["done"] = f"left in the queue: rollup #{number} is rebuilt without it next tick"
             else:
                 back = taken + ([stuck] if out_now else [])
-                why = f"#{stuck['pr']} of its batch could not be taken out of the queue, so rollup #{number} closed"
+                why = f"#{stuck['pr']} of its batch could not be taken out of the queue"
                 # Back in the queue while the rollup still holds them, then
                 # close: a kill in between leaves them queued.
+                returned = True
                 for e in back:
-                    e["done"] = f"given back: {why}"
-                    self.give_back(e, why)
+                    if self.give_back(e, why):
+                        e["done"] = f"given back: {why}"
+                    else:
+                        returned = False
+                        e["done"] = f"rollup #{number}: could not enqueue it again"
                 for e in inside[len(back):]:
                     e["done"] = (
                         "left in the queue"
                         if e["pr"] in fresh
                         else "not taken: it left the queue or moved while the rollup was built"
                     )
+                if not returned:
+                    # Closing would leave it in neither place. The rollup
+                    # stays open; a queued member makes the next tick rebuild it.
+                    print(f"::warning title=train adoption::rollup #{number} stays open: a give-back failed", flush=True)
+                    return
                 try:
                     self.close(
                         {"number": number, "id": out.get("id"), "in_queue": False, "branch": out.get("branch")},
@@ -2377,15 +2388,17 @@ class Live:
             f" once.\n\n<!-- devflow-train:adopted pr={entry['pr']} sha={entry['head_sha']} -->",
         )
 
-    def give_back(self, entry: dict, why: str):
-        """Enqueue again an adopted pull request no rollup took. Never raises:
-        it runs while another error may be on its way up."""
+    def give_back(self, entry: dict, why: str) -> bool:
+        """Enqueue again an adopted pull request whose rollup is about to
+        close; whether the enqueue worked. Never raises."""
+        returned = True
         try:
             self.enqueue({"id": entry["id"], "head_sha": entry["head_sha"]})
             how = f"enqueued it again at `{entry['head_sha'][:12]}`, at the back of the queue"
         except WRITE_ERRORS as err:
             print(f"::warning title=train give back #{entry['pr']}::{err}", flush=True)
-            how = "could not enqueue it again: please enqueue it"
+            returned = False
+            how = "could not enqueue it again, so it stays in its rollup and rides the train"
         try:
             self.comment(
                 entry["pr"],
@@ -2395,6 +2408,7 @@ class Live:
             )
         except WRITE_ERRORS as err:
             print(f"::warning title=train give back #{entry['pr']}::{err}", flush=True)
+        return returned
 
     def open_rollup(self, members: list, parent: str | None = None) -> dict:
         """Branch from the dev tip, merge each member head server-side, open
@@ -2722,7 +2736,8 @@ def execute(result: dict, live: Live, red_runs: dict):
             live.requeue(rollup)
         elif kind == "rebuild":
             for pr in act["drop"]:
-                # A queued member is an adoptee the train never took out.
+                # No train:stale on a member still in the merge queue: an
+                # adoptee the train never took out, or one a person enqueued.
                 if pr in members and not members[pr]["in_queue"]:
                     live.label(pr, STALE_LABEL)
             live.close(
