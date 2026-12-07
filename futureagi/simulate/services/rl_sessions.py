@@ -67,6 +67,8 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_sandbox import (
     SandboxCommandRequest,
+    SandboxCommandStep,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -100,6 +102,13 @@ BOOT_SECONDS = 15 * 60
 # Sandboxes one organization's trainers may hold at once.
 MAX_LIVE_SANDBOXES_PER_ORGANIZATION = 20
 _SERVER_SESSION = "rl-serve"
+SERVER_COMMAND = "python -m fi.alk.harness.sandbox_server"
+ISOLATION_MESSAGE = (
+    "An RL session sandbox must run the agent's code as its own OS user, "
+    "away from the hidden checks. Rebuild the E2B template from an agent-learning-kit "
+    "release that has the isolation marker, or set RL_SESSION_REQUIRE_ISOLATION=false "
+    "to serve without isolation."
+)
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
@@ -405,6 +414,9 @@ def ready_suites():
         .select_related("environment")
         .order_by("-created_at")
     )
+    withheld = list(getattr(settings, "RL_READY_WITHHELD", ()))
+    if withheld:
+        suites = suites.exclude(environment__name__in=withheld)
     for suite in suites:
         splits = list(release_roster(suite).values())
         if splits.count(TaskSplit.TEST) >= MIN_TEST_TASKS and TaskSplit.TRAIN in splits:
@@ -1088,20 +1100,19 @@ class _BootTimedOut(HostedHarnessError):
     worth a second sandbox. A refusal to serve is an answer, and is never retried."""
 
 
-def _wait_until_up(preview) -> None:
+def _wait_until_up(preview) -> dict[str, Any]:
     deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
     while True:
         try:
-            if (
-                requests.get(
-                    target_url(preview.url, "health", ""),
-                    headers=dict(preview.headers),
-                    timeout=5,
-                ).status_code
-                == 200
-            ):
-                return
-        except requests.RequestException:
+            response = requests.get(
+                target_url(preview.url, "health", ""),
+                headers=dict(preview.headers),
+                timeout=5,
+            )
+            if response.status_code == 200:
+                payload = response.json()
+                return payload if isinstance(payload, dict) else {}
+        except (requests.RequestException, ValueError):
             pass
         if time.monotonic() > deadline:
             raise _BootTimedOut(
@@ -1281,19 +1292,40 @@ def _boot(session_id) -> None:
     if overlay is not None:
         server_env["PYTHONPATH"] = "/work/alk-src"
     sandbox.process.create_session(_SERVER_SESSION)
-    sandbox.process.execute_session_command(
-        _SERVER_SESSION,
-        SandboxCommandRequest(
-            command="python -m fi.alk.harness.sandbox_server",
-            env=server_env,
-            run_async=True,
-            suppress_input_echo=True,
-        ),
-    )
+    require_isolation = bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False))
+    if not require_isolation:
+        logger.warning(
+            "rl_session_unisolated",
+            session_id=str(session.id),
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+        )
+    try:
+        sandbox.process.execute_session_command(
+            _SERVER_SESSION,
+            SandboxCommandRequest(
+                command=SERVER_COMMAND,
+                env=server_env,
+                run_async=True,
+                suppress_input_echo=True,
+                steps=(SandboxCommandStep(SERVER_COMMAND, harness=True),),
+                require_isolation=require_isolation,
+            ),
+        )
+    except SandboxIsolationUnavailable as exc:
+        raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
         sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
     )
-    _wait_until_up(preview)
+    health = _wait_until_up(preview)
+    isolation = health.get("isolation")
+    if isolation == "unavailable" or (require_isolation and isolation != "per_user"):
+        raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503)
+    logger.info(
+        "rl_session_booted",
+        session_id=str(session.id),
+        isolation=isolation,
+        provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+    )
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
     built = built_lock is not None
     served = requests.post(

@@ -1086,3 +1086,243 @@ def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeyp
         payload__metadata__has_key="policy_endpoint"
     ).exists()
     assert not _stored_keys().exists()
+
+
+def _isolation_boot(
+    monkeypatch,
+    settings,
+    *,
+    require_isolation: bool,
+    health_payload: dict | None = None,
+    command_error: Exception | None = None,
+):
+    """Run one RL session boot through the front door with a faked provider and /health."""
+    from simulate.models import RlSession
+    from simulate.services import hosted_harness_gateway, hosted_sandbox, rl_sessions
+    from simulate.tests.test_rl_front_door import (
+        FakeProvider,
+        FakeSandbox,
+        _call,
+        _open,
+        _Response,
+    )
+
+    settings.RL_SESSION_REQUIRE_ISOLATION = require_isolation
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_platform_simulator_material",
+        lambda: {"AGENTCC_BASE_URL": "https://gateway.example", "AGENTCC_API_KEY": "k"},
+    )
+    provider = FakeProvider()
+    monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(rl_sessions, "_PREVIEWS", {})
+    monkeypatch.setattr(rl_sessions, "_start_boot", rl_sessions.boot)
+
+    def _sandbox_call(method, url, headers=None, data=b"", json=None, **_kwargs):
+        body = data if json is None else __import__("json").dumps(json)
+        bearer = (headers or {}).get("Authorization", "")
+        server = next(
+            (one for one in provider.servers if bearer == f"Bearer {one.token}"),
+            provider.server,
+        )
+        assert server is not None, "no sandbox is up to take the call"
+        return server.handle(method, url, headers or {}, body or b"")
+
+    monkeypatch.setattr(
+        rl_sessions.requests, "request", lambda m, u, **kw: _sandbox_call(m, u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "get", lambda u, **kw: _sandbox_call("GET", u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "post", lambda u, **kw: _sandbox_call("POST", u, **kw)
+    )
+    requests_sent = []
+
+    orig_create = provider.create
+
+    def recording_create(spec, *, timeout):
+        sandbox = orig_create(spec, timeout=timeout)
+        orig_exec = sandbox.process.execute_session_command
+
+        def wrapped_exec(session_id, request):
+            requests_sent.append(request)
+            if command_error is not None:
+                raise command_error
+            return orig_exec(session_id, request)
+
+        sandbox.process.execute_session_command = wrapped_exec
+        return sandbox
+
+    monkeypatch.setattr(provider, "create", recording_create)
+
+    if health_payload is not None:
+        orig_handle = FakeSandbox.handle
+
+        def custom_health(self, method, url, headers, body):
+            if url.removeprefix(FakeSandbox.URL + "/").partition("?")[0] == "health":
+                return _Response(200, health_payload)
+            return orig_handle(self, method, url, headers, body)
+
+        monkeypatch.setattr(FakeSandbox, "handle", custom_health)
+
+    def run_boot(trainer_client):
+        sid = _open(trainer_client)
+        # First call triggers synchronous boot in test eager mode or returns 503;
+        # second call sees READY or 410.
+        first = _call(trainer_client, "post", "/create", sid, {"split": "train", "index": 0})
+        second = _call(trainer_client, "post", "/create", sid, {"split": "train", "index": 0})
+        session = RlSession.no_workspace_objects.get(id=sid)
+        return sid, session, first, second, requests_sent, provider
+
+    return run_boot
+
+
+def test_boot_sends_harness_step_and_requires_isolation(
+    trainer, lock, monkeypatch, settings
+):
+    from simulate.services.hosted_sandbox import SandboxCommandStep
+    from simulate.services.rl_sessions import SERVER_COMMAND
+
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=True,
+        health_payload={"status": "ok", "isolation": "per_user"},
+    )
+    _sid, session, _first, second, requests_sent, _provider = run_boot(trainer)
+
+    assert session.state == session.State.READY
+    assert second.status_code == 200
+    assert len(requests_sent) == 1
+    assert requests_sent[0].steps == (SandboxCommandStep(SERVER_COMMAND, harness=True),)
+    assert requests_sent[0].require_isolation is True
+
+
+def test_boot_fails_session_when_health_lacks_isolation(
+    trainer, lock, monkeypatch, settings
+):
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=True,
+        health_payload={"status": "ok"},
+    )
+    _sid, session, _first, second, _requests_sent, provider = run_boot(trainer)
+
+    assert session.state == session.State.FAILED
+    assert session.failure is not None
+    assert session.failure["code"] == "sandbox_isolation_unavailable"
+    assert provider.deleted == ["sbx-0"]
+    assert second.status_code == 410
+    assert second.json()["error"] == "sandbox_isolation_unavailable"
+
+
+def test_boot_fails_session_when_marker_missing(
+    trainer, lock, monkeypatch, settings
+):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=True,
+        command_error=SandboxIsolationUnavailable("isolation marker missing"),
+    )
+    _sid, session, _first, second, _requests_sent, provider = run_boot(trainer)
+
+    assert session.state == session.State.FAILED
+    assert session.failure is not None
+    assert session.failure["code"] == "sandbox_isolation_unavailable"
+    assert provider.deleted == ["sbx-0"]
+    assert second.status_code == 410
+    assert second.json()["error"] == "sandbox_isolation_unavailable"
+
+
+def test_boot_serves_when_health_per_user(
+    trainer, lock, monkeypatch, settings
+):
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=True,
+        health_payload={"status": "ok", "isolation": "per_user"},
+    )
+    _sid, session, _first, second, _requests_sent, _provider = run_boot(trainer)
+
+    assert session.state == session.State.READY
+    assert second.status_code == 200
+
+
+def test_setting_off_sends_steps_without_requirement(
+    trainer, lock, monkeypatch, settings
+):
+    import structlog.testing
+    from simulate.services.hosted_sandbox import SandboxCommandStep
+    from simulate.services.rl_sessions import SERVER_COMMAND
+
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=False,
+        health_payload={"status": "ok", "isolation": "fixed_user"},
+    )
+    with structlog.testing.capture_logs() as logged:
+        _sid, session, _first, second, requests_sent, _provider = run_boot(trainer)
+
+    assert session.state == session.State.READY
+    assert second.status_code == 200
+    assert requests_sent[0].steps == (SandboxCommandStep(SERVER_COMMAND, harness=True),)
+    assert requests_sent[0].require_isolation is False
+    assert any(entry["event"] == "rl_session_unisolated" for entry in logged)
+
+
+def test_boot_fails_when_health_unavailable_even_with_setting_off(
+    trainer, lock, monkeypatch, settings
+):
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=False,
+        health_payload={"status": "ok", "isolation": "unavailable"},
+    )
+    _sid, session, _first, second, _requests_sent, provider = run_boot(trainer)
+
+    assert session.state == session.State.FAILED
+    assert session.failure is not None
+    assert session.failure["code"] == "sandbox_isolation_unavailable"
+    assert provider.deleted == ["sbx-0"]
+    assert second.status_code == 410
+
+
+def test_setting_off_serves_fixed_user(
+    trainer, lock, monkeypatch, settings
+):
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=False,
+        health_payload={"status": "ok", "isolation": "fixed_user"},
+    )
+    _sid, session, _first, second, _requests_sent, _provider = run_boot(trainer)
+
+    assert session.state == session.State.READY
+    assert second.status_code == 200
+
+
+def test_boot_logs_isolation(trainer, lock, monkeypatch, settings):
+    import structlog.testing
+
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=True,
+        health_payload={"status": "ok", "isolation": "per_user"},
+    )
+    with structlog.testing.capture_logs() as logged:
+        _sid, session, _first, _second, _requests_sent, _provider = run_boot(trainer)
+
+    assert session.state == session.State.READY
+    booted = [entry for entry in logged if entry["event"] == "rl_session_booted"]
+    assert len(booted) == 1
+    assert booted[0]["isolation"] == "per_user"

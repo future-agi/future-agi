@@ -809,21 +809,27 @@ def test_a_checkpoint_that_answers_the_check_is_played_and_checked_only_until_a_
 
 
 def _isolation_outage_after(monkeypatch, served: int) -> list:
-    """Boot the first ``served`` sessions as usual, then refuse every boot the way a sandbox image
-    that cannot isolate the agent is refused. Returns the sessions whose boot was asked for."""
+    """Boot the first ``served`` sessions as usual, then let A1's real /health check
+    report ``isolation: unavailable`` so ``boot()`` records ``sandbox_isolation_unavailable``
+    and ``session_of`` raises the real 410 refusal."""
     asked = []
-    real = rl_test_trials.rl_sessions.ensure_booting
+    real_ensure = rl_test_trials.rl_sessions.ensure_booting
+    orig_handle = FakeSandbox.handle
 
     def ensure_booting(session):
         if session.id not in asked:
             asked.append(session.id)
-        if len(asked) > served:
-            raise HostedHarnessError(
-                rl_test_trials.ISOLATION_OUTAGE, "isolation unavailable", status_code=410
-            )
-        return real(session)
+        return real_ensure(session)
+
+    def custom_health(self, method, url, headers, body):
+        if url.removeprefix(FakeSandbox.URL + "/").partition("?")[0] == "health":
+            if len(asked) > served:
+                return _Response(200, {"status": "ok", "isolation": "unavailable"})
+            return _Response(200, {"status": "ok", "isolation": "per_user"})
+        return orig_handle(self, method, url, headers, body)
 
     monkeypatch.setattr(rl_test_trials.rl_sessions, "ensure_booting", ensure_booting)
+    monkeypatch.setattr(FakeSandbox, "handle", custom_health)
     return asked
 
 

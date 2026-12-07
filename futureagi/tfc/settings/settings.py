@@ -1415,6 +1415,13 @@ RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", Fa
 RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
     "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
 )
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag(
+    "RL_SESSION_REQUIRE_ISOLATION",
+    HOSTED_SANDBOX_PROVIDER.strip().lower() == "e2b",
+)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(

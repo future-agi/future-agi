@@ -15,6 +15,7 @@ from .base import (
     SandboxCommandStep,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -156,11 +157,15 @@ class E2BProcess:
         if request.steps:
             isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
             if not isolate:
+                if request.require_isolation:
+                    raise SandboxIsolationUnavailable("isolation marker missing")
                 # An image the platform expects to isolate: one without the marker is a pin moved back.
                 logger.warning(
                     "hosted_isolation_marker_missing",
                     sandbox_id=getattr(self._sandbox, "sandbox_id", None),
                 )
+        elif request.require_isolation:
+            raise SandboxIsolationUnavailable("isolation requires steps")
         if isolate:
             wrapped = self._isolated_command(request.steps, log_path, exit_path)
             user = "root"

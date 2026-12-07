@@ -662,3 +662,39 @@ def test_unknown_sandbox_provider_fails_closed(settings):
 
     with pytest.raises(SandboxProviderConfigurationError, match="unsupported"):
         sandbox_provider_name()
+
+
+def test_e2b_require_isolation_without_marker_raises(monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=False)
+    process = E2BProcess(raw, "svc-control")
+
+    with pytest.raises(SandboxIsolationUnavailable, match="isolation marker missing"):
+        process.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                run_async=True,
+                require_isolation=True,
+            ),
+        )
+
+
+def test_daytona_refuses_require_isolation():
+    from simulate.services.hosted_sandbox.base import SandboxIsolationUnavailable
+    from simulate.services.hosted_sandbox.daytona import DaytonaProcessProxy
+
+    proxy = DaytonaProcessProxy(object())
+    with pytest.raises(SandboxIsolationUnavailable, match="provider cannot isolate"):
+        proxy.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                require_isolation=True,
+            ),
+        )

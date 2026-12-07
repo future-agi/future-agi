@@ -365,3 +365,13 @@ class TestReadySessionsSafety:
             row["session_id"]
             for row in trainer.get(f"{BASE}/sessions").json()["sessions"]
         ]
+
+    def test_withheld_world_not_listed(self, trainer, ready, settings):
+        settings.RL_READY_WITHHELD = [ENV]
+        listed = trainer.get(f"{BASE}/list_environments").json()
+        assert READY not in listed
+
+    def test_withheld_world_session_refused(self, trainer, ready, settings):
+        settings.RL_READY_WITHHELD = [ENV]
+        response = trainer.post(f"{BASE}/{READY}/tasks", {"split": "train"})
+        assert response.status_code == 404

@@ -899,6 +899,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
 
     [[part.section.row]]
+    keys = ["RL_SESSION_REQUIRE_ISOLATION"]
+    default = "`true` with `HOSTED_SANDBOX_PROVIDER=e2b`, else `false`"
+    setups = ["S", "D", "H"]
+    text = "Whether an RL session sandbox must run the agent's code as its own OS user, away from the hidden checks. True refuses a session whose sandbox image cannot isolate (the trainer gets 410 `sandbox_isolation_unavailable`): rebuild the E2B template from an agent-learning-kit release that has the isolation marker, or set false to serve without isolation. Daytona cannot isolate, so it needs false."
+
+    [[part.section.row]]
+    keys = ["RL_READY_WITHHELD"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated ready world names withheld from the RL catalogue and new sessions (for example when a release gate fails); sessions already running finish."
+
+    [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]
