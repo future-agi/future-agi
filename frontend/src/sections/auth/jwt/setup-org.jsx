@@ -32,6 +32,7 @@ import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 
 const DotsStepper = styled(MobileStepper)(({ theme }) => ({
   background: "transparent",
@@ -233,10 +234,7 @@ const SetupOrganization = ({ getStarted = false }) => {
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
   // Where to land once org setup finishes — honor an internal `returnTo`
   // persisted in localStorage over the default dashboard page.
-  const returnTo = (() => {
-    const rt = localStorage.getItem("redirectUrl");
-    return rt && rt.startsWith("/") && !rt.startsWith("//") ? rt : null;
-  })();
+  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {

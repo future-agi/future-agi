@@ -454,6 +454,7 @@ class HarnessAgentVersionRuntime(BaseModel):
         CONNECT = "connect", "Connect"
         SYNC = "sync", "Sync"
         FIX = "fix", "Fix my agent"
+        SKILLS = "skills", "Skills"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     agent_version = models.OneToOneField(

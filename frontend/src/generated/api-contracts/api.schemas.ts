@@ -15926,6 +15926,7 @@ export interface SkillsHubSkillSummaryApi {
   created_at: string;
   readonly fetches_7d?: number;
   readonly file_count?: number | null;
+  readonly used_by?: number;
 }
 
 export interface SkillsHubStatsApi {
@@ -16167,6 +16168,47 @@ export interface SkillsHubSkillPermissionsApi {
   can_run_tests: boolean;
 }
 
+export interface SkillsHubSkillAttachedAgentSelectorApi {
+  /** @minLength 1 */
+  label?: string;
+  version_id?: string;
+}
+
+export type SkillsHubSkillAttachedAgentApiSelectorKind =
+  (typeof SkillsHubSkillAttachedAgentApiSelectorKind)[keyof typeof SkillsHubSkillAttachedAgentApiSelectorKind];
+
+export const SkillsHubSkillAttachedAgentApiSelectorKind = {
+  label: "label",
+  version: "version",
+} as const;
+
+export type SkillsHubSkillAttachedAgentApiObserveProject = {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+} | null;
+
+export interface SkillsHubSkillAttachedAgentApi {
+  agent_id: string;
+  /** @minLength 1 */
+  agent_name: string;
+  agent_version_id: string;
+  agent_version_number: number;
+  /** @minLength 1 */
+  source: string | null;
+  managed_by_environment?: boolean;
+  observe_project: SkillsHubSkillAttachedAgentApiObserveProject;
+  selector: SkillsHubSkillAttachedAgentSelectorApi;
+  selector_kind: SkillsHubSkillAttachedAgentApiSelectorKind;
+  /** @minLength 1 */
+  label: string | null;
+  resolved_version_id: string | null;
+  resolved_version_number: number | null;
+  /** @minLength 1 */
+  display: string;
+  attached_at: string;
+}
+
 export type SkillsHubSkillDetailApiUpdatedBy = {
   id: string;
   name: string;
@@ -16213,11 +16255,13 @@ export interface SkillsHubSkillDetailApi {
   created_at: string;
   readonly fetches_7d?: number;
   readonly file_count?: number | null;
+  readonly used_by?: number;
   source: SkillsHubSkillDetailApiSource;
   created_by: SkillsHubSkillDetailApiCreatedBy;
   readonly latest?: SkillsHubSkillDetailApiLatest;
   readonly drafts?: readonly SkillsHubDraftSummaryApi[];
   permissions?: SkillsHubSkillPermissionsApi;
+  readonly agents?: readonly SkillsHubSkillAttachedAgentApi[];
 }
 
 export interface SkillsSkillDetailResponseApi {
@@ -18253,6 +18297,10 @@ export interface SkillsContextDraftSaveApi {
   description: string;
   /** @maxLength 2000 */
   note: string;
+}
+
+export interface SkillsHubEmptyRequestApi {
+  [key: string]: unknown;
 }
 
 export interface SkillsContextHeadAcknowledgmentApi {
@@ -22866,10 +22914,6 @@ export interface SkillsHubDraftRequestApi {
   revision: number;
 }
 
-export interface SkillsHubEmptyRequestApi {
-  [key: string]: unknown;
-}
-
 export interface SkillsHubPublishOptionsApi {
   /**
    * @minLength 1
@@ -22985,6 +23029,7 @@ export interface SkillsHubSetLabelRequestApi {
   version: number;
   /** @maxLength 500 */
   note?: string;
+  require_note_without_evidence?: boolean;
 }
 
 export interface SkillsLabelOutResponseApi {
@@ -24877,6 +24922,57 @@ export const AgentDefinitionResponseApiAuthenticationMethod = {
   api_key: "api_key",
 } as const;
 
+export type AgentEpochConstraintsApiSurfacesItem =
+  (typeof AgentEpochConstraintsApiSurfacesItem)[keyof typeof AgentEpochConstraintsApiSurfacesItem];
+
+export const AgentEpochConstraintsApiSurfacesItem = {
+  prompt: "prompt",
+  tools: "tools",
+  settings: "settings",
+  code: "code",
+} as const;
+
+export type AgentEpochModelConstraintApiMode =
+  (typeof AgentEpochModelConstraintApiMode)[keyof typeof AgentEpochModelConstraintApiMode];
+
+export const AgentEpochModelConstraintApiMode = {
+  locked: "locked",
+  approved: "approved",
+} as const;
+
+export interface AgentEpochModelConstraintApi {
+  mode: AgentEpochModelConstraintApiMode;
+  /** @maxItems 50 */
+  approved: string[];
+}
+
+export interface AgentEpochConstraintsApi {
+  surfaces: AgentEpochConstraintsApiSurfacesItem[];
+  /** @maxItems 200 */
+  locked_paths: string[];
+  model: AgentEpochModelConstraintApi;
+  /**
+   * @minimum 1
+   * @maximum 50000
+   */
+  budget_credits: number;
+  /**
+   * @minimum 1
+   * @maximum 1440
+   */
+  max_minutes: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  cost_margin_pct: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  reply_latency_margin_pct: number;
+}
+
 /**
  * Headers to be sent to the websocket server
  */
@@ -24952,6 +25048,7 @@ export interface AgentDefinitionResponseApi {
   readonly livekit_agent_name?: string;
   readonly livekit_config_json?: string;
   readonly livekit_max_concurrency?: string;
+  epoch_constraints?: AgentEpochConstraintsApi;
 }
 
 export interface AgentDefinitionCreateResponseApi {
@@ -25127,6 +25224,20 @@ export interface AgentFoundCheckApi {
   done_at: string;
 }
 
+export interface AgentMustPassEnvironmentApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+  /** @minimum 0 */
+  readonly count?: number;
+}
+
+export interface AgentMustPassSummaryApi {
+  /** @minimum 0 */
+  readonly total?: number;
+  readonly environments?: readonly AgentMustPassEnvironmentApi[];
+}
+
 export interface AgentDefinitionDetailResponseApi {
   readonly id?: string;
   /**
@@ -25190,6 +25301,7 @@ export interface AgentDefinitionDetailResponseApi {
   readonly livekit_agent_name?: string;
   readonly livekit_config_json?: string;
   readonly livekit_max_concurrency?: string;
+  epoch_constraints?: AgentEpochConstraintsApi;
   readonly versions?: readonly string[];
   readonly active_version?: AgentDefinitionDetailResponseApiActiveVersion;
   readonly version_count?: number;
@@ -25207,6 +25319,7 @@ export interface AgentDefinitionDetailResponseApi {
   found_check?: AgentFoundCheckApi;
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
+  must_pass_summary?: AgentMustPassSummaryApi;
 }
 
 export type AgentBuildPreflightCheckApiStatus =
@@ -25268,6 +25381,57 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
   [key: string]: unknown;
 };
 
+export type AgentEpochConstraintsPatchApiSurfacesItem =
+  (typeof AgentEpochConstraintsPatchApiSurfacesItem)[keyof typeof AgentEpochConstraintsPatchApiSurfacesItem];
+
+export const AgentEpochConstraintsPatchApiSurfacesItem = {
+  prompt: "prompt",
+  tools: "tools",
+  settings: "settings",
+  code: "code",
+} as const;
+
+export type AgentEpochModelConstraintPatchApiMode =
+  (typeof AgentEpochModelConstraintPatchApiMode)[keyof typeof AgentEpochModelConstraintPatchApiMode];
+
+export const AgentEpochModelConstraintPatchApiMode = {
+  locked: "locked",
+  approved: "approved",
+} as const;
+
+export interface AgentEpochModelConstraintPatchApi {
+  mode?: AgentEpochModelConstraintPatchApiMode;
+  /** @maxItems 50 */
+  approved?: string[];
+}
+
+export interface AgentEpochConstraintsPatchApi {
+  surfaces?: AgentEpochConstraintsPatchApiSurfacesItem[];
+  /** @maxItems 200 */
+  locked_paths?: string[];
+  model?: AgentEpochModelConstraintPatchApi;
+  /**
+   * @minimum 1
+   * @maximum 50000
+   */
+  budget_credits?: number;
+  /**
+   * @minimum 1
+   * @maximum 1440
+   */
+  max_minutes?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  cost_margin_pct?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  reply_latency_margin_pct?: number;
+}
+
 export interface AgentDefinitionEditRequestApi {
   production_project_id?: string;
   /**
@@ -25311,6 +25475,7 @@ export interface AgentDefinitionEditRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  epoch_constraints?: AgentEpochConstraintsPatchApi;
 }
 
 export interface AgentDefinitionEditResponseApi {
@@ -25538,6 +25703,36 @@ export type AgentVersionSourceApi = {
   archive_artifact_id?: string;
 } | null;
 
+export interface AgentVersionSkillSelectorResponseApi {
+  /** @minLength 1 */
+  readonly label?: string;
+  readonly version_id?: string;
+}
+
+export type AgentVersionLibrarySkillApiSelectorKind =
+  (typeof AgentVersionLibrarySkillApiSelectorKind)[keyof typeof AgentVersionLibrarySkillApiSelectorKind];
+
+export const AgentVersionLibrarySkillApiSelectorKind = {
+  label: "label",
+  version: "version",
+} as const;
+
+export interface AgentVersionLibrarySkillApi {
+  readonly id?: string;
+  readonly skill_id?: string;
+  /** @minLength 1 */
+  readonly skill_name?: string;
+  readonly skill_description?: string;
+  selector?: AgentVersionSkillSelectorResponseApi;
+  readonly selector_kind?: AgentVersionLibrarySkillApiSelectorKind;
+  label?: string | null;
+  resolved_version_id?: string | null;
+  resolved_version_number?: number | null;
+  /** @minLength 1 */
+  readonly display?: string;
+  readonly attached_at?: string;
+}
+
 export interface AgentVersionListResponseApi {
   readonly id?: string;
   /** Version number of the agent */
@@ -25568,6 +25763,7 @@ export interface AgentVersionListResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   source?: AgentVersionSourceApi | null;
+  readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
 }
 
@@ -25579,6 +25775,7 @@ export const AgentVersionChangeRequestApiKind = {
   upload: "upload",
   credentials: "credentials",
   manual: "manual",
+  skills: "skills",
   move: "move",
 } as const;
 
@@ -25643,6 +25840,20 @@ export interface SecretReferenceApi {
   purpose: SecretReferenceApiPurpose;
 }
 
+export interface AgentVersionSkillSelectorApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  label?: string;
+  version_id?: string;
+}
+
+export interface AgentVersionSkillAttachItemApi {
+  skill_id: string;
+  selector: AgentVersionSkillSelectorApi;
+}
+
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
   archive_artifact_id?: string;
@@ -25666,6 +25877,9 @@ export interface AgentVersionChangeRequestApi {
    * @maxItems 10
    */
   files?: SecretReferenceApi[];
+  attach?: AgentVersionSkillAttachItemApi[];
+  /** @maxItems 200 */
+  detach?: string[];
 }
 
 /**
@@ -25720,6 +25934,7 @@ export interface AgentVersionResponseApi {
   agent_kind?: string | null;
   api_key?: string | null;
   source?: AgentVersionSourceApi | null;
+  readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   origin?: string | null;
   preflight_status?: string | null;
   check_step?: "snapshot" | "reading" | "check" | null;
@@ -25890,6 +26105,7 @@ export interface AgentVersionDetailResponseApi {
   agent_kind?: string | null;
   api_key?: string | null;
   source?: AgentVersionSourceApi | null;
+  readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   origin?: string | null;
   preflight_status?: string | null;
   check_step?: "snapshot" | "reading" | "check" | null;
@@ -27856,11 +28072,13 @@ export interface AgentFixLaunchSurfaceApi {
 
 export interface AgentFixIssueDefaultsApi {
   surfaces: AgentFixLaunchSurfaceApi[];
+  locked_paths?: string[];
   budget_credits: number;
   budget_credits_max: number;
   max_minutes_max: number;
   reply_latency_margin_pct: number;
   cost_margin_pct: number;
+  agent_constraints?: AgentEpochConstraintsApi;
 }
 
 export interface AgentFixIssueJobDetailApi {
@@ -28027,6 +28245,7 @@ export interface AgentFixEnvironmentApi {
 }
 
 export interface AgentFixAgentApi {
+  id?: string | null;
   /** @minLength 1 */
   name: string;
   /** @minLength 1 */
@@ -28455,6 +28674,7 @@ export const AgentFixLaunchDefaultsApiSurfacesItem = {
 
 export interface AgentFixLaunchDefaultsApi {
   surfaces: AgentFixLaunchDefaultsApiSurfacesItem[];
+  locked_paths?: string[];
   budget_credits: number;
   max_minutes: number;
   allowed_models: string[];
@@ -28506,6 +28726,7 @@ export interface AgentFixLaunchOptionsApi {
   /** What chooses the held-back cases: the run's locked version's test split, or a sample of the run's failing cases. */
   held_back_from: AgentFixLaunchOptionsApiHeldBackFrom;
   locked_version_label: string | null;
+  agent_constraints?: AgentEpochConstraintsApi;
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
 }
 
@@ -59402,6 +59623,80 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhySourceApiSource =
+  (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
+
+export const WhySourceApiSource = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export type WhySourceApiState =
+  (typeof WhySourceApiState)[keyof typeof WhySourceApiState];
+
+export const WhySourceApiState = {
+  connected: "connected",
+  not_connected: "not_connected",
+  unavailable: "unavailable",
+} as const;
+
+export interface WhySourceApi {
+  source: WhySourceApiSource;
+  state: WhySourceApiState;
+  origin: string;
+}
+
+export type WhyEventApiKind =
+  (typeof WhyEventApiKind)[keyof typeof WhyEventApiKind];
+
+export const WhyEventApiKind = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export interface WhyRampPointApi {
+  t: string;
+  share: number;
+}
+
+export type WhyEventApiDiff = { [key: string]: unknown };
+
+export interface WhyEventApi {
+  /** @minLength 1 */
+  id: string;
+  kind: WhyEventApiKind;
+  at: string;
+  /** @minLength 1 */
+  label: string;
+  ramp: WhyRampPointApi[];
+  /** @minLength 1 */
+  origin: string;
+  ref: string;
+  diff: WhyEventApiDiff;
+}
+
+export interface WhyEventsResultApi {
+  sources: WhySourceApi[];
+  events: WhyEventApi[];
+}
+
+export interface WhyEventsResponseApi {
+  status?: boolean;
+  result: WhyEventsResultApi;
+}
+
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };
 
 export interface AdminCustomPlanResponseApi {
@@ -63348,6 +63643,13 @@ export const ModelHubSkillsContextsConsumersListWindowDays = {
   NUMBER_30: 30,
   NUMBER_90: 90,
 } as const;
+
+export type ModelHubSkillsContextsDraftDeleteParams = {
+  /**
+   * @minimum 1
+   */
+  revision: number;
+};
 
 export type ModelHubSkillsContextsDraftFilesListParams = {
   /**
@@ -68274,6 +68576,16 @@ export type TracerUsersListParams = {
    * JSON-encoded list of visible custom user attribute keys. Only these keys (plus keys required by filters) are hydrated.
    */
   attribute_keys?: string;
+};
+
+export type TracerWhyEventsListParams = {
+  project_id: string;
+  start: string;
+  end: string;
+  /**
+   * @maxLength 200
+   */
+  kinds?: string;
 };
 
 export type UsageAdminCustomPlanListParams = {
