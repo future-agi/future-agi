@@ -1906,9 +1906,9 @@ with `Retry-After` (gRPC `UNAVAILABLE`), which OpenTelemetry exporters retry. A 
   heading = "Trajectory store"
   body = '''
 The trajectory store keeps each message and tool definition of a multi-turn
-trace once and has later spans point at it. This release ships it off: the
-trace collector refuses to start with dedup on, and every key below at its
-default renders and behaves as before. The enable steps are in
+trace once and has later spans point at it. Every key below defaults to off,
+and at its default renders and behaves as before. A collector with dedup on
+writes pointer rows only while the operator gate key is set. The enable steps are in
 [the CH25 migration guide](repo:futureagi/docs/CH25_MIGRATION.md#trajectory-store-rollout).
 '''
 
@@ -1916,7 +1916,7 @@ default renders and behaves as before. The enable steps are in
     keys = ["FI_TRAJECTORY_DEDUP_MODE"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "Trajectory store deduplication: `off`, `canary` (only the projects in `FI_TRAJECTORY_DEDUP_PROJECTS`) or `on`. Any value but `off` makes this release's collector refuse to start. With dedup on, a collector writes pointer rows only while the gate key is set (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process). Helm: `fiCollector.trajectory.dedupMode`."
+    text = "Trajectory store deduplication: `off`, `canary` (only the projects in `FI_TRAJECTORY_DEDUP_PROJECTS`) or `on`. Invalid values are refused at startup. With `canary` or `on`, a collector writes pointer rows only while the gate key is set (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process). Helm: `fiCollector.trajectory.dedupMode`."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_DEDUP_PROJECTS"]

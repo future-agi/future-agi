@@ -966,9 +966,10 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: ":9464"
       FI_DEAD_LETTER_FILE: /var/lib/fi-collector/dead_letter.jsonl
-      # Trajectory store dedup (off, canary, on); off by default. With canary
-      # or on, a project is deduplicated only while the operator gate key is
-      # set (manage.py trajectory_store_gate --open).
+      # Trajectory store dedup: off (default) or on. canary also needs
+      # FI_TRAJECTORY_DEDUP_PROJECTS, which this file does not pass. With dedup
+      # on, spans are deduplicated only while the operator gate key is set
+      # (manage.py trajectory_store_gate --open).
       FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
     volumes:
       - fi-collector-data:/var/lib/fi-collector

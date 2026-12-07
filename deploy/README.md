@@ -225,10 +225,12 @@ columns already added. Do this before any downgrade, because the previous
 release refuses a partial set of the six columns.
 
 Downgrade to the previous release stays supported after this upgrade: it
-accepts `spans` with all six columns and ignores `trajectory_items`. Do not set
-`FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
-or `FI_BILL_DEDUPED_BYTES`: the collector refuses to start with any of them set
-in this release, and that refusal is what keeps the downgrade safe.
+accepts `spans` with all six columns and ignores `trajectory_items`, but only
+while no span references trajectory items (no `items_v1` row). Keep
+`FI_TRAJECTORY_DEDUP_MODE` off, or never run `trajectory_store_gate --open`,
+for as long as you may need that downgrade. The previous release's collector
+also refuses to start with `FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`
+or `FI_BILL_DEDUPED_BYTES=true` set, so unset them before downgrading.
 
 ### Upgrading an existing install: backfill before you cut over
 

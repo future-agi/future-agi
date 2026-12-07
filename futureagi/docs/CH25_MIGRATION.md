@@ -432,7 +432,10 @@ N+1 (S4) removes that refusal: its collector starts with `canary` or `on`,
 and every invalid value is still refused. Every default stays `off`, and a
 collector with dedup on writes rows exactly as with dedup off until the gate
 key is set (`trajectory_store_gate --open`, S5 step 2). Steps S5 and later
-need N+1 or later.
+need N+1 or later. A rollback to release N must set
+`fiCollector.trajectory.dedupMode: off` (and drop `canaryProjects` and
+`billDedupedBytes: true`) in the same change: N's collector refuses to start
+with them. Rows already written keep hydrating on N.
 
 **S0. Dormant store merged.** The 040 file and its update-safety rows are
 reviewed; nothing is active. Rollback: a normal rollback.

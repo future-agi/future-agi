@@ -1,6 +1,5 @@
-# CI only, template checks only (never installed: this release's collector
-# refuses to start with dedup on). The trajectory store canary over
-# examples/external.yaml with Redis over TLS (accepted: the collector then
+# CI only, template checks only (never installed in CI). The trajectory store
+# canary over examples/external.yaml with Redis over TLS (accepted: the collector then
 # also meters usage): hack/rendered_checks.py asserts the collector and Python
 # variables, the TLS Redis connection the gate key needs, the billing kill
 # switch rendered as false, and the headless Service the canary report
