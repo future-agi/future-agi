@@ -71,3 +71,17 @@ def test_voice_name_passed_as_voice_id_still_maps():
 
 def test_unknown_short_value_falls_back_to_a_built_in_voice():
     assert _resolved_voice_id({"voice_id": "nope"}) in VOICE_ID_MAP.values()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "My Narrator Voice v2",  # space
+        "my-narrator-voice-v2",  # hyphen
+        "my_narrator_voice_v2",  # underscore
+        "my.narrator.voice.v2",  # dot
+    ],
+)
+def test_twenty_char_name_with_punctuation_falls_back(value):
+    assert len(value) == 20
+    assert _resolved_voice_id({"voice_id": value}) in VOICE_ID_MAP.values()

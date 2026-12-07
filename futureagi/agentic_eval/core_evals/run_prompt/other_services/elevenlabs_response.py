@@ -131,8 +131,14 @@ def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
         if not voice_id:
             voice_id = VOICE_ID_MAP.get(voice_id_raw.lower())
         if not voice_id:
-            # Already a provider voice ID (ElevenLabs IDs are 20 characters)
-            if voice_id_raw and len(voice_id_raw) >= 20:
+            # Already a provider voice ID (ElevenLabs IDs are 20 ASCII letters
+            # and digits); a 20-character name with spaces or punctuation is not
+            looks_like_voice_id = (
+                len(voice_id_raw) == 20
+                and voice_id_raw.isascii()
+                and voice_id_raw.isalnum()
+            )
+            if len(voice_id_raw) > 20 or looks_like_voice_id:
                 voice_id = voice_id_raw
             else:
                 # Last resort: search for case-insensitive match
