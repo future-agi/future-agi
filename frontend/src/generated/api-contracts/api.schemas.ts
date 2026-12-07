@@ -25540,6 +25540,26 @@ export interface HarnessRunSummaryApi {
   trials_excluded_not_comparable: number;
   /** Trials passed over trials evaluated, as a percent; null when none was evaluated. */
   trial_pass_rate: number | null;
+  /** Every trial passed. */
+  scenarios_passed: number;
+  /** Some trials passed, others did not. */
+  scenarios_flaky: number;
+  /** No trial passed and one failed. */
+  scenarios_failed: number;
+  /** A trial is still queued or in progress. */
+  scenarios_running: number;
+  /** No trial was scored. */
+  scenarios_not_scored: number;
+  /** Passed scenarios over the scored ones, in percent; null when none. */
+  scenario_pass_rate: number;
+  /** The previous completed run; null for the first. */
+  previous_run_id: string;
+  /** Points since the previous run; null without one. */
+  delta_scenario_pass_rate: number;
+  /** Points since the previous run; null without one. */
+  delta_trial_pass_rate: number;
+  /** Flaky scenarios since the previous run. */
+  delta_flaky: number;
   kind: HarnessRunSummaryApiKind;
   test_execution_id: string;
   run_test_id: string;
@@ -31355,6 +31375,17 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export interface HarnessReleaseContainerImageApi {
+  /** @minLength 1 */
+  image_ref: string;
+  /** @minLength 1 */
+  resolved_image_digest: string;
+  /** @minLength 1 */
+  runtime: string;
+  /** @minLength 1 */
+  inspected_at: string;
+}
+
 export type HarnessEnvironmentConnectApiState =
   (typeof HarnessEnvironmentConnectApiState)[keyof typeof HarnessEnvironmentConnectApiState];
 
@@ -31423,6 +31454,7 @@ export interface HarnessEnvironmentOverviewApi {
   evaluations_count: number;
   run: HarnessEnvironmentRunLinkApi;
   agent: HarnessEnvironmentAgentApi;
+  container_image?: HarnessReleaseContainerImageApi;
   connect: HarnessEnvironmentConnectApi;
 }
 
@@ -34996,6 +35028,13 @@ export interface RunExecutionApi {
   fix_run?: RunFixRunApi;
   must_pass_failed?: string[];
   regrade_available?: RunRegradeAvailableApi;
+  scenarios_total?: number;
+  scenarios_passed?: number;
+  scenarios_flaky?: number;
+  scenarios_failed?: number;
+  scenarios_running?: number;
+  scenarios_not_scored?: number;
+  scenario_pass_rate?: number;
   cost?: RunCostSummaryApi | null;
 }
 
@@ -35042,6 +35081,19 @@ export interface SimulateRunV3CallsSummaryApi {
 }
 
 /**
+ * The whole run's scenarios by result over all their trials.
+ */
+export interface HarnessCompareScenarioCountsApi {
+  passed: number;
+  flaky: number;
+  failed: number;
+  running: number;
+  not_scored: number;
+  /** Passed, flaky and failed. */
+  scored: number;
+}
+
+/**
  * Per evaluation, matching calls' scores in ten 10% bands.
  */
 export type HarnessCompareRunApiHistograms = { [key: string]: number[] };
@@ -35054,6 +35106,9 @@ export interface HarnessCompareRunApi {
   status_counts: OutcomeCountsApi;
   /** Per evaluation, matching calls' scores in ten 10% bands. */
   histograms: HarnessCompareRunApiHistograms;
+  /** The whole run's passed scenarios over its scored ones, in percent; null when none was scored. */
+  scenario_pass_rate: number;
+  scenario_result_counts: HarnessCompareScenarioCountsApi;
 }
 
 export type EvaluationColumnApiKind =
@@ -35105,6 +35160,19 @@ export interface RunFacetsApi {
   task: FacetValueApi[];
 }
 
+/**
+ * The matching scenarios by result, under every filter but scenario_result; a scenario counts under each result one of its runs has.
+ */
+export interface HarnessCompareStatusCountsApi {
+  /** Every matching scenario. */
+  all: number;
+  passed: number;
+  flaky: number;
+  failed: number;
+  running: number;
+  not_scored: number;
+}
+
 export type GroupAggregatesApiEvaluations = { [key: string]: unknown };
 
 export interface GroupAggregatesApi {
@@ -35117,6 +35185,17 @@ export interface GroupAggregatesApi {
   ai_interruptions: number | null;
   tokens: number;
   evaluations: GroupAggregatesApiEvaluations;
+}
+
+/**
+ * rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.
+ */
+export interface ScenarioResultCountsApi {
+  passed: number;
+  flaky: number;
+  failed: number;
+  running: number;
+  not_scored: number;
 }
 
 export interface RunGroupApi {
@@ -35134,6 +35213,10 @@ export interface RunGroupApi {
   label: string;
   result_ids: string[];
   aggregates: GroupAggregatesApi;
+  /** rows=scenarios: the page's scenarios in this group. */
+  scenario_keys?: string[];
+  result_counts?: ScenarioResultCountsApi;
+  matched_result_counts?: ScenarioResultCountsApi;
 }
 
 /**
@@ -35361,6 +35444,23 @@ export interface HarnessCompareCallApi {
   diff: HarnessCompareCallDiffApi | null;
 }
 
+/**
+ * By run id: that run's calls of this trial; empty when it has none.
+ */
+export type HarnessCompareTrialApiCalls = {
+  [key: string]: HarnessCompareCallApi[];
+};
+
+/**
+ * In trial order.
+ */
+export interface HarnessCompareTrialApi {
+  /** Null for a call from before trials were numbered. */
+  trial_index: number;
+  /** By run id: that run's calls of this trial; empty when it has none. */
+  calls: HarnessCompareTrialApiCalls;
+}
+
 export type HarnessCompareRowApiMovement =
   (typeof HarnessCompareRowApiMovement)[keyof typeof HarnessCompareRowApiMovement];
 
@@ -35373,16 +35473,43 @@ export const HarnessCompareRowApiMovement = {
 } as const;
 
 /**
- * By run id, in trial order; empty when the run did not run it.
+ * Over all the scenario's trials in the run; not_run without one.
  */
-export type HarnessCompareRowApiCalls = {
-  [key: string]: HarnessCompareCallApi[];
+export type HarnessCompareScenarioResultApiResult =
+  (typeof HarnessCompareScenarioResultApiResult)[keyof typeof HarnessCompareScenarioResultApiResult];
+
+export const HarnessCompareScenarioResultApiResult = {
+  passed: "passed",
+  flaky: "flaky",
+  failed: "failed",
+  running: "running",
+  not_scored: "not_scored",
+  not_run: "not_run",
+} as const;
+
+export interface HarnessCompareScenarioResultApi {
+  /** Over all the scenario's trials in the run; not_run without one. */
+  result: HarnessCompareScenarioResultApiResult;
+  trials_passed: number;
+  trials_scored: number;
+  trials_run: number;
+  /**
+   * The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.
+   * @minLength 1
+   */
+  cause: string;
+}
+
+/**
+ * By run id: the scenario over all of its trials in that run.
+ */
+export type HarnessCompareRowApiResults = {
+  [key: string]: HarnessCompareScenarioResultApi;
 };
 
 export interface HarnessCompareRowApi {
   /** @minLength 1 */
   row_id: string;
-  trial_index: number;
   /** @minLength 1 */
   scenario_key: string;
   /** @minLength 1 */
@@ -35396,9 +35523,11 @@ export interface HarnessCompareRowApi {
   situation: string | null;
   /** @minLength 1 */
   ideal_outcome: string | null;
-  /** By run id, in trial order; empty when the run did not run it. */
-  calls: HarnessCompareRowApiCalls;
+  /** In trial order. */
+  trials: HarnessCompareTrialApi[];
   movement: HarnessCompareRowApiMovement;
+  /** By run id: the scenario over all of its trials in that run. */
+  results: HarnessCompareRowApiResults;
   /** Runs that played this row's scenario unlike the baseline did. */
   edited_run_ids: string[];
   /** Runs pinned to a scenario version unlike the baseline, so whether they played the same scenario can't be checked. */
@@ -35412,6 +35541,8 @@ export interface HarnessCompareRunsApi {
   facets: RunFacetsApi;
   level_labels: HarnessCompareRunsApiLevelLabels;
   changed_count: number;
+  scenario_status_counts: HarnessCompareStatusCountsApi;
+  /** Matching scenarios. */
   count: number;
   page: number;
   /** Rows a page holds at most: fewer when its rows hold many calls. */
@@ -37662,6 +37793,12 @@ export interface HarnessRunPlanApi {
   held_back: number;
   /** The scenarios a run of the split would run, in suite order; absent without a split. */
   scenario_keys?: string[];
+  /** Trials per scenario, as asked. */
+  trials: number;
+  /** The calls the run would make: selected scenarios × trials. */
+  calls: number;
+  /** The most calls one run may make; a larger run is refused. */
+  max_executions: number;
   cost: HarnessRunCostEstimateApi;
 }
 
@@ -37674,6 +37811,17 @@ export type HarnessRunCreateApiSplit =
 export const HarnessRunCreateApiSplit = {
   train: "train",
   test: "test",
+} as const;
+
+/**
+ * The source run's scenarios to re-run, by their result over all trials.
+ */
+export type HarnessRunCreateApiOnly =
+  (typeof HarnessRunCreateApiOnly)[keyof typeof HarnessRunCreateApiOnly];
+
+export const HarnessRunCreateApiOnly = {
+  failed: "failed",
+  flaky: "flaky",
 } as const;
 
 export interface HarnessRunCreateApi {
@@ -37703,6 +37851,10 @@ export interface HarnessRunCreateApi {
   environment_version_id?: string | null;
   suite_version_id?: string | null;
   max_credits?: number | null;
+  /** Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win. */
+  source_run_id?: string;
+  /** The source run's scenarios to re-run, by their result over all trials. */
+  only?: HarnessRunCreateApiOnly;
 }
 
 export interface HarnessRunCreateResponseApi {
@@ -38974,6 +39126,131 @@ export interface HarnessHostedAgentResponseApi {
   agent_version_id: string;
 }
 
+export type HarnessImageWorldResponseApiTablesItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiToolsItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiPersonalDataItem = {
+  [key: string]: string;
+};
+
+export type HarnessImageWorldResponseApiRelationshipsItem = {
+  [key: string]: string;
+};
+
+export type HarnessImageWorldResponseApiStagesItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiNotReadItem = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiReviews = { [key: string]: boolean };
+
+export type HarnessImageWorldResponseApiChecks = { [key: string]: string };
+
+export type HarnessImageWorldResponseApiCheckDetails = {
+  [key: string]: string;
+};
+
+export interface HarnessImageWorldResponseApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  image_ref: string;
+  /** @minLength 1 */
+  runtime: string;
+  probe_source: string;
+  resolved_image_digest: string;
+  /** @minLength 1 */
+  status: string;
+  tables: HarnessImageWorldResponseApiTablesItem[];
+  tools: HarnessImageWorldResponseApiToolsItem[];
+  personal_data: HarnessImageWorldResponseApiPersonalDataItem[];
+  relationships: HarnessImageWorldResponseApiRelationshipsItem[];
+  stages: HarnessImageWorldResponseApiStagesItem[];
+  not_read: HarnessImageWorldResponseApiNotReadItem[];
+  reviews: HarnessImageWorldResponseApiReviews;
+  checks: HarnessImageWorldResponseApiChecks;
+  check_details: HarnessImageWorldResponseApiCheckDetails;
+  release_digest: string;
+  suite_digest: string;
+  scenario_count: number;
+  inspected_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HarnessImageWorldListResponseApi {
+  results: HarnessImageWorldResponseApi[];
+}
+
+/**
+ * Optional ephemeral read-only registry credentials.
+ */
+export interface HarnessImageWorldRegistryAuthApi {
+  /** @maxLength 256 */
+  username?: string;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  token: string;
+}
+
+export interface HarnessImageWorldInspectRequestApi {
+  /**
+   * Pinned OCI image reference with lowercase @sha256:<64-hex> digest.
+   * @maxLength 1024
+   */
+  image_ref: string;
+  /**
+   * Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).
+   * @maxLength 64
+   */
+  runtime: string;
+  /**
+   * Optional release slug matching ^[a-z][a-z0-9_]*$.
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[a-z][a-z0-9_]*$
+   */
+  name?: string;
+  registry_auth?: HarnessImageWorldRegistryAuthApi;
+}
+
+export interface HarnessImageWorldPublishRequestApi {
+  /**
+   * Optional release slug matching ^[a-z][a-z0-9_]*$.
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[a-z][a-z0-9_]*$
+   */
+  name?: string;
+}
+
+export type HarnessImageWorldReviewRequestApiSection =
+  (typeof HarnessImageWorldReviewRequestApiSection)[keyof typeof HarnessImageWorldReviewRequestApiSection];
+
+export const HarnessImageWorldReviewRequestApiSection = {
+  tables: "tables",
+  tools: "tools",
+  personal_data: "personal_data",
+  relationships: "relationships",
+} as const;
+
+/**
+ * Optional per-column personal data action overrides keyed by 'table.column'.
+ */
+export type HarnessImageWorldReviewRequestApiPersonalDataActions = {
+  [key: string]: "replace_with_generated_data" | "drop_column";
+};
+
+export interface HarnessImageWorldReviewRequestApi {
+  section: HarnessImageWorldReviewRequestApiSection;
+  approved: boolean;
+  /** Optional per-column personal data action overrides keyed by 'table.column'. */
+  personal_data_actions?: HarnessImageWorldReviewRequestApiPersonalDataActions;
+}
+
 export type HarnessJobCreateApiSchemaVersion =
   (typeof HarnessJobCreateApiSchemaVersion)[keyof typeof HarnessJobCreateApiSchemaVersion];
 
@@ -40121,6 +40398,7 @@ export interface HarnessReleaseApi {
   suites: HarnessSuiteSummaryApi[];
   catalogue: HarnessReleaseCatalogueApi;
   derived_from: HarnessReleaseSourceApi;
+  container_image?: HarnessReleaseContainerImageApi;
   benchmark_release?: HarnessReleaseApiBenchmarkRelease;
 }
 
@@ -43455,6 +43733,26 @@ export interface TestExecutionItemResponseApi {
   trials_excluded_not_comparable: number;
   /** Trials passed over trials evaluated, as a percent; null when none was evaluated. */
   trial_pass_rate: number | null;
+  /** Every trial passed. */
+  scenarios_passed: number;
+  /** Some trials passed, others did not. */
+  scenarios_flaky: number;
+  /** No trial passed and one failed. */
+  scenarios_failed: number;
+  /** A trial is still queued or in progress. */
+  scenarios_running: number;
+  /** No trial was scored. */
+  scenarios_not_scored: number;
+  /** Passed scenarios over the scored ones, in percent; null when none. */
+  scenario_pass_rate: number;
+  /** The previous completed run; null for the first. */
+  previous_run_id: string;
+  /** Points since the previous run; null without one. */
+  delta_scenario_pass_rate: number;
+  /** Points since the previous run; null without one. */
+  delta_trial_pass_rate: number;
+  /** Flaky scenarios since the previous run. */
+  delta_flaky: number;
   /** @minLength 1 */
   readonly id?: string;
   /** @minLength 1 */
@@ -46329,15 +46627,33 @@ export interface ReliabilityIntervalApi {
   evaluated: number;
 }
 
+/**
+ * The scenario's result over all its trials.
+ */
 export type ReliabilityRowApiVerdict =
   (typeof ReliabilityRowApiVerdict)[keyof typeof ReliabilityRowApiVerdict];
 
 export const ReliabilityRowApiVerdict = {
   passed: "passed",
-  failed: "failed",
   flaky: "flaky",
-  not_evaluated: "not_evaluated",
+  failed: "failed",
+  running: "running",
+  not_scored: "not_scored",
 } as const;
+
+/**
+ * Every trial, in trial order.
+ */
+export interface SimulateRunV3TrialApi {
+  /** 1-based; a call from before trials were numbered is trial 1. */
+  trial_index: number;
+  /**
+   * The trial's call outcome, as the run's calls report it.
+   * @minLength 1
+   */
+  outcome: string;
+  call_execution_id: string;
+}
 
 export interface ReliabilityRowApi {
   queued: number;
@@ -46355,14 +46671,24 @@ export interface ReliabilityRowApi {
   runs: number;
   evaluated: number;
   pass_rate: number | null;
+  /** The scenario's result over all its trials. */
   verdict: ReliabilityRowApiVerdict;
-  call_ids: string[];
+  /** Every trial, in trial order. */
+  trials: SimulateRunV3TrialApi[];
 }
 
 export interface ReliabilityApi {
   trials: number;
   scenarios: number;
+  /** Scenarios that passed. */
   consistent_pass: number;
+  scenarios_failed: number;
+  /** Scenarios with a trial still queued or in progress. */
+  scenarios_running: number;
+  /** Scenarios no trial scored. */
+  not_scored: number;
+  /** Passed scenarios over the scored ones, in percent; null when none. */
+  scenario_pass_rate: number;
   passed_at_least_once: number;
   repeated: number;
   flaky: number;
@@ -46713,6 +47039,14 @@ export interface AskDetailResponseApi {
   results: AskResultRowApi[];
 }
 
+export type RunCallsV3ResponseApiRows =
+  (typeof RunCallsV3ResponseApiRows)[keyof typeof RunCallsV3ResponseApiRows];
+
+export const RunCallsV3ResponseApiRows = {
+  calls: "calls",
+  scenarios: "scenarios",
+} as const;
+
 export type RunCallsV3ResponseApiLevelLabels = { [key: string]: string };
 
 export type RunCallApiOutcome =
@@ -46766,6 +47100,9 @@ export const RunCallApiFailureDomain = {
   artifact: "artifact",
 } as const;
 
+/**
+ * The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.
+ */
 export interface RunCallApi {
   id: string;
   /** @minLength 1 */
@@ -46823,14 +47160,113 @@ export interface RunCallApi {
   failure_code: string;
 }
 
+/**
+ * Over all of the scenario's trials in the run, never the filtered ones.
+ */
+export type RunScenarioRowApiResult =
+  (typeof RunScenarioRowApiResult)[keyof typeof RunScenarioRowApiResult];
+
+export const RunScenarioRowApiResult = {
+  passed: "passed",
+  flaky: "flaky",
+  failed: "failed",
+  running: "running",
+  not_scored: "not_scored",
+} as const;
+
+/**
+ * Averages over its trials.
+ */
+export interface ScenarioMetricsApi {
+  duration_seconds: number;
+  latency_ms: number;
+  turn_count: number;
+  tokens: number;
+  cost_cents: number;
+}
+
+/**
+ * Trials by choice picked, for an eval with no pass or fail.
+ */
+export type ScenarioEvaluationApiValues = { [key: string]: number };
+
+/**
+ * Each eval over the scenario's trials.
+ */
+export interface ScenarioEvaluationApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  type: string;
+  required: boolean;
+  /** Trials that passed it. */
+  passed: number;
+  /** Trials that failed it. */
+  failed: number;
+  /** Trials it scored. */
+  scored: number;
+  /** The scenario's trials. */
+  total: number;
+  /** The mean score, 0-1, of the scored trials. */
+  score_mean: number;
+  /**
+   * pending while any trial's is.
+   * @minLength 1
+   */
+  status: string;
+  /** Trials by choice picked, for an eval with no pass or fail. */
+  values: ScenarioEvaluationApiValues;
+}
+
+/**
+ * rows=scenarios: the page's scenarios.
+ */
+export interface RunScenarioRowApi {
+  /** @minLength 1 */
+  scenario_key: string;
+  scenario: string;
+  goal: string;
+  /** Over all of the scenario's trials in the run, never the filtered ones. */
+  result: RunScenarioRowApiResult;
+  trials_passed: number;
+  trials_scored: number;
+  trials_total: number;
+  /** Every trial, in trial order; each call is in results. */
+  trials: SimulateRunV3TrialApi[];
+  metrics: ScenarioMetricsApi;
+  /**
+   * Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.
+   * @minLength 1
+   */
+  cause: string;
+  /** The mean CSAT of the scored trials. */
+  csat: number;
+  /**
+   * pending while any trial's CSAT is.
+   * @minLength 1
+   */
+  csat_status: string;
+  /** Trials with a CSAT. */
+  csat_scored: number;
+  /** Each eval over the scenario's trials. */
+  evaluations: ScenarioEvaluationApi[];
+}
+
 export interface RunCallsV3ResponseApi {
   execution: RunExecutionApi;
   summary: SimulateRunV3CallsSummaryApi;
+  rows: RunCallsV3ResponseApiRows;
+  /** Calls, or scenarios with rows=scenarios. */
   count: number;
   page: number;
   page_size: number;
   total_pages: number;
+  /** The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario. */
   results: RunCallApi[];
+  /** rows=scenarios: the page's scenarios. */
+  scenarios?: RunScenarioRowApi[];
+  result_counts?: ScenarioResultCountsApi;
   groups: RunGroupApi[];
   facets: RunFacetsApi;
   level_labels: RunCallsV3ResponseApiLevelLabels;
@@ -65327,6 +65763,7 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    */
   split?: SimulateApiHarnessEnvironmentsRunPlanSplit;
   /**
+   * Trials per scenario.
    * @minimum 1
    * @maximum 20
    */
@@ -66128,16 +66565,27 @@ export type SimulateV3TestExecutionAsksParams = {
 export type SimulateV3TestExecutionCallsParams = {
   search?: string;
   filters?: string;
+  /**
+   * result and trials_passed need rows=scenarios.
+   */
   ordering?: SimulateV3TestExecutionCallsOrdering;
   /**
    * @minimum 1
    */
   page?: number;
   /**
+   * With rows=scenarios, at most 50 scenarios.
    * @minimum 1
    * @maximum 500
    */
   page_size?: number;
+  /**
+   * calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches.
+   */
+  rows?: SimulateV3TestExecutionCallsRows;
+  /**
+   * actor needs rows=scenarios.
+   */
   group_by?: SimulateV3TestExecutionCallsGroupBy;
   group_key?: string;
 };
@@ -66164,6 +66612,18 @@ export const SimulateV3TestExecutionCallsOrdering = {
   "-goal": "-goal",
   outcome: "outcome",
   "-outcome": "-outcome",
+  result: "result",
+  "-result": "-result",
+  trials_passed: "trials_passed",
+  "-trials_passed": "-trials_passed",
+} as const;
+
+export type SimulateV3TestExecutionCallsRows =
+  (typeof SimulateV3TestExecutionCallsRows)[keyof typeof SimulateV3TestExecutionCallsRows];
+
+export const SimulateV3TestExecutionCallsRows = {
+  calls: "calls",
+  scenarios: "scenarios",
 } as const;
 
 export type SimulateV3TestExecutionCallsGroupBy =
@@ -66178,6 +66638,7 @@ export const SimulateV3TestExecutionCallsGroupBy = {
   attack: "attack",
   task: "task",
   status: "status",
+  actor: "actor",
 } as const;
 
 export type SimulateV3TestExecutionSandboxLogsParams = {

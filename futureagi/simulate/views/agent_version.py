@@ -113,13 +113,18 @@ class AgentVersionListView(APIView):
                 deleted=False,
             )
 
-            versions = agent.get_version_history()
+            versions = agent.get_version_history().defer("configuration_snapshot")
 
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(versions, request)
 
             serializer = AgentVersionListResponseSerializer(
-                result_page, many=True, context=version_list_context(result_page or [])
+                result_page,
+                many=True,
+                context={
+                    **version_list_context(result_page or []),
+                    "latest_version_id": versions.values_list("id", flat=True).first(),
+                },
             )
             return paginator.get_paginated_response(serializer.data)
 

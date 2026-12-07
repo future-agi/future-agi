@@ -941,14 +941,21 @@ class CandidateScope(unittest.TestCase):
                 "compose",
             ],
         )
-        gate = (
-            "    if: ${{ !cancelled() && (needs.changes.result != 'success'"
-            " || needs.changes.outputs.collector != 'false') }}\n"
+        scope = (
+            "!cancelled() && (needs.changes.result != 'success'"
+            " || needs.changes.outputs.collector != 'false')"
+        )
+        # A draft's run skips the heavy jobs (e2e/scripts/draft-skip.test.mjs);
+        # compose runs on drafts too, so it carries no draft term.
+        not_draft = (
+            " && (github.event_name != 'pull_request'"
+            " || !github.event.pull_request.draft)"
         )
         for job in names[1:]:
             head = workflow_job(text, job).split("    steps:", 1)[0]
+            draft = "" if job == "compose" else not_draft
             self.assertIn("    needs: changes\n", head, job)
-            self.assertIn(gate, head, job)
+            self.assertIn(f"    if: ${{{{ {scope}{draft} }}}}\n", head, job)
 
     def pull_request(self, *paths, backend_to_queue=True):
         """plan() for a pull request off the base that writes these paths."""
@@ -1196,18 +1203,44 @@ class CandidateScope(unittest.TestCase):
         # becomes its workflow's newest suite for the head commit, and GitHub
         # then ignores the older suite's required check, so the PR cannot be
         # enqueued (#4332, #4001). These workflows therefore never start on
-        # one, and nothing in them depends on such an event.
-        for workflow, job, check in (
-            ("backend-ci", "backend-tests", "Backend Tests Pass"),
-            ("e2e-ci", "e2e-tests", "E2E Tests Pass"),
-            ("python-lint", "python-lint-pass", "Python Lint Pass"),
+        # one, and nothing in them depends on such an event. Backend CI and
+        # E2E CI also start on ready_for_review: a draft's runs skip their
+        # heavy jobs, and marking it ready starts the full run. Their gate is
+        # never skipped: it runs, and its draft step fails it on a draft's run.
+        draft_step = (
+            "      - name: Fail while the pull request is a draft\n"
+            "        if: ${{ !cancelled() && github.event_name == 'pull_request'"
+            " && github.event.pull_request.draft }}\n"
+        )
+        for workflow, job, check, types, draft in (
+            (
+                "backend-ci",
+                "backend-tests",
+                "Backend Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                True,
+            ),
+            (
+                "e2e-ci",
+                "e2e-tests",
+                "E2E Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                True,
+            ),
+            (
+                "python-lint",
+                "python-lint-pass",
+                "Python Lint Pass",
+                "opened, synchronize, reopened",
+                False,
+            ),
         ):
             text = (SCRIPTS.parent / "workflows" / (workflow + ".yml")).read_text()
             with self.subTest(workflow=workflow):
                 self.assertRegex(
                     text,
                     r"(?m)^  pull_request:\n(?:    #.*\n)*"
-                    r"    types: \[opened, synchronize, reopened\]\n",
+                    rf"    types: \[{re.escape(types)}\]\n",
                 )
                 for expression in (
                     "github.event.action",
@@ -1221,6 +1254,8 @@ class CandidateScope(unittest.TestCase):
                 )[1]
                 self.assertRegex(block, rf"(?m)^    name: {check}( #.*)?$")
                 self.assertIn("    if: ${{ always() }}\n", block)
+                if draft:
+                    self.assertIn(draft_step, block)
                 suffix = (
                     "-candidate"
                     if workflow == "python-lint"
@@ -1274,7 +1309,7 @@ class CandidateScope(unittest.TestCase):
         )
         text = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
         self.assertIn(
-            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled]",
+            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]",
             text,
         )
         self.assertIn(metadata + " && github.run_id || 'candidate'", text)
@@ -1336,7 +1371,9 @@ class CandidateScope(unittest.TestCase):
                 == 0
             )
 
-        dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        span = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        # Job names only: drop YAML comments between the needs list and the condition.
+        dependencies = "\n".join(line.split("#", 1)[0] for line in span.splitlines())
         with self.subTest(case="required dependencies"):
             # queue-pool only picks this job's runner; the verdict never reads it.
             self.assertEqual(
@@ -1902,7 +1939,9 @@ class FullLabelRerun(unittest.TestCase):
         self.assertNotIn("/runs/$id/cancel", workflow)
         # Backend CI itself never starts on a label (its required check).
         backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
-        self.assertIn("    types: [opened, synchronize, reopened]\n", backend)
+        self.assertIn(
+            "    types: [opened, synchronize, reopened, ready_for_review]\n", backend
+        )
         # The script finds the job named "plan", which runs only when the
         # changes job selected the backend suite.
         job = workflow_job(backend, "plan")
@@ -2012,6 +2051,61 @@ class FullLabelRerun(unittest.TestCase):
         )
         self.assertEqual(calls, [])
         self.assertIn("Could not read the pull request", summary)
+
+
+class E2eConcurrency(unittest.TestCase):
+    """E2E CI cancels a superseded dev push run, and no merge-queue run."""
+
+    @staticmethod
+    def expressions():
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        block = re.search(r"^concurrency:\n((?:  .*\n|\n)+)", text, re.M).group(1)
+        found = {}
+        for key in ("group", "cancel-in-progress"):
+            raw = re.search(rf"^  {key}: (.*)$", block, re.M).group(1)
+            found[key] = raw
+        return found
+
+    def run_of(self, event, ref, sha="abc"):
+        github = type(
+            "Github",
+            (),
+            dict(event_name=event, ref=ref, sha=sha, workflow="E2E CI", run_id=1),
+        )
+        # Workflow expressions spell Python's and/or as && and ||.
+        def render(match):
+            python = match.group(1).replace("&&", " and ").replace("||", " or ")
+            return str(eval(python, {"github": github}))  # noqa: S307 - repo text
+
+        found = self.expressions()
+        group = re.sub(r"\$\{\{(.*?)\}\}", render, found["group"])
+        cancel = re.fullmatch(r"\$\{\{(.*)\}\}", found["cancel-in-progress"])
+        return group, render(cancel) == "True"
+
+    def test_dev_push_shares_one_group_and_cancels(self):
+        first = self.run_of("push", "refs/heads/dev", sha="a")
+        second = self.run_of("push", "refs/heads/dev", sha="b")
+        self.assertEqual(first[0], second[0])
+        self.assertIs(first[1], True)
+
+    def test_merge_group_never_cancels_and_never_shares(self):
+        ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
+        first = self.run_of("merge_group", ref, sha="a")
+        second = self.run_of("merge_group", ref + "x", sha="b")
+        self.assertIs(first[1], False)
+        self.assertNotEqual(first[0], second[0])
+
+    def test_main_push_keeps_a_run_per_commit(self):
+        first = self.run_of("push", "refs/heads/main", sha="a")
+        second = self.run_of("push", "refs/heads/main", sha="b")
+        self.assertNotEqual(first[0], second[0])
+        self.assertIs(first[1], False)
+
+    def test_pull_request_cancels_per_pr(self):
+        first = self.run_of("pull_request", "refs/pull/7/merge")
+        self.assertIs(first[1], True)
+        self.assertNotEqual(first[0], self.run_of("pull_request", "refs/pull/8/merge")[0])
+        self.assertNotEqual(first[0], self.run_of("push", "refs/heads/dev")[0])
 
 
 if __name__ == "__main__":
