@@ -115,7 +115,7 @@ test(
       page.on('request', readOf);
       await page.getByRole('button', { name: RUN_SELECTED }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
-      await expect(list.getByTestId('run-scenarios-count')).toHaveText(new RegExp(`^\\d+ of ${SUITE - 1} will run`),
+      await expect(list.getByTestId('run-scenarios-count')).toHaveText(new RegExp(`^\\d+ of ${SUITE} will run`),
         { timeout: UI_READY });
       await list.getByRole('textbox', { name: /search/i }).fill(leftOut);
       await expect(list.getByRole('checkbox', { name: leftOut, exact: true })).not.toBeChecked({ timeout: UI_READY });

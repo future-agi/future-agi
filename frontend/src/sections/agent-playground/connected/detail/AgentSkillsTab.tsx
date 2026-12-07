@@ -44,9 +44,11 @@ export default function AgentSkillsTab() {
   const changeVersion = useChangeVersion(agentId);
 
   const { role = "" } = useAuthContext() as { role?: string };
+  const canLinkTracingProject = Boolean(
+    RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role],
+  );
   const canEdit = Boolean(
-    RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] &&
-      !agent?.managedByEnvironment,
+    canLinkTracingProject && !agent?.managedByEnvironment,
   );
 
   const [attachOpen, setAttachOpen] = useState(false);
@@ -372,7 +374,7 @@ export default function AgentSkillsTab() {
               </Stack>
               <AgentTracingProjectNote
                 agent={agent}
-                canEdit={canEdit}
+                canEdit={canLinkTracingProject}
                 showObservabilitySwitch={false}
               />
             </Stack>

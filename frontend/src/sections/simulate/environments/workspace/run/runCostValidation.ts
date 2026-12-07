@@ -17,7 +17,7 @@ export function unavailableCostReasonText(
   voice?: boolean,
 ): string | null {
   if (reason === "no_history") {
-    return "Can't estimate · no earlier run of this environment";
+    return "Can't estimate · no earlier metered run of this environment";
   }
   if (reason === "no_price") {
     return `Can't estimate · no price set for ${noPriceLabel(voice)}`;

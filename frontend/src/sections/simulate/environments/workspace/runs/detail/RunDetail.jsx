@@ -40,7 +40,10 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
-import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
+import {
+  formatRunCredits,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -350,6 +353,10 @@ export default function RunDetail({
   const showRunCost = Boolean(
     runCost && runCost.reason !== "billing_off" && !fixRun,
   );
+  const runLimitText =
+    runCost?.max_credits != null && Number(runCost.max_credits) > 0
+      ? ` · limit ${formatRunCredits(Number(runCost.max_credits))}`
+      : "";
   const harnessJobId = location.state?.harnessJobId ?? null;
   const resumeState = identity?.resume;
   const resume = useResumeRun(executionId);
@@ -510,8 +517,8 @@ export default function RunDetail({
                     }}
                   >
                     {runCost.credits == null
-                      ? "Cost unavailable"
-                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}`}
+                      ? `Cost unavailable${runLimitText}`
+                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}${runLimitText}`}
                   </Typography>
                 </ButtonBase>
               </Tooltip>

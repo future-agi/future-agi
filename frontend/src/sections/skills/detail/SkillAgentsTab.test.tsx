@@ -216,4 +216,44 @@ describe("SkillAgentsTab", () => {
     });
     expect(managedOption).toHaveAttribute("aria-disabled", "true");
   });
+
+  it("keeps Attach button label as Attach while detach is pending", async () => {
+    let resolveDetach!: (value: unknown) => void;
+    mocks.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveDetach = resolve;
+      }),
+    );
+    renderAgentsTab();
+
+    fireEvent.mouseDown(screen.getByLabelText("Agent"));
+    fireEvent.click(await screen.findByRole("option", { name: "triage-bot" }));
+    const attachButton = screen.getByRole("button", { name: "Attach" });
+    expect(attachButton).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Detach" }));
+    expect(
+      await screen.findByText("Detach from support-agent?"),
+    ).toBeInTheDocument();
+    const detachButtons = screen.getAllByRole("button", { name: "Detach" });
+    fireEvent.click(detachButtons[detachButtons.length - 1]);
+
+    expect(
+      await screen.findByRole("button", { name: "Detaching…" }),
+    ).toBeDisabled();
+    expect(attachButton).toBeDisabled();
+    expect(attachButton).toHaveTextContent("Attach");
+    expect(
+      screen.queryByRole("button", { name: "Attaching…", hidden: true }),
+    ).not.toBeInTheDocument();
+
+    resolveDetach({
+      data: { created: true, version: { id: "av-3", version_number: 3 } },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Detach from support-agent?"),
+      ).not.toBeInTheDocument(),
+    );
+  });
 });

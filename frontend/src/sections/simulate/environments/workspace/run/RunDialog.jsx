@@ -501,7 +501,13 @@ export default function RunDialog({
     (!needsMembers || suiteTotal !== 0);
 
   // With readiness, the button says how many run; held ones are never sent, so nothing reads "anyway".
-  let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
+  // Never offer "Run anyway" when blocked (e.g. 0 scenarios selected) or running 0 scenarios.
+  const hasRunnableWarnings =
+    warnings.length > 0 &&
+    !blocked &&
+    pickedCount !== 0 &&
+    selection?.running !== 0;
+  let runLabel = hasRunnableWarnings ? COPY.runAnyway : COPY.run;
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
   // Run waits on a read or a check in flight; it says so instead of greying out unexplained.
   const waiting =
@@ -604,7 +610,7 @@ export default function RunDialog({
       : !runAll && runIds
         ? runIds.length
         : runSplit && (splitKeys?.length ?? lockedVersion?.[runSplit])
-          ? (splitKeys?.length ?? lockedVersion[runSplit])
+          ? splitKeys?.length ?? lockedVersion[runSplit]
           : listed?.length || null;
   const totalCalls =
     effectiveScenarioCount != null && effectiveScenarioCount > 0
@@ -825,7 +831,13 @@ export default function RunDialog({
                   ? Math.min(selection.running, pickedCount ?? Infinity)
                   : pickedCount
             }
-            asked={pickedCount || suiteTotal}
+            asked={
+              runSplit
+                ? pickedCount ?? listedTotal
+                : suiteTotal > 0
+                  ? suiteTotal
+                  : pickedCount
+            }
             allState={
               (runAll && "all") ||
               (current.keys.size || current.all ? "some" : "none")
