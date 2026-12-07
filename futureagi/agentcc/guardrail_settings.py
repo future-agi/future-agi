@@ -103,6 +103,18 @@ def without_client_policy_refs(value):
     """
     if not isinstance(value, dict):
         return value
+    result = _without_policy_in_sections(value)
+    for section in ("key_policies", "keyPolicies"):
+        entries = result.get(section)
+        if isinstance(entries, list):
+            result[section] = [
+                _without_policy_in_sections(entry) if isinstance(entry, dict) else entry
+                for entry in entries
+            ]
+    return result
+
+
+def _without_policy_in_sections(value):
     result = dict(value)
     for section in ("checks", "rules"):
         entries = result.get(section)
@@ -119,3 +131,26 @@ def _without_policy(entry):
     if isinstance(entry, dict) and "_policy" in entry:
         return {key: item for key, item in entry.items() if key != "_policy"}
     return entry
+
+
+# Check config keys that say where a guardrail request is sent, matched by
+# name with case and separators ignored (base_url, baseUrl and api-url alike).
+_DESTINATION_SUFFIXES = ("url", "uri", "endpoint", "host")
+_DESTINATION_NAMES = frozenset(
+    {"region", "domain", "cloud", "provider", "projectid", "address", "apibase"}
+)
+
+
+def _is_destination_key(key):
+    if not isinstance(key, str):
+        return False
+    name = key.lower().replace("_", "").replace("-", "")
+    return name in _DESTINATION_NAMES or name.endswith(_DESTINATION_SUFFIXES)
+
+
+def same_destination(cfg, stored):
+    """Whether every destination key has the same value in both configs."""
+    if not isinstance(stored, dict):
+        return False
+    keys = {key for key in (*cfg, *stored) if _is_destination_key(key)}
+    return all(cfg.get(key) == stored.get(key) for key in keys)

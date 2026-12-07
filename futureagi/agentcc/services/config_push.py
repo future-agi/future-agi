@@ -34,7 +34,10 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
 )
-from agentcc.guardrail_settings import normalize_saved_guardrail_settings
+from agentcc.guardrail_settings import (
+    normalize_saved_guardrail_settings,
+    same_destination,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cache_config
 from agentcc.services.credential_manager import (
@@ -210,21 +213,6 @@ def _normalize_eval_ids(cfg):
         cfg.pop("eval_id", None)
 
 
-# Check config fields that say where a guardrail request is sent.
-_DESTINATION_FIELDS = (
-    "endpoint",
-    "url",
-    "base_url",
-    "api_base",
-    "api_url",
-    "host",
-    "domain",
-    "cloud",
-    "region",
-    "provider",
-)
-
-
 def _inject_guardrail_credentials(checks, org_id, *, policies=None):
     """
     Decrypt and inject real credentials into guardrail checks, replacing
@@ -299,19 +287,17 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
         stored = stored_map.get(pid, {}).get(check_name)
-        same_destination = isinstance(stored, dict) and all(
-            cfg.get(field) == stored.get(field) for field in _DESTINATION_FIELDS
-        )
+        destination_matches = same_destination(cfg, stored)
         dropped = False
         for key, value in list(cfg.items()):
             if value == ENCRYPTED_SENTINEL:
-                if same_destination and key in check_secrets:
+                if destination_matches and key in check_secrets:
                     cfg[key] = check_secrets[key]
                 else:
                     # No usable stored value: remove the sentinel.
                     del cfg[key]
                     dropped = dropped or bool(check_secrets)
-        if dropped and not same_destination:
+        if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
                 policy_id=pid,
