@@ -4,6 +4,7 @@ import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
 import { COMMIT, SHA256, canonical, digest, exactSet, requireValue, token } from '../../lib/skills-r3/canonical.mjs';
 import { JOBS, getJob } from './jobs.mjs';
+import { UNMEASURED_LOAD_COVERAGE, validateLoadExpectations, verifiedLoadCoverage } from './host-cohort.mjs';
 
 // Approved environments: the GCP test project, E2B sandboxes, and a CI job's own
 // ephemeral Blacksmith runner (identified by runner label and Actions run).
@@ -33,6 +34,8 @@ function validateRegistration(job, registration) {
   exactSet(Object.keys(registration.expected_observations ?? {}), job.checks.map((c) => c.id), 'preregistered checks');
   exactSet(registration.fault_ids, job.fault_ids, 'preregistered faults');
   requireValue(Object.values(registration.expected_observations).every((value) => value !== undefined && value !== null), 'Unobserved expectations cannot pass');
+  // Host-load jobs pin every host and expect one lock-matching load row for each.
+  if (job.host_cohort) validateLoadExpectations(job, registration);
 }
 
 export function comparisonContract(job, registration) {
@@ -207,6 +210,8 @@ export async function runJourney({ jobId, runId, driver, registration, outputDir
           : { status: report.status === 'completed' ? 'pre_checkpoint_p_measurement' : 'failed', counts: report.measurement.phases[phase],
             action_ratio: null, ten_x_actions: null, claim_status: PRE_CHECKPOINT_P.claim_status }]));
     }
+    // Established only when every load check passed against the preregistered pins.
+    if (job.host_cohort) report.verified_load_coverage = verifiedLoadCoverage(job, report.checks);
     // Exclusive report creation protects slow/failed runs from accidental replacement.
     await writeFile(join(outputDir, `${runId}.json`), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   }
@@ -218,7 +223,8 @@ export function unavailableJob(job, reason) {
     operator_actions: null, screen_transitions: null, handoffs: null, reconciliations: null,
     action_ratio: null, ten_x_actions: null, human_time_study: 'not_conducted', claim: 'Not qualified',
     ...(job.id === 'J5' ? { components: Object.fromEntries(['cold_adoption', 'recurring_rollout', 'recovery']
-      .map((name) => [name, { status: 'not_measured', action_ratio: null, ten_x_actions: null }])) } : {}) };
+      .map((name) => [name, { status: 'not_measured', action_ratio: null, ten_x_actions: null }])) } : {}),
+    ...(job.host_cohort ? { verified_load_coverage: { ...UNMEASURED_LOAD_COVERAGE } } : {}) };
 }
 
 export function compareActionRuns(ours, competitor, review) {
@@ -285,11 +291,15 @@ export function compareActionRuns(ours, competitor, review) {
   return { ...compareCounts(own.counts, other.counts), ...caveat };
 }
 
+function baselineReason(job) {
+  if (job.phase === 'E') return 'E-only campaign; Checkpoint P and authorized real-GitHub conformance not supplied';
+  if (job.host_cohort) return 'Pinned host probes, hosted load evidence and independent comparator access are unavailable';
+  return 'F12b consumption/auth interfaces exist; complete authoring/review/native/session public-interface journeys, released packages, customer environment and independent comparator access remain unavailable';
+}
+
 export function baselineReport(documentedBaselines) {
   return { schema: 1, protocol: 'context-hub-complete-jobs-r3.2', generated_at: new Date().toISOString(),
     evidence_kind: 'documentation_and_unavailable_product_runs', documented_baselines: documentedBaselines,
-    jobs: JOBS.map((job) => unavailableJob(job, job.phase === 'E'
-      ? 'E-only campaign; Checkpoint P and authorized real-GitHub conformance not supplied'
-      : 'F12b consumption/auth interfaces exist; complete authoring/review/native/session public-interface journeys, released packages, customer environment and independent comparator access remain unavailable')),
+    jobs: JOBS.map((job) => unavailableJob(job, baselineReason(job))),
     checkpoint_P: 'blocked', general_10x_launch: 'not_established', human_study: 'not_conducted' };
 }
