@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.db import OperationalError, transaction
+from django.db.models import QuerySet
 from django.test import override_settings
 
 from accounts.models.organization import Organization
@@ -253,10 +254,15 @@ class TestTemplateForOptimiserEval:
         _org, _ws, _user, template, _version = _make_diverged_template()
         db_error = OperationalError("row lookup db failure")
 
-        def failing_get(*_args, **_kwargs):
-            raise db_error
+        real_get = QuerySet.get
 
-        monkeypatch.setattr(EvalTemplate.no_workspace_objects, "get", failing_get)
+        def failing_get(queryset, *args, **kwargs):
+            # Only the template row read fails, however its query is built.
+            if queryset.model is EvalTemplate:
+                raise db_error
+            return real_get(queryset, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, "get", failing_get)
 
         with (
             override_settings(**{SETTING_NAME: 1}),

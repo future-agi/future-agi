@@ -779,12 +779,9 @@ class SimulationEvaluator(Evaluator):
 
                     close_old_connections()
 
-                    if optimiser_template.built_from_row:
-                        eval_template_for_runner = eval_template
-                    else:
-                        eval_template_for_runner = (
-                            self._resolve_eval_template_for_runner(eval_template)
-                        )
+                    eval_template_for_runner = self._resolve_eval_template_for_runner(
+                        eval_template
+                    )
                     if not eval_template_for_runner:
                         raise ValueError("eval_template_unresolvable_for_runner")
 

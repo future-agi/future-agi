@@ -49,7 +49,9 @@ def template_for_optimiser_eval(held_template) -> OptimiserEvalTemplate:
         )
 
     try:
-        row = EvalTemplate.no_workspace_objects.get(id=template_id)
+        row = EvalTemplate.no_workspace_objects.select_related("organization").get(
+            id=template_id
+        )
     except EvalTemplate.DoesNotExist:
         return OptimiserEvalTemplate(
             template=held_template,
