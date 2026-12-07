@@ -39,6 +39,7 @@ from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_versioning import archives, hashing
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox.base import SandboxCommandStep
+from simulate.services.hosted_sandbox.guest_files import read_file_head
 
 logger = structlog.get_logger(__name__)
 
@@ -1231,6 +1232,8 @@ def source_check_command(source_digest: str | None) -> str:
 
 
 FAILURE_RECORD_PATH = "/work/failure.json"
+# The tested agent can write this file too, so a larger one is read as unreadable.
+_FAILURE_RECORD_MAX_BYTES = 1024 * 1024
 _FAILURE_DOMAINS = frozenset({"harness", "world", "agent"})
 _FAILURE_FIELDS = ("phase", "stage", "code", "process", "message")
 
@@ -1241,8 +1244,11 @@ def failure_record(sandbox: Any) -> dict[str, Any] | None:
     writes none or it cannot be read."""
     try:
         document = _json_object(
-            sandbox.fs.download_file(
-                FAILURE_RECORD_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
+            read_file_head(
+                sandbox,
+                FAILURE_RECORD_PATH,
+                _FAILURE_RECORD_MAX_BYTES,
+                timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS,
             )
         )
     except Exception as exc:  # noqa: BLE001 - older templates write no record
