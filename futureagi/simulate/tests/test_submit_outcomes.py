@@ -623,6 +623,13 @@ def test_by_idempotency_key_flag_off_org_workspace_isolation_and_viewer_access(
             None,
             LiveRunStatus.STOP_REQUESTED,
         ),
+        (
+            HostedHarnessJob.State.CANCELED,
+            None,
+            "",
+            None,
+            LiveRunStatus.STOP_UNCONFIRMED,
+        ),
         (HostedHarnessJob.State.COMPLETED, None, "", None, LiveRunStatus.COMPLETED),
         (
             HostedHarnessJob.State.FAILED,

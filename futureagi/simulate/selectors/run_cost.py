@@ -1191,15 +1191,20 @@ def _resolve_cost_state(
             RunCostState.PROVISIONAL.value,
             "Run is still in progress; cost updates as trials settle.",
         )
+    is_external_provider_run = external_provider is not None
     if missing_cleanup:
         return (
             RunCostState.PROVISIONAL.value,
-            "Waiting for sandbox cleanup and usage seal.",
+            "Waiting for usage seal."
+            if is_external_provider_run
+            else "Waiting for sandbox cleanup and usage seal.",
         )
     if missing_seal:
         return (
             RunCostState.PROVISIONAL.value,
-            "Waiting for usage seal after sandbox cleanup.",
+            "Waiting for usage seal."
+            if is_external_provider_run
+            else "Waiting for usage seal after sandbox cleanup.",
         )
     if provider_usage_pending:
         provider_label = _PROVIDER_LABELS.get(external_provider or "", "Provider")
@@ -1215,7 +1220,9 @@ def _resolve_cost_state(
     if job is not None and not context.attempts:
         return (
             RunCostState.FINAL.value,
-            "No sandbox attempts ran; no charges accrued.",
+            "No provider attempts ran; no charges accrued."
+            if is_external_provider_run
+            else "No sandbox attempts ran; no charges accrued.",
         )
     if provider_tracks_cost and provider_reported_count > 0:
         provider_label = _PROVIDER_LABELS[external_provider or ""]
@@ -1226,7 +1233,9 @@ def _resolve_cost_state(
     if job is not None:
         return (
             RunCostState.FINAL.value,
-            "Usage sealed after sandbox cleanup.",
+            "Usage sealed."
+            if is_external_provider_run
+            else "Usage sealed after sandbox cleanup.",
         )
     return (
         RunCostState.FINAL.value,

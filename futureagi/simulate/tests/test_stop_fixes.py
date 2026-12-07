@@ -2505,3 +2505,85 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         stops = stop_history(job)
         assert len(stops) == 1
         assert stops[0]["status"] == RunStopRecord.Status.REQUESTED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_source_acquisition_db_cancel_handled_cleanly_by_launch_activity(
+    organization, workspace, monkeypatch, caplog
+):
+    import logging
+
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness import LaunchStopped
+    from simulate.services.hosted_harness_gateway import HostedSourceAcquirer
+    from simulate.temporal.activities import hosted_harness_gateway as gw_activities
+    from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+        HostedHarnessGatewayInput,
+    )
+
+    job, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"r5-src-cancel-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    # Seed a prior failed attempt to verify the activity returns attempt_id=""
+    # instead of returning the stale attempt_id via the generic except handler.
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=1,
+        state=HostedHarnessAttempt.State.FAILED,
+        provider_ref="stale-sbx",
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+
+    def _acquire_and_cancel(self, target_job):
+        HostedHarnessJob.no_workspace_objects.filter(id=target_job.id).update(
+            cancel_requested_at=timezone.now()
+        )
+        return (b"archive", "abc123")
+
+    monkeypatch.setattr(HostedSourceAcquirer, "acquire", _acquire_and_cancel)
+    gateway = HostedHarnessGateway(require_provider=False)
+    with pytest.raises(LaunchStopped):
+        gateway.launch(job, endpoint_base_url="https://example.test")
+
+    # Reset and run through the Temporal activity; it must catch LaunchStopped cleanly
+    # when cancel_requested_at is set, without logging a warning traceback or returning
+    # the prior attempt_id.
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        cancel_requested_at=None
+    )
+
+    async def _noop_heartbeat(*args, **kwargs):
+        return None
+
+    async def _noop_watch(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(gw_activities, "_heartbeat_launch", _noop_heartbeat)
+    monkeypatch.setattr(gw_activities, "_watch_launch_cancel", _noop_watch)
+    gateway_cls = HostedHarnessGateway
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedHarnessGateway",
+        lambda *args, **kwargs: gateway_cls(require_provider=False),
+    )
+    with caplog.at_level(logging.WARNING):
+        result = asyncio.run(
+            gw_activities.launch_hosted_harness_job(
+                HostedHarnessGatewayInput(
+                    job_id=str(job.id),
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                )
+            )
+        )
+    assert result.canceled is True
+    assert result.attempt_id == ""
+    assert not any(
+        "launch cancel cleanup pending" in record.getMessage()
+        for record in caplog.records
+    )

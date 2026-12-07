@@ -33,6 +33,7 @@ from simulate.services.run_call_match import (
     sub_goal_facet,
 )
 from simulate.services.run_results_v3 import (
+    SCENARIO_TITLE_METADATA_KEYS,
     build_call_rows,
     build_evaluation_catalog,
     call_scenario_sources,
@@ -83,6 +84,7 @@ ROW_METADATA_KEYS = (
     "use_case",
     "goal",
     "harness_scenario_key",
+    *SCENARIO_TITLE_METADATA_KEYS,
 )
 MOVEMENT_ORDER = {
     "regressed": 0,
@@ -188,7 +190,13 @@ def _read_compare_facts(
         CallExecution.objects.filter(id__in=list(representatives))
         .select_related("scenario")
         .only(
-            "id", "test_execution_id", "row_id", "scenario__name", "scenario__metadata"
+            "id",
+            "test_execution_id",
+            "row_id",
+            "scenario__name",
+            "scenario__metadata",
+            "scenario__scenario_type",
+            "scenario__dataset_id",
         )
         .annotate(row_metadata=JsonbKeySubset("call_metadata", ROW_METADATA_KEYS))
         .order_by()

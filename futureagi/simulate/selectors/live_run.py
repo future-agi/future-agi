@@ -50,6 +50,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
+    RunStopRecord,
     SimulateEvalConfig,
     SimulationRunGroup,
     TestExecution,
@@ -61,6 +62,12 @@ from simulate.selectors.live_pause import (
     ProviderPauseTracker,
     pause_expires_at_from_payload,
     resolve_live_pause,
+)
+from simulate.selectors.live_run_status import (
+    VOICE_AGENT_TURN_ROLES,
+    derive_canceled_live_run_status,
+    fallback_transcript_turn_counts,
+    resolve_call_turn_count,
 )
 from simulate.selectors.run_resume import (
     INTERRUPTED_JOB_STATES,
@@ -75,7 +82,6 @@ from simulate.services.harness_cancel import (
     RunStop,
     cancel_status,
     stop_history,
-    stop_kind,
     stop_summary,
 )
 from simulate.services.harness_usage import is_billable_receipt
@@ -132,27 +138,6 @@ class _HarnessOutcomeStatus(StrEnum):
     UNMEASURED = "unmeasured"
     SKIPPED = "skipped"
 
-
-class _CancelStatusValue(StrEnum):
-    REQUESTED = "requested"
-    CONFIRMED = "confirmed"
-    UNCONFIRMED = "unconfirmed"
-    CLEANUP_FAILED = "cleanup_failed"
-
-
-class _StopKindValue(StrEnum):
-    SANDBOX = "sandbox"
-    PROVIDER = "provider"
-    ENDPOINT = "endpoint"
-
-
-_VOICE_NON_AGENT_TURN_ROLES: frozenset[str] = frozenset(
-    {
-        LiveTurnRole.CALLER.value,
-        "user",
-        LiveTurnRole.SYSTEM.value,
-    }
-)
 
 _CALL_STAGE_CONNECTORS: frozenset[str] = frozenset(
     {
@@ -937,13 +922,50 @@ def _build_live_run_snapshot_with_expiry(
     eval_configs = _load_live_eval_configs_if_needed(execution, trial_sources)
     eval_specs: dict[str, EvalScoringSpec] = {}
 
-    trials: list[LiveTrialRow] = []
-    for source in trial_sources:
-        receipt = _receipt_for_source(
+    source_receipts = [
+        _receipt_for_source(
             source,
             current_receipt_by_execution,
             current_receipt_by_registration,
         )
+        for source in trial_sources
+    ]
+    missing_turn_call_ids: list[uuid.UUID] = []
+    for source, receipt in zip(trial_sources, source_receipts, strict=True):
+        if receipt is not None:
+            raw_body = receipt.body if isinstance(receipt.body, Mapping) else {}
+            raw_call = raw_body.get("call")
+            call_payload = raw_call if isinstance(raw_call, Mapping) else None
+            if (
+                resolve_call_turn_count(
+                    getattr(source.call_execution, "conversation_metrics_data", None),
+                    call_payload,
+                )
+                is None
+            ):
+                missing_turn_call_ids.append(source.call_execution.id)
+        elif job is None and source.call_execution.status in {
+            CallExecution.CallStatus.COMPLETED,
+            CallExecution.CallStatus.CANCELLED,
+            CallExecution.CallStatus.FAILED,
+        }:
+            if (
+                resolve_call_turn_count(
+                    getattr(source.call_execution, "conversation_metrics_data", None),
+                    None,
+                )
+                is None
+            ):
+                missing_turn_call_ids.append(source.call_execution.id)
+    fallback_turns = fallback_transcript_turn_counts(
+        missing_turn_call_ids,
+        voice_call_ids=frozenset(missing_turn_call_ids)
+        if is_voice_run
+        else frozenset(),
+    )
+
+    trials: list[LiveTrialRow] = []
+    for source, receipt in zip(trial_sources, source_receipts, strict=True):
         trial_events = event_projection.by_scenario_key.get(source.scenario_key)
         trials.append(
             _project_trial_row(
@@ -954,6 +976,7 @@ def _build_live_run_snapshot_with_expiry(
                 job=job,
                 eval_configs=eval_configs,
                 eval_specs=eval_specs,
+                fallback_turn_count=fallback_turns.get(source.call_execution.id, 0),
             )
         )
 
@@ -1027,17 +1050,11 @@ def derive_live_run_status(
     if job_state == HostedHarnessJob.State.COMPLETED:
         return LiveRunStatus.COMPLETED
 
-    if current_cancel_status == _CancelStatusValue.CLEANUP_FAILED.value:
+    if current_cancel_status == RunStopRecord.Status.CLEANUP_FAILED.value:
         return LiveRunStatus.CLEANUP_FAILED
 
     if job_state == HostedHarnessJob.State.CANCELED:
-        if current_cancel_status == _CancelStatusValue.CONFIRMED.value:
-            return LiveRunStatus.STOPPED
-        if current_cancel_status == _CancelStatusValue.UNCONFIRMED.value:
-            return LiveRunStatus.STOP_UNCONFIRMED
-        if stop_kind(job.payload or {}) == _StopKindValue.ENDPOINT.value:
-            return LiveRunStatus.STOP_UNCONFIRMED
-        return LiveRunStatus.STOP_REQUESTED
+        return derive_canceled_live_run_status(job)
 
     if job_state == HostedHarnessJob.State.FAILED:
         failure = job.failure if isinstance(job.failure, Mapping) else {}
@@ -1230,7 +1247,7 @@ def _project_attempt_events(
             normalized_turn_role = (
                 turn_role.strip().lower() if isinstance(turn_role, str) else ""
             )
-            if not is_voice or normalized_turn_role not in _VOICE_NON_AGENT_TURN_ROLES:
+            if not is_voice or normalized_turn_role in VOICE_AGENT_TURN_ROLES:
                 if (
                     isinstance(turn_number, str)
                     and turn_number.isascii()
@@ -1789,6 +1806,7 @@ def _project_trial_row(
     job: HostedHarnessJob | None,
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
+    fallback_turn_count: int = 0,
 ) -> LiveTrialRow:
     call_execution = source.call_execution
     call_metadata = (
@@ -1809,6 +1827,7 @@ def _project_trial_row(
                 job=job,
                 eval_configs=eval_configs,
                 eval_specs=eval_specs,
+                fallback_turn_count=fallback_turn_count,
             )
         )
     else:
@@ -1821,6 +1840,7 @@ def _project_trial_row(
                 job=job,
                 eval_configs=eval_configs,
                 eval_specs=eval_specs,
+                fallback_turn_count=fallback_turn_count,
             )
         )
 
@@ -1891,6 +1911,7 @@ def _project_from_receipt(
     job: HostedHarnessJob | None,
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
+    fallback_turn_count: int = 0,
 ) -> tuple[
     LiveTrialState,
     LiveTrialVerdict | None,
@@ -1937,11 +1958,12 @@ def _project_from_receipt(
         )
         or receipt.created_at
     )
-    metrics_turn_count = _call_metrics_turn_count(call_execution)
+    resolved_turn_count = resolve_call_turn_count(
+        getattr(call_execution, "conversation_metrics_data", None),
+        call_payload,
+    )
     turn_count = (
-        metrics_turn_count
-        if metrics_turn_count is not None
-        else _receipt_turn_count(call_payload)
+        resolved_turn_count if resolved_turn_count is not None else fallback_turn_count
     )
 
     if receipt_status == _ReceiptStatus.SKIPPED.value:
@@ -2097,6 +2119,7 @@ def _project_without_receipt(
     job: HostedHarnessJob | None,
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
+    fallback_turn_count: int = 0,
 ) -> tuple[
     LiveTrialState,
     LiveTrialVerdict | None,
@@ -2128,6 +2151,7 @@ def _project_without_receipt(
             is_terminal_run=is_terminal_run,
             eval_configs=eval_configs,
             eval_specs=eval_specs,
+            fallback_turn_count=fallback_turn_count,
         )
 
     if is_terminal_run:
@@ -2220,6 +2244,7 @@ def _project_classic_call(
     is_terminal_run: bool,
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
+    fallback_turn_count: int = 0,
 ) -> tuple[
     LiveTrialState,
     LiveTrialVerdict | None,
@@ -2228,6 +2253,13 @@ def _project_classic_call(
     datetime | None,
     int,
 ]:
+    resolved_turns = resolve_call_turn_count(
+        getattr(call_execution, "conversation_metrics_data", None),
+        None,
+    )
+    settled_turn_count = (
+        resolved_turns if resolved_turns is not None else fallback_turn_count
+    )
     call_status = call_execution.status
     if call_status == CallExecution.CallStatus.COMPLETED:
         computed = call_outcome(
@@ -2246,7 +2278,7 @@ def _project_classic_call(
             None,
             call_execution.started_at,
             call_execution.ended_at or call_execution.completed_at,
-            0,
+            settled_turn_count,
         )
     if call_status == CallExecution.CallStatus.CANCELLED:
         started = call_execution.started_at is not None
@@ -2261,7 +2293,7 @@ def _project_classic_call(
             (call_execution.ended_at or call_execution.completed_at)
             if started
             else None,
-            0,
+            settled_turn_count if started else 0,
         )
     if call_status == CallExecution.CallStatus.FAILED:
         return (
@@ -2274,7 +2306,7 @@ def _project_classic_call(
             ),
             call_execution.started_at,
             call_execution.ended_at or call_execution.completed_at,
-            0,
+            settled_turn_count,
         )
     if call_status == CallExecution.CallStatus.ANALYZING:
         return (
@@ -2339,25 +2371,6 @@ def _terminal_missing_receipt_reason(
         code=LiveEndedReasonCode.NOT_STARTED.value,
         domain=FailureDomain.PLATFORM_SYNC.value,
     )
-
-
-def _call_metrics_turn_count(call_execution: _CallProjectionRow) -> int | None:
-    metrics = getattr(call_execution, "conversation_metrics_data", None)
-    if not isinstance(metrics, Mapping):
-        return None
-    turns = metrics.get("turn_count")
-    if isinstance(turns, int) and not isinstance(turns, bool) and turns >= 0:
-        return turns
-    return None
-
-
-def _receipt_turn_count(call_payload: Mapping[str, Any] | None) -> int:
-    if call_payload is None:
-        return 0
-    turns = call_payload.get("turns")
-    if isinstance(turns, int) and not isinstance(turns, bool) and turns >= 0:
-        return turns
-    return 0
 
 
 def _is_canceled_run(

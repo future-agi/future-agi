@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, TypedDict, cast
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -21,8 +21,6 @@ from simulate.constants.live_view import (
 )
 from simulate.models import (
     CallExecution,
-    CallTranscript,
-    ChatMessageModel,
     HarnessSuiteMember,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -33,13 +31,21 @@ from simulate.models import (
     SimulationRunShareLink,
     TestExecution,
 )
+from simulate.selectors.live_run_status import (
+    derive_canceled_live_run_status,
+    fallback_transcript_turn_counts,
+    resolve_call_turn_count,
+)
+from simulate.selectors.run_resume import (
+    _pinned_scenario_docs,
+    resolve_human_scenario_name,
+)
 from simulate.selectors.runs import user_runs
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.services.harness_cancel import (
     RunStop,
     cancel_status,
     stop_history,
-    stop_kind,
 )
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_workspace
@@ -272,14 +278,7 @@ def derive_run_status(
             return LiveRunStatus.RUNNING
 
         if job.state == HostedHarnessJob.State.CANCELED:
-            cancel_state = cancel_status(job)
-            if cancel_state in {"confirmed", None}:
-                return LiveRunStatus.STOPPED
-            if cancel_state == "unconfirmed":
-                return LiveRunStatus.STOP_UNCONFIRMED
-            if stop_kind(job.payload or {}) == "endpoint":
-                return LiveRunStatus.STOP_UNCONFIRMED
-            return LiveRunStatus.STOP_REQUESTED
+            return derive_canceled_live_run_status(job)
 
         if job.state == HostedHarnessJob.State.COMPLETED:
             return LiveRunStatus.COMPLETED
@@ -658,30 +657,6 @@ def _resolve_trial_duration_ms(
     return None
 
 
-def _fallback_turn_counts(call_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-    if not call_ids:
-        return {}
-    counts: dict[uuid.UUID, int] = {
-        row["call_execution_id"]: int(row["total"])
-        for row in CallTranscript.no_workspace_objects.filter(
-            call_execution_id__in=call_ids
-        )
-        .values("call_execution_id")
-        .annotate(total=Count("id"))
-    }
-    missing_ids = [call_id for call_id in call_ids if call_id not in counts]
-    if missing_ids:
-        for row in (
-            ChatMessageModel.no_workspace_objects.filter(
-                call_execution_id__in=missing_ids
-            )
-            .values("call_execution_id")
-            .annotate(total=Count("id"))
-        ):
-            counts[row["call_execution_id"]] = int(row["total"])
-    return counts
-
-
 def _build_shared_report_in_context(
     link: SimulationRunShareLink,
     execution: TestExecution,
@@ -742,9 +717,11 @@ def _build_shared_report_in_context(
 
     harness_scenarios, dimensions = call_scenario_sources(calls)
     must_pass_keys = _must_pass_scenario_keys(job)
+    pinned_docs = _pinned_scenario_docs(job) if job is not None else {}
 
     initial_turn_counts: dict[uuid.UUID, int] = {}
     missing_turn_call_ids: list[uuid.UUID] = []
+    voice_missing_turn_call_ids: set[uuid.UUID] = set()
     receipt_bodies_by_call: dict[uuid.UUID, Mapping[str, Any]] = {}
 
     for call in calls:
@@ -766,21 +743,24 @@ def _build_shared_report_in_context(
         metrics = (
             call.conversation_metrics_data
             if isinstance(call.conversation_metrics_data, Mapping)
-            else {}
+            else None
         )
-        turns = _non_negative_int(metrics.get("turn_count"))
-        if turns is None:
-            turns = _non_negative_int(metrics.get("bot_message_count"))
-        if turns is None:
-            receipt_call = receipt_body.get("call")
-            if isinstance(receipt_call, Mapping):
-                turns = _non_negative_int(receipt_call.get("turns"))
+        raw_receipt_call = receipt_body.get("call")
+        receipt_call = (
+            raw_receipt_call if isinstance(raw_receipt_call, Mapping) else None
+        )
+        turns = resolve_call_turn_count(metrics, receipt_call)
         if turns is not None:
             initial_turn_counts[call.id] = turns
         else:
             missing_turn_call_ids.append(call.id)
+            if call.simulation_call_type == CallExecution.SimulationCallType.VOICE:
+                voice_missing_turn_call_ids.add(call.id)
 
-    fallback_turns = _fallback_turn_counts(missing_turn_call_ids)
+    fallback_turns = fallback_transcript_turn_counts(
+        missing_turn_call_ids,
+        voice_call_ids=voice_missing_turn_call_ids,
+    )
 
     counts = SharedRunCounts(
         total=0,
@@ -830,11 +810,19 @@ def _build_shared_report_in_context(
             if source_scenario is not None
             else str(metadata.get("harness_scenario_key") or "")
         )
-        scenario_name = (
-            (source_scenario.name if source_scenario is not None else "")
-            or (call.scenario.name if call.scenario is not None else "")
-            or scenario_key
-        )[:512]
+        scenario_name = resolve_human_scenario_name(
+            raw_name=source_scenario.name if source_scenario is not None else None,
+            scenario_key=scenario_key,
+            fallback_name=call.scenario.name if call.scenario is not None else None,
+            suite_doc=pinned_docs.get(authored_key) or pinned_docs.get(scenario_key),
+            scenario_metadata=(
+                call.scenario.metadata
+                if call.scenario is not None
+                and isinstance(call.scenario.metadata, Mapping)
+                else None
+            ),
+            call_metadata=metadata,
+        )
         scenario_id = (
             str(source_scenario.id)
             if source_scenario is not None

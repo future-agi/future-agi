@@ -149,7 +149,7 @@ async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import HostedHarnessError, LaunchStopped
     from simulate.services.hosted_harness_gateway import (
         HostedHarnessGateway,
         LaunchCancelledError,
@@ -167,6 +167,10 @@ async def launch_hosted_harness_job(
                 )
         except LaunchCancelledError:
             return "", True
+        except LaunchStopped:
+            if cancel_event.is_set() or _is_job_cancel_requested(input.job_id):
+                return "", True
+            raise
         except Exception:
             if cancel_event.is_set() or _is_job_cancel_requested(input.job_id):
                 activity.logger.warning(

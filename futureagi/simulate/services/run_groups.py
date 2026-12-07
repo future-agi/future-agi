@@ -29,6 +29,7 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunStopRecord,
     SimulationRunGroup,
     SimulationRunGroupMember,
     TestExecution,
@@ -36,6 +37,7 @@ from simulate.models import (
 from simulate.models.run_group import MAX_RUN_GROUP_ENVIRONMENTS
 from simulate.selectors.agent_environments import in_scope
 from simulate.selectors.held_back import held_back
+from simulate.selectors.live_run_status import derive_canceled_live_run_status
 from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.harness_cancel import cancel_status
 from simulate.services.harness_environment import environment_name
@@ -970,22 +972,22 @@ def create_run_group(
 
 
 def _derive_base_live_status(job: HostedHarnessJob) -> LiveRunStatus:
+    if job.state == HostedHarnessJob.State.COMPLETED:
+        return LiveRunStatus.COMPLETED
+    if job.state == HostedHarnessJob.State.CANCELED:
+        return derive_canceled_live_run_status(job)
     stop_state = cancel_status(job)
-    if stop_state == "cleanup_failed":
+    if stop_state == RunStopRecord.Status.CLEANUP_FAILED.value:
         return LiveRunStatus.CLEANUP_FAILED
-    if stop_state == "unconfirmed":
+    if stop_state == RunStopRecord.Status.UNCONFIRMED.value:
         return LiveRunStatus.STOP_UNCONFIRMED
-    if stop_state == "confirmed":
+    if stop_state == RunStopRecord.Status.CONFIRMED.value:
         return LiveRunStatus.STOPPED
-    if stop_state == "requested":
+    if stop_state == RunStopRecord.Status.REQUESTED.value:
         return LiveRunStatus.STOP_REQUESTED
 
     if job.state in _QUEUED_JOB_STATES:
         return LiveRunStatus.QUEUED
-    if job.state == HostedHarnessJob.State.COMPLETED:
-        return LiveRunStatus.COMPLETED
-    if job.state == HostedHarnessJob.State.CANCELED:
-        return LiveRunStatus.STOPPED
     if job.state == HostedHarnessJob.State.FAILED:
         return LiveRunStatus.FAILED
     return LiveRunStatus.RUNNING
