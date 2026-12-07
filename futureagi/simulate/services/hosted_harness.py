@@ -1522,13 +1522,13 @@ def _resolved_surface_payload(
     Shared by ``refuse_unpaired_pins`` and ``create_selected_harness_run`` so the browser
     pairing guard always inspects the exact site list the run will execute with.
     """
-    raw_payload = json.loads(json.dumps(environment.payload or {}))
+    raw_payload = json.loads(json.dumps(getattr(environment, "payload", None) or {}))
     payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
     if (
         pins is not None
-        and pins.rerun_of is not None
+        and getattr(pins, "rerun_of", None) is not None
         and rerun_of is not None
-        and getattr(pins.environment_version, "id", None)
+        and getattr(getattr(pins, "environment_version", None), "id", None)
         == getattr(rerun_of, "environment_version_id", None)
     ):
         rerun_payload = rerun_of.payload or {}
@@ -5325,7 +5325,7 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         if (
             execution_state is not None
             and execution_state["status"] in TRANSPORT_RUN_STATUSES
-            and terminal_calls > 0
+            and calls_completed > 0
             and (execution_state["total_calls"] or 0) > 0
             and terminal_calls >= int(execution_state["total_calls"])
             and not CallExecution.no_workspace_objects.filter(

@@ -1112,11 +1112,12 @@ def _apply_receipt_to_call(
     elif body["status"] == "skipped" or call.completed_at is None:
         # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
-        if call.duration_seconds is None and call.started_at is not None:
-            end_ts = call.ended_at or call.completed_at
+        started_at = getattr(call, "started_at", None)
+        if getattr(call, "duration_seconds", None) is None and started_at is not None:
+            end_ts = getattr(call, "ended_at", None) or call.completed_at
             if end_ts is not None:
                 call.duration_seconds = round(
-                    max(0.0, (end_ts - call.started_at).total_seconds())
+                    max(0.0, (end_ts - started_at).total_seconds())
                 )
     metadata = dict(call.call_metadata or {})
     record_harness_target(metadata, call, job=job)
