@@ -13,8 +13,8 @@ those layers, so this runs before any image is built or pushed. It fails when:
   3. A Dockerfile the matrix builds (its `file:` values) has an ARG or ENV
      named like a secret, or a RUN --mount of type secret or ssh.
 
-What it cannot read is a failure too: a matrix entry that is not a one-line
-`- {...}` mapping, no build step, or a missing Dockerfile. Stdlib only, and
+What it cannot read is a failure too: a matrix entry that is not a
+flow `- {...}` mapping (one line or wrapped), no build step, or a missing Dockerfile. Stdlib only, and
 line-based like the other checkers here.
 
 Exit 0: the inputs are clean. 1: a rule fails (each is listed).
@@ -55,21 +55,30 @@ def matrix_entries(text, problems):
         return []
     base = _indent(lines[start][1])
     entries = []
+    # Entries are flow mappings; prettier may wrap one over several lines.
+    body, first = "", 0
     for number, line in lines[start + 1 :]:
-        if line.strip() and _indent(line) <= base:
+        if not body and line.strip() and _indent(line) <= base:
             break
-        body = line.strip()
+        if not line.strip():
+            continue
         if not body:
+            first = number
+        body += " " + line.strip()
+        if body.count("{") != body.count("}"):
             continue
-        match = re.fullmatch(r"-\s*\{(.*)\}", body)
-        if not match:
-            problems.append(f"{WORKFLOW}:{number}: matrix entry is not a one-line `- {{...}}` mapping")
-            continue
-        entry = dict(
-            (k, v.strip()) for k, v in re.findall(r"(\w+):\s*([^,]*)(?:,|$)", match.group(1))
-        )
-        entry["_line"] = number
-        entries.append(entry)
+        match = re.fullmatch(r"\s*-\s*\{(.*)\}\s*", body)
+        if match:
+            entry = dict(
+                (k, v.strip()) for k, v in re.findall(r"(\w+):\s*([^,]*)(?:,|$)", match.group(1))
+            )
+            entry["_line"] = first
+            entries.append(entry)
+        else:
+            problems.append(f"{WORKFLOW}:{first}: matrix entry is not a flow mapping `- {{...}}`")
+        body = ""
+    if body:
+        problems.append(f"{WORKFLOW}:{first}: matrix entry has unbalanced braces")
     if not entries and not problems:
         problems.append(f"{WORKFLOW}: matrix `include:` has no entries")
     return entries

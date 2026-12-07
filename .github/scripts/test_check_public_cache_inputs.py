@@ -111,12 +111,19 @@ class BuildStep(unittest.TestCase):
     def test_no_build_step_is_a_failure(self):
         self.assert_fails(WORKFLOW.replace("docker/build-push-action", "docker/other-action"), "no docker/build-push-action")
 
+    def test_wrapped_matrix_entry_is_read(self):
+        w = WORKFLOW.replace(
+            "          - {tag: slim, context: app, file: app/Dockerfile, args: IMAGE_VARIANT=slim}\n",
+            "          - {\n              tag: slim,\n              file: app/Dockerfile,\n              args: NPM_TOKEN=x,\n            }\n",
+        )
+        self.assert_fails(w, "matrix build arg `NPM_TOKEN`")
+
     def test_unreadable_matrix_entry_is_a_failure(self):
         w = WORKFLOW.replace(
             "          - {tag: backend, context: app, file: app/Dockerfile}\n",
             "          - tag: backend\n            file: app/Dockerfile\n",
         )
-        self.assert_fails(w, "not a one-line")
+        self.assert_fails(w, "not a flow mapping")
 
 
 class MatrixArgs(unittest.TestCase):
