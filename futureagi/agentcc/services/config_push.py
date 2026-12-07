@@ -46,6 +46,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
 
@@ -1005,6 +1006,21 @@ def _load_guardrail_policies(org_id):
     )
 
 
+def _load_routing_policies(org_id):
+    """Active routing policies, laid over the saved routing when pushing."""
+    from agentcc.models.routing_policy import AgentccRoutingPolicy
+
+    try:
+        org_id = str(uuid.UUID(str(org_id)))
+    except ValueError:
+        return []
+    return list(
+        AgentccRoutingPolicy.no_workspace_objects.filter(
+            organization_id=org_id, is_active=True, deleted=False
+        )
+    )
+
+
 def _build_key_policies(org_id, policies):
     """Build live key-scoped policies; disabled checks remain disabled in the payload."""
     from agentcc.models import AgentccAPIKey
@@ -1327,7 +1343,10 @@ def _build_payload(org_id, config):
     payload = {
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
-        "routing": config.routing,
+        # config.routing stays as saved; active policies apply only here.
+        "routing": apply_routing_policies(
+            config.routing, _load_routing_policies(org_id)
+        ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
         "budgets": _transform_budgets(config.budgets),
