@@ -34,7 +34,7 @@ jobs:
           # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag,
           # warmed with every flag those legs set.
           - {tag: frontend, context: frontend, file: frontend/Dockerfile}
-          - {tag: frontend-insights-hub, context: frontend, file: frontend/Dockerfile, args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_EXPLORE=on"}
+          - {tag: frontend-insights-hub, context: frontend, file: frontend/Dockerfile, args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on\nVITE_TOPICS_EXPLORE=on"}
           - {tag: gateway, context: agentcc-gateway, file: agentcc-gateway/Dockerfile}
     env:
       CACHE_REPO: ghcr.io/${{ github.repository }}/e2e-cache

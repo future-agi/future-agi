@@ -28,6 +28,7 @@ class BuildArgTests(unittest.TestCase):
                     [
                         "VITE_SKILL_TRACES",
                         "VITE_INSIGHTS_HUB",
+                        "VITE_TOPICS_TAB",
                         "VITE_TOPICS_EXPLORE",
                     ],
                 )
@@ -57,6 +58,7 @@ class BuildArgTests(unittest.TestCase):
                     **os.environ,
                     "VITE_SKILL_TRACES": "on",
                     "VITE_INSIGHTS_HUB": "on",
+                    "VITE_TOPICS_TAB": "on",
                     "VITE_TOPICS_EXPLORE": "on",
                 },
                 cwd=ROOT,
@@ -71,6 +73,8 @@ class BuildArgTests(unittest.TestCase):
                         "VITE_SKILL_TRACES=on",
                         "--build-arg",
                         "VITE_INSIGHTS_HUB=on",
+                        "--build-arg",
+                        "VITE_TOPICS_TAB=on",
                         "--build-arg",
                         "VITE_TOPICS_EXPLORE=on",
                         "frontend",

@@ -73,12 +73,20 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   for (const id of ["skills", "campaign-executor", "report"]) assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
   assert.match(hcl, /^variable "VITE_INSIGHTS_HUB" \{\n {2}default = ""\n\}$/m);
   assert.match(frontend, /VITE_INSIGHTS_HUB += VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/);
-  // The Topics explore views follow the same path: on for the ordinary leg, unset elsewhere.
-  assert.equal(jobs.e2e.env.VITE_TOPICS_EXPLORE, "on");
-  for (const id of ["skills", "campaign-executor", "report"]) assert.equal(jobs[id].env?.VITE_TOPICS_EXPLORE, undefined, id);
-  assert.match(hcl, /^variable "VITE_TOPICS_EXPLORE" \{\n {2}default = ""\n\}$/m);
-  assert.match(frontend, /VITE_TOPICS_EXPLORE += VITE_TOPICS_EXPLORE != "" \? VITE_TOPICS_EXPLORE : null/);
-  // Its bundle layer is cached under its own tag, so :frontend keeps the Dockerfile defaults
+  // The Topics tab and its explore views follow the same path: on for the ordinary leg, unset
+  // elsewhere. The explore views need the tab, so both flags are pinned together.
+  for (const flag of ["VITE_TOPICS_TAB", "VITE_TOPICS_EXPLORE"]) {
+    assert.equal(jobs.e2e.env[flag], "on", flag);
+    for (const id of ["skills", "campaign-executor", "report"]) assert.equal(jobs[id].env?.[flag], undefined, `${id} ${flag}`);
+    assert.match(hcl, new RegExp(`^variable "${flag}" \\{\\n {2}default = ""\\n\\}$`, "m"));
+    assert.match(frontend, new RegExp(`${flag} += ${flag} != "" \\? ${flag} : null`));
+  }
+  // Production builds keep every hub flag off: the frontend build stage declares the defaults.
+  const dockerfile = readFileSync(new URL("../../frontend/Dockerfile", import.meta.url), "utf8");
+  for (const flag of ["VITE_INSIGHTS_HUB", "VITE_TOPICS_TAB", "VITE_TOPICS_EXPLORE"]) {
+    assert.match(dockerfile, new RegExp(`^ARG ${flag}=off$`, "m"), flag);
+  }
+  // The hub build's bundle layer is cached under its own tag, so :frontend keeps the Dockerfile defaults
   // that release-images.yml and standalone-ci.yml read.
   assert.match(frontend, /VITE_INSIGHTS_HUB == "on" \? \["type=registry,ref=\$\{CACHE_REPO\}:frontend-insights-hub"\] : \[\]/);
   const cacheRows = parse(readFileSync(new URL("../../.github/workflows/e2e-cache.yml", import.meta.url), "utf8"))
@@ -86,7 +94,7 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   assert.equal(cacheRows.find((row) => row.tag === "frontend").args, undefined);
   // The flag-on tag is warmed with every flag the ordinary leg sets, so its bundle layer matches.
   assert.equal(cacheRows.find((row) => row.tag === "frontend-insights-hub").args,
-    "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_EXPLORE=on");
+    "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on\nVITE_TOPICS_EXPLORE=on");
   assert.ok(!cohort.some((name) => /^Build .* image/.test(name) && !SHARED.includes(name)),
     "cohorts build only through the shared bake");
   for (const name of ["Install the local SAML IdP's dependencies", "Start Redis diagnostics", "Upload blob report",
