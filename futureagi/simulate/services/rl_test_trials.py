@@ -230,34 +230,54 @@ def counts(evaluation: RlEvaluation):
 
 
 def _adopt(trial: Trial, session: RlSession) -> None:
-    """A finished session's outcome is its trial's, whoever finished it."""
+    """A finished session's outcome is its trial's, whoever finished it; written only while the
+    trial is still the claim that was read, so a worker that settled meanwhile wins."""
     if session.reward is not None:
-        trial.state, trial.reward, trial.ungraded_code = (
-            Trial.State.GRADED,
-            session.reward,
-            "",
+        _fenced(
+            trial,
+            trial.claimed_at,
+            state=Trial.State.GRADED,
+            reward=session.reward,
+            ungraded_code="",
         )
     else:
-        trial.state, trial.ungraded_code = Trial.State.UNGRADED, "not_graded"
-    trial.save(update_fields=["state", "reward", "ungraded_code"])
+        _fenced(
+            trial,
+            trial.claimed_at,
+            state=Trial.State.UNGRADED,
+            ungraded_code="not_graded",
+        )
 
 
 def _recover_lost(trial: Trial) -> None:
+    """Hand a lost worker's trial back. Fenced by the claim that was read: if the worker settles
+    first, the trial keeps its outcome and its session is left alone."""
     session = trial.session
     if session is not None and session.finished_at is not None:
         _adopt(trial, session)
         return
-    if session is not None:
+    attempts = trial.attempts + 1
+    if attempts < MAX_ATTEMPTS:
+        recovered = _fenced(
+            trial,
+            trial.claimed_at,
+            attempts=attempts,
+            session=None,
+            state=Trial.State.PENDING,
+        )
+    else:
+        recovered = _fenced(
+            trial,
+            trial.claimed_at,
+            attempts=attempts,
+            session=None,
+            state=Trial.State.UNGRADED,
+            ungraded_code="worker_lost",
+        )
+    if recovered and session is not None:
         rl_sessions.cancel_sessions(
             RlSession.no_workspace_objects.filter(id=session.id), "closed"
         )
-    trial.attempts += 1
-    trial.session = None
-    if trial.attempts < MAX_ATTEMPTS:
-        trial.state = Trial.State.PENDING
-    else:
-        trial.state, trial.ungraded_code = Trial.State.UNGRADED, "worker_lost"
-    trial.save(update_fields=["attempts", "session", "state", "ungraded_code"])
 
 
 def advance(evaluation: RlEvaluation) -> None:
@@ -352,7 +372,6 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
     """Play one claimed trial. A repeat of the same dispatch finds it no longer claimed by
     ``claimed_at`` and does nothing; every write is fenced by the claim, so a worker that
     outlived its claim never overwrites the attempt that replaced it."""
-    started = time.monotonic()
     trial = (
         Trial.no_workspace_objects.select_related("evaluation", "session")
         .filter(id=trial_id, state=Trial.State.RUNNING, claimed_at=claimed_at)
@@ -362,7 +381,12 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         return
     evaluation = trial.evaluation
     try:
-        reward, code = _play(trial, evaluation, _last_start(started))
+        last_start = _last_start(claimed_at)
+        if time.monotonic() >= last_start:
+            # The claim waited in the queue too long to fit a turn and the terminal call before
+            # it counts as lost: hand it back now, no attempt spent.
+            raise _Wait(timedelta(0))
+        reward, code = _play(trial, evaluation, last_start)
         # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
         _close(trial)
         _settle(trial, claimed_at, reward=reward, code=code)
@@ -420,11 +444,11 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
             )
 
 
-def _fenced(trial: Trial, claimed_at: datetime, **fields: Any) -> bool:
-    """Write ``fields`` only while the trial is still this worker's claim; False when another
-    attempt holds it (the write is dropped)."""
+def _fenced(trial: Trial, claim: datetime | None, /, **fields: Any) -> bool:
+    """Write ``fields`` only while the trial is still the claim ``claim``; False when another
+    attempt holds it (the write is dropped). ``fields`` may itself reset ``claimed_at``."""
     written = Trial.no_workspace_objects.filter(
-        id=trial.id, state=Trial.State.RUNNING, claimed_at=claimed_at
+        id=trial.id, state=Trial.State.RUNNING, claimed_at=claim
     ).update(**fields)
     if not written:
         logger.warning("rl_test_trial_write_dropped", trial_id=str(trial.id))
@@ -677,12 +701,14 @@ def _ask(
     raise _CheckpointFault(last)
 
 
-def _last_start(started: float) -> float:
-    """The latest monotonic time a new checkpoint turn or tool call may start: the slowest turn
-    (two attempts at the full read timeout, plus the pause) and the terminal call still fit
-    inside the activity's time_limit."""
+def _last_start(claimed_at: datetime) -> float:
+    """The latest monotonic time a new checkpoint turn or tool call may start. Measured from the
+    claim, as the lost timer is, so time spent waiting in the queue counts: the slowest turn (two
+    attempts at the full read timeout, plus the pause) and the terminal call still end within
+    TRIAL_SECONDS of the claim, before LOST_AFTER re-queues it."""
     turn = 2 * (10 + int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)) + 5
-    return started + TRIAL_SECONDS - turn - _TERMINAL_RESERVE_SECONDS
+    left = (claimed_at - timezone.now()).total_seconds() + TRIAL_SECONDS
+    return time.monotonic() + left - turn - _TERMINAL_RESERVE_SECONDS
 
 
 def _speech_of(listing: dict[str, Any], tools: list[dict[str, Any]]) -> str | None:

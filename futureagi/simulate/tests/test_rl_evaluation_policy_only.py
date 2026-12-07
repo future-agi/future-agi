@@ -674,3 +674,57 @@ def test_the_speech_tool_is_the_last_match_after_the_world_tools():
     ]
 
     assert rl_test_trials._speech_of({}, tools) == "say_"
+
+
+def test_a_worker_that_settles_during_recovery_keeps_its_outcome(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    stale = RlEvaluationTrial.no_workspace_objects.select_related("session").get(
+        id=trial.id
+    )
+    # The old worker settles after recovery read the row and before it wrote.
+    RlEvaluationTrial.no_workspace_objects.filter(id=trial.id).update(
+        state="graded", reward=1.0
+    )
+
+    rl_test_trials._recover_lost(stale)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.reward, trial.attempts) == ("graded", 1.0, 0)
+
+
+def test_a_claim_too_old_to_fit_the_budget_is_handed_back_unplayed(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    # The activity started long after the claim: the queue was backed up.
+    old = timezone.now() - timedelta(seconds=2000)
+    RlEvaluationTrial.no_workspace_objects.filter(id=trial.id).update(claimed_at=old)
+
+    rl_test_trials.play_trial(str(trial.id), old)
+
+    trial.refresh_from_db()
+    # Handed back with no attempt spent, then claimed afresh by the advance that follows.
+    assert trial.attempts == 0
+    assert trial.claimed_at is None or trial.claimed_at > old + timedelta(seconds=1000)
+    assert checkpoint.seen == []
+
+
+def test_trials_waiting_for_a_test_place_are_shown_as_waiting(
+    trainer, lock, kicked, settings
+):
+    settings.RL_TEST_EVALUATION_ORG_SANDBOXES = 1
+    evaluation = _evaluation(_start(trainer))
+    _claim(evaluation)
+    evaluation.refresh_from_db()
+
+    view = rl_evaluations.evaluation_view(evaluation)
+
+    pending = RlEvaluationTrial.no_workspace_objects.filter(
+        evaluation=evaluation, state="pending"
+    ).count()
+    assert pending > 0
+    assert view["waiting"] == pending
