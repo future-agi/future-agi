@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -20,8 +20,9 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { alpha, useTheme } from "@mui/material/styles";
+import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { formatPts } from "./insightsChanges";
 import {
@@ -50,6 +51,13 @@ import { NotableChip, Swatch } from "./parts";
 const MOSTLY_ONE_USER = 0.5;
 const NOTABLE_IN_ROW = 2;
 const CATEGORY_MIN_WIDTH = 260;
+const FLASH_MS = 1400;
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+// A row picked from elsewhere on the page lights up, then fades back.
+const rowFlash = keyframes`
+  from { background-color: var(--insights-row-flash); }
+`;
 const SORTABLE = new Set([
   "share",
   "count",
@@ -303,7 +311,9 @@ function CategoryRow({
   expanded,
   onToggle,
   onOpen,
+  flash,
 }) {
+  const theme = useTheme();
   const report = useReport();
   const stats = category.stats || {};
   const muted = isMutedCategory(category);
@@ -328,9 +338,18 @@ function CategoryRow({
           onToggle(category.id);
       }}
       aria-label={`${category.name}: ${formatCount(stats.count)} (${formatPercent(stats.share)})`}
+      data-flash={flash ? "true" : undefined}
       sx={{
         cursor: "pointer",
         bgcolor: child ? "background.neutral" : undefined,
+        ...(flash && {
+          "--insights-row-flash": theme.palette.action.selected,
+          animation: `${rowFlash} ${FLASH_MS}ms ease-out`,
+          "@media (prefers-reduced-motion: reduce)": {
+            animation: "none",
+            bgcolor: "var(--insights-row-flash)",
+          },
+        }),
         "& > td": {
           color: muted ? "text.secondary" : undefined,
           typography: "m3",
@@ -449,6 +468,7 @@ CategoryRow.propTypes = {
   expanded: PropTypes.bool,
   onToggle: PropTypes.func,
   onOpen: PropTypes.func.isRequired,
+  flash: PropTypes.bool,
 };
 
 function ColumnsMenu({ columns, prefs, onChange }) {
@@ -472,7 +492,12 @@ function ColumnsMenu({ columns, prefs, onChange }) {
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
-        MenuListProps={{ dense: true, "aria-label": "Columns" }}
+        MenuListProps={{
+          dense: true,
+          "aria-label": "Columns",
+          // Lets the arrow keys reach a column that says why it is off.
+          disabledItemsFocusable: columns.some((column) => column.disabled),
+        }}
         PaperProps={{ sx: { maxHeight: 420, minWidth: 220 } }}
       >
         <MenuItem disabled sx={{ opacity: "1 !important" }}>
@@ -484,7 +509,12 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             key={column.key}
             role="menuitemcheckbox"
             aria-checked={shown.has(column.key)}
-            onClick={() => onChange(toggleColumn(columns, prefs, column.key))}
+            disabled={column.disabled}
+            onClick={
+              column.disabled
+                ? undefined
+                : () => onChange(toggleColumn(columns, prefs, column.key))
+            }
             divider={
               Boolean(column.attribute) === false &&
               Boolean(columns[index + 1]?.attribute)
@@ -493,12 +523,16 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             <Checkbox
               size="small"
               checked={shown.has(column.key)}
+              disabled={column.disabled}
               tabIndex={-1}
               sx={{ p: 0.5, mr: 1 }}
             />
             <ListItemText
               primary={column.label}
-              secondary={column.attribute ? "Attribute" : undefined}
+              secondary={
+                column.disabledReason ||
+                (column.attribute ? "Attribute" : undefined)
+              }
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
@@ -518,22 +552,39 @@ ColumnsMenu.propTypes = {
  * The categories of a run: one row per category with its share, users and
  * what sets it apart; subcategories expand inline and a row opens the
  * category explorer. Columns are chosen from a menu and kept per report.
+ *
+ * In the Insights hub, `focus` ({id}, a new object per pick) is a category
+ * picked on the share card: its row opens, scrolls into view and flashes.
+ * There, a report with one completed run (`singleRun`) lists Change in the
+ * Columns menu as needing a second run.
  */
-export default function CategoryTable({ reportId, run, attributes }) {
+export default function CategoryTable({
+  reportId,
+  run,
+  attributes,
+  focus,
+  singleRun = false,
+}) {
   const report = useReport();
+  const { inHub } = useInsightsHub();
   const unit = run.unit;
   const totals = run.result?.totals || {};
   const [expanded, setExpanded] = useState(() => new Set());
   const [sort, setSort] = useState({ key: "share", direction: "desc" });
   const [prefs, setPrefs] = useState(() => readColumnPrefs(reportId));
+  const [flash, setFlash] = useState(null);
+  // A pick made before this table was on screen is not one to act on.
+  const handledFocus = useRef(focus);
+  const changeNeedsRun = inHub && singleRun;
   const columns = useMemo(
     () =>
       availableColumns({
         unit,
         attributes,
         hasChanges: Boolean(run.result?.changes),
+        changeNeedsRun,
       }),
-    [unit, attributes, run.result?.changes],
+    [unit, attributes, run.result?.changes, changeNeedsRun],
   );
   const shown = visibleColumns(columns, prefs);
   const rows = useMemo(
@@ -546,6 +597,41 @@ export default function CategoryTable({ reportId, run, attributes }) {
   const allOpen =
     expandable.length > 0 && expandable.every((id) => expanded.has(id));
   const plural = (UNITS[unit] || UNITS.traces).plural;
+
+  // Open the picked category (or the parent of a subcategory), then flash it.
+  useEffect(() => {
+    if (!inHub || !focus?.id || handledFocus.current === focus) return;
+    handledFocus.current = focus;
+    const top = report.tree.find(
+      (row) =>
+        row.id === focus.id ||
+        row.childRows?.some((child) => child.id === focus.id),
+    );
+    // Not a row of this table: open it in the explorer, as on Observe.
+    if (!top) {
+      report.openCategory(focus.id);
+      return;
+    }
+    if (top.expandable)
+      setExpanded((current) =>
+        current.has(top.id) ? current : new Set(current).add(top.id),
+      );
+    setFlash({ id: focus.id });
+  }, [inHub, focus, report.tree, report.openCategory]);
+
+  // Runs once the row is rendered, an opened parent's subcategories included.
+  useEffect(() => {
+    if (!flash) return undefined;
+    const row = document.getElementById(categoryRowId(flash.id));
+    const still = window.matchMedia?.(REDUCED_MOTION)?.matches;
+    row?.scrollIntoView?.({
+      behavior: still ? "auto" : "smooth",
+      block: "center",
+    });
+    row?.focus?.({ preventScroll: true });
+    const timer = setTimeout(() => setFlash(null), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [flash]);
 
   const toggle = (id) =>
     setExpanded((current) => {
@@ -677,6 +763,7 @@ export default function CategoryTable({ reportId, run, attributes }) {
                     expanded={isOpen}
                     onToggle={toggle}
                     onOpen={report.openCategory}
+                    flash={flash?.id === row.id}
                   />
                   {row.expandable &&
                     isOpen &&
@@ -688,6 +775,7 @@ export default function CategoryTable({ reportId, run, attributes }) {
                         color={color}
                         columns={shown}
                         onOpen={report.openCategory}
+                        flash={flash?.id === child.id}
                       />
                     ))}
                 </React.Fragment>
@@ -730,4 +818,6 @@ CategoryTable.propTypes = {
   reportId: PropTypes.string,
   run: PropTypes.object.isRequired,
   attributes: PropTypes.array,
+  focus: PropTypes.shape({ id: PropTypes.string }),
+  singleRun: PropTypes.bool,
 };

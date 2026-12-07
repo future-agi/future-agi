@@ -99,6 +99,7 @@ vi.mock("src/sections/projects/observePopulation", async (importOriginal) => ({
 }));
 
 import InsightsView from "../InsightsView";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -138,11 +139,21 @@ function UserPageProbe() {
   );
 }
 
-function renderAt(search) {
+// `hub`: mounted inside the Insights hub, as its Reports tab.
+function renderAt(search, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const theme = createTheme({ palette: palette("light"), typography });
+  const view = hub ? (
+    <InsightsHubContext.Provider
+      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+    >
+      <InsightsView />
+    </InsightsHubContext.Provider>
+  ) : (
+    <InsightsView />
+  );
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -154,7 +165,7 @@ function renderAt(search) {
               path="/dashboard/observe/:observeId/insights"
               element={
                 <>
-                  <InsightsView />
+                  {view}
                   <LocationProbe />
                 </>
               }
@@ -1390,6 +1401,104 @@ describe("InsightsView", () => {
         "category=3ffe0720fc9b",
       ),
     );
+  });
+
+  describe("the category share card", () => {
+    const NAME = "Unresponsive Support and No Escalation";
+    const original = Element.prototype.scrollIntoView;
+    let scrolled;
+
+    beforeEach(() => {
+      scrolled = [];
+      Element.prototype.scrollIntoView = function scrollIntoView() {
+        scrolled.push(this);
+      };
+    });
+
+    afterEach(() => {
+      if (original) Element.prototype.scrollIntoView = original;
+      else delete Element.prototype.scrollIntoView;
+    });
+
+    const pickOnCard = async () => {
+      const card = await screen.findByRole("region", {
+        name: "Category share across runs",
+      });
+      fireEvent.click(within(card).getByRole("button", { name: NAME }));
+    };
+
+    it("scrolls to, expands and flashes the row in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      await pickOnCard();
+      const table = screen.getByRole("table");
+      const row = within(table).getByRole("row", {
+        name: new RegExp(`^${NAME}:`),
+      });
+      await waitFor(() => expect(row).toHaveAttribute("data-flash", "true"));
+      expect(scrolled).toContain(row);
+      expect(row).toHaveFocus();
+      expect(
+        within(table).getByText("Ignored Explicit Requests for Human Agent"),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("location").textContent).not.toContain(
+        "category=",
+      );
+      // A flash, not a lasting highlight.
+      await waitFor(() => expect(row).not.toHaveAttribute("data-flash"), {
+        timeout: 3000,
+      });
+    });
+
+    it("still opens the explorer from a row in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      const table = await screen.findByRole("table");
+      fireEvent.click(within(table).getByText(NAME));
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          "category=3ffe0720fc9b",
+        ),
+      );
+    });
+
+    it("opens the explorer on Observe", async () => {
+      renderAt(`?report=${CONFIG_ID}`);
+      await pickOnCard();
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          "category=3ffe0720fc9b",
+        ),
+      );
+    });
+  });
+
+  describe("the Change column on a report's only run", () => {
+    it("is listed as needing a second run in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      const change = screen.getByRole("menuitemcheckbox", { name: /Change/ });
+      expect(change).toHaveAttribute("aria-disabled", "true");
+      expect(change).toHaveAttribute("aria-checked", "false");
+      expect(
+        within(change).getByText("Needs a second run"),
+      ).toBeInTheDocument();
+      fireEvent.click(change);
+      const table = screen.getByRole("table", { hidden: true });
+      expect(
+        within(table).queryByRole("columnheader", {
+          name: "Change",
+          hidden: true,
+        }),
+      ).toBeNull();
+      expect(localStorage.getItem(`insights-columns:${CONFIG_ID}`)).toBeNull();
+    });
+
+    it("is left out on Observe", async () => {
+      renderAt(`?report=${CONFIG_ID}`);
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      expect(
+        screen.queryByRole("menuitemcheckbox", { name: /Change/ }),
+      ).toBeNull();
+    });
   });
 
   it("keeps measured categories visible while labelling a failed summary partial", async () => {
