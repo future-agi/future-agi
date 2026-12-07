@@ -3318,6 +3318,11 @@ class EvalTemplateDetailView(APIView):
 
             # Get actual version info
             from model_hub.models.evals_metric import EvalTemplateVersion
+            from model_hub.services.eval_template_as_of import (
+                COMPOSITE,
+                counts_as_differing,
+                differing_graded_fields,
+            )
 
             version_count = EvalTemplateVersion.objects.filter(
                 eval_template=template
@@ -3326,6 +3331,15 @@ class EvalTemplateDetailView(APIView):
             # Drafts have no version row; show "V1" placeholder.
             current_version_num = (
                 default_version.version_number if default_version else 1
+            )
+            has_unsaved_changes = (
+                counts_as_differing(differing_graded_fields(template, default_version))
+                if (
+                    template.owner == OwnerChoices.USER.value
+                    and template.template_type != COMPOSITE
+                    and default_version is not None
+                )
+                else False
             )
 
             # Detail should reflect current template state.
@@ -3396,6 +3410,7 @@ class EvalTemplateDetailView(APIView):
                 current_version=(
                     f"V{current_version_num}" if current_version_num > 0 else "V1"
                 ),
+                has_unsaved_changes=has_unsaved_changes,
                 tags=template.eval_tags or [],
                 check_internet=config.get("check_internet", False),
                 error_localizer_enabled=template.error_localizer_enabled,
@@ -6583,6 +6598,9 @@ class EvalUsageStatsView(APIView):
                 "kb_id",
                 "row_context",
                 "result",
+                "working_copy",
+                "version_id",
+                "version_number",
             }
 
             for log in logs_page:
@@ -6698,8 +6716,13 @@ class EvalUsageStatsView(APIView):
                 # stamped at execution time (null for pre-tracking rows).
                 # Stringified deliberately: the contract types this cell as
                 # a nullable string, not a string/number union.
+                is_working_copy = bool(
+                    isinstance(config, dict) and config.get("working_copy")
+                )
                 if template.owner == OwnerChoices.SYSTEM.value:
                     version_value = ""
+                elif is_working_copy:
+                    version_value = "Working copy"
                 else:
                     version_number = (
                         config.get("version_number")
@@ -6755,6 +6778,7 @@ class EvalUsageStatsView(APIView):
                             if isinstance(config, dict)
                             else None
                         ),
+                        "working_copy": is_working_copy,
                     },
                 }
 
@@ -7307,6 +7331,7 @@ class EvalPlayGroundAPIView(APIView):
             if not mapping_paths and isinstance(runtime_config, dict):
                 mapping_paths = runtime_config.get("mapping_paths", {}) or {}
             template_id = validated_data.get("template_id", None)
+            use_working_copy = validated_data.get("use_working_copy", False)
             input_data_types = validated_data.get("input_data_types", {})
             if not input_data_types and isinstance(runtime_config, dict):
                 input_data_types = runtime_config.get("input_data_types", {})
@@ -7739,6 +7764,7 @@ class EvalPlayGroundAPIView(APIView):
                     trace_context=trace_context,
                     session_context=session_context,
                     call_context=call_context,
+                    use_working_copy=use_working_copy,
                 )
 
                 return self._gm.success_response(

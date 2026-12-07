@@ -923,7 +923,12 @@ class EvaluationRunner:
         workspace_id=None,
         version_number=None,
         update_metric_status=True,
+        use_working_copy=False,
     ):
+        if use_working_copy and version_number is not None:
+            raise ValueError(
+                "Cannot specify version_number when use_working_copy=True."
+            )
         self.user_eval_metric_id = user_eval_metric_id
         self.column = column
         self.user_eval_metric = None
@@ -956,6 +961,7 @@ class EvaluationRunner:
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.version_number = version_number
+        self.use_working_copy = bool(use_working_copy)
         self._resolved_version = None
         # Memoized effective config (template_config + snapshot overlay).
         # Populated on first _get_effective_eval_config() call and reused
@@ -1084,7 +1090,7 @@ class EvaluationRunner:
                 self.dataset.workspace.id if self.dataset.workspace else None
             )
 
-        if self.version_number is None:
+        if not self.use_working_copy and self.version_number is None:
             # Resolve the version that will actually run (pinned wins, else
             # template default) so run records and usage logs agree.
             try:
@@ -1117,9 +1123,11 @@ class EvaluationRunner:
         invalidated automatically when `self.eval_template` or
         `self._resolved_version` identity changes.
         """
+        use_working_copy = bool(getattr(self, "use_working_copy", False))
         cache_key = (
             id(getattr(self, "eval_template", None)),
             id(getattr(self, "_resolved_version", None)),
+            use_working_copy,
         )
         cached = getattr(self, "_effective_config_cache", None)
         if (
@@ -1132,6 +1140,11 @@ class EvaluationRunner:
         effective_config = (
             dict(template_config) if isinstance(template_config, dict) else {}
         )
+
+        if use_working_copy:
+            self._effective_config_cache_key = cache_key
+            self._effective_config_cache = effective_config
+            return effective_config
 
         resolved_version = getattr(self, "_resolved_version", None)
         if (
@@ -1165,6 +1178,7 @@ class EvaluationRunner:
         self._effective_config_cache_key = (
             id(getattr(self, "eval_template", None)),
             id(getattr(self, "_resolved_version", None)),
+            use_working_copy,
         )
         self._effective_config_cache = effective_config
         return effective_config
@@ -1718,7 +1732,11 @@ class EvaluationRunner:
         # Version stamp for the Usage tab. source_configs from the dataset
         # paths already carry it (setdefault-safe); this covers callers that
         # constructed the runner without one.
-        if "version_id" not in api_call_config and self._resolved_version:
+        if getattr(self, "use_working_copy", False):
+            api_call_config["working_copy"] = True
+            api_call_config["version_id"] = None
+            api_call_config["version_number"] = None
+        elif "version_id" not in api_call_config and self._resolved_version:
             api_call_config["version_id"] = str(self._resolved_version.id)
             api_call_config["version_number"] = self._resolved_version.version_number
         # else:
@@ -2795,6 +2813,7 @@ class EvaluationRunner:
             workspace_id=str(workspace_id) if workspace_id else None,
             version_number=self.version_number,
             is_futureagi=self.futureagi_eval,
+            use_working_copy=getattr(self, "use_working_copy", False),
         )
 
         # Preserve side effects that dataset path reads via self

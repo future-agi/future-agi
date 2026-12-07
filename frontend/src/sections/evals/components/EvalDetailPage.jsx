@@ -74,8 +74,15 @@ import {
   buildJevMapping,
   getJevValidationErrors,
   hasExtraJevMessages,
-  orderChoiceScores,
 } from "../utils/jevMapping";
+import {
+  buildEvalUpdatePayload,
+  buildToolsPayload,
+  deriveEvalFormStateFromRow,
+  deriveEvalFormStateFromVersion,
+  diffEvalUpdatePayload,
+  reconcileContextOptionsOnRowRefresh,
+} from "../utils/evalUpdatePayload";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
 import useDecisionModels from "src/api/evaluations/decision-models";
@@ -92,58 +99,6 @@ import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 const ERROR_LOCALIZER_LOCKED_TOOLTIP =
   "Error Localization isn't enabled for this workspace.";
-
-const extract_selected_tools = (tools) => {
-  if (Array.isArray(tools)) return tools;
-  if (tools && typeof tools === "object") {
-    return Object.entries(tools)
-      .filter(([, enabled]) => !!enabled)
-      .map(([name]) => name);
-  }
-  return [];
-};
-
-const build_tools_payload = (selected_tools) =>
-  (selected_tools || []).reduce((acc, tool_name) => {
-    if (tool_name) acc[tool_name] = true;
-    return acc;
-  }, {});
-
-const resolve_summary_type = (summary) => {
-  if (summary && typeof summary === "object" && summary.type) {
-    return summary.type;
-  }
-  if (typeof summary === "string" && summary.trim()) return summary;
-  return "concise";
-};
-
-const resolve_context_options = (data_injection) => {
-  if (!data_injection || typeof data_injection !== "object") {
-    return ["variables_only"];
-  }
-  const opts = [];
-  if (data_injection.full_row || data_injection.fullRow)
-    opts.push("dataset_row");
-  if (data_injection.span_context || data_injection.spanContext)
-    opts.push("span_context");
-  if (data_injection.trace_context || data_injection.traceContext)
-    opts.push("trace_context");
-  if (data_injection.session_context || data_injection.sessionContext)
-    opts.push("session_context");
-  if (data_injection.call_context || data_injection.callContext)
-    opts.push("call_context");
-  if (opts.length > 0) return opts;
-  if (
-    data_injection.variables_only === false ||
-    data_injection.variablesOnly === false
-  ) {
-    return ["full_row"];
-  }
-  return ["variables_only"];
-};
-
-const getEvalPromptText = (evalData, config = {}) =>
-  evalData?.instructions || config?.rule_prompt || "";
 
 const EvalDetailPage = () => {
   const { evalId } = useParams();
@@ -228,6 +183,7 @@ const EvalDetailPage = () => {
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [testRanWorkingCopy, setTestRanWorkingCopy] = useState(false);
   const [isPlaygroundReady, setIsPlaygroundReady] = useState(false);
   // Variable→column mapping from the active test-panel tab. Used by the
   // InstructionEditor / LLMPromptEditor to highlight mapped variables in
@@ -249,6 +205,7 @@ const EvalDetailPage = () => {
 
   const handleTestResult = useCallback((success, result) => {
     setTestPassed(true);
+    setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
       success
         ? null
@@ -269,6 +226,7 @@ const EvalDetailPage = () => {
       setActiveTab(val);
       setTestError(null);
       setTestPassed(false);
+      setTestRanWorkingCopy(false);
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -294,6 +252,7 @@ const EvalDetailPage = () => {
       setIsDirty(true);
       setTestError(null);
       setTestPassed(false);
+      setTestRanWorkingCopy(false);
     }
   }, []);
 
@@ -302,6 +261,58 @@ const EvalDetailPage = () => {
 
   // Version viewing state
   const [viewingVersion, setViewingVersion] = useState(null);
+  const viewingVersionRef = useRef(null);
+  viewingVersionRef.current = viewingVersion;
+  const isViewingNonDefaultVersion = Boolean(
+    viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
+  );
+
+  // Baseline form state of the server row (never a viewed version).
+  const baselineFormStateRef = useRef(null);
+  useEffect(() => {
+    if (evalData && !isComposite) {
+      const prevBaseline = baselineFormStateRef.current;
+      const nextBaseline = deriveEvalFormStateFromRow(evalData);
+      baselineFormStateRef.current = nextBaseline;
+      if (
+        prevBaseline &&
+        nextBaseline.evalType === "agent" &&
+        !viewingVersionRef.current
+      ) {
+        setContextOptions((current) =>
+          reconcileContextOptionsOnRowRefresh(
+            current,
+            prevBaseline.contextOptions,
+            nextBaseline.contextOptions,
+          ),
+        );
+      }
+    }
+  }, [evalData, isComposite]);
+
+  const applyFormState = useCallback((nextForm) => {
+    // Set template format BEFORE instructions so InstructionEditor mounts
+    // with the correct key and doesn't lose content on remount.
+    setTemplateFormat(nextForm.templateFormat);
+    setInstructions(nextForm.instructions);
+    setCode(nextForm.code);
+    setCodeLanguage(nextForm.codeLanguage);
+    setModel(nextForm.model);
+    setJevMapping(nextForm.jevMapping);
+    setOutputType(nextForm.outputType);
+    setPassThreshold(nextForm.passThreshold);
+    setChoiceScores(nextForm.choiceScores);
+    setMultiChoice(nextForm.multiChoice);
+    setCheckInternet(nextForm.checkInternet);
+    setAgentMode(nextForm.agentMode);
+    setSummaryType(nextForm.summaryType);
+    setConnectorIds(nextForm.connectorIds);
+    setKnowledgeBaseIds(nextForm.knowledgeBaseIds);
+    setContextOptions(nextForm.contextOptions);
+    setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
+    setMessages(nextForm.messages);
+    setFewShotExamples(nextForm.fewShotExamples);
+  }, []);
 
   useEffect(() => {
     if (!viewingVersion || !versionsData?.versions) return;
@@ -346,6 +357,7 @@ const EvalDetailPage = () => {
       if (!versionToLoad) {
         // Deselect — restore to current eval data
         isPopulatingRef.current = true;
+        viewingVersionRef.current = null;
         setViewingVersion(null);
         setSearchParams(
           (prev) => {
@@ -356,85 +368,9 @@ const EvalDetailPage = () => {
           { replace: true },
         );
         if (evalData) {
-          const config = evalData.config || {};
-          const promptText = getEvalPromptText(evalData, config);
-          setTemplateFormat(
-            evalData.template_format || config.template_format || "mustache",
-          );
-          // Type-aware split (see initial-load effect below for the rationale).
-          const _type = evalData.eval_type || "llm";
-          if (_type === "code") {
-            setInstructions("");
-            setCode(config.code || evalData.code || "");
-          } else {
-            setInstructions(promptText);
-            setCode("");
-          }
-          setCodeLanguage(config.language || "python");
-          setModel(config.model || evalData.model || "turing_large");
-          setJevMapping(config.jev_mapping || {});
-          setOutputType(
-            evalData.output_type ||
-              evalData.output_type_normalized ||
-              "pass_fail",
-          );
-          setPassThreshold(evalData.pass_threshold ?? 0.5);
-          // Derive choiceScores: use the backend's scored dict if present,
-          // otherwise convert the `choices` array (used by deterministic /
-          // multi-class evals like tone, customer_agent_*) into a default
-          // scored map so the UI renders the choices.
-          {
-            const scored = evalData.choice_scores;
-            if (scored && Object.keys(scored).length > 0) {
-              // Authored order (see the initial-load effect below).
-              setChoiceScores(
-                orderChoiceScores(
-                  scored,
-                  config.jev_mapping?.choice?.labels || evalData.choices,
-                ),
-              );
-            } else if (
-              Array.isArray(evalData.choices) &&
-              evalData.choices.length > 0
-            ) {
-              const derived = {};
-              for (const label of evalData.choices) {
-                derived[label] = 0.5;
-              }
-              setChoiceScores(derived);
-            } else {
-              setChoiceScores({});
-            }
-          }
-          setMultiChoice(
-            evalData.multi_choice ??
-              config.multi_choice ??
-              config.multi_choice ??
-              false,
-          );
+          applyFormState(deriveEvalFormStateFromRow(evalData));
           setDescription(evalData.description || "");
-          setCheckInternet(config.check_internet ?? false);
-          setAgentMode(config.agent_mode || "agent");
-          setSummaryType(resolve_summary_type(config.summary));
-          setConnectorIds(extract_selected_tools(config.tools));
-          setKnowledgeBaseIds(
-            Array.isArray(config.knowledge_bases) ? config.knowledge_bases : [],
-          );
-          setContextOptions(resolve_context_options(config.data_injection));
-          setErrorLocalizerEnabled(
-            evalData.error_localizer_enabled ??
-              config.error_localizer_enabled ??
-              false,
-          );
           setTags(getEvalTags(evalData));
-          if (config.messages && config.messages.length > 0) {
-            setMessages(config.messages);
-          } else if (evalData.eval_type === "llm" && promptText) {
-            setMessages([{ role: "system", content: promptText }]);
-          }
-          setFewShotExamples(
-            config.few_shot_examples || config.fewShotExamples || [],
-          );
         }
         setIsDirty(false);
         setTimeout(() => {
@@ -445,6 +381,7 @@ const EvalDetailPage = () => {
 
       // Load version config into the form
       isPopulatingRef.current = true;
+      viewingVersionRef.current = versionToLoad;
       setViewingVersion(versionToLoad);
       // Description and tags belong to the eval, not to a version snapshot.
       setTags(getEvalTags(evalData));
@@ -463,7 +400,6 @@ const EvalDetailPage = () => {
       );
       const config =
         versionToLoad.config_snapshot || versionToLoad.configSnapshot || {};
-      const promptText = versionToLoad.criteria || config.rule_prompt || "";
 
       // Composite versions: load aggregation + children from snapshot
       if (isComposite) {
@@ -501,70 +437,20 @@ const EvalDetailPage = () => {
         return;
       }
 
-      // Type-aware split. A version snapshot's `criteria` field contains
-      // the code text for code evals (since template.criteria is the
-      // authoritative store for code), and the prompt for agent/llm.
-      const _type = evalData?.eval_type || "llm";
-      if (_type === "code") {
-        setInstructions("");
-        setCode(config.code || "");
-      } else {
-        setInstructions(promptText);
-        setCode("");
-      }
-      setCodeLanguage(config.language || "python");
-      setModel(config.model || versionToLoad.model || "turing_large");
-      setJevMapping(config.jev_mapping || {});
-      {
-        const outputMap = {
-          "Pass/Fail": "pass_fail",
-          score: "percentage",
-          numeric: "percentage",
-          reason: "percentage",
-          choices: "deterministic",
-          "": "percentage",
-        };
-        const fallbackOutput =
-          evalData?.output_type ||
-          evalData?.output_type_normalized ||
-          "pass_fail";
-        setOutputType(
-          config.output
-            ? outputMap[config.output] || "percentage"
-            : fallbackOutput,
-        );
-      }
-      setPassThreshold(config.passThreshold ?? config.pass_threshold ?? 0.5);
-      setChoiceScores(
-        orderChoiceScores(
-          config.choiceScores || config.choice_scores || {},
-          config.jev_mapping?.choice?.labels || config.choices,
-        ),
-      );
-      setMultiChoice(config.multiChoice ?? config.multi_choice ?? false);
-      if (config.messages && config.messages.length > 0) {
-        setMessages(config.messages);
-      } else if (evalData.eval_type === "llm" && promptText) {
-        setMessages([{ role: "system", content: promptText }]);
-      }
-      setFewShotExamples(
-        config.few_shot_examples || config.fewShotExamples || [],
-      );
-      setCheckInternet(config.check_internet ?? false);
-      setAgentMode(config.agent_mode || "agent");
-      setSummaryType(resolve_summary_type(config.summary));
-      setConnectorIds(extract_selected_tools(config.tools));
-      setKnowledgeBaseIds(
-        Array.isArray(config.knowledge_bases) ? config.knowledge_bases : [],
-      );
-      setContextOptions(resolve_context_options(config.data_injection));
-      setErrorLocalizerEnabled(config.error_localizer_enabled ?? false);
+      applyFormState(deriveEvalFormStateFromVersion(versionToLoad, evalData));
       setIsDirty(false);
       setTimeout(() => {
         isPopulatingRef.current = false;
       }, 0);
     },
-    [defaultVersion, evalData, isDirty, isComposite, setSearchParams],
+    [
+      applyFormState,
+      defaultVersion,
+      evalData,
+      isDirty,
+      isComposite,
+      setSearchParams,
+    ],
   );
 
   // Three-dot menu
@@ -601,7 +487,12 @@ const EvalDetailPage = () => {
           return;
         }
       }
-      if (isCustom && !urlVersion && !initialLoadDone.current) {
+      if (
+        isCustom &&
+        !urlVersion &&
+        !evalData.has_unsaved_changes &&
+        !initialLoadDone.current
+      ) {
         if (!versionsData) return;
         if (defaultVersion) {
           initialLoadDone.current = true;
@@ -616,99 +507,9 @@ const EvalDetailPage = () => {
         // set the populating flag BEFORE any setter, so any onChange that
         // fires while React flushes these updates is ignored by markDirty.
         isPopulatingRef.current = true;
-        const config = evalData.config || {};
-        const promptText = getEvalPromptText(evalData, config);
-        // Set template format BEFORE instructions so the InstructionEditor
-        // mounts with the correct key (it uses key={templateFormat-...})
-        // and doesn't lose content on remount.
-        setTemplateFormat(
-          evalData.template_format || config.template_format || "mustache",
-        );
-        // Type-aware split. Backend returns `instructions = template.criteria`
-        // for every eval type — for code evals that field contains the
-        // description text, not a Jinja prompt. Loading it into the
-        // `instructions` state would let the description leak into the
-        // variable extractor and the prompt editor (which isn't even shown
-        // for code evals). Only load the field that matches the type.
-        const _type = evalData.eval_type || "llm";
-        if (_type === "code") {
-          setInstructions("");
-          setCode(config.code || evalData.code || "");
-        } else {
-          setInstructions(promptText);
-          setCode("");
-        }
-        setCodeLanguage(
-          config.language ||
-            config.code_language ||
-            evalData.code_language ||
-            "python",
-        );
-        setModel(config.model || evalData.model || "turing_large");
-        setJevMapping(config.jev_mapping || {});
-        setOutputType(
-          evalData.output_type ||
-            evalData.output_type_normalized ||
-            "pass_fail",
-        );
-        setPassThreshold(evalData.pass_threshold ?? 0.5);
-        // Derive choiceScores: use the backend's scored dict if present,
-        // otherwise convert the `choices` array (used by deterministic /
-        // multi-class evals like tone, customer_agent_*) into a default
-        // scored map so the UI renders the choices.
-        {
-          const scored = evalData.choice_scores;
-          if (scored && Object.keys(scored).length > 0) {
-            // jsonb returns choice_scores keys shortest first; show and save
-            // them in the order the author saved.
-            setChoiceScores(
-              orderChoiceScores(
-                scored,
-                config.jev_mapping?.choice?.labels || evalData.choices,
-              ),
-            );
-          } else if (
-            Array.isArray(evalData.choices) &&
-            evalData.choices.length > 0
-          ) {
-            const derived = {};
-            for (const label of evalData.choices) {
-              derived[label] = 0.5;
-            }
-            setChoiceScores(derived);
-          } else {
-            setChoiceScores({});
-          }
-        }
-        setMultiChoice(
-          evalData.multi_choice ??
-            config.multi_choice ??
-            config.multi_choice ??
-            false,
-        );
+        applyFormState(deriveEvalFormStateFromRow(evalData));
         setDescription(evalData.description || "");
-        setCheckInternet(config.check_internet ?? false);
-        setAgentMode(config.agent_mode || "agent");
-        setSummaryType(resolve_summary_type(config.summary));
-        setConnectorIds(extract_selected_tools(config.tools));
-        setKnowledgeBaseIds(
-          Array.isArray(config.knowledge_bases) ? config.knowledge_bases : [],
-        );
-        setContextOptions(resolve_context_options(config.data_injection));
-        setErrorLocalizerEnabled(
-          evalData.error_localizer_enabled ??
-            config.error_localizer_enabled ??
-            false,
-        );
         setTags(getEvalTags(evalData));
-        if (config.messages && config.messages.length > 0) {
-          setMessages(config.messages);
-        } else if (evalData.eval_type === "llm" && promptText) {
-          setMessages([{ role: "system", content: promptText }]);
-        }
-        setFewShotExamples(
-          config.few_shot_examples || config.fewShotExamples || [],
-        );
         setIsDirty(false);
         initialLoadDone.current = true;
         // Release the populating guard after React flushes this batch so
@@ -865,7 +666,7 @@ const EvalDetailPage = () => {
           ...(evalType === "agent"
             ? {
                 agent_mode: agentMode,
-                tools: build_tools_payload(connectorIds),
+                tools: buildToolsPayload(connectorIds),
                 knowledge_bases: knowledgeBaseIds,
                 data_injection: buildDataInjection(contextOptions),
               }
@@ -912,37 +713,41 @@ const EvalDetailPage = () => {
         summaryType === "custom"
           ? { type: "custom", custom: "" }
           : { type: summaryType };
-      const tools = build_tools_payload(connectorIds);
+      const tools = buildToolsPayload(connectorIds);
       const tagsToSave = withPendingTag(tags, customTagInput);
+      const currentFormState = {
+        evalType,
+        templateFormat,
+        instructions,
+        code,
+        codeLanguage,
+        model,
+        jevMapping,
+        outputType,
+        passThreshold,
+        choiceScores,
+        multiChoice,
+        checkInternet,
+        agentMode,
+        summaryType,
+        connectorIds,
+        knowledgeBaseIds,
+        contextOptions,
+        errorLocalizerEnabled,
+        messages,
+        fewShotExamples,
+      };
       // Update the template first
       const payload = {
-        ...jevPayload,
-        instructions:
-          evalType === "code" ? undefined : instructions || undefined,
-        code: evalType === "code" ? code : undefined,
-        code_language: evalType === "code" ? codeLanguage : undefined,
-        model,
-        output_type: outputType,
-        pass_threshold: passThreshold,
-        choice_scores:
-          Object.keys(choiceScores || {}).length > 0 ? choiceScores : null,
-        multi_choice: multiChoice,
+        ...buildEvalUpdatePayload(currentFormState, {
+          errorLocalizerAvailable,
+          agentEvalLocked,
+        }),
         description: description || null,
         tags: tagsToSave,
-        check_internet: checkInternet,
-        mode: evalType === "agent" ? agentMode : undefined,
-        tools: evalType === "agent" ? tools : undefined,
-        knowledge_bases: evalType === "agent" ? knowledgeBaseIds : undefined,
-        data_injection: evalType === "agent" ? dataInjection : undefined,
-        summary: evalType === "agent" ? summary : undefined,
-        error_localizer_enabled: errorLocalizerActive,
-        template_format: templateFormat,
-        messages: evalType === "llm" ? messages : undefined,
-        // Send [] for LLM evals so the BE can persist a user-cleared list.
-        // Omitting on empty would leave the previous examples in place.
-        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
       };
       await updateEval.mutateAsync(payload);
+      baselineFormStateRef.current = currentFormState;
       setTags(tagsToSave);
       setCustomTagInput("");
 
@@ -1034,7 +839,10 @@ const EvalDetailPage = () => {
     connectorIds,
     knowledgeBaseIds,
     contextOptions,
+    errorLocalizerEnabled,
+    errorLocalizerAvailable,
     errorLocalizerActive,
+    jevMapping,
     messages,
     fewShotExamples,
     updateEval,
@@ -1091,6 +899,9 @@ const EvalDetailPage = () => {
 
   // Test evaluation — auto-saves current config before running
   const handleTestEvaluation = useCallback(async () => {
+    if (isViewingNonDefaultVersion) {
+      return;
+    }
     if (jevTestBlocked) {
       enqueueSnackbar(jevError || "Not included in your plan", {
         variant: "error",
@@ -1105,39 +916,56 @@ const EvalDetailPage = () => {
     setIsTesting(true);
     setTestError(null);
     setTestPassed(false);
+    setTestRanWorkingCopy(false);
     try {
-      // Save current config to the template so the eval runner uses the latest
-      // state.
+      // Persist only fields that differ from the server row so a no-edit Test
+      // leaves older rows untouched.
       if (!isSystemEval && !isComposite) {
-        const dataInjection = buildDataInjection(contextOptions);
-        const summary =
-          summaryType === "custom"
-            ? { type: "custom", custom: "" }
-            : { type: summaryType };
-        const tools = build_tools_payload(connectorIds);
-        await updateEval.mutateAsync({
-          ...jevPayload,
-          instructions:
-            evalType === "code" ? undefined : instructions || undefined,
-          code: evalType === "code" ? code : undefined,
-          code_language: evalType === "code" ? codeLanguage : undefined,
+        const currentFormState = {
+          evalType,
+          templateFormat,
+          instructions,
+          code,
+          codeLanguage,
           model,
-          output_type: outputType,
-          pass_threshold: passThreshold,
-          choice_scores:
-            Object.keys(choiceScores || {}).length > 0 ? choiceScores : null,
-          multi_choice: multiChoice,
-          check_internet: checkInternet,
-          mode: evalType === "agent" ? agentMode : undefined,
-          tools: evalType === "agent" ? tools : undefined,
-          knowledge_bases: evalType === "agent" ? knowledgeBaseIds : undefined,
-          data_injection: evalType === "agent" ? dataInjection : undefined,
-          summary: evalType === "agent" ? summary : undefined,
-          error_localizer_enabled: errorLocalizerActive,
-          template_format: templateFormat,
-          messages: evalType === "llm" ? messages : undefined,
-          few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
-        });
+          jevMapping,
+          outputType,
+          passThreshold,
+          choiceScores,
+          multiChoice,
+          checkInternet,
+          agentMode,
+          summaryType,
+          connectorIds,
+          knowledgeBaseIds,
+          contextOptions,
+          errorLocalizerEnabled,
+          messages,
+          fewShotExamples,
+        };
+        const baselineFormState =
+          baselineFormStateRef.current || deriveEvalFormStateFromRow(evalData);
+        const buildFlags = { errorLocalizerAvailable, agentEvalLocked };
+        const diffPayload = diffEvalUpdatePayload(
+          buildEvalUpdatePayload(baselineFormState, buildFlags),
+          buildEvalUpdatePayload(currentFormState, buildFlags),
+          evalType,
+        );
+        await updateEval.mutateAsync(diffPayload);
+        baselineFormStateRef.current = currentFormState;
+        if (viewingVersion) {
+          viewingVersionRef.current = null;
+          setViewingVersion(null);
+          setSearchParams(
+            (prev) => {
+              if (!prev.has("v")) return prev;
+              const next = new URLSearchParams(prev);
+              next.delete("v");
+              return next;
+            },
+            { replace: true },
+          );
+        }
       }
       // Composite evals: save current children/weights/aggregation config
       // before testing so the execute endpoint picks up the latest state.
@@ -1169,11 +997,15 @@ const EvalDetailPage = () => {
   }, [
     jevError,
     jevTestBlocked,
-    jevPayload,
+    jevMapping,
     templateFormat,
     enqueueSnackbar,
+    evalData,
     evalId,
     evalType,
+    agentEvalLocked,
+    errorLocalizerAvailable,
+    errorLocalizerEnabled,
     fagiLocked,
     isSystemEval,
     isComposite,
@@ -1191,7 +1023,6 @@ const EvalDetailPage = () => {
     connectorIds,
     knowledgeBaseIds,
     contextOptions,
-    errorLocalizerActive,
     messages,
     fewShotExamples,
     updateEval,
@@ -1204,6 +1035,9 @@ const EvalDetailPage = () => {
     compositeChildAxis,
     compositeChildren,
     compositeChildWeights,
+    viewingVersion,
+    isViewingNonDefaultVersion,
+    setSearchParams,
   ]);
 
   // Delete
@@ -1258,6 +1092,12 @@ const EvalDetailPage = () => {
     );
   }
 
+  const hasServerUnsavedChanges = Boolean(
+    !isSystemEval && !isComposite && evalData?.has_unsaved_changes,
+  );
+  const hasUnsavedChanges =
+    isDirty || (!viewingVersion && hasServerUnsavedChanges);
+
   const typeRole = isComposite
     ? "info"
     : evalType === "code"
@@ -1306,6 +1146,22 @@ const EvalDetailPage = () => {
                 : evalData.current_version || "V1"
             }
           />
+          {hasUnsavedChanges && !isSystemEval && (
+            <Box
+              data-testid="unsaved-changes-badge"
+              sx={{
+                px: 1,
+                py: 0.25,
+                borderRadius: "4px",
+                fontSize: "12px",
+                fontWeight: 600,
+                backgroundColor: "status.warning.bg",
+                color: "status.warning.fg",
+              }}
+            >
+              Unsaved changes
+            </Box>
+          )}
           <Box
             sx={{
               px: 1,
@@ -2036,12 +1892,15 @@ const EvalDetailPage = () => {
                     onSourceTabChange={() => {
                       setTestError(null);
                       setTestPassed(false);
+                      setTestRanWorkingCopy(false);
                     }}
                     onClearResult={() => {
                       setTestError(null);
                       setTestPassed(false);
+                      setTestRanWorkingCopy(false);
                     }}
                     onReadyChange={handlePlaygroundReadyChange}
+                    useWorkingCopy={!isSystemEval && !isComposite}
                   />
                 </Box>
 
@@ -2089,28 +1948,21 @@ const EvalDetailPage = () => {
                         color="status.success.fg"
                         sx={{ fontSize: "12px" }}
                       >
-                        Test completed
+                        {testRanWorkingCopy
+                          ? "Test completed (working copy)"
+                          : "Test completed"}
                       </Typography>
                     </Box>
-                  )}
-                  {isDirty && (
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        fontSize: "12px",
-                        color: "status.warning.fg",
-                      }}
-                    >
-                      Unsaved changes
-                    </Typography>
                   )}
 
                   <Tooltip
                     title={
-                      variableTooltip ||
-                      (!isPlaygroundReady && !isTesting
-                        ? "Map all required keys before running"
-                        : "")
+                      isViewingNonDefaultVersion
+                        ? "Open the working copy or restore this version to run a test."
+                        : variableTooltip ||
+                          (!isPlaygroundReady && !isTesting
+                            ? "Map all required keys before running"
+                            : "")
                     }
                     placement="top"
                   >
@@ -2120,6 +1972,7 @@ const EvalDetailPage = () => {
                         size="small"
                         onClick={handleTestEvaluation}
                         disabled={
+                          isViewingNonDefaultVersion ||
                           jevTestBlocked ||
                           isTesting ||
                           !isPlaygroundReady ||
@@ -2162,7 +2015,7 @@ const EvalDetailPage = () => {
                           disabled={
                             Boolean(jevError) ||
                             isSaving ||
-                            !isDirty ||
+                            !hasUnsavedChanges ||
                             needsTemplateVariable ||
                             !canEditEvals
                           }
