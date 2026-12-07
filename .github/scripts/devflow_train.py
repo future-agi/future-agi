@@ -91,8 +91,10 @@ except ModuleNotFoundError as err:
         raise
     devflow_tick = None
 # The approval floor and the hold label are B1's; the members of a rollup come
-# from git (merge_chain), the same walker the merge-queue gate uses.
+# from git (merge_chain), the same walker the merge-queue gate uses. A GCE
+# shard's lost pool runner is the routing script's rule (gce_route).
 import devflow_approval  # noqa: E402
+import gce_route  # noqa: E402
 import merge_chain  # noqa: E402
 
 SCHEMA = "devflow-train/v1"
@@ -156,6 +158,40 @@ LOG_TAIL_LINES = 400
 # Dev's push runs of the suite a red rollup failed: the queue calls
 # backend-ci.yml as "backend", so its jobs read "backend / <job>".
 DEV_TWINS = {"backend-queue-ci.yml": ("backend-ci.yml", "backend / ")}
+# Backend shards that ran on the GCE runner pool are in a separate "Backend
+# GCE shards" run (backend-queue-gce.yml, workflow_dispatch) under the very
+# names the hosted shards have in the queue run ("backend / <suite> shard
+# <n>"). The queue run's watchdog job chose the pool (its GCE_MARKER_STEP
+# succeeded; a watchdog that chose hosted succeeds with that step skipped),
+# and the GCE run's run-name names the queue run and attempt. failed_jobs()
+# folds those shard jobs into the queue run, so they map to dev's
+# backend-ci.yml like hosted ones. A shard job whose pool runner was lost
+# (gce_route.runner_lost: spot preemption) is not folded: it is not the
+# member's red, nor dev's. The same names and rule as devflow_tick.py's
+# (test_devflow_train.py pins them equal).
+GCE_WORKFLOW = "backend-queue-gce.yml"
+GCE_WATCHDOG = "backend / GCE shards"
+GCE_MARKER_STEP = "Shards run on the GCE pool"
+GCE_TITLE = "Backend GCE shards for run {run} attempt {attempt}"
+GCE_SHARD_PREFIX = "backend / "
+
+
+def chose_gce(jobs: list) -> bool:
+    """The queue run's GCE watchdog chose the pool leg: exactly one watchdog
+    job, concluded success, with exactly one GCE_MARKER_STEP that succeeded
+    (devflow_tick.routed_to_gce and gce_route.watchdog_leg, the same rule)."""
+    found = [job for job in jobs if job.get("name") == GCE_WATCHDOG]
+    if len(found) != 1 or found[0].get("conclusion") != "success":
+        return False
+    steps = found[0].get("steps")
+    markers = (
+        [s for s in steps if isinstance(s, dict) and s.get("name") == GCE_MARKER_STEP]
+        if isinstance(steps, list)
+        else []
+    )
+    return len(markers) == 1 and markers[0].get("conclusion") == "success"
+
+
 # Pages of dev push runs read to find the newest finished one: a burst of
 # cancelled runs can fill the first page.
 DEV_PUSH_PAGES = 5
@@ -1502,13 +1538,53 @@ class GitHub:
             ):
                 continue
             workflow = os.path.basename(run.get("path") or "")
+            listed = list(jobs["jobs"])
+            if chose_gce(listed):
+                listed += self.gce_shard_jobs(run)
             out += [
                 {"id": job["id"], "name": job["name"], "workflow": workflow}
-                for job in jobs["jobs"]
+                for job in listed
                 if job.get("conclusion") == "failure"
                 and job["name"].split(" / ")[-1] not in aggregates
             ]
         return out
+
+    def gce_shard_jobs(self, run: dict) -> list:
+        """The shard jobs of the GCE shard run for this queue run's attempt,
+        without those whose pool runner was lost (gce_route.runner_lost).
+        Not exactly one such run: a warning (never a silent miss) and none."""
+        title = GCE_TITLE.format(run=run["id"], attempt=run.get("run_attempt") or 1)
+        listing = self.call(
+            "GET",
+            f"repos/{self.repo}/actions/workflows/{GCE_WORKFLOW}/runs"
+            f"?event=workflow_dispatch&head_sha={run.get('head_sha')}&per_page=100",
+        )
+        found = [
+            r
+            for r in (listing or {}).get("workflow_runs") or []
+            if r.get("display_title") == title
+        ]
+        if len(found) != 1:
+            print(
+                f"::warning::queue run {run['id']} was routed to the GCE pool, but its"
+                " GCE shard run was not found exactly once: shard failures there"
+                " (if any) are not read"
+            )
+            return []
+        jobs = self.call(
+            "GET",
+            f"repos/{self.repo}/actions/runs/{found[0]['id']}/jobs?filter=latest&per_page=100",
+        )
+        shards = [job for job in jobs["jobs"] if job["name"].startswith(GCE_SHARD_PREFIX)]
+        # A preempted shard is never a failure here: it is counted on its own
+        # line, as preempted (infra), and left out (devflow_tick.py, the same).
+        preempted = [job for job in shards if gce_route.runner_lost(job)]
+        if preempted:
+            print(
+                f"queue run {run['id']}: {len(preempted)} GCE shard job(s) preempted"
+                " (pool runner lost): counted as preempted (infra), not as failures"
+            )
+        return [job for job in shards if not gce_route.runner_lost(job)]
 
     def job_logs(self, jobs: list) -> list:
         """Each job's log tail, without the echoed step scripts."""

@@ -70,6 +70,9 @@ const AIProviders = lazyWithRetry(
 const IntegrationsPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/Integrations"),
 );
+const DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
+);
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
@@ -580,12 +583,12 @@ const AgentOverviewTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentOverviewTab"),
 );
+const AgentSkillsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentSkillsTab"),
+);
 const AgentDefinitionTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
-);
-const AgentValuesTab = lazyWithRetry(
-  () => import("src/sections/agent-playground/connected/detail/AgentValuesTab"),
 );
 const AgentVersionsTab = lazyWithRetry(
   () =>
@@ -599,6 +602,18 @@ const AgentEnvironmentsTab = lazyWithRetry(
 );
 const AgentEpochsTab = lazyWithRetry(
   () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
+);
+const AgentConstraintsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConstraintsTab"
+    ),
+);
+const AgentConnectionsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConnectionsTab"
+    ),
 );
 const AgentPlayground = lazyWithRetry(
   () => import("src/sections/agent-playground/AgentPlayground"),
@@ -816,6 +831,24 @@ export const dashboardRoutes = (
           ]}
         >
           <IntegrationDetailPage />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "developer",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "Viewer",
+            "workspace_admin",
+            "workspace_member",
+            "workspace_viewer",
+          ]}
+        >
+          <DeveloperSettingsPage />
         </RoleProtection>
       ),
     },
@@ -1466,8 +1499,12 @@ export const dashboardRoutes = (
           children: [
             { index: true, element: <AgentDetailIndexRedirect /> },
             { path: "overview", element: <AgentOverviewTab /> },
+            { path: "skills", element: <AgentSkillsTab /> },
             { path: "definition", element: <AgentDefinitionTab /> },
-            { path: "values", element: <AgentValuesTab /> },
+            {
+              path: "values",
+              element: <Navigate to="../definition" replace />,
+            },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
             {
@@ -1481,6 +1518,18 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            {
+              path: "constraints",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Constraints"
+                >
+                  <AgentConstraintsTab />
+                </CapabilityGate>
+              ),
+            },
+            { path: "connections", element: <AgentConnectionsTab /> },
           ],
         },
         {
