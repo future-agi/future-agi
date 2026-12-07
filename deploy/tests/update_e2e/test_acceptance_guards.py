@@ -1608,6 +1608,31 @@ class NativeBoundaryTests(unittest.TestCase):
             with self.subTest(mode=mode,scenarios=scenarios), self.assertRaises(ValueError):
                 real.acceptance_reserve_seconds(mode,scenarios)
 
+    def test_restore_only_reserve_is_a_lower_bound_so_the_setup_guard_refuses_at_it(self):
+        # The reserve only bounds qualification and is a LOWER bound: it never
+        # covers setup plus one measured scheduled update, so a leg left with
+        # just the reserve is refused by the setup guard, which names every
+        # term. Asserted as that property so moved constants keep it valid.
+        with tempfile.TemporaryDirectory() as temp:
+            *_,proof=fixture(Path(temp)/'measurements')
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',
+                                          source_boot_seconds=real.MEASURED_FIRST_BOOT_SECONDS)
+        setup=real.setup_timeout_seconds(policy)
+        now=1
+        reserve=real.acceptance_reserve_seconds('upgrade',['restore'])
+        self.assertLess(reserve,real.acceptance_reserve_seconds('upgrade'))
+        wait=real.scheduler_wait_budget(policy,100000,now=now)
+        self.assertLessEqual(reserve,setup+wait)
+        # The setup guard's own boundary: the first second past setup plus one update.
+        real.require_setup_and_update_budget(setup+wait+1,setup,wait)
+        for remaining in (reserve,setup+wait,wait+1):
+            with self.subTest(remaining=remaining):
+                with self.assertRaises(TimeoutError) as raised:
+                    real.require_setup_and_update_budget(remaining,setup,wait)
+                self.assertEqual(str(raised.exception),
+                    'setup and one scheduled update exceed remaining native job time: '
+                    'remaining=%ds, setup_timeout_seconds=%ds, scheduler_wait_budget=%ds'%(remaining,setup,wait))
+
     def test_product_operations_use_the_runner_proven_isolated_invocation(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-app-python',ROOT,'fagi-upd-e2e-real-unit')
         output=b'Django startup log line\n{"identity":"bucket/key","payload_sha256":"'+b'a'*64+b'"}\n'

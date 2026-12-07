@@ -387,6 +387,19 @@ def scheduler_wait_budget(policy, deadline, *, now=None):
     return required
 
 
+def require_setup_and_update_budget(remaining, setup_seconds, wait_seconds):
+    """Refuse a fresh install whose setup plus one scheduled update cannot fit.
+
+    Takes values the caller already computed, so callers keep resolving
+    setup_timeout_seconds and scheduler_wait_budget through their own names.
+    The message names every term so a refusal shows which one ran short.
+    """
+    if remaining <= setup_seconds + wait_seconds:
+        raise TimeoutError('setup and one scheduled update exceed remaining native job time: '
+                           'remaining=%ds, setup_timeout_seconds=%ds, scheduler_wait_budget=%ds'
+                           % (remaining, setup_seconds, wait_seconds))
+
+
 def native_launcher_path(environ):
     """Short, explicit host PATH; cron rejects commands >=1000 bytes.
 
