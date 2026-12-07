@@ -255,7 +255,7 @@ def _validate_and_apply_restore(
     child_ids: list[str] = []
     seen_child_ids: set[str] = set()
     recorded_names: dict[str, str] = {}
-    parsed_children: list[tuple[str, int, float | int, dict, object]] = []
+    parsed_children: list[tuple[str, int, float | int, dict, str | None]] = []
     for entry in children_spec:
         if not isinstance(entry, dict):
             raise CompositeVersionNotRestorable(
@@ -302,13 +302,21 @@ def _validate_and_apply_restore(
                 f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
                 "invalid weight."
             )
+        raw_pinned_version_id = entry.get("pinned_version_id")
+        if raw_pinned_version_id is not None and not isinstance(
+            raw_pinned_version_id, str
+        ):
+            raise CompositeVersionNotRestorable(
+                f"Evaluator '{_format_eval_name(recorded_names[cid])}' has a pinned "
+                "version that no longer exists."
+            )
         parsed_children.append(
             (
                 cid,
                 order,
                 1.0 if raw_weight is None else raw_weight,
                 raw_config or {},
-                entry.get("pinned_version_id"),
+                raw_pinned_version_id,
             )
         )
 
@@ -344,7 +352,12 @@ def _validate_and_apply_restore(
             )
 
     if "composite_child_axis" in snapshot:
-        axis = snapshot["composite_child_axis"] or ""
+        raw_axis = snapshot["composite_child_axis"]
+        if raw_axis is not None and not isinstance(raw_axis, str):
+            raise CompositeVersionNotRestorable(
+                "Composite child axis in this version is invalid."
+            )
+        axis = raw_axis or ""
     else:
         axis = locked_parent.composite_child_axis or ""
     if axis:
@@ -410,7 +423,7 @@ def _validate_and_apply_restore(
         locked_parent.aggregation_function = snapshot["aggregation_function"]
         update_fields.append("aggregation_function")
     if "composite_child_axis" in snapshot:
-        locked_parent.composite_child_axis = snapshot["composite_child_axis"] or ""
+        locked_parent.composite_child_axis = axis
         update_fields.append("composite_child_axis")
     if version.pass_threshold is not None:
         locked_parent.pass_threshold = version.pass_threshold
@@ -437,7 +450,8 @@ def _lock_parent_and_version(
         raise CompositeVersionNotRestorable("This version no longer exists.")
 
     locked_parent = (
-        EvalTemplate.no_workspace_objects.select_for_update()
+        EvalTemplate.no_workspace_objects.select_for_update(of=("self",))
+        .select_related("organization", "workspace")
         .filter(
             pk=parent.pk,
             deleted=False,
