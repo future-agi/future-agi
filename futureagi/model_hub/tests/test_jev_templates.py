@@ -1,7 +1,7 @@
 """R-02..R-04, R-10, R-14: save/readback contracts (C19, C20)."""
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -479,7 +479,10 @@ def test_r02_c19_detail_and_version_readback_under_denial():
         updated_at=timezone.now(),
     )
     with (
-        patch.object(EvalTemplate.no_workspace_objects, "get", return_value=template),
+        patch(
+            "model_hub.views.separate_evals._visible_eval_template_queryset",
+            return_value=Mock(get=Mock(return_value=template)),
+        ),
         patch.object(EvalTemplateVersion.objects, "filter") as versions,
         patch.object(EvalTemplateVersion.objects, "get_default", return_value=None),
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
