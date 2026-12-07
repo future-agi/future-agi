@@ -209,6 +209,33 @@ func TestSSEWriter_WriteError(t *testing.T) {
 	t.Error("no data line found in SSE output")
 }
 
+// A stream's error event never carries a credential from the gateway's own
+// provider config; the rest of the upstream's text is kept.
+func TestSSEWriter_WriteErrorOmitsConfiguredCredential(t *testing.T) {
+	configKey := "streaming-config-credential-" + strings.Repeat("9", 16)
+	models.AddConfigSecrets(configKey)
+	w := newFlushRecorder()
+	writer := NewSSEWriter(w)
+	writer.WriteHeaders()
+
+	if err := writer.WriteError(&models.APIError{
+		Status:  502,
+		Type:    models.ErrTypeUpstream,
+		Code:    "provider_401",
+		Message: "upstream error (HTTP 401): invalid key " + configKey,
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	body := w.Body.String()
+	if strings.Contains(body, configKey) {
+		t.Fatal("the configured credential reached the stream")
+	}
+	if !strings.Contains(body, "upstream error (HTTP 401): invalid key REDACTED") {
+		t.Errorf("the upstream's text was lost: %s", body)
+	}
+}
+
 func TestSSEWriter_MultipleChunksAndDone(t *testing.T) {
 	w := newFlushRecorder()
 	writer := NewSSEWriter(w)

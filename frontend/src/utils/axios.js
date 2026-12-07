@@ -403,6 +403,9 @@ export const endpoints = {
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
+  accounts: {
+    clients: apiPath("/accounts/clients/"),
+  },
   workspaceConfig: {
     state: apiPath("/workspace-config/state/"),
     plans: apiPath("/workspace-config/plans/"),
@@ -1691,6 +1694,11 @@ export const endpoints = {
     discardVersion: (id, version) =>
       apiPath(
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/",
+        { agent_id: id, version_id: version },
+      ),
+    restoreVersion: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/",
         { agent_id: id, version_id: version },
       ),
     buildPreflight: (id) =>
