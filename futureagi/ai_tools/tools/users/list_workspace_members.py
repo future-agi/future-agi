@@ -7,6 +7,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import (
     format_datetime,
+    format_role,
     format_uuid,
     markdown_table,
     section,
@@ -27,11 +28,15 @@ class ListWorkspaceMembersInput(PydanticBaseModel):
 class ListWorkspaceMembersTool(BaseTool):
     name = "list_workspace_members"
     description = (
-        "Lists all members in a specific workspace, showing their email, name, "
-        "workspace role, and when they joined. Defaults to the current workspace."
+        "Lists all members in a specific workspace, showing their email, "
+        "workspace role, who invited them, and when they joined. Defaults to the "
+        "current workspace."
     )
     category = "users"
     input_model = ListWorkspaceMembersInput
+    # Display names and the workspace name are left out of the content:
+    # members write them. A role is shown only if it is a known role value.
+    first_party_output = True
 
     def execute(
         self, params: ListWorkspaceMembersInput, context: ToolContext
@@ -75,8 +80,7 @@ class ListWorkspaceMembersTool(BaseTool):
                 [
                     format_uuid(m.user.id),
                     m.user.email,
-                    m.user.name or "—",
-                    m.role or "—",
+                    format_role(m.role),
                     invited_by,
                     format_datetime(m.created_at),
                 ]
@@ -91,14 +95,11 @@ class ListWorkspaceMembersTool(BaseTool):
                 }
             )
 
-        table = markdown_table(
-            ["ID", "Email", "Name", "Role", "Invited By", "Joined"], rows
-        )
+        table = markdown_table(["ID", "Email", "Role", "Invited By", "Joined"], rows)
 
         content = section(
             f"Workspace Members ({total})",
-            f"Workspace: **{workspace.name}** (`{workspace.id}`)\n\n"
-            f"Showing {len(rows)} of {total}\n\n{table}",
+            f"Workspace: `{workspace.id}`\n\nShowing {len(rows)} of {total}\n\n{table}",
         )
 
         if total > params.offset + params.limit:

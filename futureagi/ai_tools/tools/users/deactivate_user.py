@@ -23,6 +23,8 @@ class DeactivateUserTool(BaseTool):
     )
     category = "users"
     input_model = DeactivateUserInput
+    # Changes who has access (see BaseTool.grants_access).
+    grants_access = True
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction

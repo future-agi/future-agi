@@ -8,6 +8,11 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._workspace_lookup import (
+    find_workspace,
+    organization_workspaces,
+    workspace_by_name,
+)
 
 
 class InviteUsersInput(PydanticBaseModel):
@@ -22,8 +27,16 @@ class InviteUsersInput(PydanticBaseModel):
     workspace_ids: Optional[List[UUID]] = Field(
         default=None,
         description=(
-            "List of workspace UUIDs to add users to. "
-            "If not provided, users are added to the current workspace."
+            "List of workspace UUIDs to add users to. If neither this nor "
+            "workspace_names is given, users are added to the current workspace."
+        ),
+    )
+    workspace_names: list[str] | None = Field(
+        default=None,
+        description=(
+            "Names of workspaces in this organization to add users to, as the "
+            "person typed them (case is ignored). Can be combined with "
+            "workspace_ids."
         ),
     )
 
@@ -34,20 +47,21 @@ class InviteUsersTool(BaseTool):
     description = (
         "Invites users to the organization and adds them to specified workspaces. "
         "Creates new user accounts for emails that don't exist yet, or adds existing "
-        "users to the specified workspaces. Requires admin permissions."
+        "users to the specified workspaces. Requires admin permissions. Name the "
+        "workspaces by workspace_ids or workspace_names; with neither, the current "
+        "workspace is used."
     )
     category = "users"
     input_model = InviteUsersInput
+    grants_access = True
+    # The content names workspaces by id, never by name.
+    first_party_output = True
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
 
         from accounts.models.user import User
-        from accounts.models.workspace import (
-            OrganizationRoles,
-            Workspace,
-            WorkspaceMembership,
-        )
+        from accounts.models.workspace import OrganizationRoles, WorkspaceMembership
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
@@ -76,23 +90,27 @@ class InviteUsersTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        # Determine target workspaces
-        if params.workspace_ids:
-            workspaces = Workspace.objects.filter(
-                id__in=params.workspace_ids,
-                organization=org,
-                is_active=True,
-                deleted=False,
-            )
-            if workspaces.count() != len(params.workspace_ids):
+        # Determine target workspaces: by id, by name, or the current one.
+        named = [name for name in params.workspace_names or [] if name.strip()]
+        if params.workspace_ids or named:
+            workspace_ids = set(params.workspace_ids or [])
+            found = organization_workspaces(context).filter(id__in=workspace_ids)
+            if found.count() != len(workspace_ids):
                 return ToolResult.error(
                     "Some workspace IDs were not found or don't belong to this organization.",
                     error_code="NOT_FOUND",
                 )
+            for name in named:
+                by_name = workspace_by_name(context, name)
+                if isinstance(by_name, ToolResult):
+                    return by_name
+                workspace_ids.add(by_name.id)
+            workspaces = organization_workspaces(context).filter(id__in=workspace_ids)
         else:
-            workspaces = Workspace.objects.filter(
-                id=context.workspace.id, organization=org, is_active=True, deleted=False
-            )
+            current = find_workspace(context)
+            if isinstance(current, ToolResult):
+                return current
+            workspaces = organization_workspaces(context).filter(id=current.id)
 
         if not workspaces.exists():
             return ToolResult.error(
@@ -167,6 +185,7 @@ class InviteUsersTool(BaseTool):
 
                     # Add to workspaces
                     ws_added = []
+                    ws_added_ids = []
                     for workspace in workspaces:
                         # Check for soft-deleted membership
                         existing_deleted = WorkspaceMembership.all_objects.filter(
@@ -198,12 +217,14 @@ class InviteUsersTool(BaseTool):
                                 membership.save()
 
                         ws_added.append(workspace.name)
+                        ws_added_ids.append(str(workspace.id))
 
                     results.append(
                         {
                             "email": email,
                             "status": status,
                             "workspaces": ws_added,
+                            "workspace_ids": ws_added_ids,
                             "role": workspace_role,
                         }
                     )
@@ -219,11 +240,11 @@ class InviteUsersTool(BaseTool):
                     r["email"],
                     r["status"],
                     r["role"],
-                    ", ".join(r["workspaces"]),
+                    ", ".join(f"`{ws_id}`" for ws_id in r["workspace_ids"]),
                 ]
             )
 
-        table = markdown_table(["Email", "Status", "Role", "Workspaces"], rows)
+        table = markdown_table(["Email", "Status", "Role", "Workspace IDs"], rows)
         content = section(
             f"Invite Results ({len(results)} succeeded, {len(errors)} failed)", table
         )

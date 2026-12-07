@@ -28,6 +28,10 @@ class CreateApiKeyTool(BaseTool):
     )
     category = "users"
     input_model = CreateApiKeyInput
+    grants_access = True
+    # The only free text in the content is the key name this call was given.
+    # The workspace is named by id, never by name.
+    first_party_output = True
 
     def execute(self, params: CreateApiKeyInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError
@@ -77,8 +81,8 @@ class CreateApiKeyTool(BaseTool):
                 ("Type", api_key.type),
                 ("API Key", f"`{api_key.api_key}`"),
                 ("Secret Key", f"`{api_key.secret_key}`"),
-                ("Workspace", context.workspace.name),
-                ("Created By", f"{actor.name} ({actor.email})"),
+                ("Workspace", f"`{context.workspace.id}`"),
+                ("Created By", actor.email),
                 (
                     "IMPORTANT",
                     "Save these credentials now. The secret key cannot be retrieved later.",

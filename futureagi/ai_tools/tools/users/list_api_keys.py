@@ -26,11 +26,15 @@ class ListApiKeysInput(PydanticBaseModel):
 class ListApiKeysTool(BaseTool):
     name = "list_api_keys"
     description = (
-        "Lists API keys for the current organization. Shows key prefix (masked), "
-        "type, associated workspace, creation date, and enabled status."
+        "Lists API keys for the current organization. Shows key id, key prefix "
+        "(masked), type, workspace id, owner email, status, and creation date. "
+        "Key names are not shown, since members choose them."
     )
     category = "users"
     input_model = ListApiKeysInput
+    # Key names, workspace names and the organization name are left out of the
+    # content: members write them.
+    first_party_output = True
 
     def execute(self, params: ListApiKeysInput, context: ToolContext) -> ToolResult:
 
@@ -62,15 +66,15 @@ class ListApiKeysTool(BaseTool):
             else:
                 status = "active" if key.enabled else "inactive"
             workspace_name = key.workspace.name if key.workspace else "—"
+            workspace_id = format_uuid(key.workspace_id)
             user_email = key.user.email if key.user else "—"
 
             rows.append(
                 [
                     format_uuid(key.id),
-                    key.name or "—",
                     key.type,
                     masked_key,
-                    workspace_name,
+                    workspace_id,
                     user_email,
                     format_status(status),
                     format_datetime(key.created_at),
@@ -94,10 +98,9 @@ class ListApiKeysTool(BaseTool):
         table = markdown_table(
             [
                 "ID",
-                "Name",
                 "Type",
                 "Key Prefix",
-                "Workspace",
+                "Workspace ID",
                 "User",
                 "Status",
                 "Created",
@@ -111,7 +114,7 @@ class ListApiKeysTool(BaseTool):
 
         content = section(
             f"API Keys ({total}){filter_desc}",
-            f"Organization: **{org.display_name or org.name}**\n\n{table}",
+            f"Organization: `{org.id}`\n\n{table}",
         )
 
         return ToolResult(content=content, data={"api_keys": data_list, "total": total})

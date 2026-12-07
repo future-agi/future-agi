@@ -26,6 +26,11 @@ class UpdateWorkspaceTool(BaseTool):
     )
     category = "users"
     input_model = UpdateWorkspaceInput
+    # The workspace name it writes is shown to the model as account data by
+    # whoami, list_workspaces and get_workspace, and in Falcon's own prompt,
+    # so it is withheld whenever saved memories and skills are.
+    persists_text = True
+    replays_into_assistant = True
 
     def execute(self, params: UpdateWorkspaceInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError

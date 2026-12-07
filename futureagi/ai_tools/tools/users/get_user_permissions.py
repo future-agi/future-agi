@@ -5,7 +5,7 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, section
+from ai_tools.formatting import format_role, key_value_block, section
 from ai_tools.registry import register_tool
 
 
@@ -30,6 +30,10 @@ class GetUserPermissionsTool(BaseTool):
     )
     category = "users"
     input_model = GetUserPermissionsInput
+    # The content names the user by email (display names are written by
+    # members) and the workspace by id, never by name. Roles are shown only
+    # if they are known role values.
+    first_party_output = True
 
     def execute(
         self, params: GetUserPermissionsInput, context: ToolContext
@@ -72,10 +76,10 @@ class GetUserPermissionsTool(BaseTool):
 
         info = key_value_block(
             [
-                ("User", f"{target_user.name} ({target_user.email})"),
-                ("Organization Role", org_role or "—"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
-                ("Workspace Role", workspace_role or "—"),
+                ("User", f"{target_user.email} (`{target_user.id}`)"),
+                ("Organization Role", format_role(org_role)),
+                ("Workspace", f"`{workspace.id}`"),
+                ("Workspace Role", format_role(workspace_role)),
                 ("Global Workspace Access", "Yes" if has_global_access else "No"),
                 ("Can Access Workspace", "Yes" if can_access else "No"),
                 ("Can Read", "Yes" if can_read else "No"),

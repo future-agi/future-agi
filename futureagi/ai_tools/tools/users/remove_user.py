@@ -25,6 +25,8 @@ class RemoveUserTool(BaseTool):
     )
     category = "users"
     input_model = RemoveUserInput
+    # Changes who has access (see BaseTool.grants_access).
+    grants_access = True
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
