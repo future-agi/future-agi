@@ -19,8 +19,10 @@ type Class int
 const (
 	// Public: anywhere else. Always allowed.
 	Public Class = iota
-	// Private: private and LAN ranges (RFC 1918, CGNAT, unique local), such as
-	// a model server on the Docker network. Allowed only if the caller opts in.
+	// Private: private and LAN ranges (RFC 1918, CGNAT, unique local, and the
+	// deprecated IPv6 site-local fec0::/10, still routed inside some networks),
+	// such as a model server on the Docker network. Allowed only if the caller
+	// opts in.
 	Private
 	// Loopback: the gateway itself (in a container, only the container), never
 	// a model server. Never allowed.
@@ -42,7 +44,7 @@ var (
 		"64:ff9b:1::/48",
 	)
 	loopbackNets = mustParseCIDRs("127.0.0.0/8", "::1/128")
-	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fec0::/10")
 
 	// The well-known NAT64 prefix (RFC 6052) carries an IPv4 address in its
 	// last four bytes, which a NAT64 gateway connects to.
