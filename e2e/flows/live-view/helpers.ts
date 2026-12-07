@@ -649,7 +649,7 @@ export const LIVE_VIEW_COPY = {
   runAgain: 'Run again',
   retryInterruptedMenuItem: (count: number) => new RegExp(`Retry\\s+${count}\\s+interrupted`, 'i'),
   retryRestartFromSeed: /These restart from their seed\./i,
-  retryFinishedNotCharged: /aren't charged again\./i,
+  retryFinishedNotCharged: /(?:isn't|aren't) charged again\./i,
   flagOne: '1 flag',
   nextFlag: 'Next flag',
   failedHere: 'Failed here',

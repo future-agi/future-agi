@@ -10,6 +10,7 @@ import {
 import { QueryClientContext } from "@tanstack/react-query";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
+  Alert,
   Box,
   Button,
   Collapse,
@@ -525,6 +526,9 @@ export default function CallPlayer({
   serverNow = null,
   fallbackNote = null,
   isLoading = false,
+  isFetching = false,
+  isEvidenceError = false,
+  onRetryEvidence = null,
   embedded = false,
   after = null,
   participants = null,
@@ -739,7 +743,10 @@ export default function CallPlayer({
     isListenCapabilityExpiredAt(rawListenExpiresAt, estimatedServerNowMs);
 
   const canKeepListenSession = Boolean(
-    isCallLive && !isRunTerminal && listenConfig?.available,
+    isCallLive &&
+      !isRunTerminal &&
+      run?.listen_live?.supported !== false &&
+      listenConfig?.available,
   );
   const canStartListenLive = Boolean(
     canKeepListenSession && !isListenExpired && activeListenMode !== null,
@@ -1947,9 +1954,15 @@ export default function CallPlayer({
             sx={{ typography: "s1", flex: 1, minWidth: 0 }}
             noWrap={!showTranscript}
           >
-            {isLoading && timeline.turns.length === 0 ? (
+            {(isLoading || isFetching) &&
+            !evidence &&
+            timeline.turns.length === 0 ? (
               <Box component="span" sx={{ color: "text.tertiary" }}>
                 {CALL_PLAYER_COPY.loadingEvidence}
+              </Box>
+            ) : isEvidenceError && timeline.turns.length === 0 ? (
+              <Box component="span" sx={{ color: "status.danger.fg" }}>
+                {CALL_PLAYER_COPY.evidenceErrorTitle}
               </Box>
             ) : activeTurn ? (
               <>
@@ -2004,7 +2017,36 @@ export default function CallPlayer({
           onScroll={handleBodyScroll}
           sx={{ flex: 1, overflow: "auto" }}
         >
-          {showTranscript ? (
+          {isEvidenceError && !isLoading && timeline.turns.length === 0 ? (
+            <Box data-testid="call-evidence-error" sx={{ p: 2.5 }}>
+              <Alert severity="error">
+                <Stack spacing={1} alignItems="flex-start">
+                  <Box>
+                    <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+                      {CALL_PLAYER_COPY.evidenceErrorTitle}
+                    </Typography>
+                    <Typography sx={{ typography: "s3", mt: 0.25 }}>
+                      {CALL_PLAYER_COPY.evidenceErrorBody}
+                    </Typography>
+                  </Box>
+                  {onRetryEvidence && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      disabled={isFetching}
+                      onClick={onRetryEvidence}
+                      data-testid="call-evidence-retry"
+                    >
+                      {isFetching
+                        ? CALL_PLAYER_COPY.retryingLabel
+                        : CALL_PLAYER_COPY.retryLabel}
+                    </Button>
+                  )}
+                </Stack>
+              </Alert>
+            </Box>
+          ) : showTranscript ? (
             <Box data-testid="call-transcript-panel" sx={{ p: 2.5 }}>
               {timeline.turns.length === 0 ? (
                 <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -2168,6 +2210,9 @@ CallPlayer.propTypes = {
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
   isLoading: PropTypes.bool,
+  isFetching: PropTypes.bool,
+  isEvidenceError: PropTypes.bool,
+  onRetryEvidence: PropTypes.func,
   embedded: PropTypes.bool,
   after: PropTypes.node,
   participants: PropTypes.arrayOf(PropTypes.object),

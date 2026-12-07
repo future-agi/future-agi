@@ -40,6 +40,7 @@ vi.mock("src/utils/logger", () => ({
 const axios = (await import("src/utils/axios")).default;
 const logger = (await import("src/utils/logger")).default;
 const {
+  LIVE_AGENT_STAGE_TYPE,
   LIVE_EVENTS_MAX_PAGES,
   LIVE_LISTEN_UNAVAILABLE_REASON,
   LIVE_EVAL_STATUS,
@@ -47,11 +48,13 @@ const {
   LIVE_RUN_STATUS,
   LIVE_SOCKET_STATUS,
   LIVE_TRIAL_STATE,
+  LIVE_TURN_ROLE,
   LIVE_VIEW_EVENT_TYPE,
   LIVE_WS_FRAME_TYPE,
   applyLiveEventsToSnapshot,
   applyLiveEventsToTrial,
   computeLiveRunCounts,
+  countTrialTurnsForRun,
   fetchAllLiveRunEvents,
   fetchLiveRunEvents,
   fetchLiveRunSnapshot,
@@ -652,6 +655,138 @@ describe("applyLiveEventsToSnapshot reducer", () => {
     expect(retriedTrial.turn_count).toBe(2);
     assertCountInvariants(updated);
   });
+
+  it("counts distinct turn indices across gaps instead of max(turn_count, turn + 1)", () => {
+    const base = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    base.run.agent.type_stage = LIVE_AGENT_STAGE_TYPE.CHAT;
+    base.trials = base.trials.map((trial) =>
+      trial.scenario_key === "address-change__t1"
+        ? { ...trial, state: LIVE_TRIAL_STATE.RUNNING, turn_count: 0 }
+        : trial,
+    );
+
+    const afterTurn0 = applyLiveEventsToSnapshot(base, [
+      {
+        seq: 19,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+        at: "2026-12-04T10:15:31.000Z",
+        scenario_key: "address-change__t1",
+        payload: {
+          ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+          scenario_key: "address-change__t1",
+          turn: 0,
+          role: LIVE_TURN_ROLE.CALLER,
+        },
+      },
+    ]);
+    // Turn 1 rejected by server ingest -> turn 2 arrives next
+    const afterTurn2 = applyLiveEventsToSnapshot(afterTurn0, [
+      {
+        seq: 20,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+        at: "2026-12-04T10:15:33.000Z",
+        scenario_key: "address-change__t1",
+        payload: {
+          ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+          scenario_key: "address-change__t1",
+          turn: 2,
+          role: LIVE_TURN_ROLE.AGENT,
+        },
+      },
+    ]);
+    // Duplicate turn 2 at a later seq must not increment distinct count
+    const afterDupTurn2 = applyLiveEventsToSnapshot(afterTurn2, [
+      {
+        seq: 21,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+        at: "2026-12-04T10:15:34.000Z",
+        scenario_key: "address-change__t1",
+        payload: {
+          ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+          scenario_key: "address-change__t1",
+          turn: 2,
+          role: LIVE_TURN_ROLE.AGENT,
+        },
+      },
+    ]);
+
+    const trial = afterDupTurn2.trials.find(
+      (item) => item.scenario_key === "address-change__t1",
+    );
+    expect(trial.turn_count).toBe(2);
+  });
+
+  it("counts agent and worker turns only for voice runs while counting all turns for chat runs", () => {
+    const turnEvents = [
+      { seq: 19, turn: 0, role: LIVE_TURN_ROLE.CALLER },
+      { seq: 20, turn: 1, role: LIVE_TURN_ROLE.AGENT },
+      { seq: 21, turn: 2, role: LIVE_TURN_ROLE.USER },
+      { seq: 22, turn: 3, role: LIVE_TURN_ROLE.SYSTEM },
+      { seq: 23, turn: 4, role: LIVE_TURN_ROLE.WORKER },
+    ].map(({ seq, turn, role }) => ({
+      seq,
+      type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+      at: `2026-12-04T10:15:3${seq - 18}.000Z`,
+      scenario_key: "address-change__t1",
+      payload: {
+        ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+        scenario_key: "address-change__t1",
+        turn,
+        role,
+      },
+    }));
+
+    const voiceBase = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    voiceBase.run.agent.type_stage = LIVE_AGENT_STAGE_TYPE.CALL;
+    const voiceUpdated = applyLiveEventsToSnapshot(voiceBase, turnEvents);
+    const voiceTrial = voiceUpdated.trials.find(
+      (trial) => trial.scenario_key === "address-change__t1",
+    );
+    expect(voiceTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
+    expect(voiceTrial.turn_count).toBe(2);
+    expect(
+      countTrialTurnsForRun(
+        voiceUpdated.run,
+        turnEvents.map((event) => event.payload),
+      ),
+    ).toBe(2);
+
+    const chatBase = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    chatBase.run.agent.type_stage = LIVE_AGENT_STAGE_TYPE.CHAT;
+    const chatUpdated = applyLiveEventsToSnapshot(chatBase, turnEvents);
+    const chatTrial = chatUpdated.trials.find(
+      (trial) => trial.scenario_key === "address-change__t1",
+    );
+    expect(chatTrial.turn_count).toBe(5);
+    expect(
+      countTrialTurnsForRun(
+        chatUpdated.run,
+        turnEvents.map((event) => event.payload),
+      ),
+    ).toBe(5);
+  });
+
+  it("never mutates server_now from untrusted guest event.at even when skewed 10 minutes ahead", () => {
+    const base = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    base.server_now = "2026-12-04T10:15:30.000Z";
+
+    const updated = applyLiveEventsToSnapshot(base, [
+      {
+        seq: 19,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+        at: "2026-12-04T10:25:30.000Z",
+        scenario_key: "cancel-subscription__t1",
+        payload: {
+          ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+          turn: 3,
+          role: LIVE_TURN_ROLE.AGENT,
+        },
+      },
+    ]);
+
+    expect(updated.server_now).toBe("2026-12-04T10:15:30.000Z");
+    expect(updated.run.last_event_at).toBe("2026-12-04T10:25:30.000Z");
+  });
 });
 
 describe("applyLiveEventsToTrial reducer", () => {
@@ -1137,7 +1272,8 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     const runningTrial = result.current.liveRun.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
     );
-    expect(runningTrial.turn_count).toBe(4);
+    // Voice call counts agent turns only (initial 2 + turn 3 agent; turn 2 caller excluded).
+    expect(runningTrial.turn_count).toBe(3);
 
     // Duplicate WS frame seq 21 is ignored with no extra network requests
     const callsBeforeDuplicate = eventsCalls;
@@ -2072,7 +2208,8 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     const runningTrial = result.current.liveRun.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
     );
-    expect(runningTrial.turn_count).toBe(4);
+    // Voice call counts agent turns only (turns 1, 2, 3 are agent; turn 0 is caller).
+    expect(runningTrial.turn_count).toBe(3);
     unmount();
   });
 
@@ -2799,7 +2936,8 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     const updatedSnapshotTrial = result.current.liveRun.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
     );
-    expect(updatedSnapshotTrial?.turn_count).toBe(2);
+    // Voice call counts agent turn 1 only (caller turn 0 excluded).
+    expect(updatedSnapshotTrial?.turn_count).toBe(1);
     unmount();
   });
 
@@ -2901,7 +3039,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     const trialA = result.current.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
     );
-    expect(trialA?.turn_count).toBe(4);
+    expect(trialA?.turn_count).toBe(3);
     unmount();
   });
 
@@ -2974,7 +3112,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     const strictTrial = result.current.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
     );
-    expect(strictTrial?.turn_count).toBe(5);
+    expect(strictTrial?.turn_count).toBe(3);
     unmount();
   });
 
@@ -3507,7 +3645,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
             ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
             scenario_key: runningTrialB.scenario_key,
             turn: 0,
-            role: "caller",
+            role: "agent",
             text: "Run B turn 0",
           },
         },
@@ -3521,6 +3659,272 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       expect(updatedTrialB?.turn_count).toBe(1);
     });
     expect(eventsACallCount).toBe(1);
+    unmount();
+  });
+
+  it("does not overcount or wipe cached turns on REST snapshot refocus when a scenario_turn gap occurs", async () => {
+    const chatSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    chatSnapshot.run.agent.type_stage = LIVE_AGENT_STAGE_TYPE.CHAT;
+    chatSnapshot.cursor = "cur_gap_10";
+    chatSnapshot.trials = chatSnapshot.trials.map((trial) =>
+      trial.call_execution_id === runningCallId
+        ? { ...trial, turn_count: 0, started_at: "2026-12-04T10:15:00Z" }
+        : trial,
+    );
+
+    const refocusedSnapshot = clone(chatSnapshot);
+    refocusedSnapshot.cursor = "cur_gap_12";
+    refocusedSnapshot.trials = refocusedSnapshot.trials.map((trial) =>
+      trial.call_execution_id === runningCallId
+        ? { ...trial, turn_count: 2, started_at: "2026-12-04T10:15:00Z" }
+        : trial,
+    );
+
+    const turn0 = {
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+      scenario_key: "cancel-subscription__t1",
+      turn: 0,
+      role: LIVE_TURN_ROLE.CALLER,
+      text: "Gap turn 0",
+    };
+    const turn2 = {
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[1]),
+      scenario_key: "cancel-subscription__t1",
+      turn: 2,
+      role: LIVE_TURN_ROLE.AGENT,
+      text: "Gap turn 2",
+    };
+
+    let snapshotFetchCount = 0;
+    let trialFetchCount = 0;
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotFetchCount += 1;
+        return Promise.resolve({
+          data: clone(snapshotFetchCount === 1 ? chatSnapshot : refocusedSnapshot),
+        });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: chatSnapshot.cursor, has_more: false },
+        });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        trialFetchCount += 1;
+        return Promise.resolve({
+          data: {
+            ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+            final: false,
+            turns: [],
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.liveRun.snapshot).not.toBeNull();
+      expect(result.current.trialEvidence.evidence).not.toBeNull();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    await act(async () => {
+      socket.emitOpen();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.liveRun.isConnected).toBe(true);
+    });
+
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 11,
+        event: {
+          seq: 11,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:31Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: turn0,
+        },
+      });
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 12,
+        event: {
+          seq: 12,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:33Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: turn2,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.trialEvidence.turns.map((turn) => turn.turn)).toEqual([
+        0, 2,
+      ]);
+    });
+    const beforeRefocusTrial = result.current.liveRun.trials.find(
+      (trial) => trial.call_execution_id === runningCallId,
+    );
+    expect(beforeRefocusTrial?.turn_count).toBe(2);
+
+    const trialFetchesBeforeRefocus = trialFetchCount;
+    await act(async () => {
+      await result.current.liveRun.refetch();
+    });
+
+    const afterRefocusTrial = result.current.liveRun.trials.find(
+      (trial) => trial.call_execution_id === runningCallId,
+    );
+    expect(afterRefocusTrial?.turn_count).toBe(2);
+    expect(result.current.trialEvidence.turns.map((turn) => turn.text)).toEqual([
+      "Gap turn 0",
+      "Gap turn 2",
+    ]);
+    expect(trialFetchCount).toBe(trialFetchesBeforeRefocus);
+    unmount();
+  });
+
+  it("invalidates trial evidence on started_at change during REST snapshot reconcile without wiping cached turns or discarding the refetch", async () => {
+    const attempt1Snapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    attempt1Snapshot.cursor = "cur_retry_10";
+    attempt1Snapshot.trials = attempt1Snapshot.trials.map((trial) =>
+      trial.call_execution_id === runningCallId
+        ? { ...trial, turn_count: 1, started_at: "2026-12-04T10:15:00Z" }
+        : trial,
+    );
+
+    const attempt2Snapshot = clone(attempt1Snapshot);
+    attempt2Snapshot.cursor = "cur_retry_20";
+    attempt2Snapshot.trials = attempt2Snapshot.trials.map((trial) =>
+      trial.call_execution_id === runningCallId
+        ? { ...trial, turn_count: 1, started_at: "2026-12-04T10:16:30Z" }
+        : trial,
+    );
+
+    const attempt1Turns = [
+      {
+        ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+        scenario_key: "cancel-subscription__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        text: "Attempt 1 caller",
+      },
+      {
+        ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[1]),
+        scenario_key: "cancel-subscription__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        text: "Attempt 1 agent",
+      },
+    ];
+    const attempt2Turns = [
+      {
+        ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+        scenario_key: "cancel-subscription__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        text: "Attempt 2 fresh caller",
+      },
+    ];
+
+    let snapshotFetchCount = 0;
+    let trialFetchCount = 0;
+    let resolveAttempt2Evidence = null;
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotFetchCount += 1;
+        return Promise.resolve({
+          data: clone(snapshotFetchCount === 1 ? attempt1Snapshot : attempt2Snapshot),
+        });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: attempt1Snapshot.cursor, has_more: false },
+        });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        trialFetchCount += 1;
+        if (trialFetchCount === 1) {
+          return Promise.resolve({
+            data: {
+              ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+              final: false,
+              turns: attempt1Turns,
+            },
+          });
+        }
+        return new Promise((resolve) => {
+          resolveAttempt2Evidence = () =>
+            resolve({
+              data: {
+                ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+                final: false,
+                turns: attempt2Turns,
+              },
+            });
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.trialEvidence.turns.map((turn) => turn.text)).toEqual([
+        "Attempt 1 caller",
+        "Attempt 1 agent",
+      ]);
+    });
+
+    await act(async () => {
+      await result.current.liveRun.refetch();
+    });
+
+    // While the invalidated attempt-2 evidence refetch is in flight, cached turns
+    // MUST NOT have been wiped to [].
+    await waitFor(() => {
+      expect(trialFetchCount).toBe(2);
+    });
+    expect(result.current.trialEvidence.turns.map((turn) => turn.text)).toEqual([
+      "Attempt 1 caller",
+      "Attempt 1 agent",
+    ]);
+
+    // When the invalidated refetch resolves, it MUST NOT be discarded by the retry
+    // epoch bump and MUST replace attempt-1 turns cleanly.
+    await act(async () => {
+      resolveAttempt2Evidence();
+    });
+    await waitFor(() => {
+      expect(result.current.trialEvidence.turns.map((turn) => turn.text)).toEqual([
+        "Attempt 2 fresh caller",
+      ]);
+    });
     unmount();
   });
 });

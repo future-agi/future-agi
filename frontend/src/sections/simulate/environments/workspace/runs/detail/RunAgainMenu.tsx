@@ -49,6 +49,8 @@ export interface RunAgainMenuProps {
   scenarioIds?: string[];
   statsFailed?: number;
   resume?: RunResumeSummary | null;
+  interruptedCount?: number | null;
+  notStartedCount?: number | null;
   onReevaluate?: () => void;
   onStartRun?: (keys: string[] | undefined, trials: number) => void;
   onStartRunWithCurrentVersions?: (
@@ -66,6 +68,8 @@ export default function RunAgainMenu({
   scenarioIds,
   statsFailed,
   resume = null,
+  interruptedCount = null,
+  notStartedCount = null,
   onReevaluate,
   onStartRun,
   onStartRunWithCurrentVersions,
@@ -352,6 +356,8 @@ export default function RunAgainMenu({
           open={retryDialogOpen}
           executionId={executionId}
           unfinishedCount={unfinishedCount}
+          interruptedCount={interruptedCount}
+          notStartedCount={notStartedCount}
           onClose={() => setRetryDialogOpen(false)}
         />
       )}

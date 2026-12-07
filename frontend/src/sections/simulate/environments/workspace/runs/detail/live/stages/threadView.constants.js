@@ -80,6 +80,11 @@ export const THREAD_VIEW_COPY = Object.freeze({
   emptyLiveBody: "Turns and tool calls appear here as the conversation runs.",
   emptySettledTitle: "No messages captured for this conversation.",
   emptySettledBody: "No transcript turns were recorded for this trial.",
+  evidenceErrorTitle: "Couldn't load conversation",
+  evidenceErrorBody:
+    "The conversation transcript couldn't be loaded for this trial.",
+  retryLabel: "Try again",
+  retryingLabel: "Retrying…",
   conversationEndedDefault: "Conversation ended",
   endedReasonTooltip: (code) => `Reported as “${code}”`,
 });

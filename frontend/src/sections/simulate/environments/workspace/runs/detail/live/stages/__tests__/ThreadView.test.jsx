@@ -899,4 +899,62 @@ describe("threadView.utils", () => {
       screen.getByText("No messages captured for this conversation."),
     ).toBeInTheDocument();
   });
+
+  it("renders an error alert with retry button instead of empty copy when evidence fails with nothing cached", () => {
+    const onRetryEvidence = vi.fn();
+    const doneTrial = buildTrial({
+      state: LIVE_TRIAL_STATE.DONE,
+      verdict: LIVE_TRIAL_VERDICT.FAILED,
+      turn_count: 2,
+    });
+
+    render(
+      <ThreadView
+        trial={doneTrial}
+        evidence={null}
+        isLive={false}
+        isLoading={false}
+        isFetching={false}
+        isEvidenceError
+        onRetryEvidence={onRetryEvidence}
+      />,
+    );
+
+    expect(screen.getByTestId("thread-evidence-error")).toBeInTheDocument();
+    expect(
+      screen.getByText("Couldn't load conversation"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No messages captured for this conversation."),
+    ).toBeNull();
+    expect(screen.queryByText("0 turns")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetryEvidence).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the loading state on the first render tick when trial is selected and evidence is still null before isFetching turns true", () => {
+    const runningTrial = buildTrial({
+      state: LIVE_TRIAL_STATE.RUNNING,
+      turn_count: 0,
+    });
+
+    render(
+      <ThreadView
+        trial={runningTrial}
+        evidence={null}
+        isLive
+        isLoading={false}
+        isFetching={false}
+        isEvidenceError={false}
+      />,
+    );
+
+    expect(screen.getByTestId("thread-loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading conversation…")).toBeInTheDocument();
+    expect(screen.queryByText("0 turns")).toBeNull();
+    expect(
+      screen.queryByText("No messages captured for this conversation."),
+    ).toBeNull();
+  });
 });

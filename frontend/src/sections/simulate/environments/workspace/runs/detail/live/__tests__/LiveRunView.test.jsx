@@ -669,4 +669,98 @@ describe("LiveRunView", () => {
       "warning",
     );
   });
+
+  it("passes evidence error state and retry callback into ThreadView when evidence fails with empty cache", () => {
+    const refetch = vi.fn();
+    mockUseLiveTrialEvidence.mockReturnValue({
+      evidence: null,
+      turns: [],
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: null,
+      isFinal: false,
+      isLoading: false,
+      isFetching: false,
+      error: new Error("Network failure"),
+      refetch,
+    });
+
+    const chatSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        agent: {
+          ...LIVE_VIEW_FIXTURES.snapshotRunning.run.agent,
+          type_stage: "chat",
+          connector: "hosted_agent",
+        },
+      },
+    };
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(chatSnapshot),
+    });
+
+    const stage = screen.getByTestId("live-column-stage");
+    expect(within(stage).getByTestId("thread-evidence-error")).toBeInTheDocument();
+    expect(
+      within(stage).getByText("Couldn't load conversation"),
+    ).toBeInTheDocument();
+    expect(
+      within(stage).queryByText("No messages captured for this conversation."),
+    ).toBeNull();
+
+    fireEvent.click(within(stage).getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts agent turns only in the trial header for voice runs", () => {
+    const fourMixedTurns = [
+      {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0],
+        turn: 0,
+        role: "caller",
+      },
+      {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[1],
+        turn: 1,
+        role: "agent",
+      },
+      {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0],
+        turn: 2,
+        role: "caller",
+      },
+      {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[1],
+        turn: 3,
+        role: "agent",
+      },
+    ];
+    mockUseLiveTrialEvidence.mockReturnValue({
+      evidence: {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+        turns: fourMixedTurns,
+      },
+      turns: fourMixedTurns,
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: null,
+      isFinal: false,
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotRunning),
+    });
+
+    const trialHeader = screen.getByTestId("live-stage-trial-header");
+    expect(within(trialHeader).getByText(/2 turns/i)).toBeInTheDocument();
+    expect(within(trialHeader).queryByText(/4 turns/i)).toBeNull();
+  });
 });

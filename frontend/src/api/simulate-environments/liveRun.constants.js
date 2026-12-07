@@ -40,6 +40,26 @@ export const LIVE_TRIAL_VERDICT = Object.freeze({
   UNMEASURED: "unmeasured",
 });
 
+export const LIVE_AGENT_STAGE_TYPE = Object.freeze({
+  CALL: "call",
+  CHAT: "chat",
+  TOOL_LOG: "tool_log",
+});
+
+export const LIVE_TURN_ROLE = Object.freeze({
+  CALLER: "caller",
+  USER: "user",
+  AGENT: "agent",
+  WORKER: "worker",
+  SYSTEM: "system",
+});
+
+export const VOICE_NON_AGENT_TURN_ROLES = new Set([
+  LIVE_TURN_ROLE.CALLER,
+  LIVE_TURN_ROLE.USER,
+  LIVE_TURN_ROLE.SYSTEM,
+]);
+
 export const LIVE_EVAL_STATUS = Object.freeze({
   SUCCEEDED: "succeeded",
   PENDING: "pending",

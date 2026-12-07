@@ -3,7 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import { useLiveTrialEvidence } from "src/api/simulate-environments/liveRun";
+import {
+  countTrialTurnsForRun,
+  useLiveTrialEvidence,
+} from "src/api/simulate-environments/liveRun";
 import {
   LIVE_EVAL_STATUS,
   LIVE_TRIAL_STATE,
@@ -365,6 +368,7 @@ export default function LiveRunView({
   const ParticipantsWrapper = resolvedStage.ParticipantsWrapper;
   const isActiveTrialLive =
     !isTerminal && activeTrial?.state === LIVE_TRIAL_STATE.RUNNING;
+  const isEvidenceError = Boolean(trialEvidence.error);
 
   const stageElement = (
     <StageComponent
@@ -374,6 +378,8 @@ export default function LiveRunView({
       isLive={isActiveTrialLive}
       isLoading={trialEvidence.isLoading}
       isFetching={trialEvidence.isFetching}
+      isEvidenceError={isEvidenceError}
+      onRetryEvidence={trialEvidence.refetch}
       serverNow={serverNow}
       isFallback={resolvedStage.isFallback}
       fallbackNote={resolvedStage.fallbackNote}
@@ -397,7 +403,10 @@ export default function LiveRunView({
 
   const activeTrialAppearance = trialStatusAppearance(activeTrial);
   const displayedTurnCount = activeTrial
-    ? Math.max(activeTrial.turn_count ?? 0, trialEvidence.turns?.length ?? 0)
+    ? Math.max(
+        activeTrial.turn_count ?? 0,
+        countTrialTurnsForRun(run, trialEvidence.turns),
+      )
     : 0;
 
   const trialMetaParts = activeTrial
@@ -444,8 +453,6 @@ export default function LiveRunView({
         sx={{ borderRight: 0 }}
       />
     );
-
-  const isEvidenceError = Boolean(trialEvidence.error);
 
   const rightColumnContent =
     rightPaneSlot !== undefined ? (

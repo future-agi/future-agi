@@ -625,6 +625,8 @@ export default function ReadyToRunSection({
   }
 
   function card() {
+    const blockedFromStarting =
+      blockers > 0 || view.holdsRun || runHeld || selection?.running === 0;
     return (
       <>
         <Stack
@@ -635,9 +637,7 @@ export default function ReadyToRunSection({
         >
           <Typography noWrap sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
             <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
-              {!checking && (blockers > 0 || view.holdsRun)
-                ? COPY.cantStartTitle
-                : COPY.title}
+              {blockedFromStarting ? COPY.cantStartTitle : COPY.title}
             </Box>
             <Box component="span" sx={{ color: "text.secondary" }}>
               {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}

@@ -112,6 +112,11 @@ export const CALL_PLAYER_COPY = Object.freeze({
   waitingForCall: "Waiting for the call",
   loadingEvidence: "Loading call evidence...",
   recordingUnavailable: "No audio recording attached for this call.",
+  evidenceErrorTitle: "Couldn't load call transcript",
+  evidenceErrorBody:
+    "The call transcript and moments couldn't be loaded for this trial.",
+  retryLabel: "Try again",
+  retryingLabel: "Retrying…",
   recordingHeading: "Call recording",
   recordingTrackCombined: "Call recording",
   recordingPreparingStereo: "Preparing stereo tracks...",

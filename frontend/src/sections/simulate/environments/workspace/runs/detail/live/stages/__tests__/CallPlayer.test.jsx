@@ -18,7 +18,10 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { liveTrialEvidenceKey } from "src/api/simulate-environments/liveRun";
+import {
+  applyLiveEventsToSnapshot,
+  liveTrialEvidenceKey,
+} from "src/api/simulate-environments/liveRun";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setupServer } from "msw/node";
 
@@ -38,6 +41,7 @@ import {
   LIVE_LISTEN_UNAVAILABLE_REASON,
   LIVE_RUN_STATUS,
   LIVE_TRIAL_STATE,
+  LIVE_VIEW_EVENT_TYPE,
 } from "src/api/simulate-environments/liveRun.constants";
 import {
   CALL_PLAYER_COPY,
@@ -2002,4 +2006,164 @@ describe("CallPlayer waveform bar density parity", () => {
       );
     }
   });
+
+  it("keeps Listen live enabled and does not refresh when a WS event carries a guest timestamp 10 minutes in the future", () => {
+    vi.useFakeTimers();
+    const restServerNow = new Date("2026-12-05T10:00:00.000Z");
+    vi.setSystemTime(restServerNow);
+
+    const skewedGuestEventAt = new Date(
+      restServerNow.getTime() + 600_000,
+    ).toISOString();
+    const listenExpiresAt = new Date(
+      restServerNow.getTime() + 300_000,
+    ).toISOString();
+
+    const baseSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      server_now: restServerNow.toISOString(),
+    };
+    const updatedSnapshot = applyLiveEventsToSnapshot(baseSnapshot, [
+      {
+        seq: 19,
+        type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+        at: skewedGuestEventAt,
+        scenario_key: "cancel-subscription__t1",
+        payload: {
+          ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+          turn: 2,
+          role: LIVE_TURN_ROLE.AGENT,
+        },
+      },
+    ]);
+
+    expect(updatedSnapshot.server_now).toBe(restServerNow.toISOString());
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const run = createVapiRun();
+    const trial = createRunningTrial({ call_execution_id: "call-guest-skew" });
+
+    try {
+      render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            ThemeProvider,
+            { theme: testTheme },
+            createElement(CallPlayer, {
+              run,
+              trial,
+              serverNow: updatedSnapshot.server_now,
+              evidence: {
+                ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+                listen: {
+                  available: true,
+                  mode: LISTEN_LIVE_MODE.LIVEKIT,
+                  livekit_url: "wss://livekit.simulate.example",
+                  livekit_token: "livekit-guest-skew-token",
+                  expires_at: listenExpiresAt,
+                  reason: null,
+                },
+              },
+              isLive: true,
+            }),
+          ),
+        ),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeEnabled();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(listenButton).toBeEnabled();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders an error alert with retry action when evidence fails with nothing cached", () => {
+    const onRetryEvidence = vi.fn();
+
+    renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createFinishedTrial(),
+        evidence: null,
+        isLive: false,
+        isLoading: false,
+        isFetching: false,
+        isEvidenceError: true,
+        onRetryEvidence,
+      }),
+    );
+
+    expect(screen.getByTestId("call-evidence-error")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("call-evidence-error"),
+    ).toHaveTextContent(CALL_PLAYER_COPY.evidenceErrorTitle);
+    expect(
+      screen.queryByText(CALL_PLAYER_COPY.recordingUnavailable),
+    ).toBeNull();
+    expect(screen.queryByText(CALL_PLAYER_COPY.momentsEmpty)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("call-evidence-retry"));
+    expect(onRetryEvidence).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([LIVE_AGENT_CONNECTOR.RETELL, LIVE_AGENT_CONNECTOR.PHONE])(
+    "keeps Listen live disabled with Plays when the call ends tooltip for unsupported connector %s",
+    async (connector) => {
+      const unsupportedRun = {
+        ...createVapiRun(),
+        agent: {
+          type_stage: LIVE_STAGE_TYPE.CALL,
+          connector,
+          provider: connector,
+          multi_agent: false,
+        },
+        listen_live: {
+          available: false,
+          supported: false,
+          reason: "unsupported_connector",
+        },
+      };
+      renderWithTheme(
+        createElement(CallPlayer, {
+          run: unsupportedRun,
+          trial: createRunningTrial({
+            call_execution_id: `call-${connector}-unsupported`,
+          }),
+          evidence: {
+            ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+            listen: {
+              available: false,
+              mode: null,
+              provider: connector,
+              url: null,
+              livekit_url: null,
+              livekit_token: null,
+              expires_at: null,
+              reason: "unsupported_connector",
+            },
+          },
+          isLive: true,
+        }),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeDisabled();
+      fireEvent.mouseOver(listenButton.parentElement);
+      expect(
+        await screen.findByText(CALL_PLAYER_COPY.listenLiveTooltipUnavailable),
+      ).toBeInTheDocument();
+    },
+  );
 });

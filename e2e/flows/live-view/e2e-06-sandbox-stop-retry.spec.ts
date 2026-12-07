@@ -210,7 +210,9 @@ test(
         await expect(retryDialog.getByText(LIVE_VIEW_COPY.retryRestartFromSeed)).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await expect(retryDialog.getByText(/aren't charged again/i)).toBeVisible({
+        await expect(
+          retryDialog.getByText("The 1 that finished isn't charged again.", { exact: false }),
+        ).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(retryDialog.getByText('send_refund_email')).toBeVisible({
@@ -495,8 +497,13 @@ test(
       .getByRole('menuitem', { name: LIVE_VIEW_COPY.retryInterruptedMenuItem(3) })
       .click({ timeout: UI_READY_TIMEOUT_MS });
 
+    await expect(
+      page.getByText('Retry 3 unfinished (1 interrupted, 2 not started)?'),
+    ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.retryRestartFromSeed)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-    await expect(page.getByText(LIVE_VIEW_COPY.retryFinishedNotCharged)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await expect(
+      page.getByText("The 1 that finished isn't charged again.", { exact: false }),
+    ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText('send_refund_email')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await captureUiReviewScreenshot(page, testInfo, 'sandbox-retry-confirm-dialog');
 

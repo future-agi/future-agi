@@ -54,4 +54,9 @@ export const TOOL_LOG_COPY = Object.freeze({
     idle: "No tool calls recorded.",
     noErrors: "No errors",
   }),
+  evidenceErrorTitle: "Couldn't load tool calls",
+  evidenceErrorBody:
+    "The tool-call log couldn't be loaded for this trial.",
+  retryLabel: "Try again",
+  retryingLabel: "Retrying…",
 });
