@@ -1312,3 +1312,963 @@ def test_dataset_rerun_foreign_pin_fails_before_queuing_rows(monkeypatch, caplog
     cell = Cell.objects.get(dataset=dataset, row=row, column=column)
     assert cell.status == CellStatus.ERROR.value
     assert "ForeignTemplatePinError" in caplog.text
+
+
+@pytest.mark.django_db
+def test_composite_prepares_all_children_before_running_any_on_lookup_error(
+    monkeypatch,
+):
+    """When a later child's version lookup fails, earlier children never run or bill."""
+    from django.db import OperationalError
+
+    org, workspace, user = _make_org_ws_user("comp-pre-err")
+    parent = _make_composite_parent(org, workspace)
+    child_1 = EvalTemplate.no_workspace_objects.create(
+        name=f"child-pre-1-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "CHILD1 ROW {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="CHILD1 ROW {{input}}",
+        model="gpt-4o-mini",
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child_1,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "CHILD1 V1 {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="CHILD1 V1 {{input}}",
+        model="turing_flash",
+        output_type_normalized="pass_fail",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    child_2 = EvalTemplate.no_workspace_objects.create(
+        name=f"child-pre-2-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "CHILD2 ROW {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="CHILD2 ROW {{input}}",
+        model="gpt-4o-mini",
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    link_1 = CompositeEvalChild.objects.create(
+        parent=parent, child=child_1, order=0, weight=1.0
+    )
+    link_2 = CompositeEvalChild.objects.create(
+        parent=parent, child=child_2, order=1, weight=1.0
+    )
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data="Yes")
+    run_calls = []
+    real_run_eval_func = evals_module.run_eval_func
+
+    def spy_run_eval_func(*args, **kwargs):
+        run_calls.append(args[2].name)
+        return real_run_eval_func(*args, **kwargs)
+
+    monkeypatch.setattr(evals_module, "run_eval_func", spy_run_eval_func)
+
+    real_resolve = instance_module.resolve_version
+
+    def fail_on_child_2(eval_template, *args, **kwargs):
+        if getattr(eval_template, "pk", None) == child_2.pk:
+            raise OperationalError("synthetic child-2 lookup failure")
+        return real_resolve(eval_template, *args, **kwargs)
+
+    monkeypatch.setattr(instance_module, "resolve_version", fail_on_child_2)
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        pytest.raises(OperationalError, match="synthetic child-2 lookup failure"),
+    ):
+        execute_composite_children_sync(
+            parent=parent,
+            child_links=[link_1, link_2],
+            mapping={"input": "hello"},
+            config={},
+            org=org,
+            workspace=workspace,
+            model="gpt-4o",
+        )
+
+    assert run_calls == []
+    assert captured_logs == []
+    assert created == []
+
+    # With switch OFF, composite setup makes no version lookup and both children run.
+    monkeypatch.setattr(instance_module, "resolve_version", real_resolve)
+    with override_settings(**{SETTING_NAME: 0}):
+        outcome_off = execute_composite_children_sync(
+            parent=parent,
+            child_links=[link_1, link_2],
+            mapping={"input": "hello"},
+            config={},
+            org=org,
+            workspace=workspace,
+            model="gpt-4o",
+        )
+    assert len(outcome_off.child_results) == 2
+    assert all(cr.status == "completed" for cr in outcome_off.child_results)
+    assert len(captured_logs) == 2
+
+
+@pytest.mark.django_db
+def test_composite_prepares_all_children_before_running_any_on_foreign_pin(
+    monkeypatch,
+):
+    """When a later child carries a foreign template pin, earlier children never run or bill."""
+    from model_hub.services.eval_template_as_of import ForeignTemplatePinError
+
+    org, workspace, user = _make_org_ws_user("comp-pre-fpin")
+    parent = _make_composite_parent(org, workspace)
+    child_1 = EvalTemplate.no_workspace_objects.create(
+        name=f"child-fpin-1-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "CHILD1 {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="CHILD1 {{input}}",
+        model="turing_flash",
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    child_2 = EvalTemplate.no_workspace_objects.create(
+        name=f"child-fpin-2-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "CHILD2 {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="CHILD2 {{input}}",
+        model="turing_flash",
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    foreign_tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"foreign-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+        criteria="FOREIGN {{input}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    foreign_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=foreign_tpl,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+        },
+        criteria="FOREIGN V1 {{input}}",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    link_1 = CompositeEvalChild.objects.create(
+        parent=parent, child=child_1, order=0, weight=1.0
+    )
+    link_2 = CompositeEvalChild.objects.create(
+        parent=parent,
+        child=child_2,
+        pinned_version=foreign_v1,
+        order=1,
+        weight=1.0,
+    )
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data="Yes")
+    run_calls = []
+    real_run_eval_func = evals_module.run_eval_func
+
+    def spy_run_eval_func(*args, **kwargs):
+        run_calls.append(args[2].name)
+        return real_run_eval_func(*args, **kwargs)
+
+    monkeypatch.setattr(evals_module, "run_eval_func", spy_run_eval_func)
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        pytest.raises(ForeignTemplatePinError),
+    ):
+        execute_composite_children_sync(
+            parent=parent,
+            child_links=[link_1, link_2],
+            mapping={"input": "hello"},
+            config={},
+            org=org,
+            workspace=workspace,
+            model="gpt-4o",
+        )
+
+    assert run_calls == []
+    assert captured_logs == []
+    assert created == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_composite_execute_view_axis_validation_uses_resolved_version_copy(
+    auth_client, organization, workspace, user, monkeypatch, enabled
+):
+    """Composite execute view validates child axis against the resolved version when on."""
+    # Silent mismatch: row is pass_fail, saved default version is percentage (score).
+    parent_silent = EvalTemplate.no_workspace_objects.create(
+        name=f"comp-axis-silent-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="composite",
+        aggregation_enabled=True,
+        aggregation_function="weighted_avg",
+        composite_child_axis="pass_fail",
+        pass_threshold=0.5,
+        config={"aggregation": "weighted_avg"},
+        visible_ui=True,
+    )
+    child_silent = EvalTemplate.no_workspace_objects.create(
+        name=f"child-axis-silent-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW PASS_FAIL {{input}}",
+            "model": "turing_small",
+        },
+        criteria="ROW PASS_FAIL {{input}}",
+        model="turing_small",
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child_silent,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 SCORE {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="V1 SCORE {{input}}",
+        model="turing_flash",
+        output_type_normalized="percentage",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent_silent, child=child_silent, order=0, weight=1.0
+    )
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data="Yes")
+    resolve_calls = []
+    real_resolve = instance_module.resolve_version
+
+    def spy_resolve(*args, **kwargs):
+        resolved = real_resolve(*args, **kwargs)
+        resolve_calls.append(resolved)
+        return resolved
+
+    monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        resp_silent = auth_client.post(
+            f"/model-hub/eval-templates/{parent_silent.id}/composite/execute/",
+            {"mapping": {"input": "hello"}, "model": "gpt-4o"},
+            format="json",
+        )
+
+    if enabled:
+        assert resp_silent.status_code == 400, resp_silent.data
+        assert "Pass/Fail" in str(resp_silent.data)
+        assert captured_logs == []
+        assert created == []
+        assert len(resolve_calls) == 1
+    else:
+        assert resp_silent.status_code == 200, resp_silent.data
+        assert len(captured_logs) == 1
+        assert created[0].kwargs["rule_prompt"] == "ROW PASS_FAIL {{input}}"
+
+    # Loud mismatch: draft row is percentage (score), saved default version is pass_fail.
+    parent_loud = EvalTemplate.no_workspace_objects.create(
+        name=f"comp-axis-loud-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="composite",
+        aggregation_enabled=True,
+        aggregation_function="weighted_avg",
+        composite_child_axis="pass_fail",
+        pass_threshold=0.5,
+        config={"aggregation": "weighted_avg"},
+        visible_ui=True,
+    )
+    child_loud = EvalTemplate.no_workspace_objects.create(
+        name=f"child-axis-loud-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW SCORE DRAFT {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ROW SCORE DRAFT {{input}}",
+        model="gpt-4o-mini",
+        output_type_normalized="percentage",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child_loud,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 PASS_FAIL {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="V1 PASS_FAIL {{input}}",
+        model="turing_flash",
+        output_type_normalized="pass_fail",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent_loud, child=child_loud, order=0, weight=1.0
+    )
+
+    captured_logs.clear()
+    created.clear()
+    resolve_calls.clear()
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        resp_loud = auth_client.post(
+            f"/model-hub/eval-templates/{parent_loud.id}/composite/execute/",
+            {"mapping": {"input": "hello"}, "model": "gpt-4o"},
+            format="json",
+        )
+
+    if enabled:
+        assert resp_loud.status_code == 200, resp_loud.data
+        assert len(created) == 1
+        assert created[0].kwargs["rule_prompt"] == "V1 PASS_FAIL {{input}}"
+        assert created[0].kwargs["model"] == "turing_flash"
+        assert len(resolve_calls) == 1
+    else:
+        assert resp_loud.status_code == 400, resp_loud.data
+        assert "Pass/Fail" in str(resp_loud.data)
+        assert captured_logs == []
+        assert created == []
+        assert resolve_calls == []
+
+
+@pytest.mark.django_db
+def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
+    """With switch off, a soft-deleted child pin still drives overlay, model, threshold, and stamp."""
+    org, workspace, user = _make_org_ws_user("comp-delpin-off")
+    parent = _make_composite_parent(
+        org,
+        workspace,
+        aggregation_enabled=True,
+        aggregation_function="pass_rate",
+        pass_threshold=0.5,
+    )
+    child = EvalTemplate.no_workspace_objects.create(
+        name=f"child-delpin-off-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        output_type_normalized="percentage",
+        pass_threshold=0.1,
+        visible_ui=True,
+    )
+    v_del = EvalTemplateVersion.objects.create_version(
+        eval_template=child,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "DELETED PIN {{input}}",
+            "model": "turing_small",
+        },
+        criteria="DELETED PIN {{input}}",
+        model="turing_small",
+        output_type_normalized="percentage",
+        pass_threshold=0.9,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=False,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "LIVE DEFAULT {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="LIVE DEFAULT {{input}}",
+        model="turing_flash",
+        output_type_normalized="percentage",
+        pass_threshold=0.1,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    EvalTemplateVersion.all_objects.filter(pk=v_del.pk).update(deleted=True)
+    v_del.refresh_from_db()
+    assert v_del.deleted is True
+
+    link = CompositeEvalChild.objects.create(
+        parent=parent,
+        child=child,
+        pinned_version=v_del,
+        order=0,
+        weight=1.0,
+    )
+    link.pinned_version = v_del
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
+
+    with override_settings(**{SETTING_NAME: 0}):
+        outcome = execute_composite_children_sync(
+            parent=parent,
+            child_links=[link],
+            mapping={"input": "hello"},
+            config={},
+            org=org,
+            workspace=workspace,
+            model="gpt-4o",
+        )
+
+    assert outcome.child_results[0].status == "completed"
+    assert len(created) == 1
+    assert created[0].kwargs["rule_prompt"] == "DELETED PIN {{input}}"
+    assert created[0].kwargs["model"] == "turing_small"
+    # Threshold reads deleted pin (0.9): score 0.6 fails (< 0.9), whereas row/default (0.1) would pass.
+    assert outcome.child_results[0].score == 0.6
+    assert outcome.aggregate_score == 0.0
+    assert outcome.aggregate_pass is False
+    # Stamp records the handed-in deleted pin as at base.
+    assert len(captured_logs) == 1
+    assert captured_logs[0]["config"].get("version_id") == str(v_del.id)
+    assert captured_logs[0]["config"].get("version_number") == v_del.version_number
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_when_on(
+    monkeypatch, enabled
+):
+    """Batch dataset rerun logs and continues without a stamp when off, and fails when on."""
+    from django.db import OperationalError
+    from structlog.testing import capture_logs
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+
+    org, workspace, _user = _make_org_ws_user("rerun-db-err")
+    dataset = Dataset.objects.create(
+        name="rerun-db-err-ds", organization=org, workspace=workspace
+    )
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-db-err-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="rerun-db-err-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-db-err-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    submitted_rows = []
+    monkeypatch.setattr(
+        dataset_views,
+        "_run_dataset_evaluation_row",
+        lambda metric_id, row_id, runner_args: submitted_rows.append(
+            (metric_id, row_id, dict(runner_args))
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+
+    def _boom_resolve_for_metric(_metric):
+        raise OperationalError("synthetic version lookup outage")
+
+    monkeypatch.setattr(
+        EvalTemplateVersion.objects, "resolve_for_metric", _boom_resolve_for_metric
+    )
+
+    with override_settings(**{SETTING_NAME: enabled}), capture_logs() as records:
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id)],
+            }
+        )
+
+    if enabled:
+        assert submitted_rows == []
+        metric.refresh_from_db()
+        assert metric.status == StatusType.FAILED.value
+    else:
+        assert len(submitted_rows) == 1
+        _mid, _rid, runner_args = submitted_rows[0]
+        assert "version_number" not in runner_args
+        assert "version_id" not in runner_args["source_configs"]
+        assert "version_number" not in runner_args["source_configs"]
+        assert any(
+            r.get("event") == "version_tracking_failed" and r.get("path")
+            for r in records
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_composite_adhoc_execute_view_axis_validation_uses_resolved_version_copy(
+    auth_client, organization, workspace, user, monkeypatch, enabled
+):
+    """Ad-hoc composite execute view validates child axis against the resolved version when on."""
+    # Silent mismatch: row is pass_fail, saved default version is percentage (score).
+    child_silent = EvalTemplate.no_workspace_objects.create(
+        name=f"adhoc-axis-silent-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ADHOC ROW PASS_FAIL {{input}}",
+            "model": "turing_small",
+        },
+        criteria="ADHOC ROW PASS_FAIL {{input}}",
+        model="turing_small",
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child_silent,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "ADHOC V1 SCORE {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="ADHOC V1 SCORE {{input}}",
+        model="turing_flash",
+        output_type_normalized="percentage",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data="Yes")
+    resolve_calls = []
+    real_resolve = instance_module.resolve_version
+
+    def spy_resolve(*args, **kwargs):
+        resolved = real_resolve(*args, **kwargs)
+        resolve_calls.append(resolved)
+        return resolved
+
+    monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        resp_silent = auth_client.post(
+            "/model-hub/eval-templates/composite/execute-adhoc/",
+            {
+                "child_template_ids": [str(child_silent.id)],
+                "composite_child_axis": "pass_fail",
+                "mapping": {"input": "hello"},
+                "model": "gpt-4o",
+            },
+            format="json",
+        )
+
+    if enabled:
+        assert resp_silent.status_code == 400, resp_silent.data
+        assert "Pass/Fail" in str(resp_silent.data)
+        assert captured_logs == []
+        assert created == []
+        assert len(resolve_calls) == 1
+    else:
+        assert resp_silent.status_code == 200, resp_silent.data
+        assert len(captured_logs) == 1
+        assert created[0].kwargs["rule_prompt"] == "ADHOC ROW PASS_FAIL {{input}}"
+
+    # Loud mismatch: draft row is percentage (score), saved default version is pass_fail.
+    child_loud = EvalTemplate.no_workspace_objects.create(
+        name=f"adhoc-axis-loud-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "ADHOC ROW SCORE DRAFT {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ADHOC ROW SCORE DRAFT {{input}}",
+        model="gpt-4o-mini",
+        output_type_normalized="percentage",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child_loud,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ADHOC V1 PASS_FAIL {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="ADHOC V1 PASS_FAIL {{input}}",
+        model="turing_flash",
+        output_type_normalized="pass_fail",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    captured_logs.clear()
+    created.clear()
+    resolve_calls.clear()
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        resp_loud = auth_client.post(
+            "/model-hub/eval-templates/composite/execute-adhoc/",
+            {
+                "child_template_ids": [str(child_loud.id)],
+                "composite_child_axis": "pass_fail",
+                "mapping": {"input": "hello"},
+                "model": "gpt-4o",
+            },
+            format="json",
+        )
+
+    if enabled:
+        assert resp_loud.status_code == 200, resp_loud.data
+        assert len(created) == 1
+        assert created[0].kwargs["rule_prompt"] == "ADHOC V1 PASS_FAIL {{input}}"
+        assert created[0].kwargs["model"] == "turing_flash"
+        assert len(resolve_calls) == 1
+    else:
+        assert resp_loud.status_code == 400, resp_loud.data
+        assert "Pass/Fail" in str(resp_loud.data)
+        assert captured_logs == []
+        assert created == []
+        assert resolve_calls == []
+
+
+@pytest.mark.django_db
+def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
+    """With switch off, a soft-deleted child pin still drives overlay, model, threshold, and stamp."""
+    org, workspace, user = _make_org_ws_user("comp-delpin-off")
+    parent = _make_composite_parent(
+        org,
+        workspace,
+        aggregation_enabled=True,
+        aggregation_function="pass_rate",
+        pass_threshold=0.5,
+    )
+    child = EvalTemplate.no_workspace_objects.create(
+        name=f"child-delpin-off-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        output_type_normalized="percentage",
+        pass_threshold=0.1,
+        visible_ui=True,
+    )
+    v_del = EvalTemplateVersion.objects.create_version(
+        eval_template=child,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "DELETED PIN {{input}}",
+            "model": "turing_small",
+        },
+        criteria="DELETED PIN {{input}}",
+        model="turing_small",
+        output_type_normalized="percentage",
+        pass_threshold=0.9,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=False,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=child,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "LIVE DEFAULT {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="LIVE DEFAULT {{input}}",
+        model="turing_flash",
+        output_type_normalized="percentage",
+        pass_threshold=0.1,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    EvalTemplateVersion.all_objects.filter(pk=v_del.pk).update(deleted=True)
+    v_del.refresh_from_db()
+    assert v_del.deleted is True
+
+    link = CompositeEvalChild.objects.create(
+        parent=parent,
+        child=child,
+        pinned_version=v_del,
+        order=0,
+        weight=1.0,
+    )
+    link.pinned_version = v_del
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
+
+    with override_settings(**{SETTING_NAME: 0}):
+        outcome = execute_composite_children_sync(
+            parent=parent,
+            child_links=[link],
+            mapping={"input": "hello"},
+            config={},
+            org=org,
+            workspace=workspace,
+            model="gpt-4o",
+        )
+
+    assert outcome.child_results[0].status == "completed"
+    assert len(created) == 1
+    assert created[0].kwargs["rule_prompt"] == "DELETED PIN {{input}}"
+    assert created[0].kwargs["model"] == "turing_small"
+    # Threshold reads deleted pin (0.9): score 0.6 fails (< 0.9), whereas row/default (0.1) would pass.
+    assert outcome.child_results[0].score == 0.6
+    assert outcome.aggregate_score == 0.0
+    assert outcome.aggregate_pass is False
+    # Stamp records the handed-in deleted pin as at base.
+    assert len(captured_logs) == 1
+    assert captured_logs[0]["config"].get("version_id") == str(v_del.id)
+    assert captured_logs[0]["config"].get("version_number") == v_del.version_number
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_when_on(
+    monkeypatch, enabled
+):
+    """Batch dataset rerun logs and continues without a stamp when off, and fails when on."""
+    from django.db import OperationalError
+    from structlog.testing import capture_logs
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+
+    org, workspace, _user = _make_org_ws_user("rerun-db-err")
+    dataset = Dataset.objects.create(
+        name="rerun-db-err-ds", organization=org, workspace=workspace
+    )
+    tpl = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-db-err-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="rerun-db-err-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-db-err-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    submitted_rows = []
+    monkeypatch.setattr(
+        dataset_views,
+        "_run_dataset_evaluation_row",
+        lambda metric_id, row_id, runner_args: submitted_rows.append(
+            (metric_id, row_id, dict(runner_args))
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+
+    def _boom_resolve_for_metric(_metric):
+        raise OperationalError("synthetic version lookup outage")
+
+    monkeypatch.setattr(
+        EvalTemplateVersion.objects, "resolve_for_metric", _boom_resolve_for_metric
+    )
+
+    with override_settings(**{SETTING_NAME: enabled}), capture_logs() as records:
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id)],
+            }
+        )
+
+    if enabled:
+        assert submitted_rows == []
+        metric.refresh_from_db()
+        assert metric.status == StatusType.FAILED.value
+    else:
+        assert len(submitted_rows) == 1
+        _mid, _rid, runner_args = submitted_rows[0]
+        assert "version_number" not in runner_args
+        assert "version_id" not in runner_args["source_configs"]
+        assert "version_number" not in runner_args["source_configs"]
+        assert any(
+            r.get("event") == "version_tracking_failed" and r.get("path")
+            for r in records
+        )

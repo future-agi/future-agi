@@ -311,6 +311,131 @@ class TestVersionSwitchSettingAndHelper:
         assert matches[0]["enabled"] is bool(enabled)
         assert matches[0]["state"] == expected_state
 
+
+def _file_reads_setting_directly(text: str, rel_path: Path) -> bool:
+    if SETTING_NAME in text:
+        return True
+    try:
+        tree = ast.parse(text, filename=str(rel_path))
+    except SyntaxError:
+        return False
+    vs_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "evaluations.engine.version_switch":
+                    vs_aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "evaluations.engine.version_switch":
+                imported = {alias.name for alias in node.names}
+                if "SETTING_NAME" in imported or "*" in imported:
+                    return True
+            elif node.module == "evaluations.engine":
+                for alias in node.names:
+                    if alias.name == "version_switch":
+                        vs_aliases.add(alias.asname or alias.name)
+    if not vs_aliases:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "SETTING_NAME":
+            if isinstance(node.value, ast.Name) and node.value.id in vs_aliases:
+                return True
+            if (
+                isinstance(node.value, ast.Attribute)
+                and node.value.attr == "version_switch"
+                and "evaluations.engine.version_switch" in vs_aliases
+            ):
+                return True
+    return False
+
+
+def _collect_protected_switch_free_paths(futureagi_root: Path) -> list[Path]:
+    required_paths = [
+        futureagi_root / "model_hub" / "services" / "eval_version_drift_report.py",
+        futureagi_root
+        / "model_hub"
+        / "management"
+        / "commands"
+        / "report_eval_version_drift.py",
+    ]
+    for required_path in required_paths:
+        assert required_path.is_file(), (
+            f"Expected drift report file to exist: {required_path}"
+        )
+    return required_paths
+
+
+class TestVersionSwitchGuardHelpers:
+    @pytest.mark.parametrize(
+        "rel_path, source",
+        [
+            (
+                Path("evaluations/engine/runner.py"),
+                "from . import version_switch as vs\nX = vs.SETTING_NAME\n",
+            ),
+            (
+                Path("evaluations/engine/runner.py"),
+                "from .version_switch import SETTING_NAME\n",
+            ),
+            (
+                Path("evaluations/engine/sub/helper.py"),
+                "from ..version_switch import *\n",
+            ),
+            (
+                Path("evaluations/other.py"),
+                "from .engine import version_switch as vs\nX = vs.SETTING_NAME\n",
+            ),
+        ],
+    )
+    def test_stray_reader_guard_catches_relative_imports_of_version_switch(
+        self, rel_path, source
+    ):
+        assert _file_reads_setting_directly(source, rel_path) is True
+        assert (
+            _file_reads_setting_directly(
+                "from .version_switch import build_from_version_enabled\n",
+                Path("evaluations/engine/runner.py"),
+            )
+            is False
+        )
+
+    def test_switch_free_guard_auto_discovers_alignment_pass_files(self, tmp_path):
+        drift_service = (
+            tmp_path / "model_hub" / "services" / "eval_version_drift_report.py"
+        )
+        drift_cmd = (
+            tmp_path
+            / "model_hub"
+            / "management"
+            / "commands"
+            / "report_eval_version_drift.py"
+        )
+        align_service = (
+            tmp_path / "model_hub" / "services" / "eval_version_alignment_pass.py"
+        )
+        align_cmd = (
+            tmp_path
+            / "model_hub"
+            / "management"
+            / "commands"
+            / "align_eval_versions.py"
+        )
+        align_test = (
+            tmp_path / "model_hub" / "tests" / "test_eval_version_alignment_pass.py"
+        )
+        for p in (drift_service, drift_cmd, align_service, align_cmd, align_test):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# clean\n", encoding="utf-8")
+
+        collected = _collect_protected_switch_free_paths(tmp_path)
+        assert drift_service in collected
+        assert drift_cmd in collected
+        assert align_service in collected
+        assert align_cmd in collected
+        assert align_test not in collected
+
+
+class TestVersionSwitchSourceGuard:
     def test_no_production_caller_reads_setting_directly_and_report_never_reads_it(
         self,
     ):
@@ -326,73 +451,25 @@ class TestVersionSwitchSettingAndHelper:
             if path in allowed_direct_refs:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
-            if SETTING_NAME in text:
-                stray_readers.append(str(path.relative_to(futureagi_root)))
-                continue
-            try:
-                tree = ast.parse(text, filename=str(path))
-            except SyntaxError:
-                continue
-            vs_aliases: set[str] = set()
-            direct_ref = False
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name == "evaluations.engine.version_switch":
-                            vs_aliases.add(alias.asname or alias.name)
-                elif isinstance(node, ast.ImportFrom):
-                    if node.module == "evaluations.engine.version_switch":
-                        imported = {alias.name for alias in node.names}
-                        if "SETTING_NAME" in imported or "*" in imported:
-                            direct_ref = True
-                            break
-                    elif node.module == "evaluations.engine":
-                        for alias in node.names:
-                            if alias.name == "version_switch":
-                                vs_aliases.add(alias.asname or alias.name)
-            if not direct_ref and vs_aliases:
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.Attribute) and node.attr == "SETTING_NAME":
-                        if isinstance(node.value, ast.Name) and (
-                            node.value.id in vs_aliases
-                        ):
-                            direct_ref = True
-                            break
-                        if (
-                            isinstance(node.value, ast.Attribute)
-                            and node.value.attr == "version_switch"
-                            and "evaluations.engine.version_switch" in vs_aliases
-                        ):
-                            direct_ref = True
-                            break
-            if direct_ref:
-                stray_readers.append(str(path.relative_to(futureagi_root)))
+            rel_path = path.relative_to(futureagi_root)
+            if _file_reads_setting_directly(text, rel_path):
+                stray_readers.append(str(rel_path))
 
         assert stray_readers == [], (
             f"Callers must ask build_from_version_enabled(), not read {SETTING_NAME} "
             f"directly or via SETTING_NAME: {stray_readers}"
         )
 
-        # Drift report service and management command must exist and never consult
-        # the rollout switch directly, by helper import, or via module reference.
+        # Drift report and alignment pass files must never consult the rollout
+        # switch directly, by helper import, or via module reference.
         forbidden_tokens = (
             SETTING_NAME,
             "SETTING_NAME",
             "build_from_version_enabled",
             "version_switch",
         )
-        protected_paths = (
-            futureagi_root / "model_hub" / "services" / "eval_version_drift_report.py",
-            futureagi_root
-            / "model_hub"
-            / "management"
-            / "commands"
-            / "report_eval_version_drift.py",
-        )
+        protected_paths = _collect_protected_switch_free_paths(futureagi_root)
         for target_path in protected_paths:
-            assert target_path.is_file(), (
-                f"Expected drift report file to exist: {target_path}"
-            )
             text = target_path.read_text(encoding="utf-8")
             for token in forbidden_tokens:
                 assert token not in text, (
@@ -557,14 +634,39 @@ class TestResolveVersionRepair:
                     )
                 assert result.failure is False
 
-            with _fail_version_reads(), pytest.raises(OperationalError):
-                run_eval_func(
-                    {"config": {}, "params": {}},
-                    {"input": "hello"},
-                    template,
-                    org,
-                    model="turing_large",
-                    workspace=workspace,
+            if enabled:
+                with _fail_version_reads(), pytest.raises(OperationalError):
+                    run_eval_func(
+                        {"config": {}, "params": {}},
+                        {"input": "hello"},
+                        template,
+                        org,
+                        model="turing_large",
+                        workspace=workspace,
+                    )
+            else:
+                captured_logs = []
+                _patch_run_eval_func_side_effects(monkeypatch, captured_logs)
+                monkeypatch.setattr(
+                    "evaluations.engine.registry.get_eval_class",
+                    lambda _eval_id: _CapturingEvaluator,
+                )
+                with _fail_version_reads(), capture_logs() as records:
+                    result = run_eval_func(
+                        {"config": {}, "params": {}},
+                        {"input": "hello"},
+                        template,
+                        org,
+                        model="turing_large",
+                        workspace=workspace,
+                    )
+                assert result is not None
+                assert len(captured_logs) == 1
+                assert "version_id" not in captured_logs[0]["config"]
+                assert "version_number" not in captured_logs[0]["config"]
+                assert any(
+                    r.get("event") == "version_tracking_failed" and r.get("path")
+                    for r in records
                 )
 
 
@@ -1241,7 +1343,10 @@ class TestRunnerAndRunEvalFuncSwitch:
         assert built.kwargs["rule_prompt"] == "V2 fallback prompt {{input}}"
         assert built.kwargs["model"] == "turing_flash"
 
-    def test_dataset_runner_db_error_in_init_raises_loudly(self):
+    @pytest.mark.parametrize("enabled", [0, 1])
+    def test_dataset_runner_db_error_in_init_logged_when_off_and_raised_when_on(
+        self, enabled
+    ):
         org, workspace, _user, template, _v1 = _make_diverged_llm_template()
         dataset = Dataset.objects.create(
             name="err-runner-ds", organization=org, workspace=workspace
@@ -1255,12 +1360,30 @@ class TestRunnerAndRunEvalFuncSwitch:
             config={"mapping": {}},
         )
 
-        with (
-            override_settings(**{SETTING_NAME: 1}),
-            _fail_version_reads(),
-            pytest.raises(OperationalError),
-        ):
-            EvaluationRunner(user_eval_metric_id=metric.id, update_metric_status=False)
+        if enabled:
+            with (
+                override_settings(**{SETTING_NAME: 1}),
+                _fail_version_reads(),
+                pytest.raises(OperationalError),
+            ):
+                EvaluationRunner(
+                    user_eval_metric_id=metric.id, update_metric_status=False
+                )
+        else:
+            with (
+                override_settings(**{SETTING_NAME: 0}),
+                _fail_version_reads(),
+                capture_logs() as records,
+            ):
+                runner = EvaluationRunner(
+                    user_eval_metric_id=metric.id, update_metric_status=False
+                )
+            assert runner._resolved_version is None
+            assert runner.version_number is None
+            assert any(
+                r.get("event") == "version_tracking_failed" and r.get("path")
+                for r in records
+            )
 
     def test_run_eval_func_setting_on_uses_version_for_build_scoring_and_stamp(
         self, monkeypatch
