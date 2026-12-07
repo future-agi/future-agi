@@ -39,6 +39,7 @@ import {
   matchesLiveScenarioSearch,
   resolveLiveTrialVerdict,
 } from "./liveScenarioList.constants";
+import { formatTrialAttemptLabel } from "./liveRunView.constants";
 import useLiveTrialSelection from "./useLiveTrialSelection";
 
 const LiveScenarioRow = memo(function LiveScenarioRow({
@@ -57,7 +58,7 @@ const LiveScenarioRow = memo(function LiveScenarioRow({
   const metadataParts = [
     trial.persona_label,
     trial.trial_index != null
-      ? LIVE_SCENARIO_COPY.trialIndexLabel(trial.trial_index)
+      ? formatTrialAttemptLabel(trial.trial_index, trial.attempt_number)
       : null,
     trial.turn_count > 0
       ? LIVE_SCENARIO_COPY.turnCountLabel(trial.turn_count)
@@ -255,6 +256,7 @@ LiveScenarioRow.propTypes = {
     scenario_name: PropTypes.string.isRequired,
     persona_label: PropTypes.string,
     trial_index: PropTypes.number,
+    attempt_number: PropTypes.number,
     critical: PropTypes.bool,
     state: PropTypes.string.isRequired,
     verdict: PropTypes.string,
@@ -899,6 +901,7 @@ LiveScenarioList.propTypes = {
       scenario_name: PropTypes.string.isRequired,
       persona_label: PropTypes.string,
       trial_index: PropTypes.number,
+      attempt_number: PropTypes.number,
       critical: PropTypes.bool,
       state: PropTypes.string.isRequired,
       verdict: PropTypes.string,

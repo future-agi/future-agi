@@ -299,6 +299,67 @@ describe("LiveScenarioList", () => {
         ),
       ).toHaveAttribute("aria-current", "true");
     });
+
+    it("renders Trial N · attempt M only when attempt_number > 1 and keeps Trial N otherwise", () => {
+      renderList({
+        trials: [
+          {
+            call_execution_id: "trial-attempt-2",
+            scenario_key: "refund_retried__t1",
+            scenario_name: "Retried refund scenario",
+            persona_label: "Calm returning customer",
+            trial_index: 1,
+            attempt_number: 2,
+            critical: false,
+            state: LIVE_TRIAL_STATE.RUNNING,
+            verdict: null,
+            ended_reason: null,
+            turn_count: 3,
+          },
+          {
+            call_execution_id: "trial-attempt-1",
+            scenario_key: "refund_first__t1",
+            scenario_name: "First attempt scenario",
+            persona_label: "Calm returning customer",
+            trial_index: 1,
+            attempt_number: 1,
+            critical: false,
+            state: LIVE_TRIAL_STATE.DONE,
+            verdict: LIVE_TRIAL_VERDICT.PASSED,
+            ended_reason: null,
+            turn_count: 4,
+          },
+          {
+            call_execution_id: "trial-attempt-missing",
+            scenario_key: "refund_legacy__t2",
+            scenario_name: "Legacy scenario without attempt",
+            persona_label: "First-time buyer",
+            trial_index: 2,
+            critical: false,
+            state: LIVE_TRIAL_STATE.QUEUED,
+            verdict: null,
+            ended_reason: null,
+            turn_count: 0,
+          },
+        ],
+      });
+
+      expect(
+        within(screen.getByTestId("live-scenario-row-trial-attempt-2")).getByText(
+          "Calm returning customer · Trial 1 · attempt 2 · 3 turns",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("live-scenario-row-trial-attempt-1")).getByText(
+          "Calm returning customer · Trial 1 · 4 turns",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByTestId("live-scenario-row-trial-attempt-missing"),
+        ).getByText("First-time buyer · Trial 2"),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("T16: infrastructure and non-agent failure honesty", () => {

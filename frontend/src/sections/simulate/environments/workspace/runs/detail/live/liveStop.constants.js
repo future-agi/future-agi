@@ -73,11 +73,11 @@ export const LIVE_STOP_COPY = Object.freeze({
   stoppingLabel: "Stopping…",
   stopRequestedLabel: "Stop requested",
   stopFallbackError: "Couldn't stop the run. Try again",
-  cancellingToast: "Cancelling the run",
   confirmTitle: "Stop this run?",
   confirmBody:
-    "The simulation will be cancelled and won't finish. Results it has already produced are kept.",
+    "No new calls start. Calls in progress end; finished ones are kept. You can retry the unfinished ones after.",
   confirmAction: "Stop run",
+  retriedAfterStop: (count) => `${count} retried after the stop`,
   defaultProvider: "the provider",
   historyAriaLabel: "Stop history",
   historySinglePrefix: "Stop history",
@@ -296,6 +296,66 @@ export function formatStopHistoryEntry(stop, index = 0) {
     tip: stopTipOf(stop),
     isWarning,
   };
+}
+
+const parseStopTimestamp = (stop) => {
+  const iso = stop?.requested_at || stop?.confirmed_at || "";
+  if (!iso) return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(iso);
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+};
+
+export function normalizeStopsNewestFirst(stop = null, stops = null) {
+  const rawStops =
+    Array.isArray(stops) && stops.length > 0
+      ? stops.filter(Boolean)
+      : stop
+        ? [stop]
+        : [];
+  if (rawStops.length <= 1) return rawStops;
+  return rawStops
+    .map((item, index) => ({
+      item,
+      index,
+      timestamp: parseStopTimestamp(item),
+    }))
+    .sort((left, right) => {
+      if (right.timestamp !== left.timestamp) {
+        return right.timestamp - left.timestamp;
+      }
+      return left.index - right.index;
+    })
+    .map((entry) => entry.item);
+}
+
+export function formatRunStatusTooltip(run) {
+  if (!run) return "";
+  const rawRetried = run.resume?.retried_count;
+  const retriedCount =
+    typeof rawRetried === "number" &&
+    Number.isFinite(rawRetried) &&
+    rawRetried > 0
+      ? Math.floor(rawRetried)
+      : 0;
+  const orderedStops = normalizeStopsNewestFirst(run.stop, run.stops);
+  const stopTexts = orderedStops
+    .map((stopItem, index) => formatStopHistoryEntry(stopItem, index).text)
+    .filter(Boolean);
+
+  if (retriedCount === 0 && stopTexts.length === 0) {
+    return "";
+  }
+
+  const primaryParts = [
+    retriedCount > 0 ? LIVE_STOP_COPY.retriedAfterStop(retriedCount) : null,
+    stopTexts[0] ?? null,
+  ].filter(Boolean);
+
+  if (stopTexts.length <= 1) {
+    return primaryParts.join(" · ");
+  }
+
+  return [primaryParts.join(" · "), ...stopTexts.slice(1)].join("\n");
 }
 
 export const RUN_STOP_PROP_TYPE = PropTypes.shape({

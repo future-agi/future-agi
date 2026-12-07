@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import * as notistack from "notistack";
 import { alpha } from "@mui/material/styles";
 import {
   Box,
@@ -20,8 +19,7 @@ import {
 } from "src/api/simulate-environments/runCost";
 import { fToNow } from "src/utils/format-time";
 import { dataColor } from "../../runs.constants";
-import { stopTipOf } from "../../runStop";
-import { cancellingRunToastKey } from "./liveStop.constants";
+import { formatRunStatusTooltip } from "./liveStop.constants";
 import RunCostDrawer from "./RunCostDrawer";
 import {
   RUN_COST_COPY,
@@ -69,12 +67,6 @@ function formatUnfinishedSubline(summary) {
   return parts.join(" · ");
 }
 
-/**
- * Finished/settled run results header (F18, D5): derived terminal status chip,
- * pass rate, "X evaluated of Y requested", clickable actuals credits button
- * opening RunCostDrawer, stop history slot (for LV-F9 RunStopHistoryLine),
- * and share slot (for LV-F14).
- */
 export default function RunResultsHeader({
   executionId = null,
   run,
@@ -88,7 +80,7 @@ export default function RunResultsHeader({
   onOpenCost = null,
   shareSlot = null,
   onShare = null,
-  stopHistorySlot = null,
+  reliabilitySlot = null,
   actions = null,
   renderCostDrawer = true,
 }) {
@@ -100,7 +92,7 @@ export default function RunResultsHeader({
   const statusMeta = terminalStatus
     ? TERMINAL_RUN_STATUS_META[terminalStatus]
     : null;
-  const stopTooltip = stopTipOf(run?.stop);
+  const statusTooltip = formatRunStatusTooltip(run);
 
   const summary = useMemo(
     () => deriveResultsSummary(run, trials),
@@ -108,18 +100,6 @@ export default function RunResultsHeader({
   );
 
   const resolvedExecutionId = executionId ?? run?.test_execution_id ?? null;
-
-  useEffect(() => {
-    if (!isTerminal || !resolvedExecutionId) return;
-    const toastKey = cancellingRunToastKey(resolvedExecutionId);
-    if (
-      toastKey &&
-      Object.prototype.hasOwnProperty.call(notistack, "closeSnackbar") &&
-      typeof notistack.closeSnackbar === "function"
-    ) {
-      notistack.closeSnackbar(toastKey);
-    }
-  }, [isTerminal, resolvedExecutionId]);
 
   const shouldFetchCost = Boolean(
     isTerminal && resolvedExecutionId && costProp === undefined,
@@ -175,13 +155,19 @@ export default function RunResultsHeader({
   };
 
   const refetchCost = shouldFetchCost ? () => costQuery.refetch() : undefined;
+  const sublineText = sublineParts.join(" · ");
+  const breakdownTooltip = formatBreakdownTooltip(summary);
+  const evaluatedLabel = formatEvaluatedOfRequested(
+    summary.evaluated,
+    summary.requested,
+  );
 
   return (
     <>
       <Stack
         direction="row"
         alignItems="center"
-        spacing={2}
+        spacing={1.5}
         sx={{
           px: 3,
           py: 1.5,
@@ -196,6 +182,7 @@ export default function RunResultsHeader({
             size="small"
             onClick={onBack}
             aria-label={RUN_COST_COPY.header.backAriaLabel}
+            sx={{ flexShrink: 0 }}
           >
             <Iconify
               icon="solar:alt-arrow-left-linear"
@@ -209,9 +196,9 @@ export default function RunResultsHeader({
           <Stack
             direction="row"
             alignItems="center"
-            spacing={1.25}
-            flexWrap="wrap"
-            useFlexGap
+            spacing={1}
+            data-testid="run-results-primary-line"
+            sx={{ minWidth: 0, flexWrap: "nowrap" }}
           >
             {ordinal != null && (
               <Label
@@ -228,15 +215,27 @@ export default function RunResultsHeader({
 
             <Typography
               noWrap
-              sx={{ typography: "m1", fontWeight: 600, color: "text.primary" }}
+              sx={{
+                typography: "m1",
+                fontWeight: 600,
+                color: "text.primary",
+                flexShrink: 0,
+              }}
             >
               {resolvedRunLabel}
             </Typography>
 
             {statusMeta &&
-              (stopTooltip ? (
-                <Tooltip arrow title={stopTooltip}>
-                  <Box component="span" sx={{ display: "inline-flex" }}>
+              (statusTooltip ? (
+                <Tooltip
+                  arrow
+                  title={statusTooltip}
+                  slotProps={{ tooltip: { sx: { whiteSpace: "pre-line" } } }}
+                >
+                  <Box
+                    component="span"
+                    sx={{ display: "inline-flex", flexShrink: 0 }}
+                  >
                     <StatusBadge
                       status={statusMeta.status}
                       role={statusMeta.role}
@@ -246,39 +245,58 @@ export default function RunResultsHeader({
                   </Box>
                 </Tooltip>
               ) : (
-                <StatusBadge
-                  status={statusMeta.status}
-                  role={statusMeta.role}
-                  label={statusMeta.label}
-                  data-testid="run-results-status-chip"
-                />
+                <Box
+                  component="span"
+                  sx={{ display: "inline-flex", flexShrink: 0 }}
+                >
+                  <StatusBadge
+                    status={statusMeta.status}
+                    role={statusMeta.role}
+                    label={statusMeta.label}
+                    data-testid="run-results-status-chip"
+                  />
+                </Box>
               ))}
 
-            {summary.scored > 0 ? (
-              <Tooltip arrow title={formatBreakdownTooltip(summary)}>
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={`${summary.passRatePct}% ${RUN_COST_COPY.header.passRateSuffix}`}
-                  data-testid="run-results-pass-rate"
-                  sx={{ fontVariantNumeric: "tabular-nums" }}
-                />
-              </Tooltip>
-            ) : (
-              summary.evaluated > 0 && (
-                <Tooltip arrow title={formatBreakdownTooltip(summary)}>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={RUN_COST_COPY.header.noScoredLabel}
-                    data-testid="run-results-pass-rate"
-                  />
-                </Tooltip>
-              )
+            {(summary.scored > 0 || summary.evaluated > 0 || reliabilitySlot) && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.5}
+                sx={{ flexShrink: 0 }}
+              >
+                {summary.scored > 0 ? (
+                  <Tooltip arrow title={breakdownTooltip}>
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={`${summary.passRatePct}% ${RUN_COST_COPY.header.passRateSuffix}`}
+                      data-testid="run-results-pass-rate"
+                      sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
+                    />
+                  </Tooltip>
+                ) : (
+                  summary.evaluated > 0 && (
+                    <Tooltip arrow title={breakdownTooltip}>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={RUN_COST_COPY.header.noScoredLabel}
+                        data-testid="run-results-pass-rate"
+                        sx={{ flexShrink: 0 }}
+                      />
+                    </Tooltip>
+                  )
+                )}
+                {reliabilitySlot}
+              </Stack>
             )}
 
             {summary.requested > 0 && (
-              <Tooltip arrow title={formatBreakdownTooltip(summary)}>
+              <Tooltip
+                arrow
+                title={`${evaluatedLabel} · ${breakdownTooltip}`}
+              >
                 <Typography
                   component="span"
                   noWrap
@@ -288,12 +306,10 @@ export default function RunResultsHeader({
                     color: "text.secondary",
                     fontVariantNumeric: "tabular-nums",
                     cursor: "default",
+                    minWidth: 0,
                   }}
                 >
-                  {formatEvaluatedOfRequested(
-                    summary.evaluated,
-                    summary.requested,
-                  )}
+                  {evaluatedLabel}
                 </Typography>
               </Tooltip>
             )}
@@ -315,6 +331,7 @@ export default function RunResultsHeader({
                     color: "text.secondary",
                     fontVariantNumeric: "tabular-nums",
                     whiteSpace: "nowrap",
+                    flexShrink: 0,
                     cursor: "pointer",
                     borderRadius: 0.5,
                     "&:hover": {
@@ -342,7 +359,11 @@ export default function RunResultsHeader({
                   component="span"
                   noWrap
                   data-testid="run-results-cost-unavailable"
-                  sx={{ typography: "s2", color: "text.subtitle" }}
+                  sx={{
+                    typography: "s2",
+                    color: "text.subtitle",
+                    flexShrink: 0,
+                  }}
                 >
                   {RUN_COST_COPY.header.costUnavailable}
                 </Typography>
@@ -350,24 +371,20 @@ export default function RunResultsHeader({
             )}
           </Stack>
 
-          {sublineParts.length > 0 && (
-            <Typography
-              noWrap
-              data-testid="run-results-subline"
-              sx={{
-                typography: "s3",
-                color: "text.subtitle",
-                mt: 0.375,
-              }}
-            >
-              {sublineParts.join(" · ")}
-            </Typography>
-          )}
-
-          {stopHistorySlot && (
-            <Box data-testid="run-results-stop-history-slot" sx={{ mt: 0.5 }}>
-              {stopHistorySlot}
-            </Box>
+          {sublineText && (
+            <Tooltip arrow placement="bottom-start" title={sublineText}>
+              <Typography
+                noWrap
+                data-testid="run-results-subline"
+                sx={{
+                  typography: "s3",
+                  color: "text.subtitle",
+                  mt: 0.375,
+                }}
+              >
+                {sublineText}
+              </Typography>
+            </Tooltip>
           )}
         </Box>
 
@@ -375,8 +392,11 @@ export default function RunResultsHeader({
           <Stack
             direction="row"
             alignItems="center"
-            spacing={1}
-            sx={{ flexShrink: 0 }}
+            spacing={0.75}
+            sx={{
+              flexShrink: 0,
+              "& .MuiButton-root": { whiteSpace: "nowrap" },
+            }}
           >
             {shareSlot ? (
               <Box
@@ -445,6 +465,9 @@ RunResultsHeader.propTypes = {
     }),
     stop: PropTypes.object,
     stops: PropTypes.arrayOf(PropTypes.object),
+    resume: PropTypes.shape({
+      retried_count: PropTypes.number,
+    }),
   }),
   trials: PropTypes.arrayOf(PropTypes.object),
   envName: PropTypes.string,
@@ -456,7 +479,7 @@ RunResultsHeader.propTypes = {
   onOpenCost: PropTypes.func,
   shareSlot: PropTypes.node,
   onShare: PropTypes.func,
-  stopHistorySlot: PropTypes.node,
+  reliabilitySlot: PropTypes.node,
   actions: PropTypes.node,
   renderCostDrawer: PropTypes.bool,
 };

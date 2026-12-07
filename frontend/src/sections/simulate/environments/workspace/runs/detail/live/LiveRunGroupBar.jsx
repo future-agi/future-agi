@@ -27,7 +27,13 @@ function formatFailureTooltip(member) {
   return message;
 }
 
-function GroupMemberPill({ member, isCurrent, onSelectMember }) {
+function GroupMemberPill({
+  member,
+  isCurrent,
+  groupId,
+  memberCount,
+  onSelectMember,
+}) {
   const failedToStart = isRunGroupMemberFailedToStart(member);
   const isNavigable = !isCurrent && canNavigateToRunGroupMember(member);
   const statusLabel = memberStatusLabelOf(member);
@@ -128,6 +134,7 @@ function GroupMemberPill({ member, isCurrent, onSelectMember }) {
       <Stack
         component={RouterLink}
         to={targetUrl}
+        state={{ groupId, memberCount }}
         direction="row"
         alignItems="center"
         spacing={0.75}
@@ -196,6 +203,8 @@ GroupMemberPill.propTypes = {
     }),
   }).isRequired,
   isCurrent: PropTypes.bool.isRequired,
+  groupId: PropTypes.string,
+  memberCount: PropTypes.number,
   onSelectMember: PropTypes.func,
 };
 
@@ -388,6 +397,8 @@ export default function LiveRunGroupBar({
                 key={`${member.environment_id}-${member.position ?? 0}`}
                 member={syncedMember}
                 isCurrent={isCurrent}
+                groupId={groupId}
+                memberCount={memberCount}
                 onSelectMember={onSelectMember}
               />
             );

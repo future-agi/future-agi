@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { render, screen } from "src/utils/test-utils";
 
 const useRunReliability = vi.fn();
@@ -46,5 +47,22 @@ describe("ReliabilityHeadline", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("2 / 2")).toBeInTheDocument();
     expect(screen.queryByText("Trials passed")).not.toBeInTheDocument();
+  });
+
+  it("folds reliability, 95% range, and inconclusive counts into a single compact tooltip trigger when compact is enabled", async () => {
+    const user = userEvent.setup();
+    serve({ inconclusive: 1, excluded_not_comparable: 2 });
+    render(<ReliabilityHeadline executionId="execution-1" enabled compact />);
+
+    expect(screen.queryByText("Reliability (errors excluded)")).toBeNull();
+    const trigger = screen.getByTestId("reliability-compact-trigger");
+    await user.hover(trigger);
+
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Reliability (errors excluded): 2 / 2");
+    expect(tooltip).toHaveTextContent("pass^2: 1 / 1 scenario");
+    expect(tooltip).toHaveTextContent("95% range: -");
+    expect(tooltip).toHaveTextContent("Inconclusive: 1 trial");
+    expect(tooltip).toHaveTextContent("Not comparable: 2 trials");
   });
 });

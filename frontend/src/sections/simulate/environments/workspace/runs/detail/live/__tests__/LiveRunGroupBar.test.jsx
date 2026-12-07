@@ -489,4 +489,108 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
       expect(currentPill).toHaveTextContent("2 passed");
     });
   });
+
+  it("never overlays Member A counts onto Member B when switching currentExecutionId before Member B live counts arrive", async () => {
+    const memberAId = "exec-member-a";
+    const memberBId = "exec-member-b";
+    const memberAEnvId = "env-member-a";
+    const memberBEnvId = "env-member-b";
+    axiosGetMock.mockResolvedValue({
+      data: {
+        group_id: LIVE_VIEW_IDS.groupId,
+        member_count: 2,
+        members: [
+          {
+            environment_id: memberAEnvId,
+            environment_name: "Customer Support Line",
+            position: 1,
+            run_test_id: "rt-member-a",
+            test_execution_id: memberAId,
+            status: LIVE_RUN_STATUS.RUNNING,
+            counts: {
+              total: 4,
+              queued: 2,
+              running: 1,
+              grading: 0,
+              done: 1,
+              passed: 1,
+              failed: 0,
+              not_scored: 0,
+              interrupted: 0,
+              not_started: 0,
+            },
+            error: null,
+          },
+          {
+            environment_id: memberBEnvId,
+            environment_name: "Returns & Exchanges",
+            position: 2,
+            run_test_id: "rt-member-b",
+            test_execution_id: memberBId,
+            status: LIVE_RUN_STATUS.COMPLETED,
+            counts: {
+              total: 10,
+              queued: 0,
+              running: 0,
+              grading: 0,
+              done: 10,
+              passed: 9,
+              failed: 1,
+              not_scored: 0,
+              interrupted: 0,
+              not_started: 0,
+            },
+            error: null,
+          },
+        ],
+      },
+    });
+    const memberACounts = {
+      total: 4,
+      queued: 1,
+      running: 1,
+      grading: 0,
+      done: 2,
+      passed: 2,
+      failed: 0,
+      not_scored: 0,
+      interrupted: 0,
+      not_started: 0,
+    };
+
+    const { rerender } = renderWithProviders(
+      <LiveRunGroupBar
+        group={GROUP_REF}
+        currentExecutionId={memberAId}
+        currentEnvironmentId={memberAEnvId}
+        currentRunCounts={memberACounts}
+        currentRunStatus={LIVE_RUN_STATUS.RUNNING}
+      />,
+    );
+
+    const memberAPill = await screen.findByTestId(
+      `run-group-member-${memberAEnvId}`,
+    );
+    expect(memberAPill).toHaveAttribute("aria-current", "page");
+    expect(memberAPill).toHaveTextContent("2/4 done");
+
+    // Switch to Member B while Member B's live counts are null (still loading).
+    rerender(
+      <LiveRunGroupBar
+        group={GROUP_REF}
+        currentExecutionId={memberBId}
+        currentEnvironmentId={memberBEnvId}
+        currentRunCounts={null}
+        currentRunStatus={null}
+      />,
+    );
+
+    const memberBPill = await screen.findByTestId(
+      `run-group-member-${memberBEnvId}`,
+    );
+    expect(memberBPill).toHaveAttribute("aria-current", "page");
+    expect(memberBPill).toHaveTextContent("10/10 done");
+    expect(memberBPill).toHaveTextContent("9 passed");
+    expect(memberBPill).not.toHaveTextContent("2/4 done");
+  });
 });

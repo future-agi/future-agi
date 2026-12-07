@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import PropTypes from "prop-types";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
@@ -16,6 +17,11 @@ import {
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
 import { RUN_COST_STATE } from "src/api/simulate-environments/runCost";
+import {
+  RUN_STOP_CONFIRMED_BY,
+  RUN_STOP_KIND,
+  RUN_STOP_STATUS,
+} from "../liveStop.constants";
 import RunResultsHeader from "../RunResultsHeader";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -290,21 +296,73 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     expect(screen.queryByTestId("run-cost-drawer")).toBeNull();
   });
 
-  it("uses neutral Run title fallback when ordinal is missing on failed or stopped runs and renders stopHistorySlot", () => {
+  it("uses neutral Run title fallback when ordinal is missing, keeps strictly 2 lines with no stop history row, and renders compact reliabilitySlot", () => {
     renderHeader(
       {
         run: buildRun({ ordinal: null, status: LIVE_RUN_STATUS.FAILED }),
         cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
-        stopHistorySlot: createElement("div", null, "Stopped by user at 10:16"),
+        reliabilitySlot: createElement(
+          "span",
+          { "data-testid": "compact-reliability-slot" },
+          "i",
+        ),
       },
       queryClient,
     );
 
     expect(screen.getByText("Run")).toBeInTheDocument();
     expect(screen.queryByText("Run complete")).toBeNull();
-    expect(
-      screen.getByTestId("run-results-stop-history-slot"),
-    ).toHaveTextContent("Stopped by user at 10:16");
+    expect(screen.queryByTestId("run-results-stop-history-slot")).toBeNull();
+    expect(screen.queryByTestId("run-stop-history-line")).toBeNull();
+    expect(screen.getByTestId("run-results-primary-line")).toBeInTheDocument();
+    expect(screen.getByTestId("run-results-subline")).toBeInTheDocument();
+    expect(screen.getByTestId("compact-reliability-slot")).toBeInTheDocument();
+  });
+
+  it("puts retried count and full newest-first stop history inside the status chip tooltip with no extra header text", async () => {
+    const user = userEvent.setup();
+    const earlierStop = {
+      status: RUN_STOP_STATUS.UNCONFIRMED,
+      kind: RUN_STOP_KIND.PROVIDER,
+      provider: "Retell",
+      requested_at: "2026-12-04T10:12:00.000Z",
+      confirmed_at: null,
+      confirmed_by: RUN_STOP_CONFIRMED_BY.PROVIDER_CALL_OPEN,
+    };
+    const newestStop = {
+      status: RUN_STOP_STATUS.CONFIRMED,
+      kind: RUN_STOP_KIND.SANDBOX,
+      provider: null,
+      requested_at: "2026-12-04T10:45:00.000Z",
+      confirmed_at: "2026-12-04T10:45:20.000Z",
+      confirmed_by: RUN_STOP_CONFIRMED_BY.SANDBOX_ABSENT,
+    };
+
+    renderHeader(
+      {
+        run: buildRun({
+          status: LIVE_RUN_STATUS.COMPLETED,
+          stop: newestStop,
+          stops: [earlierStop, newestStop],
+          resume: { retried_count: 3 },
+        }),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+      },
+      queryClient,
+    );
+
+    const header = screen.getByTestId("run-results-header");
+    expect(header).not.toHaveTextContent(/retried/i);
+    expect(screen.queryByTestId("run-stop-history-line")).toBeNull();
+
+    await user.hover(screen.getByTestId("run-results-status-chip"));
+    const tooltip = await screen.findByRole("tooltip");
+    const tooltipText = tooltip.textContent || "";
+    expect(tooltipText).toContain("3 retried after the stop · Stopped at");
+    expect(tooltipText.indexOf("sandbox verified gone")).toBeGreaterThan(-1);
+    expect(tooltipText.indexOf("Retell didn't confirm")).toBeGreaterThan(
+      tooltipText.indexOf("sandbox verified gone"),
+    );
   });
 
   it("shows No scored trials instead of 0% passed when all evaluated trials are unmeasured", () => {
