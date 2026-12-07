@@ -257,7 +257,7 @@ def _validate_and_apply_restore(
     child_ids: list[str] = []
     seen_child_ids: set[str] = set()
     recorded_names: dict[str, str] = {}
-    parsed_children: list[tuple[str, int, float | int, dict, str | None]] = []
+    parsed_children: list[tuple[str, int, float, dict, str | None]] = []
     for entry in children_spec:
         if not isinstance(entry, dict):
             raise CompositeVersionNotRestorable(
@@ -296,15 +296,26 @@ def _validate_and_apply_restore(
                 "invalid configuration."
             )
         raw_weight = entry.get("weight")
-        if raw_weight is not None and (
-            isinstance(raw_weight, bool)
-            or not isinstance(raw_weight, (int, float))
-            or not math.isfinite(raw_weight)
-        ):
-            raise CompositeVersionNotRestorable(
-                f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
-                "invalid weight."
-            )
+        if raw_weight is None:
+            weight = 1.0
+        else:
+            if isinstance(raw_weight, bool) or not isinstance(raw_weight, (int, float)):
+                raise CompositeVersionNotRestorable(
+                    f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
+                    "invalid weight."
+                )
+            try:
+                weight = float(raw_weight)
+            except OverflowError:
+                raise CompositeVersionNotRestorable(
+                    f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
+                    "invalid weight."
+                ) from None
+            if not math.isfinite(weight):
+                raise CompositeVersionNotRestorable(
+                    f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
+                    "invalid weight."
+                )
         raw_pinned_version_id = entry.get("pinned_version_id")
         if raw_pinned_version_id is not None and not isinstance(
             raw_pinned_version_id, str
@@ -317,7 +328,7 @@ def _validate_and_apply_restore(
             (
                 cid,
                 order,
-                1.0 if raw_weight is None else raw_weight,
+                weight,
                 raw_config or {},
                 raw_pinned_version_id,
             )
