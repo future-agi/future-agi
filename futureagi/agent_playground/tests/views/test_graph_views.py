@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from django.urls import reverse
 from rest_framework import status
 
@@ -460,6 +461,15 @@ class TestGraphRetrieve:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_retrieve_includes_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ) -> None:
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["max_concurrent_nodes"] == 10
+
 
 # ==================== Graph Update Tests ====================
 
@@ -531,6 +541,69 @@ class TestGraphPartialUpdate:
         response = api_client.patch(url, data=data, format="json")
 
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
+
+    def test_update_max_concurrent_nodes(self, authenticated_client, graph) -> None:
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 25}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["max_concurrent_nodes"] == 25
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 25
+
+    @pytest.mark.parametrize("value", [0, 51])
+    def test_update_max_concurrent_nodes_rejects_out_of_range(
+        self, authenticated_client, graph, value: int
+    ) -> None:
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": value}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "max_concurrent_nodes" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_invalid_max_concurrent_nodes_does_not_save_name(
+        self, authenticated_client, graph
+    ) -> None:
+        original_name = graph.name
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"name": "New", "max_concurrent_nodes": 0}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        graph.refresh_from_db()
+        assert graph.name == original_name
+        assert graph.max_concurrent_nodes == 10
+
+    def test_cannot_update_max_concurrent_nodes_of_other_org_graph(
+        self, api_client, graph, workspace, db
+    ) -> None:
+        other_org = Organization.objects.create(name="Other Org Update")
+        other_user = User.objects.create_user(
+            email="crossorg-update@test.com",
+            password="testpass",
+            name="Cross Org Update User",
+            organization=other_org,
+        )
+        api_client.force_authenticate(user=other_user)
+        api_client.set_organization(other_org)
+
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = api_client.patch(
+            url, data={"max_concurrent_nodes": 3}, format="json"
+        )
+
+        api_client.stop_workspace_injection()
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
 
 
 class TestGraphDirectDetailRoutes:

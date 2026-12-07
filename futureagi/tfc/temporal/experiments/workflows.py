@@ -36,10 +36,11 @@ from temporalio.common import RetryPolicy
 
 # Import types from separate module (no Django imports, safe for sandbox)
 with workflow.unsafe.imports_passed_through():
-    from tfc.temporal.agent_playground.types import ExecuteGraphInput as GraphInput
     from tfc.temporal.agent_playground.types import (
+        MAX_CONCURRENT_NODES_DEFAULT,
         OutputSinkConfig,
     )
+    from tfc.temporal.agent_playground.types import ExecuteGraphInput as GraphInput
     from tfc.temporal.experiments.types import (  # V2 types; Rerun cells types; Stop experiment types; Error eval cells types; Error agent cells types
         AnalyzeDependenciesInput,
         CheckStatusInput,
@@ -744,6 +745,11 @@ class ProcessAgentWorkflow:
         graph_version_id = get_result_field(setup_result, "graph_version_id")
         node_column_mapping = get_result_field(setup_result, "node_column_mapping", {})
         row_ids = get_result_field(setup_result, "row_ids", [])
+        # Results recorded before this field existed lack it (replay, rolling deploy).
+        max_concurrent_nodes = (
+            get_result_field(setup_result, "max_concurrent_nodes")
+            or MAX_CONCURRENT_NODES_DEFAULT
+        )
         total_rows = len(row_ids)
 
         if total_rows == 0:
@@ -784,6 +790,7 @@ class ProcessAgentWorkflow:
                         node_column_mapping=node_column_mapping,
                         task_queue=input.task_queue,
                         experiment_agent_config_id=input.experiment_agent_config_id,
+                        max_concurrent_nodes=max_concurrent_nodes,
                     )
                 )
 
@@ -874,6 +881,7 @@ class ProcessAgentWorkflow:
         experiment_id: str,
         graph_version_id: str,
         node_column_mapping: dict,
+        max_concurrent_nodes: int,
         task_queue: str = "tasks_l",
         experiment_agent_config_id: str = "",
     ) -> str:
@@ -922,6 +930,7 @@ class ProcessAgentWorkflow:
                 graph_execution_id=graph_execution_id,
                 graph_version_id=graph_version_id,
                 input_payload=input_payload,
+                max_concurrent_nodes=max_concurrent_nodes,
                 task_queue=task_queue,
                 node_sink_overrides=node_sink_overrides,
             ),

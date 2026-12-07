@@ -8,6 +8,9 @@ when Temporal validates workflows in its sandbox.
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+# Same value as agent_playground.models.graph.MAX_CONCURRENT_NODES_DEFAULT; this module stays Django-free.
+MAX_CONCURRENT_NODES_DEFAULT = 10
+
 # =============================================================================
 # Output Sink Config
 # =============================================================================
@@ -163,7 +166,7 @@ class ExecuteGraphInput:
     graph_execution_id: str
     graph_version_id: str
     input_payload: dict[str, Any]
-    max_concurrent_nodes: int = 10
+    max_concurrent_nodes: int = MAX_CONCURRENT_NODES_DEFAULT
     task_queue: str = "tasks_l"
     parent_node_execution_id: Optional[str] = None  # Set when executing as module
     # Output sink configuration
@@ -291,6 +294,7 @@ class ExecuteNodeStandaloneOutput:
 
 
 __all__ = [
+    "MAX_CONCURRENT_NODES_DEFAULT",
     # Output sink config
     "OutputSinkConfig",
     # Activity types

@@ -662,3 +662,49 @@ class TestDatasetExecute:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert str(foreign_row.id) in str(response.data)
         mock_execute_rows.assert_not_called()
+
+    def test_execute_dispatches_saved_max_concurrent_nodes(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ) -> None:
+        graph.max_concurrent_nodes = 4
+        graph.save()
+        fake_exec_id = str(uuid.uuid4())
+
+        with patch(
+            "agent_playground.services.dataset_bridge.start_graph_execution",
+            return_value=fake_exec_id,
+        ) as mock_start:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        mock_start.assert_called_once()
+        assert mock_start.call_args.kwargs["max_concurrent_nodes"] == 4
+
+    def test_execute_ignores_request_max_concurrent_nodes(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ) -> None:
+        graph.max_concurrent_nodes = 4
+        graph.save()
+        fake_exec_id = str(uuid.uuid4())
+
+        with patch(
+            "agent_playground.services.dataset_bridge.start_graph_execution",
+            return_value=fake_exec_id,
+        ) as mock_start:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(
+                url, data={"max_concurrent_nodes": 1}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        mock_start.assert_called_once()
+        assert mock_start.call_args.kwargs["max_concurrent_nodes"] == 4

@@ -167,6 +167,7 @@ class TestExecuteRows:
         mock_start.assert_called_once_with(
             graph_version_id=str(graph_version.id),
             input_payload={},
+            max_concurrent_nodes=10,
             task_queue="tasks_l",
         )
 
@@ -260,6 +261,61 @@ class TestExecuteRows:
 
         assert result == [fake_exec_id]
         assert mock_start.call_args[1]["task_queue"] == "agent-playground-test"
+
+    def test_with_rows_uses_graph_max_concurrent_nodes(
+        self,
+        graph,
+        graph_version,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+    ) -> None:
+        graph.max_concurrent_nodes = 4
+        graph.save()
+        port_names = [col.name for col in dataset_columns]
+        fake_exec_id = str(uuid.uuid4())
+
+        with (
+            patch(
+                self.EXPOSED_PORTS_PATH,
+                side_effect=self._mock_exposed_ports(graph_version.id, port_names),
+            ),
+            patch(
+                self.START_EXEC_PATH,
+                return_value=fake_exec_id,
+            ) as mock_start,
+        ):
+            result = execute_rows(graph_version, dataset, row_ids=None)
+
+        assert result == [fake_exec_id]
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 4
+
+    def test_no_rows_no_input_ports_uses_graph_max_concurrent_nodes(
+        self, graph, graph_version, dataset
+    ) -> None:
+        graph.max_concurrent_nodes = 4
+        graph.save()
+        fake_exec_id = str(uuid.uuid4())
+
+        with (
+            patch(
+                self.EXPOSED_PORTS_PATH,
+                side_effect=self._mock_exposed_ports(graph_version.id, []),
+            ),
+            patch(
+                self.START_EXEC_PATH,
+                return_value=fake_exec_id,
+            ) as mock_start,
+        ):
+            result = execute_rows(graph_version, dataset, row_ids=None)
+
+        assert result == [fake_exec_id]
+        mock_start.assert_called_once_with(
+            graph_version_id=str(graph_version.id),
+            input_payload={},
+            max_concurrent_nodes=4,
+            task_queue="tasks_l",
+        )
 
 
 @pytest.mark.unit

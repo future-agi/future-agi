@@ -1,6 +1,11 @@
 from rest_framework import serializers
 
-from agent_playground.models.graph import Graph
+from agent_playground.models.graph import (
+    MAX_CONCURRENT_NODES_HELP,
+    MAX_CONCURRENT_NODES_MAX,
+    MAX_CONCURRENT_NODES_MIN,
+    Graph,
+)
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
@@ -52,6 +57,7 @@ class GraphListSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "is_template",
+            "max_concurrent_nodes",
             "created_at",
             "updated_at",
             "created_by",
@@ -77,6 +83,7 @@ class GraphCreateResponseSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "is_template",
+            "max_concurrent_nodes",
             "created_at",
             "updated_at",
             "created_by",
@@ -106,6 +113,7 @@ class GraphDetailSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "is_template",
+            "max_concurrent_nodes",
             "created_at",
             "updated_at",
             "active_version",
@@ -137,6 +145,12 @@ class GraphUpdateSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, max_length=255)
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
+    )
+    max_concurrent_nodes = serializers.IntegerField(
+        required=False,
+        min_value=MAX_CONCURRENT_NODES_MIN,
+        max_value=MAX_CONCURRENT_NODES_MAX,
+        help_text=MAX_CONCURRENT_NODES_HELP,
     )
 
 

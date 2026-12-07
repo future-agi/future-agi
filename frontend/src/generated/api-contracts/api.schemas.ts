@@ -1828,6 +1828,8 @@ export interface GraphListApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   created_by?: UserBriefApi;
@@ -1962,6 +1964,8 @@ export interface GraphDetailApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly active_version?: string;
@@ -1974,6 +1978,12 @@ export interface GraphUpdateApi {
    */
   name?: string;
   description?: string;
+  /**
+   * How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap.
+   * @minimum 1
+   * @maximum 50
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface CreateNodeConnectionApi {

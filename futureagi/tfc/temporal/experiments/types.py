@@ -337,6 +337,9 @@ class SetupAgentOutput:
     row_ids: List[str]
     status: str
     terminal_column_ids: List[str] = field(default_factory=list)
+    max_concurrent_nodes: int | None = (
+        None  # Graph.max_concurrent_nodes; None on failure
+    )
     error: Optional[str] = None
 
 

@@ -11,6 +11,7 @@ from uuid import UUID
 from channels.db import database_sync_to_async
 from django.utils import timezone
 
+from tfc.temporal.agent_playground.types import MAX_CONCURRENT_NODES_DEFAULT
 from tfc.temporal.common.client import (
     cancel_workflow_async,
     cancel_workflow_sync,
@@ -83,7 +84,7 @@ def _mark_graph_execution_start_failed(
 async def start_graph_execution_async(
     graph_version_id: str,
     input_payload: dict[str, Any],
-    max_concurrent_nodes: int = 10,
+    max_concurrent_nodes: int = MAX_CONCURRENT_NODES_DEFAULT,
     task_queue: str = "tasks_l",
 ) -> str:
     """
@@ -137,7 +138,7 @@ async def start_graph_execution_async(
 def start_graph_execution(
     graph_version_id: str,
     input_payload: dict[str, Any],
-    max_concurrent_nodes: int = 10,
+    max_concurrent_nodes: int = MAX_CONCURRENT_NODES_DEFAULT,
     task_queue: str = "tasks_l",
 ) -> str:
     """
