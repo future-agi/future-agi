@@ -90,7 +90,8 @@ from simulate.services.harness_scenarios import (
     call_actor_entries,
 )
 from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
-from simulate.services.run_reliability_v3 import trial_passes
+from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
+from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
 from simulate.types import ContractCallActor, ContractWorker, worker_enforcement
 
 if TYPE_CHECKING:
@@ -831,7 +832,9 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
     history = _scenario_history(
         {job.environment_id for job in jobs.values() if job.environment_id}
     )
-    trials = trial_passes(executions)
+    specs = live_eval_specs_by_run_test({one.run_test_id for one in executions})
+    trials = trial_passes(executions, specs)
+    scenario_rollups = scenario_summaries(executions, trials, specs)
     # The pass rate the run's own page and compare show, so the agent's pages read the same number.
     from simulate.services.run_results_v3_page import graded_passes
 
@@ -885,6 +888,7 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
                 calls=None,
             ),
             **trials[execution.id],
+            **scenario_rollups[execution.id],
             **graded[execution.id],
             "started_at": _isoformat(execution.started_at),
             "completed_at": _isoformat(execution.completed_at),

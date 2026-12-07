@@ -585,7 +585,7 @@ describe("RunDetail + RunTraceTable + LiveStopBanner + RunCostDrawer integration
       expect.objectContaining({ enabled: false }),
     );
     expect(screen.queryByText("Should not show")).toBeNull();
-    expect(screen.getByText("No calls match that filter")).toBeInTheDocument();
+    expect(screen.getByText("No scenarios match that filter")).toBeInTheDocument();
   });
 
   it("T20: filters >100 finished trials via trial_scope=finished preserving done/unmeasured error receipts while excluding interrupted errors across pages and Select all matching", async () => {
@@ -844,7 +844,7 @@ describe("RunDetail + RunTraceTable + LiveStopBanner + RunCostDrawer integration
       screen.getByRole("checkbox", { name: "Select all calls on this page" }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Select all 101 matching calls" }),
+      screen.getByRole("button", { name: "Select all 101 matching scenarios" }),
     );
     fireEvent.click(screen.getByRole("button", { name: /^Re-run/ }));
     await waitFor(() => {

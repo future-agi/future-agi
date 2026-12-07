@@ -49,7 +49,11 @@ import RunCostSection from "./RunCostSection";
 import { validateRunMaxCredits } from "./runCostValidation";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
-import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
+import {
+  TRIALS_COPY,
+  runsProblem,
+  useMaxRuns,
+} from "../scenarios/trialsLimits";
 import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
@@ -276,8 +280,15 @@ export default function RunDialog({
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
 
+  // No keys reads as the whole suite on the server, so an empty selection asks for no plan.
+  const planWanted = runAll || runIds?.length > 0 || leftOut !== undefined;
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && versionsReady && splitSettled && !scenarioPick.refused,
+    enabled:
+      open &&
+      versionsReady &&
+      planWanted &&
+      splitSettled &&
+      !scenarioPick.refused,
     scenarioKeys: askKeys,
     excludeKeys: askLeftOut,
     split: runSplit,
@@ -390,7 +401,8 @@ export default function RunDialog({
       setSplit(null);
       setAgentFellBack(false);
       setRerun("fellBack");
-    } else if (plan.data || plan.isError) {
+    } else if (plan.data || plan.isError || !planWanted) {
+      // A plan that failed on the server keeps the re-run's versions.
       setRerun(agentFellBack ? "fellBack" : "done");
     }
   }, [
@@ -403,6 +415,7 @@ export default function RunDialog({
     refusedPlan,
     plan.data,
     plan.isError,
+    planWanted,
   ]);
 
   let blocked = null;
@@ -426,6 +439,14 @@ export default function RunDialog({
       effectiveTrials,
       maxRuns,
     );
+  // The server counts the calls (scenarios × trials) and names the cap.
+  const {
+    calls,
+    max_executions: maxCalls,
+    trials: planTrials,
+  } = plan.data ?? {};
+  if (!blocked && calls != null && maxCalls != null && calls > maxCalls)
+    blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   const planReadinessLines = liveViewEnabled
     ? plan.data?.readiness_lines || []
     : [];

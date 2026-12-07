@@ -87,7 +87,7 @@ from simulate.services.run_call_match import ENUM_FILTERS, TEXT_FILTERS
 from simulate.services.run_reliability_v3 import (
     NOT_COMPARABLE,
     build_reliability,
-    comparable_trials,
+    run_ended,
     trial_outcomes,
     trial_pass_from,
 )
@@ -1093,9 +1093,14 @@ def _call_outcome(
     )
 
 
-def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
-    """Just the call verdicts: no scenario, suite-member or job reads for trial counts."""
-    specs = live_eval_specs_by_run_test(run_ids_by_test)
+def trial_calls_queryset(
+    run_ids_by_test: Mapping[Any, list[Any]],
+    specs: Mapping[Any, LiveEvals] | None = None,
+) -> QuerySet:
+    """Just the call verdicts: no scenario, suite-member or job reads for trial counts.
+    ``specs`` is ``live_eval_specs_by_run_test`` of these run tests, when read already."""
+    if specs is None:
+        specs = live_eval_specs_by_run_test(run_ids_by_test)
     run_ids = [run_id for ids in run_ids_by_test.values() for run_id in ids]
     calls = _read_large_json_once(
         CallExecution.objects.filter(test_execution_id__in=run_ids), run_ids
@@ -1813,6 +1818,23 @@ def _actor_facet_values(
     ]
 
 
+def planned_call_actors(summary: Any) -> list[dict[str, Any]]:
+    """The actors a call's ``harness_call_actors.summary`` planned and drew."""
+    return [
+        one
+        for one in (summary if isinstance(summary, list) else [])
+        if isinstance(one, dict)
+        and one.get("actor")
+        and call_actor_delivery(one) != "not_drawn"
+    ]
+
+
+def call_actor_keys(summary: Any) -> list[str]:
+    """The actor facet's keys a call counts under: its planned actors, else none."""
+    keys = [str(one["actor"]) for one in planned_call_actors(summary)]
+    return list(dict.fromkeys(keys)) or [NO_CALL_ACTOR]
+
+
 def _call_actor_facet_python(calls: QuerySet) -> list[CallActorFacetValue]:
     """The actor facet read call by call: the reference the database's aggregate matches."""
     counts: Counter = Counter()
@@ -1824,13 +1846,7 @@ def _call_actor_facet_python(calls: QuerySet) -> list[CallActorFacetValue]:
         .iterator(chunk_size=2000)
     )
     for summary in summaries:
-        planned = [
-            one
-            for one in (summary if isinstance(summary, list) else [])
-            if isinstance(one, dict)
-            and one.get("actor")
-            and call_actor_delivery(one) != "not_drawn"
-        ]
+        planned = planned_call_actors(summary)
         for one in planned:
             key = str(one["actor"])
             counts[key] += 1
@@ -2126,8 +2142,9 @@ def _run_pairs(
 
 
 def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
-    comparable, excluded = comparable_trials(run_calls_queryset(execution))
-    return build_reliability(comparable, execution.trials, excluded)
+    return build_reliability(
+        run_calls_queryset(execution), execution.trials, ended=run_ended(execution)
+    )
 
 
 def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
@@ -2315,8 +2332,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         }
         for sibling in reversed(siblings)
     ]
-    comparable, excluded = comparable_trials(queryset)
-    reliability = build_reliability(comparable, execution.trials, excluded)
+    reliability = build_reliability(
+        queryset, execution.trials, ended=run_ended(execution)
+    )
     run_trials = trial_pass_from(*trial_outcomes(queryset))
     comparison = build_run_comparison(execution, queryset, live_evals=live_evals)
     return {

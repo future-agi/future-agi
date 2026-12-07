@@ -2801,7 +2801,10 @@ class WorkflowTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("jq"), "needs jq")
     def test_the_gate_requires_the_check_whenever_the_shards_ran(self):
         gate = WORKFLOW.split("  backend-tests:\n", 1)[1]
-        script = textwrap.dedent(gate.split("        run: |\n", 1)[1])
+        # The verdict step only: the step after it fails a draft's run.
+        script = textwrap.dedent(
+            gate.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
+        )
         jobs = (
             "plan",
             "test",

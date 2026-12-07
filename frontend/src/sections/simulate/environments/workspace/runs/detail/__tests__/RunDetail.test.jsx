@@ -58,6 +58,15 @@ vi.mock("src/api/simulate-environments/runCalls", async (importOriginal) => {
 });
 
 const enqueueSnackbar = vi.fn();
+// The run's scenario results, which the Run again menu counts.
+let reliability = null;
+vi.mock(
+  "src/api/simulate-environments/runAnalytics",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useRunReliability: () => ({ data: reliability }),
+  }),
+);
 vi.mock("notistack", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -1543,8 +1552,13 @@ describe("RunDetail", () => {
     });
   });
 
-  // Re-running now starts from the calls ticked in the table, so the header
-  // has no whole-run Run again.
+  const runWholeRunAgain = async (user) => {
+    await user.click(screen.getByRole("button", { name: /Run again/ }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Run the whole run again/ }),
+    );
+  };
+
   it("keeps the table's Re-run off while a run is starting", () => {
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
@@ -1556,29 +1570,46 @@ describe("RunDetail", () => {
     expect(screen.getByText("rerun-off:Starting the run…")).toBeInTheDocument();
   });
 
-  it("renders a compact Run again dropdown on finished non-check runs", async () => {
-    stubTickable = true;
+  it("re-runs the run's failed or flaky scenarios, marked as a re-run of this run", async () => {
     const user = userEvent.setup();
+    const onStartRun = vi.fn();
+    reliability = {
+      rows: [
+        { scenario_key: "scenario-a", verdict: "failed" },
+        { scenario_key: "scenario-b", verdict: "flaky" },
+        { scenario_key: "scenario-c", verdict: "failed" },
+      ],
+    };
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
       stats: STATS,
       isLoading: false,
     });
-    renderDetail({ onStartRun: vi.fn() });
+    renderDetail({ onStartRun });
 
     await user.click(screen.getByRole("button", { name: /Run again/ }));
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run failed/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run flaky/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run all/ }),
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /Re-run 2 failed/ }));
+    expect(onStartRun).toHaveBeenLastCalledWith(
+      ["scenario-a", "scenario-c"],
+      3,
+      expect.objectContaining({
+        rerun: { sourceRunId: "ex1", only: "failed" },
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Run again/ }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Re-run 1 flaky · 5 trials/ }),
+    );
+    expect(onStartRun).toHaveBeenLastCalledWith(
+      ["scenario-b"],
+      5,
+      expect.objectContaining({ rerun: { sourceRunId: "ex1", only: "flaky" } }),
+    );
+    reliability = null;
   });
 
-  it("re-runs the whole run from the Run again dropdown when no call can be ticked", async () => {
+  it("re-runs the whole run from the header", async () => {
     stubTickable = false;
     const user = userEvent.setup();
     const onStartRun = vi.fn();
@@ -1589,11 +1620,7 @@ describe("RunDetail", () => {
     });
     renderDetail({ onStartRun });
 
-    await user.click(screen.getByRole("button", { name: /Run again/ }));
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run failed/ }),
-    ).toHaveAttribute("aria-disabled", "true");
-    await user.click(screen.getByRole("menuitem", { name: /Re-run all/ }));
+    await runWholeRunAgain(user);
     expect(onStartRun).toHaveBeenCalledWith(["scenario-a", "scenario-b"], 3, {
       initialPicks: {
         agent: undefined,
@@ -1620,8 +1647,7 @@ describe("RunDetail", () => {
     });
     renderDetail({ onStartRun });
 
-    await user.click(screen.getByRole("button", { name: /Run again/ }));
-    await user.click(screen.getByRole("menuitem", { name: /Re-run all/ }));
+    await runWholeRunAgain(user);
     expect(onStartRun).toHaveBeenCalledWith(["scenario-a", "scenario-b"], 3, {
       initialPicks: { agent: "a4", environment: "e1", suite: "s2" },
     });
@@ -1645,8 +1671,7 @@ describe("RunDetail", () => {
     });
     renderDetail({ onStartRun });
 
-    await user.click(screen.getByRole("button", { name: /Run again/ }));
-    await user.click(screen.getByRole("menuitem", { name: /Re-run all/ }));
+    await runWholeRunAgain(user);
     expect(onStartRun.mock.calls[0][2].initialPicks).toMatchObject({
       environment: "e1",
       suite: "s2",

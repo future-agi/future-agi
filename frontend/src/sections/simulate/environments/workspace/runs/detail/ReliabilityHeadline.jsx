@@ -5,37 +5,12 @@ import Iconify from "src/components/iconify";
 import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 
 // Below this many scenarios the backend withholds the range; rates read as more
-// certain than they are, so the header falls back to raw counts.
+// certain than they are, so the compact tooltip falls back to raw counts.
 const MIN_INTERVAL_SCENARIOS = 10;
 
 const percent = (value) => `${Math.round(value)}%`;
 
-function Stat({ label, value, help }) {
-  return (
-    <Tooltip arrow title={help}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
-          {label}
-        </Typography>
-        <Typography
-          noWrap
-          sx={{
-            typography: "s2",
-            fontWeight: 500,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {value}
-        </Typography>
-      </Box>
-    </Tooltip>
-  );
-}
-Stat.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.string.isRequired,
-  help: PropTypes.string.isRequired,
-};
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function buildReliabilityStats(reliability) {
   if (reliability?.pass_hat_1 == null) return [];
@@ -105,7 +80,7 @@ function buildReliabilityStats(reliability) {
     stats.push({
       key: "inconclusive",
       label: "Inconclusive",
-      value: `${reliability.inconclusive} trial${reliability.inconclusive === 1 ? "" : "s"}`,
+      value: plural(reliability.inconclusive, "trial"),
       help: "Infra, simulator or missing-evidence results. They say nothing about the agent, so they are left out of the reliability rates.",
     });
   }
@@ -114,7 +89,7 @@ function buildReliabilityStats(reliability) {
     stats.push({
       key: "not-comparable",
       label: "Not comparable",
-      value: `${reliability.excluded_not_comparable} trial${reliability.excluded_not_comparable === 1 ? "" : "s"}`,
+      value: plural(reliability.excluded_not_comparable, "trial"),
       help: "Did not start from the seeded records, so they cannot show whether results repeat. They are left out of pass^1, pass^k and the range.",
     });
   }
@@ -122,19 +97,71 @@ function buildReliabilityStats(reliability) {
   return stats;
 }
 
-/** pass^1, pass^k and the pass^1 95% range for a finished run. */
+// The pass rate's hover: the counts behind it, the conversations', then the
+// reliability figures (pass^1, pass^k, the range) and what they leave out.
+function PassedHelp({ reliability }) {
+  const counts = reliability.scenario_result_counts;
+  // The server can leave `k` null and send the trial count as `trials`.
+  const k = reliability.k ?? reliability.trials ?? 1;
+  const interval = reliability.pass_rate_interval;
+  const figures = [
+    reliability.pass_hat_1 != null &&
+      `pass^1 ${percent(reliability.pass_hat_1)}`,
+    k > 1 &&
+      reliability.pass_hat_k != null &&
+      `pass^${k} ${percent(reliability.pass_hat_k)}`,
+    interval &&
+      `95% range ${percent(interval.low)} to ${percent(interval.high)}`,
+  ].filter(Boolean);
+  const left = [
+    reliability.inconclusive > 0 &&
+      `${plural(reliability.inconclusive, "trial")} inconclusive`,
+    reliability.excluded_not_comparable > 0 &&
+      `${plural(reliability.excluded_not_comparable, "trial")} not comparable`,
+  ].filter(Boolean);
+  const rest = [
+    k > 1 && counts.failed && `${counts.failed} failed`,
+    counts.flaky && `${counts.flaky} flaky`,
+    counts.not_scored && `${counts.not_scored} not scored`,
+  ].filter(Boolean);
+  return (
+    <Stack spacing={0.25}>
+      <span>
+        {k > 1
+          ? `${counts.passed ?? 0} of ${counts.scored ?? 0} passed all ${k} trials`
+          : `${counts.passed ?? 0} passed · ${counts.failed ?? 0} failed of ${counts.scored ?? 0} scored`}
+      </span>
+      {rest.length > 0 && <span>{rest.join(" · ")}</span>}
+      {k > 1 &&
+        reliability.trials_evaluated > 0 &&
+        reliability.trials_passed != null && (
+          <span>{`${percent((reliability.trials_passed / reliability.trials_evaluated) * 100)} of conversations passed`}</span>
+        )}
+      {figures.length > 0 && <span>{figures.join(" · ")}</span>}
+      {left.length > 0 && (
+        <span>{`Left out of these: ${left.join(" · ")}`}</span>
+      )}
+    </Stack>
+  );
+}
+PassedHelp.propTypes = { reliability: PropTypes.object.isRequired };
+
+/**
+ * The run's pass summary and reliability details: a neutral pass-rate chip by
+ * default, or a compact info-circle tooltip trigger inside Live View's header.
+ */
 export default function ReliabilityHeadline({
   executionId,
   enabled,
   compact = false,
 }) {
   const { data: reliability } = useRunReliability(executionId, { enabled });
-  if (!enabled || reliability?.pass_hat_1 == null) return null;
-
-  const stats = buildReliabilityStats(reliability);
-  if (stats.length === 0) return null;
+  if (!enabled || !reliability) return null;
 
   if (compact) {
+    const stats = buildReliabilityStats(reliability);
+    if (stats.length === 0) return null;
+
     const tooltipContent = (
       <Stack spacing={0.75} sx={{ py: 0.25 }}>
         {stats.map((stat) => (
@@ -196,22 +223,45 @@ export default function ReliabilityHeadline({
     );
   }
 
+  const counts = reliability.scenario_result_counts;
+  if (!counts) return null;
+  const scored = counts.scored > 0 && reliability.scenario_pass_rate != null;
+
   return (
-    <Stack
-      direction="row"
-      spacing={2.5}
-      alignItems="center"
-      sx={{ flexShrink: 0, minWidth: 0 }}
+    <Tooltip
+      arrow
+      title={scored ? <PassedHelp reliability={reliability} /> : ""}
+      disableHoverListener={!scored}
+      disableFocusListener={!scored}
     >
-      {stats.map((stat) => (
-        <Stat
-          key={stat.key}
-          label={stat.label}
-          value={stat.value}
-          help={stat.help}
-        />
-      ))}
-    </Stack>
+      <Typography
+        noWrap
+        tabIndex={scored ? 0 : undefined}
+        sx={{
+          px: 0.75,
+          height: 22,
+          display: "inline-flex",
+          alignItems: "center",
+          flexShrink: 0,
+          borderRadius: 0.5,
+          border: "1px solid",
+          borderColor: "divider",
+          typography: "s3",
+          fontWeight: "fontWeightSemiBold",
+          color: "text.primary",
+          fontVariantNumeric: "tabular-nums",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+            outlineOffset: 2,
+          },
+        }}
+      >
+        {scored
+          ? `${percent(reliability.scenario_pass_rate)} passed`
+          : "Nothing scored"}
+      </Typography>
+    </Tooltip>
   );
 }
 ReliabilityHeadline.propTypes = {

@@ -18,6 +18,7 @@ import {
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
 
+import { flakyTrialsOf } from "../../scenarios/trialsLimits";
 import RetryInterruptedDialog from "./RetryInterruptedDialog";
 import { RELIABILITY_VERDICT, RUN_AGAIN_COPY } from "./runAgain.constants";
 
@@ -34,7 +35,7 @@ interface ReliabilityData {
 }
 
 export interface RunResumeSummary {
-  resumable: boolean;
+  resumable?: boolean;
   finished?: number | null;
   unfinished?: number | null;
   history?: Array<{ at: string; by?: string | null; calls?: number }>;
@@ -43,6 +44,7 @@ export interface RunResumeSummary {
 export interface RunAgainMenuProps {
   executionId: string;
   canRun: boolean;
+  finished?: boolean;
   runStarting?: boolean;
   hasTickableCalls?: boolean | null;
   trials?: number;
@@ -52,6 +54,11 @@ export interface RunAgainMenuProps {
   interruptedCount?: number | null;
   notStartedCount?: number | null;
   onReevaluate?: () => void;
+  onRerun?: (
+    only: "failed" | "flaky",
+    trials: number,
+    keys: string[],
+  ) => void;
   onStartRun?: (keys: string[] | undefined, trials: number) => void;
   onStartRunWithCurrentVersions?: (
     keys: string[] | undefined,
@@ -59,9 +66,21 @@ export interface RunAgainMenuProps {
   ) => void;
 }
 
+// MenuItem gives its icon a 36px box, which beats an sx on the icon; set it from the item.
+const multiTrialItemSx = { "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 } };
+const multiTrialItemText = {
+  primaryTypographyProps: { typography: "s2", fontWeight: 500 },
+  secondaryTypographyProps: {
+    typography: "s3",
+    color: "text.tertiary",
+    sx: { whiteSpace: "normal" },
+  },
+};
+
 export default function RunAgainMenu({
   executionId,
   canRun,
+  finished = true,
   runStarting = false,
   hasTickableCalls = null,
   trials = 1,
@@ -71,6 +90,7 @@ export default function RunAgainMenu({
   interruptedCount = null,
   notStartedCount = null,
   onReevaluate,
+  onRerun,
   onStartRun,
   onStartRunWithCurrentVersions,
 }: RunAgainMenuProps) {
@@ -83,7 +103,7 @@ export default function RunAgainMenu({
   );
 
   const { data } = useRunReliability(executionId, {
-    enabled: Boolean(executionId),
+    enabled: Boolean(executionId) && finished,
   });
   const reliability = data as ReliabilityData | undefined;
   const rows =
@@ -116,6 +136,7 @@ export default function RunAgainMenu({
     : typeof reliability?.flaky === "number"
       ? reliability.flaky
       : 0;
+  const flakyTrials = flakyTrialsOf(trials);
 
   const untickable = hasTickableCalls === false;
   const failedDisabled = untickable || failedCount === 0;
@@ -147,9 +168,13 @@ export default function RunAgainMenu({
 
   const handleRerunFailed = async () => {
     close();
-    if (!onStartRun) return;
+    if (!onStartRun && !onRerun) return;
     if (failedKeys.length > 0) {
-      onStartRun(failedKeys, trials);
+      if (onRerun) {
+        onRerun(RELIABILITY_VERDICT.FAILED, trials, failedKeys);
+      } else {
+        onStartRun?.(failedKeys, trials);
+      }
       return;
     }
     setResolving(true);
@@ -162,7 +187,11 @@ export default function RunAgainMenu({
         enqueueSnackbar(RUN_AGAIN_COPY.noFailedToast, { variant: "info" });
         return;
       }
-      onStartRun(keys, trials);
+      if (onRerun) {
+        onRerun(RELIABILITY_VERDICT.FAILED, trials, keys);
+      } else {
+        onStartRun?.(keys, trials);
+      }
     } catch {
       enqueueSnackbar(RUN_AGAIN_COPY.failedReadErrorToast, {
         variant: "error",
@@ -174,8 +203,12 @@ export default function RunAgainMenu({
 
   const handleRerunFlaky = () => {
     close();
-    if (!onStartRun || !flakyKeys.length) return;
-    onStartRun(flakyKeys, trials);
+    if (!flakyKeys.length) return;
+    if (onRerun) {
+      onRerun(RELIABILITY_VERDICT.FLAKY, flakyTrials, flakyKeys);
+    } else {
+      onStartRun?.(flakyKeys, trials);
+    }
   };
 
   const handleReevaluate = () => {
@@ -200,6 +233,69 @@ export default function RunAgainMenu({
     close();
     setRetryDialogOpen(true);
   };
+
+  // Standard multi-trials menu when Live View is off and the parent wires onRerun.
+  if (!liveViewAllowed && onRerun) {
+    return (
+      <>
+        <Button
+          variant="outlined"
+          size="small"
+          disabled={!canRun || !finished || runStarting || resolving}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          onClick={(event) => setAnchor(event.currentTarget)}
+        >
+          {RUN_AGAIN_COPY.buttonLabel}
+        </Button>
+        <Menu
+          open={Boolean(anchor)}
+          anchorEl={anchor}
+          onClose={close}
+          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+          transformOrigin={{ vertical: "top", horizontal: "right" }}
+          slotProps={{ paper: { sx: { mt: 0.5, width: 340 } } }}
+        >
+          {failedKeys.length > 0 && (
+            <MenuItem sx={multiTrialItemSx} onClick={handleRerunFailed}>
+              <ListItemIcon>
+                <Iconify icon="solar:restart-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...multiTrialItemText}
+                primary={`Re-run ${failedKeys.length} failed`}
+                secondary="Only the scenarios that failed"
+              />
+            </MenuItem>
+          )}
+          {flakyKeys.length > 0 && (
+            <MenuItem sx={multiTrialItemSx} onClick={handleRerunFlaky}>
+              <ListItemIcon>
+                <Iconify icon="solar:shuffle-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...multiTrialItemText}
+                primary={`Re-run ${flakyKeys.length} flaky · ${flakyTrials} trials`}
+                secondary="More trials, so each settles as passed or failed"
+              />
+            </MenuItem>
+          )}
+          <MenuItem sx={multiTrialItemSx} onClick={handleRerunAll}>
+            <ListItemIcon>
+              <Iconify icon="solar:play-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText
+              {...multiTrialItemText}
+              primary="Run the whole run again"
+              secondary="Every scenario, on the versions this run used"
+            />
+          </MenuItem>
+        </Menu>
+      </>
+    );
+  }
 
   const failedLabel = RUN_AGAIN_COPY.failedLabel(failedCount);
   const flakyLabel = RUN_AGAIN_COPY.flakyLabel(flakyCount);
@@ -333,7 +429,7 @@ export default function RunAgainMenu({
       <Button
         variant="outlined"
         size="small"
-        disabled={!canRun || runStarting || resolving}
+        disabled={!canRun || !finished || runStarting || resolving}
         aria-haspopup="menu"
         aria-expanded={Boolean(anchor)}
         startIcon={<Iconify icon="solar:refresh-linear" width={15} />}

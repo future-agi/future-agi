@@ -894,6 +894,9 @@ export const LIVE_VIEW_FIXTURES = {
     runnable: true,
     blocked_code: null,
     held_back: 0,
+    trials: 2,
+    calls: 104,
+    max_executions: 200,
     conversations: 104,
     readiness_lines: [
       {

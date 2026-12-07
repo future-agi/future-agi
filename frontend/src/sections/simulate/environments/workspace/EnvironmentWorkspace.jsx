@@ -346,6 +346,7 @@ export default function EnvironmentWorkspace() {
       split,
       exclude,
       maxCredits,
+      rerun,
       targetEnvId,
       targetScope,
       unscorableKeys,
@@ -361,7 +362,7 @@ export default function EnvironmentWorkspace() {
         // keys: the server runs the split's.
         const leftOut = new Set(exclude || []);
         const scenarioIds =
-          ids === undefined && !split && dispatchUnscorable.size
+          ids === undefined && !split && !rerun && dispatchUnscorable.size
             ? (
                 await resolveScenarioSelection(dispatchEnvId, {
                   mode: "all",
@@ -386,6 +387,7 @@ export default function EnvironmentWorkspace() {
           split ?? null,
           excludeIds ?? null,
           maxCredits ?? null,
+          rerun ?? null,
         ]);
         if (pendingSubmission.current?.selection !== selection) {
           pendingSubmission.current = {
@@ -405,6 +407,7 @@ export default function EnvironmentWorkspace() {
           split,
           excludeIds,
           maxCredits,
+          rerun,
         );
         if (
           (liveViewAtDispatch ?? liveViewEnabled) &&
@@ -581,7 +584,7 @@ export default function EnvironmentWorkspace() {
   const startRun = (
     ids,
     trials = 1,
-    { initialPicks, seed, exclude, maxCredits } = {},
+    { initialPicks, seed, exclude, maxCredits, rerun } = {},
   ) => {
     if (submitUnconfirmed || runPendingForCurrent) return;
     const effectiveTrials = lockedRepeats ?? trials;
@@ -600,11 +603,19 @@ export default function EnvironmentWorkspace() {
         initialPicks,
         seed,
         maxCredits,
+        rerun,
         request: runRequests.current,
       });
       return;
     }
-    dispatchRun({ ids, trials: effectiveTrials, seed, exclude, maxCredits });
+    dispatchRun({
+      ids,
+      trials: effectiveTrials,
+      seed,
+      exclude,
+      maxCredits,
+      rerun,
+    });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
   const startRunFromTab = (ids, trials, options = {}) => {
@@ -740,6 +751,7 @@ export default function EnvironmentWorkspace() {
           seed,
           split,
           maxCredits,
+          rerun: runDialog.rerun,
         })
       }
       submitting={runPendingForCurrent}

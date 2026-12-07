@@ -1297,6 +1297,9 @@ class TestRunPlan:
                 "runnable",
                 "blocked_code",
                 "held_back",
+                "trials",
+                "calls",
+                "max_executions",
                 "cost",
             )
         } == {
@@ -1322,6 +1325,9 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 1000,
             "cost": {
                 "available": False,
                 "reason": "billing_off",
@@ -1400,6 +1406,9 @@ class TestRunPlan:
                 "runnable",
                 "blocked_code",
                 "held_back",
+                "trials",
+                "calls",
+                "max_executions",
                 "cost",
             )
         } == {
@@ -1416,6 +1425,9 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 1000,
             "cost": {
                 "available": False,
                 "reason": "billing_off",

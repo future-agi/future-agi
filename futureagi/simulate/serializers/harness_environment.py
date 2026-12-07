@@ -65,7 +65,10 @@ from simulate.serializers.requests.run_test_evals import (
     EvalConfigUpdateRequestSerializer,
 )
 from simulate.serializers.response.run_test import RunVersionLabelSerializer
-from simulate.serializers.trial_pass import TrialPassFieldsSerializer
+from simulate.serializers.trial_pass import (
+    ScenarioSummaryFieldsSerializer,
+    TrialPassFieldsSerializer,
+)
 from simulate.types import (
     LifecycleState,
     UnprovedNext,
@@ -241,7 +244,9 @@ class RunEnvironmentRefSerializer(serializers.Serializer):
 
 
 class HarnessRunSummarySerializer(
-    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
 ):
     kind = serializers.ChoiceField(choices=(RUN_KIND_ENVIRONMENT, RUN_KIND_SIMULATE))
     test_execution_id = serializers.UUIDField()
@@ -3668,6 +3673,13 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         many=True,
         required=False,
         help_text="Actionable preflight blockers surfaced with optional inline field repair metadata.",
+    )
+    trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
+    calls = serializers.IntegerField(
+        help_text="The calls the run would make: selected scenarios × trials."
+    )
+    max_executions = serializers.IntegerField(
+        help_text="The most calls one run may make; a larger run is refused."
     )
     # List-rate credit estimate from earlier runs of this environment, or why unavailable.
     cost = HarnessRunCostEstimateSerializer()
