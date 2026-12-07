@@ -38,10 +38,17 @@ permissions:
 
 concurrency:
   # One active run per pull request: a newer push cancels the older run.
+  # A re-run of a pull request run (attempt 2 or later) gets its own group,
+  # keyed by its run ID, and never cancels: otherwise re-running an older run
+  # would join the pull request's group and cancel the run for the current
+  # head, leaving that head without a passing Frontend Develop Pass. Only one
+  # attempt of a run is active at a time, so a group per run never queues
+  # behind another run, and a newer push does not cancel the re-run either.
   # Independent push, scheduled and manual runs do not cancel one another.
-  # Merge-group runs are grouped by the group head SHA and never cancel one another.
-  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.event.merge_group.head_sha || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Merge-group runs, re-runs included, are grouped by the group head SHA and
+  # never cancel one another.
+  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 jobs:
   changes:
@@ -172,9 +179,17 @@ jobs:
           # Backend Tests Pass) is the authority on a real double leaf. Each
           # read is stopped after 150 seconds so a slow read cannot hold the
           # job, and the time the reads took is logged.
+          # git archive leaves out every path marked export-ignore in
+          # .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
+          attributes=$(git rev-parse --git-path info/attributes)
           mkdir "$RUNNER_TEMP/candidate"
           status=0; started=$SECONDS
           timeout 150 git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" &&
+            mkdir -p "${attributes%/*}" && echo '* -export-ignore -export-subst' >> "$attributes" &&
             timeout 150 git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' \
               > "$RUNNER_TEMP/candidate.tar" &&
             tar -x -C "$RUNNER_TEMP/candidate" -f "$RUNNER_TEMP/candidate.tar" ||

@@ -5,7 +5,6 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1463,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -3703,6 +3702,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
           500: {
+            $ref: "#/definitions/AgentPlaygroundErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
           default: {
@@ -47971,7 +47973,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            409: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             500: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
+            503: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
             default: {
@@ -60464,40 +60472,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    "/tracer/why/change-points/": {
-      post: {
-        operationId: "tracer_why_change-points_create",
-        runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
-        requestBody: {
-          $ref: "#/definitions/WhyChangePointsRequest",
-        },
-        queryParameters: {},
-        responses: {
-          200: {
-            $ref: "#/definitions/WhyChangePointsResponse",
-          },
-          400: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          402: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          403: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          404: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          503: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
     "/tracer/why/events/": {
       get: {
         operationId: "tracer_why_events_list",
@@ -60537,40 +60511,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyEventsResponse",
-          },
-          400: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          402: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          403: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          404: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          503: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/tracer/why/series/": {
-      post: {
-        operationId: "tracer_why_series_create",
-        runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
-        requestBody: {
-          $ref: "#/definitions/WhySeriesRequest",
-        },
-        queryParameters: {},
-        responses: {
-          200: {
-            $ref: "#/definitions/WhySeriesResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -67227,6 +67167,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "linked_agent",
         "agent_editable",
         "diagnosis",
+        "rca_fix",
         "fit_warnings",
       ],
       type: "object",
@@ -67271,6 +67212,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         diagnosis: {
           $ref: "#/definitions/AgentFixIssueDiagnosis",
+        },
+        rca_fix: {
+          title: "Rca fix",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         fit_warnings: {
           type: "array",
@@ -118983,6 +118930,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
       },
     },
     TraceToGraphResponse: {
@@ -122177,51 +122129,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyChangePointsRequest: {
-      required: ["points"],
-      type: "object",
-      properties: {
-        points: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhyPoint",
-          },
-        },
-        min_effect: {
-          title: "Min effect",
-          type: "number",
-          default: 0,
-          minimum: 0,
-        },
-        max_breaks: {
-          title: "Max breaks",
-          type: "integer",
-          default: 3,
-          maximum: 3,
-          minimum: 1,
-        },
-        baseline: {
-          title: "Baseline",
-          type: "string",
-          enum: ["same_weekday_4w"],
-          default: "same_weekday_4w",
-        },
-      },
-    },
-    WhyChangePointsResponse: {
-      required: ["result"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "boolean",
-          default: true,
-        },
-        result: {
-          $ref: "#/definitions/WhyChangePointsResult",
-        },
-      },
-    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -122233,50 +122140,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyEventsResult",
-        },
-      },
-    },
-    WhySeriesRequest: {
-      required: ["project_id", "metric", "start", "end"],
-      type: "object",
-      properties: {
-        project_id: {
-          title: "Project id",
-          type: "string",
-          format: "uuid",
-        },
-        metric: {
-          $ref: "#/definitions/WhyMetric",
-        },
-        start: {
-          title: "Start",
-          type: "string",
-          format: "date-time",
-        },
-        end: {
-          title: "End",
-          type: "string",
-          format: "date-time",
-        },
-        bucket: {
-          title: "Bucket",
-          type: "string",
-          enum: ["hour", "day"],
-          default: "hour",
-        },
-      },
-    },
-    WhySeriesResponse: {
-      required: ["result"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "boolean",
-          default: true,
-        },
-        result: {
-          $ref: "#/definitions/WhySeriesResult",
         },
       },
     },
@@ -157000,6 +156863,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
+        },
       },
     },
     SDKSimulationMetricsResult: {
@@ -157187,6 +157054,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Eval explanation summary status",
           type: "string",
           "x-nullable": true,
+        },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
         },
         total_pages: {
           title: "Total pages",
@@ -170488,50 +170359,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyPoint: {
-      required: ["t", "value", "n"],
-      type: "object",
-      properties: {
-        t: {
-          title: "T",
-          type: "string",
-          format: "date-time",
-        },
-        value: {
-          title: "Value",
-          type: "number",
-          maximum: 1000000000000,
-          minimum: -1000000000000,
-        },
-        n: {
-          title: "N",
-          type: "integer",
-          minimum: 0,
-        },
-      },
-    },
-    WhyChangePointsResult: {
-      required: ["onset", "segments", "normal_band", "is_noise"],
-      type: "object",
-      properties: {
-        onset: {
-          $ref: "#/definitions/WhyOnset",
-        },
-        segments: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhySegment",
-          },
-        },
-        normal_band: {
-          $ref: "#/definitions/WhyBand",
-        },
-        is_noise: {
-          title: "Is noise",
-          type: "boolean",
-        },
-      },
-    },
     WhyEventsResult: {
       required: ["sources", "events"],
       type: "object",
@@ -170547,40 +170374,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/WhyEvent",
           },
-        },
-      },
-    },
-    WhyMetric: {
-      required: ["type", "id"],
-      type: "object",
-      properties: {
-        type: {
-          title: "Type",
-          type: "string",
-          enum: ["system_metric", "eval_metric"],
-        },
-        id: {
-          title: "Id",
-          type: "string",
-          maxLength: 64,
-          minLength: 1,
-        },
-      },
-    },
-    WhySeriesResult: {
-      required: ["points", "unit"],
-      type: "object",
-      properties: {
-        points: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhyPoint",
-          },
-        },
-        unit: {
-          title: "Unit",
-          type: "string",
-          minLength: 1,
         },
       },
     },
@@ -195788,80 +195581,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
-        },
-      },
-    },
-    WhyBand: {
-      required: ["lo", "hi", "method"],
-      type: "object",
-      properties: {
-        lo: {
-          title: "Lo",
-          type: "number",
-          "x-nullable": true,
-        },
-        hi: {
-          title: "Hi",
-          type: "number",
-          "x-nullable": true,
-        },
-        method: {
-          title: "Method",
-          type: "string",
-          enum: ["same_weekday_4w", "before_change", "none"],
-        },
-      },
-    },
-    WhyOnset: {
-      required: ["t", "direction", "delta", "p"],
-      type: "object",
-      properties: {
-        t: {
-          title: "T",
-          type: "string",
-          format: "date-time",
-        },
-        direction: {
-          title: "Direction",
-          type: "string",
-          enum: ["up", "down"],
-        },
-        delta: {
-          title: "Delta",
-          type: "number",
-        },
-        p: {
-          title: "P",
-          type: "number",
-        },
-      },
-      "x-nullable": true,
-    },
-    WhySegment: {
-      required: ["start", "end", "mean", "ci_lo", "ci_hi"],
-      type: "object",
-      properties: {
-        start: {
-          title: "Start",
-          type: "string",
-          format: "date-time",
-        },
-        end: {
-          title: "End",
-          type: "string",
-          format: "date-time",
-        },
-        mean: {
-          title: "Mean",
-          type: "number",
-        },
-        ci_lo: {
-          title: "Ci lo",
-          type: "number",
-        },
-        ci_hi: {
-          title: "Ci hi",
-          type: "number",
         },
       },
     },
