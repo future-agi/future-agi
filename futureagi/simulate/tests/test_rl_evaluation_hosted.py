@@ -366,14 +366,23 @@ def test_another_organizations_evaluation_is_not_found(trainer, chat_agent, star
     "headers, status, code",
     [
         ({}, 401, "not_authenticated"),
-        ({"HTTP_X_API_KEY": "nope", "HTTP_X_SECRET_KEY": "nope"}, 401, "authentication_failed"),
+        (
+            {"HTTP_X_API_KEY": "nope", "HTTP_X_SECRET_KEY": "nope"},
+            401,
+            "authentication_failed",
+        ),
     ],
 )
-def test_a_missing_or_wrong_key_gets_the_same_error_body_as_every_refusal(db, headers, status, code):
+def test_a_missing_or_wrong_key_gets_the_same_error_body_as_every_refusal(
+    db, headers, status, code
+):
     from django.test import Client
 
     response = Client().post(
-        f"{BASE}/evaluations", json.dumps({}), content_type="application/json", **headers
+        f"{BASE}/evaluations",
+        json.dumps({}),
+        content_type="application/json",
+        **headers,
     )
 
     assert response.status_code == status

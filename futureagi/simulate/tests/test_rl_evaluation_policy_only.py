@@ -133,10 +133,14 @@ class _Checkpoint:
             self.preflights += 1
             # The check reads the status only: streamed, and no body to read.
             assert kwargs.get("stream") is True
-            if isinstance(self.preflight, type) and issubclass(self.preflight, Exception):
+            if isinstance(self.preflight, type) and issubclass(
+                self.preflight, Exception
+            ):
                 raise self.preflight("checkpoint down")
             return SimpleNamespace(
-                status_code=self.preflight, headers=self.preflight_headers, close=lambda: None
+                status_code=self.preflight,
+                headers=self.preflight_headers,
+                close=lambda: None,
             )
         self.seen.append({"url": url, "body": json, "headers": headers, **kwargs})
         step = self.script.pop(0) if self.script else {"content": None}
@@ -752,7 +756,10 @@ def test_trials_waiting_for_a_test_place_are_shown_as_waiting(
     assert view["running"] == running
     # Trials still playing or not started are not ungraded: none has finished yet.
     assert view["ungraded"] == 0
-    assert view["graded"] + view["ungraded"] + view["running"] + view["waiting"] == view["total"]
+    assert (
+        view["graded"] + view["ungraded"] + view["running"] + view["waiting"]
+        == view["total"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -792,13 +799,16 @@ def test_a_down_checkpoint_fails_the_evaluation_before_any_sandbox_boots(
     assert checkpoint.preflights == (1 if code == "checkpoint_refused" else 2)
     assert checkpoint.seen == []
     assert provider.server is None
-    assert not RlSession.no_workspace_objects.filter(
-        test_evaluation=evaluation
-    ).exclude(boot_started_at=None).exists()
+    assert (
+        not RlSession.no_workspace_objects.filter(test_evaluation=evaluation)
+        .exclude(boot_started_at=None)
+        .exists()
+    )
 
 
 @pytest.mark.parametrize(
-    ("retry_after", "seconds"), [({"Retry-After": "60"}, 60), ({}, 30), ({"Retry-After": "9999"}, 300)]
+    ("retry_after", "seconds"),
+    [({"Retry-After": "60"}, 60), ({}, 30), ({"Retry-After": "9999"}, 300)],
 )
 def test_a_rate_limited_checkpoint_waits_instead_of_failing_the_evaluation(
     trainer, lock, provider, checkpoint, kicked, monkeypatch, retry_after, seconds

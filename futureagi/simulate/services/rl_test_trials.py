@@ -726,7 +726,10 @@ def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
                     "max_tokens": 1,
                 },
                 headers={"Authorization": f"Bearer {key}"},
-                timeout=(10, int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)),
+                timeout=(
+                    10,
+                    int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS),
+                ),
                 allow_redirects=False,
                 stream=True,
             )
