@@ -25964,6 +25964,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "desc",
             },
           },
+          content_search: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 3,
+              maxLength: 128,
+            },
+          },
+          latest_test_failed: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          no_runtime_load_days: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 30,
+            },
+          },
+          regressed_after_last_label_move: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          used_by_agent_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
           frontmatter_key: {
             required: false,
             schema: {
@@ -25978,6 +26013,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
               enum: [
                 "equals",
                 "contains",
+                "starts_with",
+                "ends_with",
                 "is_set",
                 "not_equals",
                 "not_contains",
@@ -26022,6 +26059,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SkillsChecksError",
           },
           428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
             $ref: "#/definitions/SkillsError",
           },
           default: {
@@ -166892,11 +166932,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         results: {
           type: "array",
           items: {
-            $ref: "#/definitions/SkillsHubSkillSummary",
+            $ref: "#/definitions/SkillsHubSkillLibraryRow",
           },
         },
         stats: {
           $ref: "#/definitions/SkillsHubStats",
+        },
+        content_search_incomplete: {
+          title: "Content search incomplete",
+          type: "boolean",
+        },
+        content_search_withheld: {
+          title: "Content search withheld",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -193365,6 +193414,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubSkillLibraryRow: {
+      required: [
+        "release_revision",
+        "protected_label_names",
+        "id",
+        "name",
+        "description",
+        "tags",
+        "labels",
+        "updated_at",
+        "updated_by",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        release_revision: {
+          title: "Release revision",
+          type: "integer",
+        },
+        protected_label_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        latest_version: {
+          title: "Latest version",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubLabelSummary",
+          },
+        },
+        has_draft: {
+          title: "Has draft",
+          type: "boolean",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_by: {
+          required: ["id", "name"],
+          type: "object",
+          properties: {
+            id: {
+              title: "Id",
+              type: "string",
+              format: "uuid",
+            },
+            name: {
+              title: "Name",
+              type: "string",
+            },
+          },
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        fetches_7d: {
+          title: "Fetches 7d",
+          type: "integer",
+          readOnly: true,
+        },
+        file_count: {
+          title: "File count",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        used_by: {
+          title: "Used by",
+          type: "integer",
+          readOnly: true,
+        },
+        content_matches: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubContentMatch",
+          },
+        },
+      },
+    },
     SkillsHubStats: {
       required: ["total", "in_production", "fetches_7d", "my_drafts"],
       type: "object",
@@ -201507,6 +201671,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Version id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    SkillsHubContentMatch: {
+      required: ["path", "version", "snippet"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        snippet: {
+          title: "Snippet",
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
         },
       },
     },

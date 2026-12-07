@@ -22198,6 +22198,28 @@
             ],
             "default": "desc"
           },
+          "content_search": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128,
+            "description": "Literal text in eligible latest-version files. Narrow large searches with other filters."
+          },
+          "latest_test_failed": {
+            "type": "boolean"
+          },
+          "no_runtime_load_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Recording-capable published skills with no verified load in the preceding N days."
+          },
+          "regressed_after_last_label_move": {
+            "type": "boolean"
+          },
+          "used_by_agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "frontmatter_key": {
             "type": "string",
             "maxLength": 128,
@@ -22209,17 +22231,19 @@
             "enum": [
               "equals",
               "contains",
+              "starts_with",
+              "ends_with",
               "is_set",
               "not_equals",
               "not_contains",
               "is_not_set"
             ],
-            "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
+            "description": "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
           },
           "frontmatter_value": {
             "type": "string",
             "maxLength": 200,
-            "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
+            "description": "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
           }
         },
         "additionalProperties": false
@@ -22243,6 +22267,11 @@
             "label",
             "sort",
             "order",
+            "content_search",
+            "latest_test_failed",
+            "no_runtime_load_days",
+            "regressed_after_last_label_move",
+            "used_by_agent_id",
             "frontmatter_key",
             "frontmatter_op",
             "frontmatter_value"

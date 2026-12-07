@@ -15905,12 +15905,23 @@ export interface SkillsHubLabelSummaryApi {
   version: number;
 }
 
-export type SkillsHubSkillSummaryApiUpdatedBy = {
+export interface SkillsHubContentMatchApi {
+  /** @minLength 1 */
+  path: string;
+  version: number;
+  /**
+   * @minLength 1
+   * @maxLength 160
+   */
+  snippet: string;
+}
+
+export type SkillsHubSkillLibraryRowApiUpdatedBy = {
   id: string;
   name: string;
 } | null;
 
-export interface SkillsHubSkillSummaryApi {
+export interface SkillsHubSkillLibraryRowApi {
   release_revision: number;
   protected_label_names: string[];
   id: string;
@@ -15923,11 +15934,12 @@ export interface SkillsHubSkillSummaryApi {
   labels: SkillsHubLabelSummaryApi[];
   readonly has_draft?: boolean;
   updated_at: string;
-  updated_by: SkillsHubSkillSummaryApiUpdatedBy;
+  updated_by: SkillsHubSkillLibraryRowApiUpdatedBy;
   created_at: string;
   readonly fetches_7d?: number;
   readonly file_count?: number | null;
   readonly used_by?: number;
+  content_matches?: SkillsHubContentMatchApi[];
 }
 
 export interface SkillsHubStatsApi {
@@ -15942,8 +15954,11 @@ export interface SkillsHubSkillPageApi {
   page: number;
   page_size: number;
   total_pages: number;
-  results: SkillsHubSkillSummaryApi[];
+  results: SkillsHubSkillLibraryRowApi[];
   stats: SkillsHubStatsApi;
+  content_search_incomplete?: boolean;
+  /** @minimum 0 */
+  content_search_withheld?: number;
 }
 
 export interface SkillsSkillPageResponseApi {
@@ -20459,6 +20474,31 @@ export type SkillsHubV11SourceDraftOutApi = {
   /** Server-verified provenance; not accepted by draft PUT. */
   source: { [key: string]: string | null };
 } | null;
+
+export type SkillsHubSkillSummaryApiUpdatedBy = {
+  id: string;
+  name: string;
+} | null;
+
+export interface SkillsHubSkillSummaryApi {
+  release_revision: number;
+  protected_label_names: string[];
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  description: string;
+  tags: string[];
+  readonly latest_version?: number | null;
+  labels: SkillsHubLabelSummaryApi[];
+  readonly has_draft?: boolean;
+  updated_at: string;
+  updated_by: SkillsHubSkillSummaryApiUpdatedBy;
+  created_at: string;
+  readonly fetches_7d?: number;
+  readonly file_count?: number | null;
+  readonly used_by?: number;
+}
 
 export interface SkillsHubV11StageGitHubImportOutApi {
   consumed: SkillsHubV11SourceAcceptanceReceiptApi;
@@ -63781,17 +63821,32 @@ export type ModelHubSkillsListParams = {
   sort?: ModelHubSkillsListSort;
   order?: ModelHubSkillsListOrder;
   /**
+   * Literal text in eligible latest-version files. Narrow large searches with other filters.
+   * @minLength 3
+   * @maxLength 128
+   */
+  content_search?: string;
+  latest_test_failed?: boolean;
+  /**
+   * Recording-capable published skills with no verified load in the preceding N days.
+   * @minimum 1
+   * @maximum 30
+   */
+  no_runtime_load_days?: number;
+  regressed_after_last_label_move?: boolean;
+  used_by_agent_id?: string;
+  /**
    * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
    * @maxLength 128
    * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
    */
   frontmatter_key?: string;
   /**
-   * How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+   * How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
    */
   frontmatter_op?: ModelHubSkillsListFrontmatterOp;
   /**
-   * Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
    * @maxLength 200
    */
   frontmatter_value?: string;
@@ -63820,6 +63875,8 @@ export type ModelHubSkillsListFrontmatterOp =
 export const ModelHubSkillsListFrontmatterOp = {
   equals: "equals",
   contains: "contains",
+  starts_with: "starts_with",
+  ends_with: "ends_with",
   is_set: "is_set",
   not_equals: "not_equals",
   not_contains: "not_contains",

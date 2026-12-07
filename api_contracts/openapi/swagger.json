@@ -46712,6 +46712,43 @@
                         "default": "desc"
                     },
                     {
+                        "name": "content_search",
+                        "in": "query",
+                        "description": "Literal text in eligible latest-version files. Narrow large searches with other filters.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 3
+                    },
+                    {
+                        "name": "latest_test_failed",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "no_runtime_load_days",
+                        "in": "query",
+                        "description": "Recording-capable published skills with no verified load in the preceding N days.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 30,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "regressed_after_last_label_move",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "used_by_agent_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
                         "name": "frontmatter_key",
                         "in": "query",
                         "description": "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
@@ -46723,12 +46760,14 @@
                     {
                         "name": "frontmatter_op",
                         "in": "query",
-                        "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+                        "description": "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
                         "required": false,
                         "type": "string",
                         "enum": [
                             "equals",
                             "contains",
+                            "starts_with",
+                            "ends_with",
                             "is_set",
                             "not_equals",
                             "not_contains",
@@ -46738,7 +46777,7 @@
                     {
                         "name": "frontmatter_value",
                         "in": "query",
-                        "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+                        "description": "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
                         "required": false,
                         "type": "string",
                         "maxLength": 200
@@ -46803,6 +46842,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SkillsSkillPageResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
                         }
                     },
                     "default": {
@@ -163508,7 +163553,32 @@
                 }
             }
         },
-        "SkillsHubSkillSummary": {
+        "SkillsHubContentMatch": {
+            "required": [
+                "path",
+                "version",
+                "snippet"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "snippet": {
+                    "title": "Snippet",
+                    "type": "string",
+                    "maxLength": 160,
+                    "minLength": 1
+                }
+            }
+        },
+        "SkillsHubSkillLibraryRow": {
             "required": [
                 "release_revision",
                 "protected_label_names",
@@ -163617,6 +163687,12 @@
                     "title": "Used by",
                     "type": "integer",
                     "readOnly": true
+                },
+                "content_matches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubContentMatch"
+                    }
                 }
             }
         },
@@ -163677,11 +163753,20 @@
                 "results": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/SkillsHubSkillSummary"
+                        "$ref": "#/definitions/SkillsHubSkillLibraryRow"
                     }
                 },
                 "stats": {
                     "$ref": "#/definitions/SkillsHubStats"
+                },
+                "content_search_incomplete": {
+                    "title": "Content search incomplete",
+                    "type": "boolean"
+                },
+                "content_search_withheld": {
+                    "title": "Content search withheld",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -175183,6 +175268,118 @@
                 }
             },
             "x-nullable": true
+        },
+        "SkillsHubSkillSummary": {
+            "required": [
+                "release_revision",
+                "protected_label_names",
+                "id",
+                "name",
+                "description",
+                "tags",
+                "labels",
+                "updated_at",
+                "updated_by",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "release_revision": {
+                    "title": "Release revision",
+                    "type": "integer"
+                },
+                "protected_label_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "latest_version": {
+                    "title": "Latest version",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubLabelSummary"
+                    }
+                },
+                "has_draft": {
+                    "title": "Has draft",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_by": {
+                    "required": [
+                        "id",
+                        "name"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "name": {
+                            "title": "Name",
+                            "type": "string"
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "fetches_7d": {
+                    "title": "Fetches 7d",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "file_count": {
+                    "title": "File count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "used_by": {
+                    "title": "Used by",
+                    "type": "integer",
+                    "readOnly": true
+                }
+            }
         },
         "SkillsHubV11StageGitHubImportOut": {
             "required": [

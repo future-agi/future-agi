@@ -32437,6 +32437,11 @@ export const modelHubSkillsListQueryPageSizeMax = 100;
 
 export const modelHubSkillsListQuerySortDefault = `updated`;
 export const modelHubSkillsListQueryOrderDefault = `desc`;
+export const modelHubSkillsListQueryContentSearchMin = 3;
+export const modelHubSkillsListQueryContentSearchMax = 128;
+
+export const modelHubSkillsListQueryNoRuntimeLoadDaysMax = 30;
+
 export const modelHubSkillsListQueryFrontmatterKeyMax = 128;
 
 export const modelHubSkillsListQueryFrontmatterKeyRegExp = new RegExp(
@@ -32458,6 +32463,25 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsListQuerySortDefault),
   order: zod.enum(["asc", "desc"]).default(modelHubSkillsListQueryOrderDefault),
+  content_search: zod
+    .string()
+    .min(modelHubSkillsListQueryContentSearchMin)
+    .max(modelHubSkillsListQueryContentSearchMax)
+    .optional()
+    .describe(
+      "Literal text in eligible latest-version files. Narrow large searches with other filters.",
+    ),
+  latest_test_failed: zod.boolean().optional(),
+  no_runtime_load_days: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsListQueryNoRuntimeLoadDaysMax)
+    .optional()
+    .describe(
+      "Recording-capable published skills with no verified load in the preceding N days.",
+    ),
+  regressed_after_last_label_move: zod.boolean().optional(),
+  used_by_agent_id: zod.string().uuid().optional(),
   frontmatter_key: zod
     .string()
     .max(modelHubSkillsListQueryFrontmatterKeyMax)
@@ -32470,6 +32494,8 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .enum([
       "equals",
       "contains",
+      "starts_with",
+      "ends_with",
       "is_set",
       "not_equals",
       "not_contains",
@@ -32477,16 +32503,20 @@ export const ModelHubSkillsListQueryParams = zod.object({
     ])
     .optional()
     .describe(
-      "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+      "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
     ),
   frontmatter_value: zod
     .string()
     .max(modelHubSkillsListQueryFrontmatterValueMax)
     .optional()
     .describe(
-      "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+      "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
     ),
 });
+
+export const modelHubSkillsListResponseResultResultsItemContentMatchesItemSnippetMax = 160;
+
+export const modelHubSkillsListResponseResultContentSearchWithheldMin = 0;
 
 export const ModelHubSkillsListResponse = zod.object({
   status: zod.boolean(),
@@ -32523,6 +32553,20 @@ export const ModelHubSkillsListResponse = zod.object({
         fetches_7d: zod.number().optional(),
         file_count: zod.number().nullish(),
         used_by: zod.number().optional(),
+        content_matches: zod
+          .array(
+            zod.object({
+              path: zod.string().min(1),
+              version: zod.number(),
+              snippet: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubSkillsListResponseResultResultsItemContentMatchesItemSnippetMax,
+                ),
+            }),
+          )
+          .optional(),
       }),
     ),
     stats: zod.object({
@@ -32531,6 +32575,11 @@ export const ModelHubSkillsListResponse = zod.object({
       fetches_7d: zod.number(),
       my_drafts: zod.number(),
     }),
+    content_search_incomplete: zod.boolean().optional(),
+    content_search_withheld: zod
+      .number()
+      .min(modelHubSkillsListResponseResultContentSearchWithheldMin)
+      .optional(),
   }),
 });
 
