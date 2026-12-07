@@ -2014,5 +2014,60 @@ class FullLabelRerun(unittest.TestCase):
         self.assertIn("Could not read the pull request", summary)
 
 
+class E2eConcurrency(unittest.TestCase):
+    """E2E CI cancels a superseded dev push run, and no merge-queue run."""
+
+    @staticmethod
+    def expressions():
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        block = re.search(r"^concurrency:\n((?:  .*\n|\n)+)", text, re.M).group(1)
+        found = {}
+        for key in ("group", "cancel-in-progress"):
+            raw = re.search(rf"^  {key}: (.*)$", block, re.M).group(1)
+            found[key] = raw
+        return found
+
+    def run_of(self, event, ref, sha="abc"):
+        github = type(
+            "Github",
+            (),
+            dict(event_name=event, ref=ref, sha=sha, workflow="E2E CI", run_id=1),
+        )
+        # Workflow expressions spell Python's and/or as && and ||.
+        def render(match):
+            python = match.group(1).replace("&&", " and ").replace("||", " or ")
+            return str(eval(python, {"github": github}))  # noqa: S307 - repo text
+
+        found = self.expressions()
+        group = re.sub(r"\$\{\{(.*?)\}\}", render, found["group"])
+        cancel = re.fullmatch(r"\$\{\{(.*)\}\}", found["cancel-in-progress"])
+        return group, render(cancel) == "True"
+
+    def test_dev_push_shares_one_group_and_cancels(self):
+        first = self.run_of("push", "refs/heads/dev", sha="a")
+        second = self.run_of("push", "refs/heads/dev", sha="b")
+        self.assertEqual(first[0], second[0])
+        self.assertIs(first[1], True)
+
+    def test_merge_group_never_cancels_and_never_shares(self):
+        ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
+        first = self.run_of("merge_group", ref, sha="a")
+        second = self.run_of("merge_group", ref + "x", sha="b")
+        self.assertIs(first[1], False)
+        self.assertNotEqual(first[0], second[0])
+
+    def test_main_push_keeps_a_run_per_commit(self):
+        first = self.run_of("push", "refs/heads/main", sha="a")
+        second = self.run_of("push", "refs/heads/main", sha="b")
+        self.assertNotEqual(first[0], second[0])
+        self.assertIs(first[1], False)
+
+    def test_pull_request_cancels_per_pr(self):
+        first = self.run_of("pull_request", "refs/pull/7/merge")
+        self.assertIs(first[1], True)
+        self.assertNotEqual(first[0], self.run_of("pull_request", "refs/pull/8/merge")[0])
+        self.assertNotEqual(first[0], self.run_of("push", "refs/heads/dev")[0])
+
+
 if __name__ == "__main__":
     unittest.main()
