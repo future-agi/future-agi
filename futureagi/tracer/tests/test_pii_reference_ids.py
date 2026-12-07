@@ -37,8 +37,7 @@ def _reset_engines():
 
 # The shape of the evidence text where an ID came back with a name token in it.
 SIM_TEXT = (
-    "e2e-sim55-refund-xkqwz: my refund never arrived, "
-    "write to jane.doe@example.com"
+    "e2e-sim55-refund-xkqwz: my refund never arrived, write to jane.doe@example.com"
 )
 
 
