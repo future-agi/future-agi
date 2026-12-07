@@ -1,0 +1,22 @@
+# Overlay on your external-datastore values. The managed operator configures
+# remote_servers/macros/Keeper, the write/read profile (including the replica
+# staleness settings) and the node-local `futureagi_dictionary_source` named
+# collection in docs/CLICKHOUSE_CLUSTER.rst; bootstrap refuses without them.
+# Point to a PRIVATE HA endpoint or an encrypting sidecar/mesh, never public
+# plaintext. TLS-only public managed services are not supported by all clients.
+clickhouse:
+  mode: external
+  database: futureagi_cluster_v1
+  existingSecret: clickhouse-credentials
+  external:
+    host: clickhouse.internal.example
+    httpPort: 8123
+    nativePort: 9000
+  cluster:
+    enabled: true
+    privateNetwork: true
+    name: futureagi_cluster
+    keeperPathPrefix: /futureagi/clickhouse
+    shards: 3
+    replicas: 2
+    insertQuorum: 2

@@ -121,6 +121,11 @@ class Command(BaseCommand):
     # ── Entrypoint ────────────────────────────────────────────────────
 
     def handle(self, *args, **options):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("recreate_clickhouse_mv")
         from tracer.services.clickhouse import schema as ch_schema
         from tracer.services.clickhouse.client import get_clickhouse_client
 
@@ -138,8 +143,7 @@ class Command(BaseCommand):
         if not manifest:
             available = ", ".join(sorted(ch_schema.MV_RECREATE_MANIFEST.keys()))
             raise CommandError(
-                f"MV '{mv_name}' not in MV_RECREATE_MANIFEST. "
-                f"Available: {available}"
+                f"MV '{mv_name}' not in MV_RECREATE_MANIFEST. Available: {available}"
             )
 
         canonical_ddl = self._resolve_canonical_ddl(ch_schema, manifest)
@@ -206,9 +210,7 @@ class Command(BaseCommand):
                 chunk_hours=options["chunk_hours"],
             )
 
-        self.stdout.write(
-            self.style.SUCCESS(f"MV '{mv_name}' recreated successfully.")
-        )
+        self.stdout.write(self.style.SUCCESS(f"MV '{mv_name}' recreated successfully."))
 
     # ── Helpers ───────────────────────────────────────────────────────
 
@@ -266,15 +268,9 @@ class Command(BaseCommand):
         options: Dict[str, Any],
     ) -> None:
         self.stdout.write(f"\n=== Recreation plan: {mv_name} ===")
-        self.stdout.write(
-            f"  Source table:        {manifest['source_table']}"
-        )
-        self.stdout.write(
-            f"  Target table:        {manifest['target_table']}"
-        )
-        self.stdout.write(
-            f"  Time column:         {manifest['source_time_column']}"
-        )
+        self.stdout.write(f"  Source table:        {manifest['source_table']}")
+        self.stdout.write(f"  Target table:        {manifest['target_table']}")
+        self.stdout.write(f"  Time column:         {manifest['source_time_column']}")
         self.stdout.write(
             f"  Backfill:            {'YES' if options['backfill'] else 'no'}"
         )
@@ -360,9 +356,7 @@ class Command(BaseCommand):
         if end.tzinfo is None:
             end = end.replace(tzinfo=timezone.utc)
 
-        self.stdout.write(
-            f"Backfill window: {cutoff.isoformat()} → {end.isoformat()}"
-        )
+        self.stdout.write(f"Backfill window: {cutoff.isoformat()} → {end.isoformat()}")
 
         if chunk_hours <= 0:
             self._run_backfill_chunk(
@@ -387,9 +381,7 @@ class Command(BaseCommand):
             )
             chunk_start = chunk_end
             n_chunks += 1
-        self.stdout.write(
-            self.style.SUCCESS(f"Backfill complete ({n_chunks} chunks).")
-        )
+        self.stdout.write(self.style.SUCCESS(f"Backfill complete ({n_chunks} chunks)."))
 
     def _run_backfill_chunk(
         self, client, backfill_select: str, start: datetime, end: datetime

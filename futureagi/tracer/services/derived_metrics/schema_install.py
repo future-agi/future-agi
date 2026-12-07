@@ -312,6 +312,15 @@ def _run(args: argparse.Namespace) -> int:
         ):
             _say("hosted production applies its replicated schema separately; skipped")
             return 0
+        from tracer.services.clickhouse.v2.cluster_runtime import cluster_enabled
+
+        # The cluster bootstrap owns replicated storage, Distributed aliases and
+        # the per-step cluster receipts. Never run single-node DDL in that database.
+        if cluster_enabled():
+            _say(
+                "cluster schema is owned by ch25_cluster_schema --apply; checking markers"
+            )
+            return _check()
         code = _apply()
         if code:
             return code

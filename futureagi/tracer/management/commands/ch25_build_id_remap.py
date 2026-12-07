@@ -51,6 +51,7 @@ from datetime import UTC, datetime
 from django.core.management.base import BaseCommand
 
 from tracer.services.clickhouse.v2 import get_v2_config
+from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
 
 # The frozen id formula — the SINGLE source of truth shared with the future
 # ingestion path (P3b step2). The build computes new_id ONLY through these, so a
@@ -110,7 +111,7 @@ class Command(BaseCommand):
         )
 
     def _insert_batch(self, client, table: str, batch: list[list]) -> None:
-        client.insert(table, batch, column_names=list(_REMAP_COLUMNS))
+        durable_insert(client, table, batch, column_names=list(_REMAP_COLUMNS))
 
     # ── end_users ────────────────────────────────────────────────────────────
     def _build_end_users(self, client, opts) -> None:

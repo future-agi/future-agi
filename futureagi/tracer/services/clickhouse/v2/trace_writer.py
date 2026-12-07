@@ -43,6 +43,10 @@ from tracer.services.clickhouse.v2.adapter import (
     _to_json_text,
     _value_or_empty_json,
 )
+from tracer.services.clickhouse.v2.cluster_runtime import (
+    cluster_enabled,
+    durable_insert,
+)
 
 log = structlog.get_logger("ch25.trace_writer")
 
@@ -213,7 +217,8 @@ def _source_intent_lane():
     )
 
     if (
-        getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is not True
+        cluster_enabled()
+        or getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is not True
         or getattr(settings, "FI_SESSIONS_SOURCE_INTENT_LANE", "")
         != "direct-local-mergetree-v1"
     ):
@@ -291,7 +296,9 @@ def insert_trace_rows(rows, *, source_intent=None, selected_store=None):
 
     enabled = getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is True
     if not enabled and source_intent is None and selected_store is None:
-        return _get_client().insert("traces", rows, column_names=list(_TRACE_COLUMNS))
+        return durable_insert(
+            _get_client(), "traces", rows, column_names=list(_TRACE_COLUMNS)
+        )
     _source_intent_lane()
     if source_intent is None or selected_store is None:
         raise SourceUnavailable("unregistered trace send blocked")

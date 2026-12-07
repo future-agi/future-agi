@@ -85,6 +85,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("backfill_missing_kb_embeddings")
         dry_run = opts["dry_run"]
         if not dry_run and not opts["write_freeze_confirmed"]:
             raise CommandError("writing requires --write-freeze-confirmed")

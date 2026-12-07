@@ -60,6 +60,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("gt_roundtrip_test")
         keep = options["keep"]
         inspect = options["inspect"]
 

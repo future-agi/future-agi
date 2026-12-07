@@ -4414,6 +4414,7 @@ def _write_demo_trace_to_clickhouse(trace, spans):
         adapt,
         row_to_tuple,
     )
+    from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
     from tracer.services.clickhouse.v2.curated_writer import (
         _TRACE_SESSION_COLUMNS,
         trace_session_to_row,
@@ -4439,7 +4440,8 @@ def _write_demo_trace_to_clickhouse(trace, spans):
         password=config["password"] or "",
         database=config["database"],
     ) as client:
-        client.insert(
+        durable_insert(
+            client,
             "traces",
             [_trace_to_row(trace)],
             column_names=list(_TRACE_COLUMNS),
@@ -4459,7 +4461,8 @@ def _write_demo_trace_to_clickhouse(trace, spans):
                 )
             )
         if session is not None:
-            client.insert(
+            durable_insert(
+                client,
                 "trace_sessions",
                 [trace_session_to_row(session)],
                 column_names=list(_TRACE_SESSION_COLUMNS),
@@ -4490,7 +4493,8 @@ def _write_demo_trace_to_clickhouse(trace, spans):
             column["name"]: column["type"]
             for column in client.query("DESCRIBE TABLE spans").named_results()
         }
-        client.insert(
+        durable_insert(
+            client,
             "spans",
             [(*row, trace.name or "") for row in rows],
             column_names=span_columns,
