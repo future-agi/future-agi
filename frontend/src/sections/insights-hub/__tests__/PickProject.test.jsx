@@ -223,6 +223,31 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     renderAt("/dashboard/insights");
     expect(location()).toBe("/dashboard/insights/topics");
   });
+
+  it("disables the How they fit together links until a project is picked", async () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights/topics");
+    fireEvent.click(
+      screen.getByRole("button", { name: "How they fit together" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "How they fit together",
+    });
+    const links = within(dialog).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "Topics, What's happening?",
+      "Ask, Is this happening?",
+      "Reports, Why is it happening?",
+    ]);
+    links.forEach((link) => {
+      expect(link).toHaveAttribute("aria-disabled", "true");
+      expect(link).not.toHaveAttribute("href");
+    });
+    fireEvent.click(links[2]);
+    expect(location()).toBe("/dashboard/insights/topics");
+    fireEvent.mouseOver(links[2]);
+    expect(await screen.findByText("Pick a project first")).toBeInTheDocument();
+  });
 });
 
 describe("InsightsHubLanding before the workspace is known", () => {

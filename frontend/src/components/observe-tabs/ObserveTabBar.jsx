@@ -25,7 +25,11 @@ import {
 import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
@@ -43,6 +47,7 @@ import {
   HUB_TABS,
   defaultHubTab,
   hubPath,
+  hubTabsFor,
 } from "src/sections/insights-hub/insightsHubLinks";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 
@@ -132,14 +137,29 @@ export function typingInto(element) {
   );
 }
 
+const HUB_TAB_LABELS = {
+  [HUB_TABS.TOPICS]: "Topics",
+  [HUB_TABS.ASK]: "Ask",
+  [HUB_TABS.REPORTS]: "Reports",
+};
+// "Topics, Ask and Reports"
+const listHubTabs = (tabs) => {
+  const labels = tabs.map((tab) => HUB_TAB_LABELS[tab]);
+  return labels.length > 1
+    ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`
+    : labels[0];
+};
+
 const ObserveTabBar = ({
   projectId,
   activeTab,
   onTabChange,
   renderRight,
   projectSource,
+  projectName,
   canSaveView = true,
 }) => {
+  const navigate = useNavigate();
   // Hide Sessions/Users tabs for voice (simulator) projects
   const visibleFixedTabs = useMemo(() => {
     if (projectSource === "simulator") {
@@ -154,9 +174,20 @@ const ObserveTabBar = ({
   // on the tab the hub opens for it (Ask for voice projects, which have no
   // Reports). It is marked when that tab's feature is denied.
   const insightsHubEnabled = useInsightsHubEnabled();
-  const hubLinkTab = defaultHubTab(projectSource, useTopicsTabEnabled());
+  const topicsTabEnabled = useTopicsTabEnabled();
+  const hubLinkTab = defaultHubTab(projectSource, topicsTabEnabled);
   const hubLinkLocked =
     hubLinkTab === HUB_TABS.ASK ? instantEvalDenied : insightsDenied;
+  // With Topics on too, its tooltip names the project and the tabs it opens,
+  // and T opens Topics where the project has it (not voice projects).
+  const hubTabs = hubTabsFor(projectSource, topicsTabEnabled);
+  const topicsShortcut =
+    insightsHubEnabled && hubTabs.includes(HUB_TABS.TOPICS);
+  const hubLinkHint = topicsTabEnabled
+    ? `Opens Insights for ${projectName || "this project"}: ${listHubTabs(
+        hubTabs,
+      )}${topicsShortcut ? " · Press T" : ""}`
+    : "Open in Insights hub";
   const { user } = useAuthContext();
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
@@ -302,6 +333,10 @@ const ObserveTabBar = ({
           onTabChange("insights");
         return;
       }
+      if (e.key === "t" || e.key === "T") {
+        if (topicsShortcut) navigate(hubPath(projectId, HUB_TABS.TOPICS));
+        return;
+      }
       const num = parseInt(e.key, 10);
       if (isNaN(num) || num < 1 || num > 9) return;
 
@@ -320,7 +355,15 @@ const ObserveTabBar = ({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onTabChange, allCustomTabs, visibleFixedTabs, activeTab]);
+  }, [
+    onTabChange,
+    allCustomTabs,
+    visibleFixedTabs,
+    activeTab,
+    topicsShortcut,
+    navigate,
+    projectId,
+  ]);
 
   // -----------------------------------------------------------------------
   // Tab action handlers
@@ -421,8 +464,8 @@ const ObserveTabBar = ({
               show
               title={
                 hubLinkLocked
-                  ? "Enterprise feature · Open in Insights hub"
-                  : "Open in Insights hub"
+                  ? `Enterprise feature · ${hubLinkHint}`
+                  : hubLinkHint
               }
               placement="bottom"
               arrow
@@ -602,6 +645,7 @@ ObserveTabBar.propTypes = {
   onTabChange: PropTypes.func.isRequired,
   renderRight: PropTypes.node,
   projectSource: PropTypes.string,
+  projectName: PropTypes.string,
   canSaveView: PropTypes.bool,
 };
 

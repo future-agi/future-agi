@@ -5,8 +5,10 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   MemoryRouter,
   Route,
@@ -459,5 +461,123 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1/topics");
     expect(location()).toBe("/dashboard/insights/p1/ask");
+  });
+});
+
+// With Topics on, the ⓘ beside the title opens "How they fit together".
+describe("the hub's How they fit together popover", () => {
+  const NAME = "How they fit together";
+  // While the popover is open the page behind it is aria-hidden.
+  const infoButton = () =>
+    screen.getByRole("button", { name: NAME, hidden: true });
+  const fit = () => screen.getByRole("dialog", { name: NAME });
+  const linksIn = (dialog) =>
+    within(dialog)
+      .getAllByRole("link")
+      .map((link) => [
+        link.getAttribute("aria-label"),
+        link.getAttribute("href"),
+      ]);
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("has no popover button while the topicsTab flag is off", () => {
+    renderHub("/dashboard/insights/p1/reports");
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+  });
+
+  it("opens on click with a link to each tab and the hand-offs", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/ask");
+    expect(infoButton()).toHaveAttribute("aria-expanded", "false");
+    expect(infoButton()).toHaveAttribute("aria-haspopup", "dialog");
+    fireEvent.click(infoButton());
+
+    const dialog = fit();
+    expect(infoButton()).toHaveAttribute("aria-expanded", "true");
+    expect(linksIn(dialog)).toEqual([
+      ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
+    ]);
+    expect(
+      within(dialog).getByRole("link", { name: /^Ask/ }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(within(dialog).getByText("Checked on every row")).toBeInTheDocument();
+    const handOffs = within(
+      within(dialog).getByRole("list", { name: "Hand-offs" }),
+    ).getAllByRole("listitem");
+    expect(handOffs).toHaveLength(2);
+    expect(handOffs[0]).toHaveTextContent("Topics to Ask");
+    expect(handOffs[0]).toHaveTextContent("Check one thing");
+    expect(handOffs[1]).toHaveTextContent("Topics to Reports");
+    expect(handOffs[1]).toHaveTextContent("Explain a topic");
+    // No cost line: those numbers are not measured for Topics.
+    expect(within(dialog).queryByText(/Credits/)).toBeNull();
+  });
+
+  it("opens a tab from its link, records the change and closes", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/ask");
+    vi.mocked(trackEvent).mockClear();
+    fireEvent.click(infoButton());
+    fireEvent.click(within(fit()).getByRole("link", { name: /^Reports/ }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
+      [
+        Events.insightsHubTabChanged,
+        { project_id: "p1", from_tab: "ask", to_tab: "reports" },
+      ],
+    ]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the open tab's URL when its own link is picked", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports?report=r1");
+    fireEvent.click(infoButton());
+    fireEvent.click(within(fit()).getByRole("link", { name: /^Reports/ }));
+    expect(location()).toBe("/dashboard/insights/p1/reports?report=r1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("opens from the keyboard, closes on Escape and returns focus", async () => {
+    setTopicsTabOverride(true);
+    const user = userEvent.setup();
+    renderHub("/dashboard/insights/p1/reports");
+    infoButton().focus();
+    await user.keyboard("{Enter}");
+    expect(fit()).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(infoButton()).toHaveFocus());
+    expect(infoButton()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes on Escape pressed inside it", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports");
+    infoButton().focus();
+    fireEvent.click(infoButton());
+    fireEvent.keyDown(fit(), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(infoButton()).toHaveFocus());
+  });
+
+  it("shows only Ask, with no hand-offs, for a voice project", () => {
+    setTopicsTabOverride(true);
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(infoButton());
+    const dialog = fit();
+    expect(linksIn(dialog)).toEqual([
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+    ]);
+    expect(within(dialog).queryByRole("list", { name: "Hand-offs" })).toBeNull();
   });
 });
