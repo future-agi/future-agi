@@ -1933,6 +1933,7 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     created_by_name = serializers.CharField()
     version_count = serializers.IntegerField()
     current_version = serializers.CharField()
+    has_unsaved_changes = serializers.BooleanField()
     tags = serializers.ListField(child=serializers.CharField())
     check_internet = serializers.BooleanField()
     error_localizer_enabled = serializers.BooleanField()
@@ -2070,6 +2071,7 @@ class EvalUsageLogItemDetailSerializer(_ExtraFieldsMixin, serializers.Serializer
     model = StringOrObjectField(required=False, allow_null=True)
     version_id = serializers.CharField(required=False, allow_null=True)
     version_number = serializers.IntegerField(required=False, allow_null=True)
+    working_copy = serializers.BooleanField(required=False)
     # composite-only fields
     children = serializers.ListField(required=False, default=list)
     aggregation_function = serializers.CharField(
@@ -2478,6 +2480,7 @@ class EvalExecutionResponseResultSerializer(serializers.Serializer):
     log_id = serializers.UUIDField(required=False)
     error_localizer = serializers.JSONField(required=False)
     error_details = serializers.JSONField(required=False)
+    ran_working_copy = serializers.BooleanField(required=False)
 
 
 class EvalExecutionResponseSerializer(serializers.Serializer):

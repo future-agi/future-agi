@@ -1419,6 +1419,7 @@ const EvalCreatePage = () => {
                     mode === "composite" ? false : errorLocalizerActive
                   }
                   templateFormat={templateFormat}
+                  useWorkingCopy={mode !== "composite"}
                 />
               </Box>
 
