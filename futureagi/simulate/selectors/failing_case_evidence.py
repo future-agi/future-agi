@@ -10,6 +10,7 @@ variations for that (run, scenario) were already added or drafted.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -83,6 +84,17 @@ def _already_imported_cases(
     return states
 
 
+def _row_call_ids(row: Mapping[str, Any]) -> list[str]:
+    """Call IDs for a reliability row, reading ``trials`` (or legacy ``call_ids``)."""
+    if row.get("call_ids"):
+        return [str(cid) for cid in row["call_ids"] if cid]
+    return [
+        str(trial["call_execution_id"])
+        for trial in (row.get("trials") or ())
+        if isinstance(trial, Mapping) and trial.get("call_execution_id")
+    ]
+
+
 def _failing_trial_context(
     execution: TestExecution, rows: list[dict[str, Any]]
 ) -> dict[str, dict[str, Any]]:
@@ -90,7 +102,7 @@ def _failing_trial_context(
     failing/flaky reliability row in two queries (calls + transcripts)."""
     all_call_ids: list[str] = []
     for row in rows:
-        all_call_ids.extend(row.get("call_ids") or [])
+        all_call_ids.extend(_row_call_ids(row))
     if not all_call_ids:
         return {}
 
@@ -118,7 +130,8 @@ def _failing_trial_context(
         checks: list[dict[str, str]] = []
         seen_names: set[str] = set()
         picked: CallExecution | None = None
-        for cid in row.get("call_ids") or []:
+        row_cids = _row_call_ids(row)
+        for cid in row_cids:
             call = calls_by_id.get(cid)
             if call is None:
                 continue
@@ -163,8 +176,8 @@ def _failing_trial_context(
                         )
             if (trial_failed or receipt.get("status") == "failed") and picked is None:
                 picked = call
-        if picked is None and row.get("call_ids"):
-            picked = calls_by_id.get(row["call_ids"][0])
+        if picked is None and row_cids:
+            picked = calls_by_id.get(row_cids[0])
         if picked is not None:
             chosen_call_for_scenario[key] = picked
         failed_checks_by_scenario[key] = checks
@@ -390,7 +403,9 @@ def failing_cases_picker(
         include_failure_context=True,
         environment=environment,
     )
-    failing_rows = enriched["rows"]
+    failing_rows = [
+        {**row, "call_ids": _row_call_ids(row)} for row in enriched["rows"]
+    ]
     for run_item in runs:
         if run_item["test_execution_id"] == selected_id:
             run_item["outcome_failed"] = len(failing_rows)

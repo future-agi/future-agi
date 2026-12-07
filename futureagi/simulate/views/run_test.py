@@ -58,7 +58,11 @@ from simulate.selectors.debug_failures import (
     has_debug_failures_analysis,
 )
 from simulate.selectors.run_resume import unfinished_summaries
-from simulate.selectors.runs import planned_scenario_count, user_executions
+from simulate.selectors.runs import (
+    planned_scenario_count,
+    run_agent_version,
+    user_executions,
+)
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
@@ -192,7 +196,8 @@ from simulate.services.run_regrade import (
 )
 
 # Import Temporal activities (using @temporal_activity drop-in decorator)
-from simulate.services.run_reliability_v3 import trial_passes
+from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
+from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -5993,7 +5998,11 @@ class RunTestExecutionsView(APIView):
             receipt_outcomes = hosted_receipt_outcomes(
                 execution_ids, organization_id=user_organization.id
             )
-            trials = trial_passes(result_page or [])
+            specs = live_eval_specs_by_run_test(
+                {one.run_test_id for one in result_page or []}
+            )
+            trials = trial_passes(result_page or [], specs)
+            scenario_rollups = scenario_summaries(result_page or [], trials, specs)
             # The pass rate the run's own page and compare show, so the list reads the same number.
             from simulate.services.run_results_v3_page import graded_passes
 
@@ -6137,12 +6146,8 @@ class RunTestExecutionsView(APIView):
                         )
                     elif agent_definition:
                         # Fallback - use agent_definition directly (legacy executions)
-                        agent_version_name = (
-                            agent_definition.latest_version.version_name
-                            if hasattr(agent_definition, "latest_version")
-                            and agent_definition.latest_version
-                            else "N/A"
-                        )
+                        named = run_agent_version(test_execution)
+                        agent_version_name = named.version_name if named else "N/A"
                         agent_definition_name = agent_definition.agent_name
                         agent_type = agent_definition.agent_type
                     else:
@@ -6227,6 +6232,7 @@ class RunTestExecutionsView(APIView):
                             },
                         ),
                         **trials[test_execution.id],
+                        **scenario_rollups[test_execution.id],
                         **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),

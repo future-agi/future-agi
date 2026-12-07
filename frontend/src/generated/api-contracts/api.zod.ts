@@ -56170,6 +56170,35 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
+        scenarios_passed: zod.number().describe("Every trial passed."),
+        scenarios_flaky: zod
+          .number()
+          .describe("Some trials passed, others did not."),
+        scenarios_failed: zod
+          .number()
+          .describe("No trial passed and one failed."),
+        scenarios_running: zod
+          .number()
+          .describe("A trial is still queued or in progress."),
+        scenarios_not_scored: zod.number().describe("No trial was scored."),
+        scenario_pass_rate: zod
+          .number()
+          .describe(
+            "Passed scenarios over the scored ones, in percent; null when none.",
+          ),
+        previous_run_id: zod
+          .string()
+          .uuid()
+          .describe("The previous completed run; null for the first."),
+        delta_scenario_pass_rate: zod
+          .number()
+          .describe("Points since the previous run; null without one."),
+        delta_trial_pass_rate: zod
+          .number()
+          .describe("Points since the previous run; null without one."),
+        delta_flaky: zod
+          .number()
+          .describe("Flaky scenarios since the previous run."),
         kind: zod.enum(["environment", "simulate"]),
         test_execution_id: zod.string().uuid(),
         run_test_id: zod.string().uuid(),
@@ -67771,6 +67800,35 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
+        scenarios_passed: zod.number().describe("Every trial passed."),
+        scenarios_flaky: zod
+          .number()
+          .describe("Some trials passed, others did not."),
+        scenarios_failed: zod
+          .number()
+          .describe("No trial passed and one failed."),
+        scenarios_running: zod
+          .number()
+          .describe("A trial is still queued or in progress."),
+        scenarios_not_scored: zod.number().describe("No trial was scored."),
+        scenario_pass_rate: zod
+          .number()
+          .describe(
+            "Passed scenarios over the scored ones, in percent; null when none.",
+          ),
+        previous_run_id: zod
+          .string()
+          .uuid()
+          .describe("The previous completed run; null for the first."),
+        delta_scenario_pass_rate: zod
+          .number()
+          .describe("Points since the previous run; null without one."),
+        delta_trial_pass_rate: zod
+          .number()
+          .describe("Points since the previous run; null without one."),
+        delta_flaky: zod
+          .number()
+          .describe("Flaky scenarios since the previous run."),
         kind: zod.enum(["environment", "simulate"]),
         test_execution_id: zod.string().uuid(),
         run_test_id: zod.string().uuid(),
@@ -76707,7 +76765,7 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummarySco
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringTimedOutMin = 0;
 
-export const simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemSubGoalResultsItemSubjectKindDefault = `task`;
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemTrialsItemCallsItemSubGoalResultsItemSubjectKindDefault = `task`;
 
 export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
   baseline_execution_id: zod.string().uuid(),
@@ -77505,6 +77563,13 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           .describe(
             "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
           ),
+        scenarios_total: zod.number().optional(),
+        scenarios_passed: zod.number().optional(),
+        scenarios_flaky: zod.number().optional(),
+        scenarios_failed: zod.number().optional(),
+        scenarios_running: zod.number().optional(),
+        scenarios_not_scored: zod.number().optional(),
+        scenario_pass_rate: zod.number().optional(),
         cost: zod
           .union([
             zod.object({
@@ -77680,6 +77745,21 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
       histograms: zod
         .record(zod.string(), zod.array(zod.number()))
         .describe("Per evaluation, matching calls' scores in ten 10% bands."),
+      scenario_pass_rate: zod
+        .number()
+        .describe(
+          "The whole run's passed scenarios over its scored ones, in percent; null when none was scored.",
+        ),
+      scenario_result_counts: zod
+        .object({
+          passed: zod.number(),
+          flaky: zod.number(),
+          failed: zod.number(),
+          running: zod.number(),
+          not_scored: zod.number(),
+          scored: zod.number().describe("Passed, flaky and failed."),
+        })
+        .describe("The whole run's scenarios by result over all their trials."),
     }),
   ),
   evaluation_columns: zod.array(
@@ -77764,7 +77844,19 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
   }),
   level_labels: zod.record(zod.string(), zod.string().min(1)),
   changed_count: zod.number(),
-  count: zod.number(),
+  scenario_status_counts: zod
+    .object({
+      all: zod.number().describe("Every matching scenario."),
+      passed: zod.number(),
+      flaky: zod.number(),
+      failed: zod.number(),
+      running: zod.number(),
+      not_scored: zod.number(),
+    })
+    .describe(
+      "The matching scenarios by result, under every filter but scenario_result; a scenario counts under each result one of its runs has.",
+    ),
+  count: zod.number().describe("Matching scenarios."),
   page: zod.number(),
   page_size: zod
     .number()
@@ -77859,6 +77951,34 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
               tokens: zod.number(),
               evaluations: zod.object({}).passthrough(),
             }),
+            scenario_keys: zod
+              .array(zod.string().min(1))
+              .optional()
+              .describe("rows=scenarios: the page's scenarios in this group."),
+            result_counts: zod
+              .object({
+                passed: zod.number(),
+                flaky: zod.number(),
+                failed: zod.number(),
+                running: zod.number(),
+                not_scored: zod.number(),
+              })
+              .optional()
+              .describe(
+                "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+              ),
+            matched_result_counts: zod
+              .object({
+                passed: zod.number(),
+                flaky: zod.number(),
+                failed: zod.number(),
+                running: zod.number(),
+                not_scored: zod.number(),
+              })
+              .optional()
+              .describe(
+                "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+              ),
           }),
         )
         .describe(
@@ -77869,7 +77989,6 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
   rows: zod.array(
     zod.object({
       row_id: zod.string().min(1),
-      trial_index: zod.number(),
       scenario_key: zod.string().min(1),
       scenario: zod.string().min(1),
       use_case: zod.string().min(1),
@@ -77884,288 +78003,321 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         .nullable(),
       situation: zod.string().min(1).nullable(),
       ideal_outcome: zod.string().min(1).nullable(),
-      calls: zod
-        .record(
-          zod.string(),
-          zod.array(
-            zod.object({
-              id: zod.string().uuid(),
-              scenario: zod.string().min(1),
-              scenario_details: zod.union([zod.string().min(1), zod.null()]),
-              goal: zod.string().min(1),
-              ideal_outcome: zod.union([zod.string().min(1), zod.null()]),
-              conversation_branch: zod.union([zod.string().min(1), zod.null()]),
-              persona: zod.union([zod.string().min(1), zod.null()]),
-              persona_details: zod.object({
-                name: zod.string().min(1),
-                voice: zod.string().min(1),
-                age: zod.string().min(1),
-                traits: zod.array(zod.string().min(1)),
-              }),
-              sub_goals: zod.array(zod.string().min(1)),
-              sub_goal_results: zod.array(
-                zod.object({
-                  name: zod.string().min(1),
-                  passed: zod.boolean(),
-                  result: zod
-                    .enum(["not_applicable", "inconclusive", "unmeasured"])
-                    .optional(),
-                  reason: zod.string().optional(),
-                  evidence: zod
-                    .array(zod.string().min(1))
-                    .optional()
-                    .describe(
-                      "What the check was decided from: world_state, tool_calls, transcript, recording.",
-                    ),
-                  subject: zod.string().min(1).optional(),
-                  subject_kind: zod
-                    .enum(["task", "worker"])
-                    .default(
-                      simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemSubGoalResultsItemSubjectKindDefault,
-                    ),
-                  worker_id: zod
-                    .string()
-                    .min(1)
-                    .optional()
-                    .describe("The worker whose own check this is."),
-                  display_name: zod
-                    .string()
-                    .min(1)
-                    .describe(
-                      "What the results show: its name, with the worker's name when it is one worker's own check.",
-                    ),
-                }),
-              ),
-              harness_outcome_status: zod.union([
-                zod.string().min(1),
-                zod.null(),
-              ]),
-              source_scenario_key: zod.union([zod.string().min(1), zod.null()]),
-              trial_index: zod.union([zod.number(), zod.null()]),
-              outcome: zod.enum([
-                "queued",
-                "in_progress",
-                "passed",
-                "failed",
-                "inconclusive",
-                "no_score",
-                "error",
-                "cancelled",
-              ]),
-              required_evals_failed: zod
-                .array(zod.string().min(1))
-                .describe(
-                  "Names of the required evaluations this call failed; any one fails the call.",
-                ),
-              outcome_reason: zod
-                .union([zod.string().min(1), zod.null()])
-                .optional(),
-              execution_status: zod.string().min(1),
-              modality: zod.string().min(1),
-              provider: zod.union([zod.string().min(1), zod.null()]),
-              started_at: zod.union([
-                zod.string().datetime({ offset: true }),
-                zod.null(),
-              ]),
-              completed_at: zod.union([
-                zod.string().datetime({ offset: true }),
-                zod.null(),
-              ]),
-              duration_seconds: zod.union([zod.number(), zod.null()]),
-              latency_ms: zod.union([zod.number(), zod.null()]),
-              avg_stop_time_after_interruption: zod.union([
-                zod
-                  .number()
-                  .describe(
-                    "Average stop time after caller interruption in milliseconds.",
-                  ),
-                zod.null(),
-              ]),
-              ai_interruption_count: zod.union([zod.number(), zod.null()]),
-              turn_count: zod.union([zod.number(), zod.null()]),
-              tokens: zod.union([zod.number(), zod.null()]),
-              cost_cents: zod.union([zod.number(), zod.null()]),
-              cost_breakdown_cents: zod.object({
-                stt: zod.number(),
-                llm: zod.number(),
-                tts: zod.number(),
-                storage: zod.number(),
-                customer: zod.number(),
-              }),
-              csat: zod.union([zod.number(), zod.null()]),
-              ended_reason: zod.union([zod.string(), zod.null()]),
-              error_message: zod.union([zod.string(), zod.null()]),
-              evaluations: zod.array(
-                zod.object({
-                  id: zod.string().min(1),
-                  name: zod.string().min(1),
-                  type: zod.string(),
-                  value: zod
-                    .object({})
-                    .passthrough()
-                    .describe("Any valid JSON value."),
-                  score: zod.number(),
-                  passed: zod.boolean(),
-                  reason: zod.string(),
-                  status: zod.enum([
-                    "pending",
-                    "succeeded",
-                    "failed",
-                    "timed_out",
-                    "skipped",
-                  ]),
-                  required: zod
-                    .boolean()
-                    .describe(
-                      "Marked required on the environment: a failing score fails the call.",
-                    ),
-                }),
-              ),
-              scoring_status: zod.enum([
-                "not_applicable",
-                "pending",
-                "succeeded",
-                "failed",
-                "timed_out",
-              ]),
-              csat_status: zod.enum([
-                "not_applicable",
-                "pending",
-                "succeeded",
-                "failed",
-                "timed_out",
-                "skipped",
-              ]),
-              csat_reason: zod.union([zod.string().min(1), zod.null()]),
-              failure_domain: zod.union([
-                zod.enum([
-                  "agent",
-                  "simulator",
-                  "environment",
-                  "connectivity",
-                  "infrastructure",
-                  "grading",
-                  "platform_sync",
-                  "artifact",
-                ]),
-                zod.null(),
-              ]),
-              failure_code: zod.union([zod.string().min(1), zod.null()]),
-              diff: zod.union([
-                zod
-                  .object({
-                    was: zod.union([
-                      zod
-                        .enum([
-                          "queued",
-                          "in_progress",
-                          "passed",
-                          "failed",
-                          "inconclusive",
-                          "no_score",
-                          "error",
-                          "cancelled",
-                        ])
+      trials: zod
+        .array(
+          zod
+            .object({
+              trial_index: zod
+                .number()
+                .describe("Null for a call from before trials were numbered."),
+              calls: zod
+                .record(
+                  zod.string(),
+                  zod.array(
+                    zod.object({
+                      id: zod.string().uuid(),
+                      scenario: zod.string().min(1),
+                      scenario_details: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      goal: zod.string().min(1),
+                      ideal_outcome: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      conversation_branch: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      persona: zod.union([zod.string().min(1), zod.null()]),
+                      persona_details: zod.object({
+                        name: zod.string().min(1),
+                        voice: zod.string().min(1),
+                        age: zod.string().min(1),
+                        traits: zod.array(zod.string().min(1)),
+                      }),
+                      sub_goals: zod.array(zod.string().min(1)),
+                      sub_goal_results: zod.array(
+                        zod.object({
+                          name: zod.string().min(1),
+                          passed: zod.boolean(),
+                          result: zod
+                            .enum([
+                              "not_applicable",
+                              "inconclusive",
+                              "unmeasured",
+                            ])
+                            .optional(),
+                          reason: zod.string().optional(),
+                          evidence: zod
+                            .array(zod.string().min(1))
+                            .optional()
+                            .describe(
+                              "What the check was decided from: world_state, tool_calls, transcript, recording.",
+                            ),
+                          subject: zod.string().min(1).optional(),
+                          subject_kind: zod
+                            .enum(["task", "worker"])
+                            .default(
+                              simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemTrialsItemCallsItemSubGoalResultsItemSubjectKindDefault,
+                            ),
+                          worker_id: zod
+                            .string()
+                            .min(1)
+                            .optional()
+                            .describe("The worker whose own check this is."),
+                          display_name: zod
+                            .string()
+                            .min(1)
+                            .describe(
+                              "What the results show: its name, with the worker's name when it is one worker's own check.",
+                            ),
+                        }),
+                      ),
+                      harness_outcome_status: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      source_scenario_key: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      trial_index: zod.union([zod.number(), zod.null()]),
+                      outcome: zod.enum([
+                        "queued",
+                        "in_progress",
+                        "passed",
+                        "failed",
+                        "inconclusive",
+                        "no_score",
+                        "error",
+                        "cancelled",
+                      ]),
+                      required_evals_failed: zod
+                        .array(zod.string().min(1))
                         .describe(
-                          "The baseline call's outcome, when this call's differs.",
+                          "Names of the required evaluations this call failed; any one fails the call.",
                         ),
-                      zod.null(),
-                    ]),
-                    sub_goals: zod.union([
-                      zod
-                        .object({
-                          up: zod.boolean(),
-                          better: zod.union([
-                            zod
-                              .boolean()
-                              .describe(
-                                "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
-                              ),
-                            zod.null(),
+                      outcome_reason: zod
+                        .union([zod.string().min(1), zod.null()])
+                        .optional(),
+                      execution_status: zod.string().min(1),
+                      modality: zod.string().min(1),
+                      provider: zod.union([zod.string().min(1), zod.null()]),
+                      started_at: zod.union([
+                        zod.string().datetime({ offset: true }),
+                        zod.null(),
+                      ]),
+                      completed_at: zod.union([
+                        zod.string().datetime({ offset: true }),
+                        zod.null(),
+                      ]),
+                      duration_seconds: zod.union([zod.number(), zod.null()]),
+                      latency_ms: zod.union([zod.number(), zod.null()]),
+                      avg_stop_time_after_interruption: zod.union([
+                        zod
+                          .number()
+                          .describe(
+                            "Average stop time after caller interruption in milliseconds.",
+                          ),
+                        zod.null(),
+                      ]),
+                      ai_interruption_count: zod.union([
+                        zod.number(),
+                        zod.null(),
+                      ]),
+                      turn_count: zod.union([zod.number(), zod.null()]),
+                      tokens: zod.union([zod.number(), zod.null()]),
+                      cost_cents: zod.union([zod.number(), zod.null()]),
+                      cost_breakdown_cents: zod.object({
+                        stt: zod.number(),
+                        llm: zod.number(),
+                        tts: zod.number(),
+                        storage: zod.number(),
+                        customer: zod.number(),
+                      }),
+                      csat: zod.union([zod.number(), zod.null()]),
+                      ended_reason: zod.union([zod.string(), zod.null()]),
+                      error_message: zod.union([zod.string(), zod.null()]),
+                      evaluations: zod.array(
+                        zod.object({
+                          id: zod.string().min(1),
+                          name: zod.string().min(1),
+                          type: zod.string(),
+                          value: zod
+                            .object({})
+                            .passthrough()
+                            .describe("Any valid JSON value."),
+                          score: zod.number(),
+                          passed: zod.boolean(),
+                          reason: zod.string(),
+                          status: zod.enum([
+                            "pending",
+                            "succeeded",
+                            "failed",
+                            "timed_out",
+                            "skipped",
                           ]),
-                          change: zod
-                            .number()
+                          required: zod
+                            .boolean()
                             .describe(
-                              "The absolute change: ms, a tenth of CSAT, points of a score.",
+                              "Marked required on the environment: a failing score fails the call.",
                             ),
-                        })
-                        .describe(
-                          "Sub-goals met; null when neither has sub-goals.",
-                        ),
-                      zod.null(),
-                    ]),
-                    measures: zod
-                      .record(
-                        zod.string(),
-                        zod.union([
-                          zod
-                            .object({
-                              up: zod.boolean(),
-                              better: zod.union([
-                                zod
-                                  .boolean()
-                                  .describe(
-                                    "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
-                                  ),
-                                zod.null(),
-                              ]),
-                              change: zod
-                                .number()
-                                .describe(
-                                  "The absolute change: ms, a tenth of CSAT, points of a score.",
-                                ),
-                            })
-                            .describe(
-                              "Sub-goals met; null when neither has sub-goals.",
-                            ),
-                          zod.null(),
-                        ]),
-                      )
-                      .describe(
-                        "By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing.",
+                        }),
                       ),
-                    evals: zod
-                      .record(
-                        zod.string(),
-                        zod.union([
-                          zod
-                            .object({
-                              up: zod.boolean(),
-                              better: zod.union([
-                                zod
-                                  .boolean()
-                                  .describe(
-                                    "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
-                                  ),
-                                zod.null(),
-                              ]),
-                              change: zod
-                                .number()
-                                .describe(
-                                  "The absolute change: ms, a tenth of CSAT, points of a score.",
-                                ),
-                            })
-                            .describe(
-                              "Sub-goals met; null when neither has sub-goals.",
-                            ),
-                          zod.null(),
+                      scoring_status: zod.enum([
+                        "not_applicable",
+                        "pending",
+                        "succeeded",
+                        "failed",
+                        "timed_out",
+                      ]),
+                      csat_status: zod.enum([
+                        "not_applicable",
+                        "pending",
+                        "succeeded",
+                        "failed",
+                        "timed_out",
+                        "skipped",
+                      ]),
+                      csat_reason: zod.union([zod.string().min(1), zod.null()]),
+                      failure_domain: zod.union([
+                        zod.enum([
+                          "agent",
+                          "simulator",
+                          "environment",
+                          "connectivity",
+                          "infrastructure",
+                          "grading",
+                          "platform_sync",
+                          "artifact",
                         ]),
-                      )
-                      .describe(
-                        "By evaluation id, in percentage points; null when unchanged.",
-                      ),
-                  })
-                  .describe(
-                    "Null on the baseline's calls and when the baseline has none.",
+                        zod.null(),
+                      ]),
+                      failure_code: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      diff: zod.union([
+                        zod
+                          .object({
+                            was: zod.union([
+                              zod
+                                .enum([
+                                  "queued",
+                                  "in_progress",
+                                  "passed",
+                                  "failed",
+                                  "inconclusive",
+                                  "no_score",
+                                  "error",
+                                  "cancelled",
+                                ])
+                                .describe(
+                                  "The baseline call's outcome, when this call's differs.",
+                                ),
+                              zod.null(),
+                            ]),
+                            sub_goals: zod.union([
+                              zod
+                                .object({
+                                  up: zod.boolean(),
+                                  better: zod.union([
+                                    zod
+                                      .boolean()
+                                      .describe(
+                                        "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                      ),
+                                    zod.null(),
+                                  ]),
+                                  change: zod
+                                    .number()
+                                    .describe(
+                                      "The absolute change: ms, a tenth of CSAT, points of a score.",
+                                    ),
+                                })
+                                .describe(
+                                  "Sub-goals met; null when neither has sub-goals.",
+                                ),
+                              zod.null(),
+                            ]),
+                            measures: zod
+                              .record(
+                                zod.string(),
+                                zod.union([
+                                  zod
+                                    .object({
+                                      up: zod.boolean(),
+                                      better: zod.union([
+                                        zod
+                                          .boolean()
+                                          .describe(
+                                            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                          ),
+                                        zod.null(),
+                                      ]),
+                                      change: zod
+                                        .number()
+                                        .describe(
+                                          "The absolute change: ms, a tenth of CSAT, points of a score.",
+                                        ),
+                                    })
+                                    .describe(
+                                      "Sub-goals met; null when neither has sub-goals.",
+                                    ),
+                                  zod.null(),
+                                ]),
+                              )
+                              .describe(
+                                "By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing.",
+                              ),
+                            evals: zod
+                              .record(
+                                zod.string(),
+                                zod.union([
+                                  zod
+                                    .object({
+                                      up: zod.boolean(),
+                                      better: zod.union([
+                                        zod
+                                          .boolean()
+                                          .describe(
+                                            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                          ),
+                                        zod.null(),
+                                      ]),
+                                      change: zod
+                                        .number()
+                                        .describe(
+                                          "The absolute change: ms, a tenth of CSAT, points of a score.",
+                                        ),
+                                    })
+                                    .describe(
+                                      "Sub-goals met; null when neither has sub-goals.",
+                                    ),
+                                  zod.null(),
+                                ]),
+                              )
+                              .describe(
+                                "By evaluation id, in percentage points; null when unchanged.",
+                              ),
+                          })
+                          .describe(
+                            "Null on the baseline's calls and when the baseline has none.",
+                          ),
+                        zod.null(),
+                      ]),
+                    }),
                   ),
-                zod.null(),
-              ]),
-            }),
-          ),
+                )
+                .describe(
+                  "By run id: that run's calls of this trial; empty when it has none.",
+                ),
+            })
+            .describe("In trial order."),
         )
-        .describe(
-          "By run id, in trial order; empty when the run did not run it.",
-        ),
+        .describe("In trial order."),
       movement: zod.enum([
         "regressed",
         "mixed",
@@ -78173,6 +78325,36 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         "inconclusive",
         "same",
       ]),
+      results: zod
+        .record(
+          zod.string(),
+          zod.object({
+            result: zod
+              .enum([
+                "passed",
+                "flaky",
+                "failed",
+                "running",
+                "not_scored",
+                "not_run",
+              ])
+              .describe(
+                "Over all the scenario's trials in the run; not_run without one.",
+              ),
+            trials_passed: zod.number(),
+            trials_scored: zod.number(),
+            trials_run: zod.number(),
+            cause: zod
+              .string()
+              .min(1)
+              .describe(
+                "The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.",
+              ),
+          }),
+        )
+        .describe(
+          "By run id: the scenario over all of its trials in that run.",
+        ),
       edited_run_ids: zod
         .array(zod.string().min(1))
         .describe(
@@ -89512,7 +89694,8 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .number()
     .min(1)
     .max(simulateApiHarnessEnvironmentsRunPlanQueryTrialsMax)
-    .default(simulateApiHarnessEnvironmentsRunPlanQueryTrialsDefault),
+    .default(simulateApiHarnessEnvironmentsRunPlanQueryTrialsDefault)
+    .describe("Trials per scenario."),
 });
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
@@ -89627,6 +89810,13 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .describe(
       "The scenarios a run of the split would run, in suite order; absent without a split.",
     ),
+  trials: zod.number().describe("Trials per scenario, as asked."),
+  calls: zod
+    .number()
+    .describe("The calls the run would make: selected scenarios × trials."),
+  max_executions: zod
+    .number()
+    .describe("The most calls one run may make; a larger run is refused."),
   cost: zod.object({
     available: zod.boolean(),
     reason: zod.union([
@@ -89745,6 +89935,19 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
       zod.null(),
     ])
     .optional(),
+  source_run_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+    ),
+  only: zod
+    .enum(["failed", "flaky"])
+    .optional()
+    .describe(
+      "The source run's scenarios to re-run, by their result over all trials.",
+    ),
 });
 
 /**
@@ -96421,6 +96624,19 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
       zod.null(),
     ])
     .optional(),
+  source_run_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+    ),
+  only: zod
+    .enum(["failed", "flaky"])
+    .optional()
+    .describe(
+      "The source run's scenarios to re-run, by their result over all trials.",
+    ),
 });
 
 /**
@@ -106092,6 +106308,35 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
+        scenarios_passed: zod.number().describe("Every trial passed."),
+        scenarios_flaky: zod
+          .number()
+          .describe("Some trials passed, others did not."),
+        scenarios_failed: zod
+          .number()
+          .describe("No trial passed and one failed."),
+        scenarios_running: zod
+          .number()
+          .describe("A trial is still queued or in progress."),
+        scenarios_not_scored: zod.number().describe("No trial was scored."),
+        scenario_pass_rate: zod
+          .number()
+          .describe(
+            "Passed scenarios over the scored ones, in percent; null when none.",
+          ),
+        previous_run_id: zod
+          .string()
+          .uuid()
+          .describe("The previous completed run; null for the first."),
+        delta_scenario_pass_rate: zod
+          .number()
+          .describe("Points since the previous run; null without one."),
+        delta_trial_pass_rate: zod
+          .number()
+          .describe("Points since the previous run; null without one."),
+        delta_flaky: zod
+          .number()
+          .describe("Flaky scenarios since the previous run."),
         id: zod.string().min(1).optional(),
         status: zod.string().min(1).optional(),
         scenarios: zod.string().min(1).optional(),
@@ -111099,7 +111344,17 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
   reliability: zod.object({
     trials: zod.number(),
     scenarios: zod.number(),
-    consistent_pass: zod.number(),
+    consistent_pass: zod.number().describe("Scenarios that passed."),
+    scenarios_failed: zod.number(),
+    scenarios_running: zod
+      .number()
+      .describe("Scenarios with a trial still queued or in progress."),
+    not_scored: zod.number().describe("Scenarios no trial scored."),
+    scenario_pass_rate: zod
+      .number()
+      .describe(
+        "Passed scenarios over the scored ones, in percent; null when none.",
+      ),
     passed_at_least_once: zod.number(),
     repeated: zod.number(),
     flaky: zod.number(),
@@ -111140,8 +111395,29 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         runs: zod.number(),
         evaluated: zod.number(),
         pass_rate: zod.number().nullable(),
-        verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
-        call_ids: zod.array(zod.string().min(1)),
+        verdict: zod
+          .enum(["passed", "flaky", "failed", "running", "not_scored"])
+          .describe("The scenario's result over all its trials."),
+        trials: zod
+          .array(
+            zod
+              .object({
+                trial_index: zod
+                  .number()
+                  .describe(
+                    "1-based; a call from before trials were numbered is trial 1.",
+                  ),
+                outcome: zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "The trial's call outcome, as the run's calls report it.",
+                  ),
+                call_execution_id: zod.string().uuid(),
+              })
+              .describe("Every trial, in trial order."),
+          )
+          .describe("Every trial, in trial order."),
         failure_context: zod
           .object({
             failed_checks: zod.array(
@@ -111870,6 +112146,7 @@ export const simulateV3TestExecutionCallsQueryPageDefault = 1;
 export const simulateV3TestExecutionCallsQueryPageSizeDefault = 50;
 export const simulateV3TestExecutionCallsQueryPageSizeMax = 500;
 
+export const simulateV3TestExecutionCallsQueryRowsDefault = `calls`;
 export const simulateV3TestExecutionCallsQueryGroupByDefault = ``;
 
 export const SimulateV3TestExecutionCallsQueryParams = zod.object({
@@ -111897,8 +112174,13 @@ export const SimulateV3TestExecutionCallsQueryParams = zod.object({
       "-goal",
       "outcome",
       "-outcome",
+      "result",
+      "-result",
+      "trials_passed",
+      "-trials_passed",
     ])
-    .default(simulateV3TestExecutionCallsQueryOrderingDefault),
+    .default(simulateV3TestExecutionCallsQueryOrderingDefault)
+    .describe("result and trials_passed need rows=scenarios."),
   page: zod
     .number()
     .min(1)
@@ -111907,10 +112189,28 @@ export const SimulateV3TestExecutionCallsQueryParams = zod.object({
     .number()
     .min(1)
     .max(simulateV3TestExecutionCallsQueryPageSizeMax)
-    .default(simulateV3TestExecutionCallsQueryPageSizeDefault),
+    .default(simulateV3TestExecutionCallsQueryPageSizeDefault)
+    .describe("With rows=scenarios, at most 50 scenarios."),
+  rows: zod
+    .enum(["calls", "scenarios"])
+    .default(simulateV3TestExecutionCallsQueryRowsDefault)
+    .describe(
+      "calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches.",
+    ),
   group_by: zod
-    .enum(["", "goal", "sub_goal", "accent", "age", "attack", "task", "status"])
-    .default(simulateV3TestExecutionCallsQueryGroupByDefault),
+    .enum([
+      "",
+      "goal",
+      "sub_goal",
+      "accent",
+      "age",
+      "attack",
+      "task",
+      "status",
+      "actor",
+    ])
+    .default(simulateV3TestExecutionCallsQueryGroupByDefault)
+    .describe("actor needs rows=scenarios."),
   group_key: zod.string().optional(),
 });
 
@@ -112742,6 +113042,13 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .describe(
         "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
       ),
+    scenarios_total: zod.number().optional(),
+    scenarios_passed: zod.number().optional(),
+    scenarios_flaky: zod.number().optional(),
+    scenarios_failed: zod.number().optional(),
+    scenarios_running: zod.number().optional(),
+    scenarios_not_scored: zod.number().optional(),
+    scenario_pass_rate: zod.number().optional(),
     cost: zod
       .union([
         zod.object({
@@ -112881,157 +113188,270 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         .min(simulateV3TestExecutionCallsResponseSummaryScoringTimedOutMin),
     }),
   }),
-  count: zod.number(),
+  rows: zod.enum(["calls", "scenarios"]),
+  count: zod.number().describe("Calls, or scenarios with rows=scenarios."),
   page: zod.number(),
   page_size: zod.number(),
   total_pages: zod.number(),
-  results: zod.array(
-    zod.object({
-      id: zod.string().uuid(),
-      scenario: zod.string().min(1),
-      scenario_details: zod.string().min(1),
-      goal: zod.string().min(1),
-      ideal_outcome: zod.string().min(1),
-      conversation_branch: zod.string().min(1),
-      persona: zod.string().min(1),
-      persona_details: zod.object({
-        name: zod.string().min(1),
-        voice: zod.string().min(1),
-        age: zod.string().min(1),
-        traits: zod.array(zod.string().min(1)),
-      }),
-      sub_goals: zod.array(zod.string().min(1)),
-      sub_goal_results: zod.array(
-        zod.object({
-          name: zod.string().min(1),
-          passed: zod.boolean().nullable(),
-          result: zod
-            .enum(["not_applicable", "inconclusive", "unmeasured"])
-            .optional(),
-          reason: zod.string().optional(),
-          evidence: zod
+  results: zod
+    .array(
+      zod
+        .object({
+          id: zod.string().uuid(),
+          scenario: zod.string().min(1),
+          scenario_details: zod.string().min(1),
+          goal: zod.string().min(1),
+          ideal_outcome: zod.string().min(1),
+          conversation_branch: zod.string().min(1),
+          persona: zod.string().min(1),
+          persona_details: zod.object({
+            name: zod.string().min(1),
+            voice: zod.string().min(1),
+            age: zod.string().min(1),
+            traits: zod.array(zod.string().min(1)),
+          }),
+          sub_goals: zod.array(zod.string().min(1)),
+          sub_goal_results: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              passed: zod.boolean().nullable(),
+              result: zod
+                .enum(["not_applicable", "inconclusive", "unmeasured"])
+                .optional(),
+              reason: zod.string().optional(),
+              evidence: zod
+                .array(zod.string().min(1))
+                .optional()
+                .describe(
+                  "What the check was decided from: world_state, tool_calls, transcript, recording.",
+                ),
+              subject: zod.string().min(1).optional(),
+              subject_kind: zod
+                .enum(["task", "worker"])
+                .default(
+                  simulateV3TestExecutionCallsResponseResultsItemSubGoalResultsItemSubjectKindDefault,
+                ),
+              worker_id: zod
+                .string()
+                .min(1)
+                .optional()
+                .describe("The worker whose own check this is."),
+              display_name: zod
+                .string()
+                .min(1)
+                .describe(
+                  "What the results show: its name, with the worker's name when it is one worker's own check.",
+                ),
+            }),
+          ),
+          harness_outcome_status: zod.string().min(1),
+          source_scenario_key: zod.string().min(1),
+          trial_index: zod.number(),
+          outcome: zod.enum([
+            "queued",
+            "in_progress",
+            "passed",
+            "failed",
+            "inconclusive",
+            "no_score",
+            "error",
+            "cancelled",
+          ]),
+          required_evals_failed: zod
             .array(zod.string().min(1))
-            .optional()
             .describe(
-              "What the check was decided from: world_state, tool_calls, transcript, recording.",
+              "Names of the required evaluations this call failed; any one fails the call.",
             ),
-          subject: zod.string().min(1).optional(),
-          subject_kind: zod
-            .enum(["task", "worker"])
-            .default(
-              simulateV3TestExecutionCallsResponseResultsItemSubGoalResultsItemSubjectKindDefault,
-            ),
-          worker_id: zod
-            .string()
-            .min(1)
-            .optional()
-            .describe("The worker whose own check this is."),
-          display_name: zod
-            .string()
-            .min(1)
+          outcome_reason: zod.string().min(1).optional(),
+          execution_status: zod.string().min(1),
+          modality: zod.string().min(1),
+          provider: zod.string().min(1),
+          started_at: zod.string().datetime({ offset: true }),
+          completed_at: zod.string().datetime({ offset: true }),
+          duration_seconds: zod.number(),
+          latency_ms: zod.number(),
+          avg_stop_time_after_interruption: zod
+            .number()
+            .nullable()
             .describe(
-              "What the results show: its name, with the worker's name when it is one worker's own check.",
+              "Average stop time after caller interruption in milliseconds.",
             ),
-        }),
-      ),
-      harness_outcome_status: zod.string().min(1),
-      source_scenario_key: zod.string().min(1),
-      trial_index: zod.number(),
-      outcome: zod.enum([
-        "queued",
-        "in_progress",
-        "passed",
-        "failed",
-        "inconclusive",
-        "no_score",
-        "error",
-        "cancelled",
-      ]),
-      required_evals_failed: zod
-        .array(zod.string().min(1))
-        .describe(
-          "Names of the required evaluations this call failed; any one fails the call.",
-        ),
-      outcome_reason: zod.string().min(1).optional(),
-      execution_status: zod.string().min(1),
-      modality: zod.string().min(1),
-      provider: zod.string().min(1),
-      started_at: zod.string().datetime({ offset: true }),
-      completed_at: zod.string().datetime({ offset: true }),
-      duration_seconds: zod.number(),
-      latency_ms: zod.number(),
-      avg_stop_time_after_interruption: zod
-        .number()
-        .nullable()
-        .describe(
-          "Average stop time after caller interruption in milliseconds.",
-        ),
-      ai_interruption_count: zod.number().nullable(),
-      turn_count: zod.number(),
-      tokens: zod.number(),
-      cost_cents: zod.number(),
-      cost_breakdown_cents: zod.object({
-        stt: zod.number(),
-        llm: zod.number(),
-        tts: zod.number(),
-        storage: zod.number(),
-        customer: zod.number(),
-      }),
-      csat: zod.number(),
-      ended_reason: zod.string(),
-      error_message: zod.string(),
-      evaluations: zod.array(
-        zod.object({
-          id: zod.string().min(1),
-          name: zod.string().min(1),
-          type: zod.string(),
-          value: zod.object({}).passthrough().describe("Any valid JSON value."),
-          score: zod.number(),
-          passed: zod.boolean(),
-          reason: zod.string(),
-          status: zod.enum([
+          ai_interruption_count: zod.number().nullable(),
+          turn_count: zod.number(),
+          tokens: zod.number(),
+          cost_cents: zod.number(),
+          cost_breakdown_cents: zod.object({
+            stt: zod.number(),
+            llm: zod.number(),
+            tts: zod.number(),
+            storage: zod.number(),
+            customer: zod.number(),
+          }),
+          csat: zod.number(),
+          ended_reason: zod.string(),
+          error_message: zod.string(),
+          evaluations: zod.array(
+            zod.object({
+              id: zod.string().min(1),
+              name: zod.string().min(1),
+              type: zod.string(),
+              value: zod
+                .object({})
+                .passthrough()
+                .describe("Any valid JSON value."),
+              score: zod.number(),
+              passed: zod.boolean(),
+              reason: zod.string(),
+              status: zod.enum([
+                "pending",
+                "succeeded",
+                "failed",
+                "timed_out",
+                "skipped",
+              ]),
+              required: zod
+                .boolean()
+                .describe(
+                  "Marked required on the environment: a failing score fails the call.",
+                ),
+            }),
+          ),
+          scoring_status: zod.enum([
+            "not_applicable",
+            "pending",
+            "succeeded",
+            "failed",
+            "timed_out",
+          ]),
+          csat_status: zod.enum([
+            "not_applicable",
             "pending",
             "succeeded",
             "failed",
             "timed_out",
             "skipped",
           ]),
-          required: zod
-            .boolean()
+          csat_reason: zod.string().min(1),
+          failure_domain: zod.enum([
+            "agent",
+            "simulator",
+            "environment",
+            "connectivity",
+            "infrastructure",
+            "grading",
+            "platform_sync",
+            "artifact",
+          ]),
+          failure_code: zod.string().min(1),
+        })
+        .describe(
+          "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
+        ),
+    )
+    .describe(
+      "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
+    ),
+  scenarios: zod
+    .array(
+      zod
+        .object({
+          scenario_key: zod.string().min(1),
+          scenario: zod.string(),
+          goal: zod.string(),
+          result: zod
+            .enum(["passed", "flaky", "failed", "running", "not_scored"])
             .describe(
-              "Marked required on the environment: a failing score fails the call.",
+              "Over all of the scenario's trials in the run, never the filtered ones.",
             ),
-        }),
-      ),
-      scoring_status: zod.enum([
-        "not_applicable",
-        "pending",
-        "succeeded",
-        "failed",
-        "timed_out",
-      ]),
-      csat_status: zod.enum([
-        "not_applicable",
-        "pending",
-        "succeeded",
-        "failed",
-        "timed_out",
-        "skipped",
-      ]),
-      csat_reason: zod.string().min(1),
-      failure_domain: zod.enum([
-        "agent",
-        "simulator",
-        "environment",
-        "connectivity",
-        "infrastructure",
-        "grading",
-        "platform_sync",
-        "artifact",
-      ]),
-      failure_code: zod.string().min(1),
-    }),
-  ),
+          trials_passed: zod.number(),
+          trials_scored: zod.number(),
+          trials_total: zod.number(),
+          trials: zod
+            .array(
+              zod
+                .object({
+                  trial_index: zod
+                    .number()
+                    .describe(
+                      "1-based; a call from before trials were numbered is trial 1.",
+                    ),
+                  outcome: zod
+                    .string()
+                    .min(1)
+                    .describe(
+                      "The trial's call outcome, as the run's calls report it.",
+                    ),
+                  call_execution_id: zod.string().uuid(),
+                })
+                .describe("Every trial, in trial order."),
+            )
+            .describe("Every trial, in trial order; each call is in results."),
+          metrics: zod
+            .object({
+              duration_seconds: zod.number(),
+              latency_ms: zod.number(),
+              turn_count: zod.number(),
+              tokens: zod.number(),
+              cost_cents: zod.number(),
+            })
+            .describe("Averages over its trials."),
+          cause: zod
+            .string()
+            .min(1)
+            .describe(
+              "Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.",
+            ),
+          csat: zod.number().describe("The mean CSAT of the scored trials."),
+          csat_status: zod
+            .string()
+            .min(1)
+            .describe("pending while any trial's CSAT is."),
+          csat_scored: zod.number().describe("Trials with a CSAT."),
+          evaluations: zod
+            .array(
+              zod
+                .object({
+                  id: zod.string().min(1),
+                  name: zod.string().min(1),
+                  type: zod.string(),
+                  required: zod.boolean(),
+                  passed: zod.number().describe("Trials that passed it."),
+                  failed: zod.number().describe("Trials that failed it."),
+                  scored: zod.number().describe("Trials it scored."),
+                  total: zod.number().describe("The scenario's trials."),
+                  score_mean: zod
+                    .number()
+                    .describe("The mean score, 0-1, of the scored trials."),
+                  status: zod
+                    .string()
+                    .min(1)
+                    .describe("pending while any trial's is."),
+                  values: zod
+                    .record(zod.string(), zod.number())
+                    .describe(
+                      "Trials by choice picked, for an eval with no pass or fail.",
+                    ),
+                })
+                .describe("Each eval over the scenario's trials."),
+            )
+            .describe("Each eval over the scenario's trials."),
+        })
+        .describe("rows=scenarios: the page's scenarios."),
+    )
+    .optional()
+    .describe("rows=scenarios: the page's scenarios."),
+  result_counts: zod
+    .object({
+      passed: zod.number(),
+      flaky: zod.number(),
+      failed: zod.number(),
+      running: zod.number(),
+      not_scored: zod.number(),
+    })
+    .optional()
+    .describe(
+      "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+    ),
   groups: zod.array(
     zod.object({
       total: zod.number(),
@@ -113111,6 +113531,34 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         tokens: zod.number(),
         evaluations: zod.object({}).passthrough(),
       }),
+      scenario_keys: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("rows=scenarios: the page's scenarios in this group."),
+      result_counts: zod
+        .object({
+          passed: zod.number(),
+          flaky: zod.number(),
+          failed: zod.number(),
+          running: zod.number(),
+          not_scored: zod.number(),
+        })
+        .optional()
+        .describe(
+          "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+        ),
+      matched_result_counts: zod
+        .object({
+          passed: zod.number(),
+          flaky: zod.number(),
+          failed: zod.number(),
+          running: zod.number(),
+          not_scored: zod.number(),
+        })
+        .optional()
+        .describe(
+          "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+        ),
     }),
   ),
   facets: zod.object({
@@ -113266,7 +113714,17 @@ export const SimulateV3TestExecutionReliabilityQueryParams = zod.object({
 export const SimulateV3TestExecutionReliabilityResponse = zod.object({
   trials: zod.number(),
   scenarios: zod.number(),
-  consistent_pass: zod.number(),
+  consistent_pass: zod.number().describe("Scenarios that passed."),
+  scenarios_failed: zod.number(),
+  scenarios_running: zod
+    .number()
+    .describe("Scenarios with a trial still queued or in progress."),
+  not_scored: zod.number().describe("Scenarios no trial scored."),
+  scenario_pass_rate: zod
+    .number()
+    .describe(
+      "Passed scenarios over the scored ones, in percent; null when none.",
+    ),
   passed_at_least_once: zod.number(),
   repeated: zod.number(),
   flaky: zod.number(),
@@ -113307,8 +113765,29 @@ export const SimulateV3TestExecutionReliabilityResponse = zod.object({
       runs: zod.number(),
       evaluated: zod.number(),
       pass_rate: zod.number().nullable(),
-      verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
-      call_ids: zod.array(zod.string().min(1)),
+      verdict: zod
+        .enum(["passed", "flaky", "failed", "running", "not_scored"])
+        .describe("The scenario's result over all its trials."),
+      trials: zod
+        .array(
+          zod
+            .object({
+              trial_index: zod
+                .number()
+                .describe(
+                  "1-based; a call from before trials were numbered is trial 1.",
+                ),
+              outcome: zod
+                .string()
+                .min(1)
+                .describe(
+                  "The trial's call outcome, as the run's calls report it.",
+                ),
+              call_execution_id: zod.string().uuid(),
+            })
+            .describe("Every trial, in trial order."),
+        )
+        .describe("Every trial, in trial order."),
       failure_context: zod
         .object({
           failed_checks: zod.array(

@@ -2033,6 +2033,63 @@ def _remove_minted_values(minted) -> None:
         ).delete()
 
 
+def _source_run(environment: HostedHarnessJob, source_run_id: Any) -> HostedHarnessJob:
+    """A finished run of ``environment`` a user may see, by test execution or run id."""
+    from simulate.selectors.runs import user_environment_runs
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    run = (
+        user_environment_runs(environment)
+        .filter(Q(test_execution_id=source_run_id) | Q(run_id=source_run_id))
+        .filter(deleted=False)
+        .select_related("test_execution")
+        .first()
+    )
+    if run is None:
+        raise HostedHarnessError(
+            "source_run_not_found", "source run was not found", status_code=404
+        )
+    if run.state not in {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }:
+        raise HostedHarnessError(
+            "source_run_not_terminal",
+            f"the source run cannot be re-run while it is {run.state}",
+            status_code=409,
+        )
+    return run
+
+
+def _rerun_keys(
+    run: HostedHarnessJob, only: str, *, hidden: tuple[str, ...] = ()
+) -> list[str]:
+    """The run's scenarios whose result over all their trials is ``only``."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.run_reliability_v3 import (
+        run_ended,
+        scenario_outcomes,
+        scenario_result,
+    )
+
+    execution = run.test_execution
+    by_scenario = scenario_outcomes([execution])[execution.id] if execution else {}
+    ended = run_ended(execution)
+    keys = sorted(
+        key
+        for key, outcomes in by_scenario.items()
+        if scenario_result(outcomes, ended=ended) == only and key not in hidden
+    )
+    if not keys:
+        raise HostedHarnessError(
+            "rerun_selection_empty",
+            f"the source run has no {only} scenarios",
+            status_code=400,
+        )
+    return keys
+
+
 class HostedHarnessProvider:
     """Persist jobs and drive the configured managed sandbox through Temporal."""
 
@@ -3243,6 +3300,16 @@ class HostedHarnessProvider:
             )
             # Also before a Run exists, on the agent the picked versions run.
             _refuse_paused_run(environment, picks=picks)
+            rerun_of = None
+            trials = request.validated_data["trials"]
+            if (
+                source_run_id := request.validated_data.get("source_run_id")
+            ) is not None:
+                rerun_of = _source_run(environment, source_run_id)
+                if not request.validated_data.get("trials_given", True):
+                    trials = (
+                        rerun_of.test_execution.trials if rerun_of.test_execution else 1
+                    )
             from simulate.services.hosted_harness import (
                 all_run_keys,
                 exclude_from_suite,
@@ -3262,6 +3329,10 @@ class HostedHarnessProvider:
             elif split is not None:
                 # A split's scenarios are its lock's: the run resolves them.
                 scenario_keys = []
+            elif rerun_of is not None:
+                scenario_keys = _rerun_keys(
+                    rerun_of, request.validated_data["only"], hidden=hidden
+                )
             else:
                 # Run all: resolved here, then planned and checked as a list.
                 scenario_keys = every_key()
@@ -3269,8 +3340,9 @@ class HostedHarnessProvider:
                 environment,
                 scenario_keys=scenario_keys,
                 split=split,
-                trials=request.validated_data["trials"],
+                trials=trials,
                 idempotency_key=idempotency_key,
+                rerun_of=rerun_of,
                 seed=request.validated_data.get("seed"),
                 picks=picks,
                 coding_agent_key_id=str(coder.id) if coder is not None else None,

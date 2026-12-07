@@ -1733,6 +1733,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        # A coding agent's held-back case reads as one the environment does not have.
+        if key in _held_back_from(request, job):
+            return Response(
+                {"detail": "Scenario not found"}, status=status.HTTP_404_NOT_FOUND
+            )
         return Response(
             scenario_run_history(
                 job,
@@ -3069,15 +3074,26 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             split=query.get("split"),
             suite=lambda: all_run_keys(job, picks=picks, hidden=hidden),
         )
+        plan = preview_run(
+            job,
+            picks,
+            scenario_keys=scenario_keys,
+            hidden=hidden,
+            split=query.get("split"),
+            trials=query["trials"],
+        )
+        selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
+        if selected is None:
+            selected = all_run_keys(job, picks=picks, hidden=hidden)
         return Response(
-            preview_run(
-                job,
-                picks,
-                scenario_keys=scenario_keys,
-                hidden=hidden,
-                split=query.get("split"),
-                trials=query.get("trials", 1),
-            )
+            {
+                **plan,
+                "trials": query["trials"],
+                "calls": len(selected) * query["trials"],
+                "max_executions": int(
+                    getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200)
+                ),
+            }
         )
 
     @validated_request(
@@ -3166,15 +3182,18 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         connected = connected_call_counts([run.id for run in runs])
         costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
-            line["execution"] = _execution_payload(
-                run,
-                line.pop("execution_summary"),
-                ordinal=ordinals[f"run_{index}"],
-                pinned=pinned.get(str(run.id)) or {},
-                resume=resumes[run.id],
-                connected_calls=connected[str(run.id)],
-                cost=costs[run.id],
-            )
+            line["execution"] = {
+                **_execution_payload(
+                    run,
+                    line.pop("execution_summary"),
+                    ordinal=ordinals[f"run_{index}"],
+                    pinned=pinned.get(str(run.id)) or {},
+                    resume=resumes[run.id],
+                    connected_calls=connected[str(run.id)],
+                    cost=costs[run.id],
+                ),
+                **line.pop("scenario_totals"),
+            }
         return Response(page)
 
     @validated_request(
