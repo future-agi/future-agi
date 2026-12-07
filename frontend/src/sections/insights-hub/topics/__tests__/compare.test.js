@@ -23,6 +23,8 @@ vi.mock("../../topicsExploreFlag", () => ({
 }));
 
 import {
+  HISTORY_READS,
+  RUN_LIST_LIMIT,
   factsFromStats,
   previousCompletedRun,
   usePreviousReport,
@@ -57,6 +59,12 @@ const oldest = runAt("r0", "completed", "2026-10-10T00:00:00Z");
 const later = runAt("r4", "completed", "2026-10-16T00:00:00Z");
 // The run list is newest first.
 const config = { id: "c1", runs: [later, current, failed, older, oldest] };
+// Runs after every one above, filling a run list.
+const newerRuns = (count) =>
+  Array.from({ length: count }, (_, i) =>
+    runAt(`n${i}`, "completed", "2026-11-01T00:00:00Z"),
+  );
+const urls = () => http.read.mock.calls.map(([url]) => url);
 
 beforeEach(() => {
   http.read.mockReset();
@@ -72,6 +80,21 @@ describe("previousCompletedRun", () => {
     expect(previousCompletedRun(config, oldest)).toBeNull();
     expect(previousCompletedRun({ id: "c1" }, current)).toBeNull();
     expect(previousCompletedRun(config, null)).toBeNull();
+  });
+
+  it("cannot rule out an earlier run past a full list", () => {
+    expect(
+      previousCompletedRun({ runs: newerRuns(RUN_LIST_LIMIT) }, current),
+    ).toBeUndefined();
+    expect(
+      previousCompletedRun({ runs: newerRuns(RUN_LIST_LIMIT - 1) }, current),
+    ).toBeNull();
+    expect(
+      previousCompletedRun(
+        { runs: [...newerRuns(RUN_LIST_LIMIT - 1), older] },
+        current,
+      ),
+    ).toBe(older);
   });
 });
 
@@ -156,5 +179,93 @@ describe("usePreviousReport", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current).toMatchObject({ previous: null, baseline: null });
     expect(http.read.mock.calls.map(([url]) => url)).toEqual(["/configs/c1"]);
+  });
+
+  it("reads the run the report compared itself with, without the run list", async () => {
+    const far = runAt("r-far", "completed", "2026-08-01T00:00:00Z");
+    const shown = {
+      ...current,
+      result: { changes: { previous_run_id: "r-far" } },
+    };
+    serve({ "/runs/r-far": () => ok({ ...previousBody, ...far }) });
+    const { result } = renderHook(
+      () => usePreviousReport({ id: "c1" }, shown),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.baseline).not.toBeNull());
+    expect(result.current.baseline).toMatchObject({
+      run_id: "r-far",
+      as_of: far.finished_at,
+    });
+    expect(result.current.previous).toEqual({ id: "r-far" });
+    expect(urls()).toEqual(["/runs/r-far"]);
+  });
+
+  it("reads no recorded run while the explore views are off", async () => {
+    flag.on = false;
+    const shown = {
+      ...current,
+      result: { changes: { previous_run_id: "r-far" } },
+    };
+    serve({ "/runs/r-far": () => ok({ ...previousBody, id: "r-far" }) });
+    const { result } = renderHook(
+      () => usePreviousReport({ id: "c1" }, shown),
+      { wrapper: wrapper() },
+    );
+    // Nor does a retry.
+    await result.current.refetch();
+    expect(http.read).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({ previous: null, baseline: null });
+  });
+
+  it("walks back past a full run list to the last completed run", async () => {
+    const shown = {
+      ...runAt("r-shown", "completed", "2026-09-03T00:00:00Z"),
+      config_id: "c1",
+      previous_run_id: "r-stopped",
+    };
+    serve({
+      "/configs/c1": () => ok({ id: "c1", runs: newerRuns(RUN_LIST_LIMIT) }),
+      "/runs/r-stopped": () =>
+        ok({
+          ...runAt("r-stopped", "failed", "2026-09-02T00:00:00Z"),
+          previous_run_id: "r-done",
+        }),
+      "/runs/r-done": () =>
+        ok({
+          ...previousBody,
+          ...runAt("r-done", "completed", "2026-09-01T00:00:00Z"),
+          previous_run_id: null,
+        }),
+    });
+    const { result } = renderHook(
+      () => usePreviousReport({ id: "c1" }, shown),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.baseline).not.toBeNull());
+    expect(result.current.baseline.run_id).toBe("r-done");
+    expect(result.current.isError).toBe(false);
+    expect(urls()).toEqual(["/configs/c1", "/runs/r-stopped", "/runs/r-done"]);
+  });
+
+  it("fails rather than find no earlier run when the walk runs long", async () => {
+    const shown = { ...current, config_id: "c1", previous_run_id: "s0" };
+    const full = { id: "c1", runs: newerRuns(RUN_LIST_LIMIT) };
+    // Every older run failed, each naming the one before it.
+    const stopped = (id) => ({
+      id,
+      status: "failed",
+      previous_run_id: `s${Number(id.slice(1)) + 1}`,
+    });
+    http.read.mockImplementation((url) =>
+      url === "/configs/c1" ? ok(full) : ok(stopped(url.slice(6))),
+    );
+    const { result } = renderHook(
+      () => usePreviousReport({ id: "c1" }, shown),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current).toMatchObject({ previous: null, baseline: null });
+    expect(urls()).toHaveLength(1 + HISTORY_READS);
   });
 });
