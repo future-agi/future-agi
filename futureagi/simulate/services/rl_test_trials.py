@@ -278,6 +278,7 @@ def _recover_lost(trial: Trial) -> None:
             ungraded_code="worker_lost",
         )
     if recovered and session is not None:
+        rl_sessions.emit_interrupted_usage(session)
         rl_sessions.cancel_sessions(
             RlSession.no_workspace_objects.filter(id=session.id), "closed"
         )
@@ -406,7 +407,10 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         _close(trial)
         _settle(trial, claimed_at, reward=None, code=ungraded.code)
     except _Stop as stop:
+        trial.refresh_from_db(fields=["session"])
         _close(trial)
+        if trial.session is not None:
+            rl_sessions.emit_interrupted_usage(trial.session)
         _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
         _stop(evaluation.id, stop.reason)
     except Exception as exc:
@@ -858,6 +862,8 @@ def _play(
     # An episode with a simulated customer (it publishes a speech tool) opens with the
     # customer's first line, so a customer turn has already run.
     customer_spoke = speech is not None
+    if customer_spoke:
+        rl_sessions.mark_customer_turn(session)
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
@@ -908,7 +914,9 @@ def _play(
             if not (text.strip() and speech):
                 break
             answer = episode.call(speech, {"message": text})
-            customer_spoke = True
+            if not customer_spoke:
+                customer_spoke = True
+                rl_sessions.mark_customer_turn(episode.session)
             if _finished(answer):
                 finished = True
                 break
@@ -933,8 +941,9 @@ def _play(
                 )
                 continue
             answer = episode.call(tool, arguments)
-            if tool == speech:
+            if tool == speech and not customer_spoke:
                 customer_spoke = True
+                rl_sessions.mark_customer_turn(episode.session)
             if _finished(answer):
                 finished = True
                 break

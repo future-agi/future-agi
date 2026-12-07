@@ -1659,7 +1659,11 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                 reward=output.get("reward") if grading.get("graded") else None,
                 grading=grading,
             )
-            _emit_episode_usage(session, metadata.get("futureagi_usage"))
+            _emit_episode_usage(
+                session,
+                metadata.get("futureagi_usage"),
+                graded=bool(grading.get("graded")),
+            )
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 
@@ -1737,15 +1741,64 @@ def _usage_event_id(session: RlSession) -> uuid.UUID:
     return uuid.uuid5(uuid.UUID(str(session.id)), "rl-episode")
 
 
-def _emit_episode_usage(session: RlSession, record: Any) -> None:
+def _judge_usage_record(session: RlSession) -> dict:
+    """Fallback single text_call usage record when a judge call or customer turn ran
+    without a positive simulator token count."""
+    return {
+        "id": str(_usage_event_id(session)),
+        "action": "text_call",
+        "scenario_key": session.task or str(session.id),
+        "amount": 1,
+        "funding": "platform",
+        "outcome": "completed",
+        "failure_domain": None,
+        "occurred_at": timezone.now().isoformat(),
+    }
+
+
+def _emit_episode_usage(
+    session: RlSession, record: Any, *, graded: bool = False
+) -> None:
     """Put the sandbox's usage record for a finished episode on the billing rail, as
     ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
-    outcome, one event per session, nothing for a platform failure, an empty amount or a record
-    the simulation's own serializer refuses."""
-    valid = _valid_usage_record(session, record)
-    if valid is None or not valid["amount"]:
+    outcome, one event per session, nothing for a platform failure, an ungraded empty record, or
+    a record the simulation's own serializer refuses."""
+    if record is None:
+        if not graded:
+            return
+        valid = _valid_usage_record(session, _judge_usage_record(session))
+    else:
+        valid = _valid_usage_record(session, record)
+    if valid is None:
         return
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+        return
+    if not valid["amount"]:
+        if not graded:
+            return
+        valid["amount"] = 1
+    transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
+
+
+def mark_customer_turn(session: RlSession) -> None:
+    """Record on an unfinished session that at least one customer turn has run."""
+    RlSession.no_workspace_objects.filter(
+        Q(grading__isnull=True) | Q(grading={}),
+        id=session.id,
+        finished_at__isnull=True,
+    ).update(grading={"customer_spoke": True})
+
+
+def emit_interrupted_usage(session: RlSession) -> None:
+    """Charge once when an episode stops mid-flight after at least one customer turn has run,
+    never if it already finished normally."""
+    if session.finished_at is not None:
+        return
+    grading = session.grading or {}
+    if not grading.get("customer_spoke") and not session.moves:
+        return
+    valid = _valid_usage_record(session, _judge_usage_record(session))
+    if valid is None:
         return
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 
