@@ -1383,14 +1383,19 @@ class AgentccGatewayViewSet(ViewSet):
                     return
 
                 rules = guardrails.get("rules", [])
+                # Keep only the policy link the saved rules already hold.
+                entry = without_client_policy_refs(
+                    {"rules": [{**guardrail_config, "name": guardrail_name}]},
+                    guardrails,
+                )["rules"][0]
                 found = False
                 for i, rule in enumerate(rules):
                     if rule.get("name") == guardrail_name:
-                        rules[i] = {**guardrail_config, "name": guardrail_name}
+                        rules[i] = entry
                         found = True
                         break
                 if not found:
-                    rules.append({**guardrail_config, "name": guardrail_name})
+                    rules.append(entry)
                 guardrails["rules"] = rules
                 cfg.guardrails = guardrails
 
