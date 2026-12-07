@@ -149,6 +149,7 @@ def _create_aligned_version(
         workspace=getattr(template, "workspace", None),
         created_source=ALIGNMENT_PASS_SOURCE,
         previous_default_version_id=previous_default_version_id,
+        make_default=True,
     )
     return version
 

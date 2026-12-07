@@ -120,12 +120,13 @@ const renderAt = (agent, search = "") =>
     </QueryClientProvider>,
   );
 
-const renderPlatformAgent = (source, agentKind, origin) => {
+const renderPlatformAgent = (source, agentKind, origin, extra = {}) => {
   const agent = {
     ...HOSTED_AGENT_DETAIL,
     provider: source,
     source,
     agent_kind: agentKind,
+    ...extra,
   };
   serve(
     agent,
@@ -533,6 +534,37 @@ describe("AgentDefinitionTab", () => {
       ).toBeInTheDocument();
       expect(screen.queryByText(/read from/i)).toBeNull();
       expect(screen.queryByText(/SDK platform/)).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "shows a Phone agent no values or observability (observability stored on: %s)",
+    async (observabilityEnabled) => {
+      renderPlatformAgent("phone", "endpoint", "build", {
+        observability_enabled: observabilityEnabled,
+      });
+      expect(
+        await screen.findByText("Entered by you on 14-10-2026"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-env-values")).toBeNull();
+      expect(screen.queryByLabelText("Observability")).toBeNull();
+      expect(screen.queryByTestId("observe-project-link")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["LiveKit", "livekit", "endpoint"],
+    ["Vapi", "vapi", "hosted"],
+  ])(
+    "still shows a %s agent its values and observability",
+    async (label, source, agentKind) => {
+      renderPlatformAgent(source, agentKind, "reading");
+      expect(
+        await screen.findByText(`Read from ${label} on 14-10-2026`),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("agent-env-values")).toBeInTheDocument();
+      expect(screen.getByLabelText("Observability")).toBeInTheDocument();
+      expect(screen.getByTestId("observe-project-link")).toBeInTheDocument();
     },
   );
 
