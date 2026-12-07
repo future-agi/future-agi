@@ -55,7 +55,9 @@ One tick reads GitHub, plans, and (live mode only) acts:
    paths and a high verdict go to the queue alone: the train App turns on
    auto-merge (merge commit) once per head.
 3. Batches. As many rollups as the free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS
-   minus the open rollups) while each keeps MIN_BATCH members; size B =
+   minus the rollups still building or waiting for an approval; a rollup in
+   the queue holds no slot, and DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS caps all
+   open rollups) while each keeps MIN_BATCH members; size B =
    min(MAX_BATCH, ceil(eligible / rollups)). A remainder too small for a
    free slot waits up to DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its
    approval and its last check, then goes to the queue alone; with every
@@ -249,9 +251,12 @@ class Config:
         # At 2 to 4 merges an hour, 3 ready pull requests rarely meet within
         # 20 min: a short wait sends most of them alone.
         self.max_wait_min = env_int("DEVFLOW_TRAIN_MAX_WAIT_MIN", 120)
-        # Rollups in flight. A rollup runs its own CI for an hour or more
-        # before it enqueues, so the queue's depth does not gate building one.
+        # Rollups building: running their own CI or waiting for an approval.
+        # A rollup in the merge queue holds no slot: with a queue days deep,
+        # queued rollups would hold every slot and nothing else would move.
         self.max_rollups = env_int("DEVFLOW_TRAIN_MAX_ROLLUPS", 4)
+        # A safety cap on open rollups, building and queued together.
+        self.max_queued_rollups = env_int("DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS", 12)
         # APPROVAL_MODE_TIGHT=1: the minimum final tier is medium.
         self.tight = os.environ.get("APPROVAL_MODE_TIGHT", "") == "1"
         self.train_login = bot_login(
@@ -802,8 +807,10 @@ def round_robin(members: list) -> list:
     return out
 
 
-def train_slots(cfg: Config, open_rollups: int) -> int:
-    return max(0, cfg.max_rollups - open_rollups)
+def train_slots(cfg: Config, building: int, queued: int = 0) -> int:
+    """New rollups this tick: building ones count against max_rollups, and
+    every open one, queued or not, against max_queued_rollups."""
+    return max(0, min(cfg.max_rollups - building, cfg.max_queued_rollups - queued - building))
 
 
 def plan_batches(eligible: list, slots: int, max_batch: int, min_batch: int = 1) -> list:
@@ -1336,10 +1343,15 @@ def plan(
                     held[member["pr"]] = number
         elif act["action"] == "evict":
             evicted[act["pr"]] = act["sha"]
-    still_open = sum(
-        1 for a in actions if a["action"] in ("wait", "enqueue", "retry", "requeue", "hold")
-    )
+    # In the queue (or entering it this tick) a rollup holds no slot.
+    kept = [
+        (a, r)
+        for a, r in zip(actions, rollups)
+        if a["action"] in ("wait", "enqueue", "retry", "requeue", "hold")
+    ]
+    queued = sum(1 for a, r in kept if r["in_queue"] or a["action"] == "enqueue")
     new_from_splits = sum(len(a["halves"]) for a in actions if a["action"] == "split")
+    building = len(kept) - queued + new_from_splits
     claims = migration_claims(data, live, rollups)
 
     labels, excluded, eligible, clashes = [], {}, [], []
@@ -1377,7 +1389,7 @@ def plan(
         if isinstance(reason, Alone):
             solo.append(solo_entry(m, reason))
     ordered = round_robin(eligible)
-    slots = train_slots(cfg, still_open + new_from_splits)
+    slots = train_slots(cfg, building, queued)
     stopped = bool(paused) or no_queue or wrong_method
     batches = [] if stopped else plan_batches(ordered, slots, cfg.max_batch, cfg.min_batch)
     batched = {m["number"] for b in batches for m in b}
@@ -1414,6 +1426,8 @@ def plan(
         "excluded": excluded,
         "eligible": [m["number"] for m in ordered],
         "train_slots": slots,
+        "rollups_building": building,
+        "rollups_queued": queued,
         "batches": [[m["number"] for m in b] for b in batches],
         # Each goes to the queue on its own: auto-merge by the train App.
         "solo": [] if stopped else solo,
@@ -2378,7 +2392,8 @@ def summary(result: dict) -> str:
         f"- Merge queue on dev: {'none (paused)' if result.get('no_queue') else 'yes'}",
         f"- Queue merge method: {result.get('queue_method')}"
         + ("" if result.get("no_queue") or result.get("queue_method") == "MERGE" else " (paused: not MERGE)"),
-        f"- Queue entries: {result['queue_entries']}; free train slots: {result['train_slots']}",
+        f"- Queue entries: {result['queue_entries']}; free train slots: {result['train_slots']}"
+        f" (rollups building: {result.get('rollups_building')}, in the queue: {result.get('rollups_queued')})",
         f"- Eligible in order: {result['eligible'] or 'none'}",
         f"- Planned batches: {result['batches'] or 'none'}",
     ]

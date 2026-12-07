@@ -297,17 +297,21 @@ class Globs(unittest.TestCase):
         import os
         from unittest import mock
 
+        def read():
+            c = train.Config()
+            return c.max_batch, c.max_rollups, c.max_queued_rollups
+
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(
-                (train.Config().max_batch, train.Config().max_rollups), (6, 4)
-            )
+            self.assertEqual(read(), (6, 4, 12))
         with mock.patch.dict(
             os.environ,
-            {"DEVFLOW_TRAIN_MAX_BATCH": "8", "DEVFLOW_TRAIN_MAX_ROLLUPS": "8"},
+            {
+                "DEVFLOW_TRAIN_MAX_BATCH": "8",
+                "DEVFLOW_TRAIN_MAX_ROLLUPS": "8",
+                "DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS": "20",
+            },
         ):
-            self.assertEqual(
-                (train.Config().max_batch, train.Config().max_rollups), (8, 8)
-            )
+            self.assertEqual(read(), (8, 8, 20))
 
     def test_floor_always_applies(self):
         # The floor is B1's floor_path; the policy file only adds globs.
@@ -809,7 +813,8 @@ class MinBatch(unittest.TestCase):
 
     def test_with_every_slot_taken_a_waiter_waits_for_a_slot(self):
         old = [self.node(n, ready="2026-11-26T10:00:00Z") for n in (1, 2, 3)]
-        busy = [rollup_node(70 + i, [(10 + i, sha(10 + i))]) for i in range(4)]
+        # Four rollups waiting for an approval: all still building.
+        busy = [without_person(rollup_node(70 + i, [(10 + i, sha(10 + i))])) for i in range(4)]
         members = [pr_node(10 + i) for i in range(4)]
         out = train.plan(data(old + members, busy, now=self.NOW), REQUIRED, cfg(min_batch=3))
         self.assertEqual((out["train_slots"], out["batches"], out["solo"]), (0, [], []))
@@ -1513,12 +1518,41 @@ class Batching(unittest.TestCase):
     def test_slots_are_free_rollups_whatever_the_queue_depth(self):
         # B1: the queue's depth never gates a rollup, which runs its own CI
         # for an hour before it enqueues.
-        c = cfg()
-        self.assertEqual(train.train_slots(c, open_rollups=0), 4)
-        self.assertEqual(train.train_slots(c, open_rollups=1), 3)
-        self.assertEqual(train.train_slots(c, open_rollups=5), 0)
+        c = cfg(max_queued_rollups=12)
+        self.assertEqual(train.train_slots(c, building=0), 4)
+        self.assertEqual(train.train_slots(c, building=1), 3)
+        self.assertEqual(train.train_slots(c, building=5), 0)
+        self.assertEqual(train.train_slots(c, building=0, queued=9), 3, "the cap on all open rollups")
+        self.assertEqual(train.train_slots(c, building=2, queued=10), 0)
         out = train.plan(data([pr_node(1)], queue=range(100, 116)), REQUIRED, cfg())
         self.assertEqual((out["queue_entries"], out["train_slots"], out["batches"]), (16, 4, [[1]]))
+
+    def test_rollups_in_the_queue_hold_no_slot_and_the_queued_cap_holds(self):
+        # Decision 1 (7 Dec): with a queue 2 days deep, queued rollups must
+        # not hold every slot. Fails if an in-queue rollup counts as building.
+        queued = [rollup_node(70 + i, [(10 + i, sha(10 + i))], in_queue=True) for i in range(4)]
+        members = [pr_node(10 + i, isInMergeQueue=True) for i in range(4)]
+        ready = [pr_node(n) for n in (1, 2, 3)]
+        payload = data(ready + members, queued, queue=range(70, 74))
+        out = train.plan(payload, REQUIRED, cfg(min_batch=3))
+        self.assertEqual(
+            (out["rollups_queued"], out["rollups_building"], out["train_slots"], out["batches"]),
+            (4, 0, 4, [[1, 2, 3]]),
+        )
+        capped = train.plan(payload, REQUIRED, cfg(min_batch=3, max_queued_rollups=4))
+        self.assertEqual((capped["train_slots"], capped["batches"]), (0, []))
+        # A rollup entering the queue this tick holds no slot either.
+        entering = train.plan(
+            data(ready + [pr_node(10)], [rollup_node(70, [(10, sha(10))])]), REQUIRED, cfg(max_rollups=1)
+        )
+        self.assertEqual(entering["rollup_actions"][0]["action"], "enqueue")
+        self.assertEqual(entering["train_slots"], 1)
+        building = train.plan(
+            data(ready + [pr_node(10)], [without_person(rollup_node(70, [(10, sha(10))]))]),
+            REQUIRED,
+            cfg(max_rollups=1),
+        )
+        self.assertEqual((building["train_slots"], building["batches"]), (0, []))
 
     def test_no_batch_below_the_minimum(self):
         items = self.ms(*range(7))
@@ -1794,7 +1828,7 @@ class Plan(unittest.TestCase):
                 )
                 self.assertEqual(result["rollup_actions"][0]["action"], action)
 
-    def test_open_rollup_reserves_and_uses_a_slot(self):
+    def test_open_rollup_reserves_its_members_and_a_building_one_uses_a_slot(self):
         prs = [pr_node(n) for n in (1, 2, 3)]
         out = train.plan(
             data(prs, [rollup_node(70, self.MEMBERS, in_queue=True)], queue=[70]),
@@ -1803,6 +1837,10 @@ class Plan(unittest.TestCase):
         )
         self.assertEqual(out["rollup_actions"], [{"action": "wait", "rollup": 70}])
         self.assertEqual(out["excluded"], {1: "in rollup #70", 2: "in rollup #70"})
+        self.assertEqual((out["train_slots"], out["batches"]), (4, [[3]]), "in the queue: no slot")
+        out = train.plan(
+            data(prs, [without_person(rollup_node(70, self.MEMBERS))]), REQUIRED, cfg()
+        )
         self.assertEqual((out["train_slots"], out["batches"]), (3, [[3]]))
 
     def test_stale_member_rebuilds_and_frees_the_rest(self):
