@@ -9,12 +9,10 @@ import {
   failureTextOf,
   inputsOf,
   isMapped,
-  kindsOfMapping,
-  mappingLabelOf,
   mappingOf,
   mappingSummaryOf,
 } from "../evalModel";
-import { READS } from "../askModel";
+import { KIND_LABEL, READS } from "../askModel";
 
 // Entries of the ask's own listing ("what this run's ask can use"): each
 // input carries the kind the server proposes, or null when it proposes none.
@@ -84,17 +82,6 @@ describe("mapping", () => {
     expect(isMapped({})).toBe(false);
   });
 
-  it("names the evidence kinds a mapping reads, each once", () => {
-    expect(
-      kindsOfMapping({
-        a: "tool_calls",
-        b: "transcript",
-        c: "tool_calls",
-        d: "",
-      }),
-    ).toEqual(["tool_calls", "transcript"]);
-  });
-
   it("says what a saved mapping read", () => {
     expect(
       mappingSummaryOf({ output: "transcript", expected: "scenario" }),
@@ -131,29 +118,28 @@ describe("EVAL_READS", () => {
     expect(EVAL_READS.some((one) => one.value === "audio")).toBe(false);
   });
 
-  it("names every input of a saved mapping, the three the server proposes none for included", () => {
-    const evaluation = {
-      inputs: [
-        { key: "start", label: "Start" },
-        { key: "checks", label: "Checks" },
-        { key: "traces", label: "Traces" },
-      ],
-    };
+  // The mapping and the check's missing parts name a part the same way.
+  it("names each part as the rest of the run's page does", () => {
+    for (const one of EVAL_READS) {
+      expect(one.label).toBe(KIND_LABEL[one.value]);
+      expect(one.label).toEqual(expect.any(String));
+    }
+  });
+
+  it("names every kind of a saved mapping, the three the server proposes none for included", () => {
     expect(
-      mappingLabelOf(evaluation, {
+      mappingSummaryOf({
         start: "world_state_start",
         checks: "check_results",
         traces: "agent_traces",
       }),
     ).toBe(
-      "Start: World at the start · Checks: Check results · Traces: Agent traces",
+      "start: World at the start · checks: Check results · traces: Agent traces",
     );
   });
 
   it("names a kind it has no label for by the kind, not by leaving the input out", () => {
-    expect(
-      mappingLabelOf({ inputs: [{ key: "x", label: "X" }] }, { x: "new_kind" }),
-    ).toBe("X: new kind");
+    expect(mappingSummaryOf({ x: "new_kind" })).toBe("x: new kind");
   });
 
   it("leaves the combined read to typed questions", () => {

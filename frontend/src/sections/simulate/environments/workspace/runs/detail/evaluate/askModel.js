@@ -236,11 +236,12 @@ export const SCOPES = [
   { value: "passed", label: "Passed trials" },
 ];
 
-// What a question can read of a call (the backend's evidence kinds), and why
-// a call's part was not captured (its causes).
-const KIND_LABEL = {
-  transcript: "Transcript",
-  scenario: "Scenario",
+// What a question or an evaluation can read of a call (the backend's evidence
+// kinds), by the one name the run's page gives each, and why a call's part was
+// not captured (its causes).
+export const KIND_LABEL = {
+  transcript: "Conversation",
+  scenario: "Caller's goal",
   agent_instructions: "Agent instructions",
   tool_calls: "Tool calls",
   check_results: "Check results",

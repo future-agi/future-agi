@@ -1,5 +1,7 @@
 import { askBody } from "src/api/simulate-environments/runAsks";
 
+import { KIND_LABEL } from "./askModel";
+
 /*
   Use an evaluation: which evaluations the picker lists, which part of a trial
   each input of one reads, and the request that launches it. Pure functions of
@@ -7,61 +9,25 @@ import { askBody } from "src/api/simulate-environments/runAsks";
 */
 
 // The parts of a trial an input can read: every evidence kind but the recording,
-// the rule a typed question has. Each value is exactly one kind: an evaluation's
-// input reads one part, so it cannot read the conversation and the tool calls
-// together (a typed question can, through askModel.READS).
+// the rule a typed question has, named as everywhere on the run's page. Each
+// value is exactly one kind: an evaluation's input reads one part, so it cannot
+// read the conversation and the tool calls together (a typed question can,
+// through askModel.READS).
 export const EVAL_READS = [
-  {
-    value: "transcript",
-    label: "Conversation",
-    about: "What the caller and the agent said",
-  },
-  {
-    value: "tool_calls",
-    label: "Tool calls",
-    about: "What the agent did in the world",
-  },
-  {
-    value: "agent_instructions",
-    label: "Agent instructions",
-    about: "What the agent was told to do",
-  },
-  {
-    value: "scenario",
-    label: "Caller's goal",
-    about: "The situation the caller was given",
-  },
-  {
-    value: "world_changes",
-    label: "World changes",
-    about: "What the agent changed in the world",
-  },
-  {
-    value: "world_state_start",
-    label: "World at the start",
-    about: "The world as the trial began",
-  },
-  {
-    value: "world_state_end",
-    label: "World at the end",
-    about: "The world as the trial ended",
-  },
-  {
-    value: "check_results",
-    label: "Check results",
-    about: "What the run's task checks found",
-  },
-  {
-    value: "agent_traces",
-    label: "Agent traces",
-    about: "The agent's own steps, as traced",
-  },
-];
+  "transcript",
+  "tool_calls",
+  "agent_instructions",
+  "scenario",
+  "world_changes",
+  "world_state_start",
+  "world_state_end",
+  "check_results",
+  "agent_traces",
+].map((value) => ({ value, label: KIND_LABEL[value] }));
 
-/** A kind's label, or the kind in words when the screen has none for it. */
+/** A kind's name, or the kind in words when the page has none for it. */
 const readLabelOf = (read) =>
-  EVAL_READS.find((one) => one.value === read)?.label ??
-  String(read).replace(/_/g, " ");
+  KIND_LABEL[read] ?? String(read).replace(/_/g, " ");
 
 /** The evaluation's inputs, as the ask's listing gives them. */
 export const inputsOf = (evaluation) => evaluation?.inputs ?? [];
@@ -113,22 +79,6 @@ export const isMapped = (mapping) => {
     values.every((read) => EVAL_READS.some((one) => one.value === read))
   );
 };
-
-/** The evidence kinds a mapping reads, each once, in the order met. */
-export const kindsOfMapping = (mapping) => [
-  ...new Set(Object.values(mapping || {}).filter(Boolean)),
-];
-
-/** "Output: Conversation · Expected: Caller's goal" */
-export const mappingLabelOf = (evaluation, mapping = {}) =>
-  inputsOf(evaluation)
-    .map((input) =>
-      mapping[input.key]
-        ? `${input.label}: ${readLabelOf(mapping[input.key])}`
-        : null,
-    )
-    .filter(Boolean)
-    .join(" · ");
 
 /**
  * What a saved result's mapping read, by kind, from the mapping alone:
