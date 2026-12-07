@@ -78,6 +78,7 @@ from accounts.services.workspace_membership import (
 )
 from accounts.utils import (
     generate_password,
+    invite_resend_skip_event,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     resolve_org,
@@ -1638,36 +1639,13 @@ class ResendInviteAPIView(APIView):
             if current_workspace and current_workspace.organization != organization:
                 current_workspace = None
 
-            if target_user.is_deactivated:
-                # A deactivated account gets no new password and no link: it
-                # comes back only through Reactivate. The answer is the usual
-                # one.
-                logger.info(
-                    "invite_email_skipped_deactivated_account",
-                    user_id=str(target_user.id),
-                )
-                return self._sent_response(target_user_id, current_workspace)
-
-            # A fresh password suits only an account still waiting on its
-            # invite: never an active account, and never one without a pending
-            # invitation (the state the accept link needs). Those keep their
-            # password, get no link, and receive the usual answer.
-            if target_user.is_active:
-                logger.info(
-                    "invite_email_skipped_active_account",
-                    user_id=str(target_user.id),
-                )
-                return self._sent_response(target_user_id, current_workspace)
-            has_pending_invite = OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).exists()
-            if not has_pending_invite:
-                logger.info(
-                    "invite_email_skipped_no_pending_invite",
-                    user_id=str(target_user.id),
-                )
+            # Only an account still waiting on a pending invite gets a fresh
+            # password and a link. A deactivated or active account, or one
+            # without a pending invitation, keeps its password, gets no link,
+            # and receives the usual answer.
+            skip_event = invite_resend_skip_event(target_user, organization)
+            if skip_event:
+                logger.info(skip_event, user_id=str(target_user.id))
                 return self._sent_response(target_user_id, current_workspace)
 
             # Refresh the matching OrganizationInvite's expiry too, so this
@@ -1712,8 +1690,13 @@ class ResendInviteAPIView(APIView):
                     email_context,
                     [target_user.email],
                 )
-            except Exception as e:
-                return self._gm.bad_request(f"Failed to send email: {str(e)}")
+            except Exception:
+                # Mail exceptions can contain credentials or invite links.
+                logger.warning(
+                    "invite_resend_email_failed",
+                    user_id=str(target_user.id),
+                )
+                return self._gm.bad_request("Failed to send email")
 
             return self._sent_response(target_user_id, current_workspace)
 
