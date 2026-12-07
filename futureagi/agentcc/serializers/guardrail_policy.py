@@ -9,6 +9,7 @@ from agentcc.guardrail_config_validation import (
     builtin_config_error,
     duplicate_check_identity,
 )
+from agentcc.guardrail_settings import ambiguous_check_names, same_destination
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.outbound_settings import (
@@ -430,10 +431,23 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             # this BEFORE _extract_secrets, which sanitizes everything to
             # sentinel and would otherwise make every key look preserved.
             preserve = {}  # {check_name: set(keys)}
+            # A kept secret stays with the destination it was saved for: a
+            # check whose destination changes must send its credential again.
+            # A name used more than once, before or after the edit, is
+            # ambiguous and keeps no secret.
+            ambiguous = ambiguous_check_names(instance.checks)
+            ambiguous |= ambiguous_check_names(checks)
+            saved = {
+                check.get("name"): check.get("config")
+                for check in (instance.checks or [])
+                if isinstance(check, dict) and check.get("name")
+            }
             for check in checks:
                 name = check.get("name")
                 cfg = check.get("config")
-                if not name or not isinstance(cfg, dict):
+                if not name or not isinstance(cfg, dict) or name in ambiguous:
+                    continue
+                if not same_destination(cfg, saved.get(name)):
                     continue
                 for key, value in cfg.items():
                     if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:

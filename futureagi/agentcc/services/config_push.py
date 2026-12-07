@@ -34,7 +34,11 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
 )
-from agentcc.guardrail_settings import normalize_saved_guardrail_settings
+from agentcc.guardrail_settings import (
+    ambiguous_check_names,
+    normalize_saved_guardrail_settings,
+    same_destination,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cache_config
 from agentcc.services.credential_manager import (
@@ -232,13 +236,15 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             policy_ids.add(pid)
 
     if not policy_ids:
+        # No linked policy: a placeholder has nothing to stand for.
+        _drop_sentinels(checks, ENCRYPTED_SENTINEL)
         return
 
     # Bulk-load policies and decrypt their credential blobs
     if policies is None:
         policies = AgentccGuardrailPolicy.no_workspace_objects.filter(
             id__in=policy_ids, organization_id=org_id, deleted=False
-        ).only("id", "encrypted_check_configs")
+        ).only("id", "encrypted_check_configs", "checks")
     else:
         policies = (
             policy
@@ -248,7 +254,17 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             and not policy.deleted
         )
     decrypted_map = {}  # {policy_id: {check_name: {key: value}}}
+    stored_map = {}  # {policy_id: {check_name: stored check config}}
     for policy in policies:
+        # A name saved more than once is ambiguous and is never filled.
+        repeated = ambiguous_check_names(policy.checks)
+        stored_map[str(policy.id)] = {
+            check.get("name"): check.get("config") or {}
+            for check in (policy.checks or [])
+            if isinstance(check, dict)
+            and check.get("name")
+            and check.get("name") not in repeated
+        }
         if policy.encrypted_check_configs:
             try:
                 decrypted_map[str(policy.id)] = CredentialManager.decrypt(
@@ -270,16 +286,44 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             continue
         pid = check.get("_policy")
         cfg = check.get("config")
-        if not pid or not check_name or not isinstance(cfg, dict):
+        if not isinstance(cfg, dict):
+            continue
+        if not pid or not check_name:
+            for key, value in list(cfg.items()):
+                if value == ENCRYPTED_SENTINEL:
+                    del cfg[key]
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
+        # A stored credential goes only to the destination it was saved for:
+        # the check's destination fields must equal the policy's own stored
+        # config for this check, or the sentinel is dropped unfilled.
+        stored = stored_map.get(pid, {}).get(check_name)
+        destination_matches = same_destination(cfg, stored)
+        dropped = False
         for key, value in list(cfg.items()):
             if value == ENCRYPTED_SENTINEL:
-                if key in check_secrets:
+                if destination_matches and key in check_secrets:
                     cfg[key] = check_secrets[key]
                 else:
-                    # No decrypted value available — remove sentinel
+                    # No usable stored value: remove the sentinel.
+                    del cfg[key]
+                    dropped = dropped or bool(check_secrets)
+        if dropped and not destination_matches:
+            logger.warning(
+                "guardrail_credential_destination_mismatch",
+                policy_id=pid,
+                check=check_name,
+            )
+
+
+def _drop_sentinels(checks, sentinel):
+    entries = checks if isinstance(checks, list) else list((checks or {}).values())
+    for check in entries:
+        cfg = check.get("config") if isinstance(check, dict) else None
+        if isinstance(cfg, dict):
+            for key, value in list(cfg.items()):
+                if value == sentinel:
                     del cfg[key]
 
 

@@ -19,6 +19,7 @@ from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
+    without_client_policy_refs,
 )
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -714,6 +715,9 @@ class AgentccGatewayViewSet(ViewSet):
                 lookups = Lookups(org, request.user)
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
+                    if field == "guardrails":
+                        # Keep only the policy links the saved config holds.
+                        value = without_client_policy_refs(value, existing)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)
@@ -1379,14 +1383,19 @@ class AgentccGatewayViewSet(ViewSet):
                     return
 
                 rules = guardrails.get("rules", [])
+                # Keep only the policy link the saved rules already hold.
+                entry = without_client_policy_refs(
+                    {"rules": [{**guardrail_config, "name": guardrail_name}]},
+                    guardrails,
+                )["rules"][0]
                 found = False
                 for i, rule in enumerate(rules):
                     if rule.get("name") == guardrail_name:
-                        rules[i] = {**guardrail_config, "name": guardrail_name}
+                        rules[i] = entry
                         found = True
                         break
                 if not found:
-                    rules.append({**guardrail_config, "name": guardrail_name})
+                    rules.append(entry)
                 guardrails["rules"] = rules
                 cfg.guardrails = guardrails
 
