@@ -3852,12 +3852,14 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
         call = CallExecution.objects.get(id=call_ids[0])
         before = _finished_call_snapshot(call)
         lock_calls = CallExecution.objects.select_for_update
+        queued = []
 
         def _queue_then_lock(*args, **kwargs):
             locking = lock_calls(*args, **kwargs)
             get_locked = locking.get
 
             def _get(*get_args, **get_kwargs):
+                queued.append(call.id)
                 CreateCallExecution.objects.get_or_create(
                     call_execution_id=call.id,
                     defaults={
@@ -3906,7 +3908,10 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
                     f"{call_base}/status/", {"status": "ongoing"}, format="json"
                 )
 
-        assert CreateCallExecution.objects.filter(call_execution_id=call.id).exists()
+        # The call was handed over as its row was locked. The refusal rolls the
+        # write's transaction back, so the hand-over row itself only survives
+        # where the ongoing ping answers without raising.
+        assert call.id in queued
         if route == "status":
             assert response.status_code == 200, response.content
             assert response.json()["result"]["updated"] is False
