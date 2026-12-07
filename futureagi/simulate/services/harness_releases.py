@@ -2245,12 +2245,24 @@ def template_source_columns(
             connection.close()
 
 
+def _sqlite_identifier(name: str) -> str:
+    """`name` as a quoted SQLite identifier: wrapped in double quotes, each inner double
+    quote doubled. A name must be non-empty and free of NUL characters."""
+    if not name or "\x00" in name:
+        raise _error(
+            "release_invalid",
+            "A world table name must be non-empty and contain no NUL character.",
+        )
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
         try:
+            connection.execute("PRAGMA trusted_schema=OFF")
             tables = []
             for (name,) in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
@@ -2258,12 +2270,13 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
             ):
                 if name in _INTERNAL_TABLES:
                     continue
+                table = _sqlite_identifier(name)
                 cursor = connection.execute(
-                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"
                 )
                 types = {
                     row[1]: row[2] or "TEXT"
-                    for row in connection.execute(f'PRAGMA table_info("{name}")')
+                    for row in connection.execute(f"PRAGMA table_info({table})")
                 }
                 tables.append(
                     {
@@ -2271,7 +2284,7 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                         "columns": [column[0] for column in cursor.description],
                         "types": types,
                         "rows": connection.execute(
-                            f'SELECT count(*) FROM "{name}"'
+                            f"SELECT count(*) FROM {table}"
                         ).fetchone()[0],
                         "sample": [list(row) for row in cursor.fetchall()],
                     }
