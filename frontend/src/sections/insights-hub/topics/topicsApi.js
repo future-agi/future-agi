@@ -80,6 +80,9 @@ export function useTopicsOverview(projectId, lensId) {
     overview,
     isLoading: list.isLoading || runQuery.isLoading,
     isError: list.isError || runQuery.isError,
+    // The list read and settled: `source` is the lens's report even while
+    // its run's own read loads or fails.
+    listOk: !list.isLoading && !list.isError,
     refetch: () =>
       list.isError || !source?.run ? list.refetch() : runQuery.refetch(),
   };
