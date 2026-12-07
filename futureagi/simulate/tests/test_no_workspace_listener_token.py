@@ -123,6 +123,12 @@ def _ongoing_call(organization, workspace, label):
     )
 
 
+def _update_call_run(call, **changes):
+    run_id = call.test_execution.run_test_id
+    updated = RunTest.no_workspace_objects.filter(pk=run_id).update(**changes)
+    assert updated == 1
+
+
 @pytest.fixture(autouse=True)
 def livekit_stand_ins(monkeypatch, settings):
     """Voice plan gate open and a stand-in LiveKit SDK that signs nothing."""
@@ -198,15 +204,21 @@ def test_admin_without_workspace_gets_tokens_for_every_workspace(scope):
         assert response.data["result"]["room_name"] == f"synthetic-room-{room}"
 
 
-def test_admin_gets_no_token_for_a_call_of_another_organization(scope):
+def test_admin_gets_no_token_for_a_call_of_another_organization(
+    scope, livekit_stand_ins
+):
     other_org = Organization.objects.create(name="Synthetic Other Organization")
     other_admin = _org_user(other_org, Level.ADMIN, OrganizationRoles.ADMIN)
     other_workspace = _workspace(other_org, other_admin, "Listener other")
     other_call = _ongoing_call(other_org, other_workspace, "other")
 
-    response = _token(scope.admin, scope.org, None, other_call)
+    # Keep the agent and workspace of call_a in the caller's organization.
+    _update_call_run(scope.call_a, organization=other_org)
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    for call in (other_call, scope.call_a):
+        response = _token(scope.admin, scope.org, None, call)
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+    livekit_stand_ins.AccessToken.assert_not_called()
 
 
 def test_member_with_workspace_gets_tokens_for_that_workspace_only(scope):
@@ -226,9 +238,7 @@ def test_admin_gets_no_token_when_the_run_agent_belongs_to_another_organization(
     other_workspace = _workspace(other_org, other_admin, "Listener agent org")
     foreign_call = _ongoing_call(other_org, other_workspace, "foreign")
     foreign_agent = foreign_call.test_execution.run_test.agent_definition
-    RunTest.objects.filter(pk=scope.call_a.test_execution.run_test_id).update(
-        agent_definition=foreign_agent
-    )
+    _update_call_run(scope.call_a, agent_definition=foreign_agent)
 
     response = _token(scope.admin, scope.org, None, scope.call_a)
 
@@ -236,9 +246,7 @@ def test_admin_gets_no_token_when_the_run_agent_belongs_to_another_organization(
 
 
 def test_admin_gets_no_token_for_a_run_without_an_agent(scope):
-    RunTest.objects.filter(pk=scope.call_a.test_execution.run_test_id).update(
-        agent_definition=None
-    )
+    _update_call_run(scope.call_a, agent_definition=None)
 
     response = _token(scope.admin, scope.org, None, scope.call_a)
 

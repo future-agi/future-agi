@@ -18,13 +18,21 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from simulate.models import AgentDefinition
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.views.agent_definition import (
     AgentDefinitionDetailView,
     AgentDefinitionOperationsViewSet,
     AgentDefinitionView,
     AgentRunsView,
 )
-from simulate.views.agent_version import AgentVersionListView
+from simulate.views.agent_setup import StoredAgentView
+from simulate.views.agent_version import (
+    AgentVersionCallExecutionView,
+    AgentVersionDetailView,
+    AgentVersionEvalSummaryView,
+    AgentVersionListView,
+)
+from simulate.views.agent_versions import AgentVersionValuesView
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -205,3 +213,35 @@ def test_member_with_workspace_reads_only_that_workspace(scope):
     assert other.detail.status_code == status.HTTP_404_NOT_FOUND
     assert other.runs.status_code == status.HTTP_404_NOT_FOUND
     assert other.versions.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    "view_class",
+    [
+        AgentVersionDetailView,
+        AgentVersionEvalSummaryView,
+        AgentVersionCallExecutionView,
+        StoredAgentView,
+        AgentVersionValuesView,
+    ],
+)
+def test_version_reads_with_and_without_a_workspace(scope, view_class):
+    version = scope.agent_b.create_version("Initial settings", "First version")
+    if view_class is StoredAgentView:
+        AgentVersionSetup.objects.create(
+            agent_version=version,
+            status=AgentVersionSetup.Status.STORED,
+            agent_type="chat",
+            agent_kind="source",
+            name=scope.agent_b.agent_name,
+        )
+    target = {"agent_id": scope.agent_b.pk, "version_id": version.pk}
+    view = view_class.as_view()
+
+    member = _get(view, scope.member_of_b, scope.org, None, **target)
+    admin = _get(view, scope.admin, scope.org, None, **target)
+    in_workspace = _get(view, scope.member_of_b, scope.org, scope.b, **target)
+
+    assert member.status_code == status.HTTP_404_NOT_FOUND
+    assert admin.status_code == status.HTTP_200_OK
+    assert in_workspace.status_code == status.HTTP_200_OK
