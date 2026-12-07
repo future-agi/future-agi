@@ -106,6 +106,7 @@ def mark_batch_error(response):
     setattr(response, _BATCH_ERROR_ATTR, True)
     return response
 
+
 # Atomic compare-and-delete of a claim on Redis. KEYS[1] is the full key as
 # Django stores it (prefix and version included). ARGV: owner token, the
 # claim's started_at, now, and the release window (LEASE - MARGIN). started_at
