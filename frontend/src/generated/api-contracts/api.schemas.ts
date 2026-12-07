@@ -1965,6 +1965,7 @@ export interface GraphCreateApi {
 
 export interface TraceToGraphRequestApi {
   trace_id: string;
+  project_id?: string;
 }
 
 export interface TraceToGraphResultApi {
@@ -24385,6 +24386,7 @@ export interface SDKSimulationAnalyticsResultApi {
   system_summary: SDKSimulationAnalyticsResultApiSystemSummary;
   eval_explanation_summary?: SDKSimulationAnalyticsResultApiEvalExplanationSummary;
   eval_explanation_summary_status?: string;
+  eval_explanation_summary_requested?: boolean;
 }
 
 export interface SDKSimulationAnalyticsResponseApi {
@@ -24537,6 +24539,7 @@ export interface SDKSimulationRunsResultApi {
   call_results?: SDKSimulationRunsResultApiCallResults;
   eval_explanation_summary?: SDKSimulationRunsResultApiEvalExplanationSummary;
   eval_explanation_summary_status?: string;
+  eval_explanation_summary_requested?: boolean;
   total_pages?: number;
   current_page?: number;
   count?: number;
@@ -28158,6 +28161,7 @@ export interface AgentFixIssuePlanApi {
   linked_agent: AgentFixIssueLinkedAgentApi | null;
   agent_editable: boolean;
   diagnosis: AgentFixIssueDiagnosisApi | null;
+  rca_fix: string | null;
   fit_warnings: AgentFixIssueFitWarningApi[];
 }
 

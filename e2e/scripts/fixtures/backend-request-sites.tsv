@@ -11,6 +11,7 @@ demo/walkthrough.demo.ts	binding browser,request	1	collector + backend via backe
 demo/walkthrough.demo.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	send request.fetch `${E2E.apiUrl}${S}${path}`	1	backendRequestContext
 flows/agents/call-log-eval-columns.spec.ts	factory req=request	1	collector
+flows/agents/iterate-trace-in-playground.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
 flows/alerts/view-trace-scoping.spec.ts	factory req=request	1	collector
 flows/annotations/catalog-score-lifecycle.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	binding page,actor,probe,request	1	backendRequestContext
