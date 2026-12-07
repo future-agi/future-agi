@@ -29,8 +29,11 @@ from integrations.temporal.activities import (
     sync_integration_connection,
 )
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.utils import langfuse_upsert, pii_scrubber
+from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
 # ---------------------------------------------------------------------------
 # poll_active_integrations
@@ -643,6 +646,64 @@ class TestSyncIntegrationConnection:
         integration_connection.refresh_from_db()
         assert integration_connection.total_traces_synced >= 1
         assert integration_connection.total_spans_synced >= 3
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
+    def test_trace_with_ids_of_other_project_is_not_counted_as_updated(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+        int_project,
+        monkeypatch,
+    ):
+        """A trace whose span ids are all stored under another project is not
+        written, so it is counted neither as created nor as updated."""
+        monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
+        other_project = Project.objects.create(
+            name="Other Observe Project",
+            organization=int_project.organization,
+            workspace=int_project.workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+        def held_trace():
+            return {
+                "id": "held-trace",
+                "name": "held",
+                "observations": [{"id": "held-obs", "type": "SPAN", "name": "held"}],
+            }
+
+        upsert_langfuse_trace(
+            assembled_trace=held_trace(),
+            transformer=LangfuseTransformer(),
+            project_id=str(other_project.id),
+            org=other_project.organization,
+            workspace=other_project.workspace,
+            org_id=other_project.organization_id,
+        )
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        mock_get_svc.return_value = self._mock_service(
+            traces=[{"id": "held-trace"}],
+            full_trace=held_trace(),
+        )
+        mock_get_tf.return_value = LangfuseTransformer()
+
+        sync_integration_connection(str(integration_connection.id))
+
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.traces_fetched == 1
+        assert log.traces_created == 0
+        assert log.traces_updated == 0
+        assert log.spans_synced == 0
+        integration_connection.refresh_from_db()
+        assert integration_connection.total_traces_synced == 0
+        assert not Trace.no_workspace_objects.filter(project=int_project).exists()
 
     def test_error_connection_returns_early(self, error_connection):
         """ERROR status is not syncable — returns early without modifying."""

@@ -117,7 +117,8 @@ else
   say ""
   say "${BOLD}== Public URLs ==${RESET}"
   FRONTEND_URL=$(prompt_required FRONTEND_URL "Frontend URL (e.g. https://app.example.com)")
-  VITE_HOST_API=$(prompt_required VITE_HOST_API "Backend URL (e.g. https://api.example.com)")
+  BASE_URL=$(prompt_required BASE_URL "Public HTTPS address of the API (e.g. https://api.example.com)")
+  VITE_HOST_API=$(prompt_required VITE_HOST_API "API address used by the browser (e.g. https://api.example.com or /api)")
 
   say ""
   say "${BOLD}== Release pins (one per image) ==${RESET}"
@@ -171,6 +172,7 @@ CODE_EXECUTOR_VERSION=${CODE_EXECUTOR_VERSION}
 SIMULATION_RUNNER_VERSION=${SIMULATION_RUNNER_VERSION}
 
 FRONTEND_URL=${FRONTEND_URL}
+BASE_URL=${BASE_URL}
 VITE_HOST_API=${VITE_HOST_API}
 
 EOF
@@ -191,7 +193,7 @@ unset "${SECRET_NAMES[@]}"
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
 # Do not print rendered environment/secrets, or execute/shell-source the env file.
 if ! "${COMPOSE[@]}" config --quiet >/dev/null 2>&1; then
-  err "Invalid production configuration: check required credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
+  err "Invalid production configuration: check required public URLs (including BASE_URL), credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
   exit 1
 fi
 images=$("${COMPOSE[@]}" config --images 2>/dev/null) || { err "Cannot validate production image selection"; exit 1; }

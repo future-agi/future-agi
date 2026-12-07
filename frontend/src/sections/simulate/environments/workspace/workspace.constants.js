@@ -629,6 +629,12 @@ export const RUN_DIALOG_COPY = {
       "These versions are being checked together. Run them once the check ends.",
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
+    run_limit_over_policy:
+      "Run limit exceeds the workspace maximum credits per run.",
+    run_limit_unpriced:
+      "No price is set for this simulation, so a credit limit cannot be enforced.",
+    run_limit_unavailable:
+      "Run credit limits are only available with cloud billing.",
   },
   acceptVersions: "Use these versions",
   rerunFallback:
@@ -804,8 +810,6 @@ export const COMPARE_COPY = {
   compare: "Compare",
   clear: "Clear",
   back: "Back to runs",
-  subtitle: (runs, scenarios, changed) =>
-    `${runs} runs · ${scenarios} ${scenarios === 1 ? "task" : "tasks"} · ${changed} ended differently`,
   baseline: "baseline",
   runLabel: (agent, environment) =>
     [agent && `agent ${agent}`, environment && `environment ${environment}`]
@@ -814,6 +818,8 @@ export const COMPARE_COPY = {
   run: (ordinal) => `Run ${ordinal}`,
   removeRun: (ordinal) => `Remove run ${ordinal}`,
   removeFromComparison: "Remove from this comparison",
+  makeBaseline: "Make baseline",
+  makeRunBaseline: (ordinal) => `Make run ${ordinal} the baseline`,
   addRun: "Add run",
   noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
@@ -829,12 +835,45 @@ export const COMPARE_COPY = {
   chartEval: "Evaluation",
   noScores: "No evaluation scores in these runs",
   tableTitle: "Scenario by scenario",
-  tableSubtitle: (changed, count, shown) =>
-    `${changed} of ${count} ended differently · showing ${shown}`,
   showDiff: "Show diff",
   showDiffHint:
     "Arrows show each call's change against the baseline run's call for the same trial.",
   notRun: "Not run",
+  // A run that ran the scenario, but fewer trials than the line shows.
+  ranTrials: (n) => `Ran ${n} ${n === 1 ? "trial" : "trials"}`,
+  trialCount: (n) => `${n} ${n === 1 ? "trial" : "trials"}`,
+  trialsEach: (n) => `${n} ${n === 1 ? "trial" : "trials"} each`,
+  envVersion: (label) => `env ${label}`,
+  scenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  notInEveryRun: (n) => `${n} not in every run`,
+  changedVs: (n, ordinal) => `${n} changed vs Run ${ordinal}`,
+  numbersFor: "Numbers for",
+  baselineTag: "Baseline",
+  mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
+  // Only "not failed on the baseline" is known: it may not have run there.
+  mustPassRegressedTail: (n) =>
+    ` ${n === 1 ? "fails" : "fail"} now and didn't fail on the baseline`,
+  mustPassFailsIn: (ordinals) =>
+    `fails in ${ordinals.map((o) => `Run ${o}`).join(", ")}`,
+  show: "Show",
+  hide: "Hide",
+  comparingRuns: (n) => `Comparing ${n} runs`,
+  callId: "Call ID",
+  updating: "Updating the comparison",
+  simulatorTag: "Simulator",
+  simulatorTitle: "Simulated caller · not scored",
+  simulatorFix:
+    "A caller that won't follow the scenario isn't a test. Fix the scenario's simulator policy, not the agent.",
+  environmentTag: "Environment",
+  environmentTitle: "Environment broke · not scored",
+  environmentFix:
+    "The call broke on the environment's side, so it says nothing about the agent. Fix the environment, then run it again.",
+  copyCallId: "Copy call ID",
+  full: "Full width",
+  exitFull: "Exit full width",
+  voice: "Voice",
+  chat: "Chat",
+  vsRun: (ordinal) => `vs Run ${ordinal}`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   // `better` is null for a run that isn't comparable with the baseline.
@@ -843,9 +882,6 @@ export const COMPARE_COPY = {
       ? `${up ? "up" : "down"} ${text}`
       : `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
   scenarioColumn: "Scenario",
-  statusColumn: "Status",
-  scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
-  drawerTitle: "Calls across runs",
   openCall: "Open call",
   trial: (n) => `Trial ${n}`,
   edited: "Edited",
@@ -863,6 +899,10 @@ export const COMPARE_COPY = {
     `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
       ordinals.length > 1 ? "their" : "its"
     } results don't show better or worse.`,
+  showTrials: "Show trials",
+  hideTrials: "Hide trials",
+  prevScenario: "Previous scenario (↑)",
+  nextScenario: "Next scenario (↓)",
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };
@@ -1052,6 +1092,7 @@ export const BUILD_STOPPED_COPY = {
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",
+    agent: "Couldn't read the agent.",
     checksOther: "The release checks didn't finish.",
     ours: "An issue occurred while building. Nothing you set up was lost.",
     canceled: "You stopped the build before it finished.",

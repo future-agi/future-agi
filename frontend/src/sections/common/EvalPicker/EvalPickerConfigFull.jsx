@@ -90,6 +90,8 @@ import {
   extractCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
+  hostContextDefaults,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import RequiredMark from "src/components/RequiredMark";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -165,6 +167,7 @@ const EvalPickerConfigFull = ({
     filterForm: localFilterForm,
     onClose,
     requireInputs,
+    defaultContextOptions,
   } = useEvalPickerContext();
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
@@ -296,6 +299,17 @@ const EvalPickerConfigFull = ({
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
+  // What gets saved: a host default never reaches an eval that cannot read it.
+  const sentContextOptions = useMemo(
+    () =>
+      sendableContextOptions(
+        contextOptions,
+        defaultContextOptions,
+        evalType,
+        model,
+      ),
+    [contextOptions, defaultContextOptions, evalType, model],
+  );
   const decision = useDecisionBinding({
     model,
     evalType,
@@ -315,7 +329,7 @@ const EvalPickerConfigFull = ({
         ? {
             tools: build_tools_payload(connectorIds),
             knowledge_bases: knowledgeBaseIds,
-            data_injection: buildDataInjection(contextOptions),
+            data_injection: buildDataInjection(sentContextOptions),
           }
         : {}),
     },
@@ -343,12 +357,13 @@ const EvalPickerConfigFull = ({
               ? {
                   tools: build_tools_payload(connectorIds),
                   knowledge_bases: knowledgeBaseIds,
-                  data_injection: buildDataInjection(contextOptions),
+                  data_injection: buildDataInjection(sentContextOptions),
                 }
               : {}),
           }
         : undefined,
     [
+      sentContextOptions,
       decision.active,
       decision.payload,
       model,
@@ -363,7 +378,6 @@ const EvalPickerConfigFull = ({
       messages,
       connectorIds,
       knowledgeBaseIds,
-      contextOptions,
     ],
   );
   // Composite metadata + per-binding weight overrides. Loaded lazily via
@@ -799,9 +813,9 @@ const EvalPickerConfigFull = ({
       // `fullEval.model`, reintroducing the stripped-form bug. The saved
       // model already arrives via `...rawRunConfig` once the backend
       // stops filtering it out of `run_config` (see `build_run_config_view`).
-      setModel(
-        config?.model || fullEval?.model || evalData?.model || "turing_large",
-      );
+      const loadedModel =
+        config?.model || fullEval?.model || evalData?.model || "turing_large";
+      setModel(loadedModel);
       setOutputType(
         normalizeDecisionOutput(
           config.output_type ?? fullEval.output_type ?? config.output,
@@ -867,6 +881,10 @@ const EvalPickerConfigFull = ({
         setKnowledgeBaseIds(config.knowledge_bases);
       }
       const di = config.data_injection || config.run_config?.data_injection;
+      // A new eval that reads context starts with the host's default ticked; an edited one keeps its own.
+      const hostDefaults = isEditMode
+        ? []
+        : hostContextDefaults(defaultContextOptions, _type, loadedModel);
       if (di && typeof di === "object") {
         const opts = [];
         if (di.full_row || di.fullRow) opts.push("dataset_row");
@@ -875,11 +893,14 @@ const EvalPickerConfigFull = ({
         if (di.session_context || di.sessionContext)
           opts.push("session_context");
         if (di.call_context || di.callContext) opts.push("call_context");
+        for (const opt of hostDefaults) if (!opts.includes(opt)) opts.push(opt);
         if (opts.length > 0) {
           setContextOptions(opts);
         } else if (di.variables_only || di.variablesOnly) {
           setContextOptions(["variables_only"]);
         }
+      } else if (hostDefaults.length > 0) {
+        setContextOptions([...hostDefaults]);
       } else if (source === "task") {
         const seeded = contextOptionsForRowType(sourceRowType);
         if (seeded) setContextOptions(seeded);
@@ -1099,7 +1120,7 @@ const EvalPickerConfigFull = ({
               mode: agentMode,
               tools: build_tools_payload(connectorIds),
               knowledge_bases: knowledgeBaseIds,
-              data_injection: buildDataInjection(contextOptions),
+              data_injection: buildDataInjection(sentContextOptions),
             }
           : {}),
         instructions:
@@ -1166,6 +1187,7 @@ const EvalPickerConfigFull = ({
       );
     }
   }, [
+    sentContextOptions,
     isSystemEval,
     agentEvalLocked,
     fagiLocked,
@@ -1191,7 +1213,6 @@ const EvalPickerConfigFull = ({
     agentMode,
     connectorIds,
     knowledgeBaseIds,
-    contextOptions,
   ]);
 
   const handleTestResult = useCallback((success, result) => {
@@ -1280,7 +1301,7 @@ const EvalPickerConfigFull = ({
       onFiltersChange(localFilterForm.getValues("filters") || []);
     }
 
-    const dataInjection = buildDataInjection(contextOptions);
+    const dataInjection = buildDataInjection(sentContextOptions);
     const tools = build_tools_payload(connectorIds);
 
     const templateType =
@@ -1386,6 +1407,7 @@ const EvalPickerConfigFull = ({
       error_localizer_enabled: errorLocalizerActive,
     });
   }, [
+    sentContextOptions,
     templateId,
     fullEval,
     evalData,
@@ -1413,7 +1435,6 @@ const EvalPickerConfigFull = ({
     summaryType,
     connectorIds,
     knowledgeBaseIds,
-    contextOptions,
     isComposite,
     compositeChildWeights,
     errorLocalizerActive,

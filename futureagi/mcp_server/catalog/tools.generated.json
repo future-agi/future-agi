@@ -8659,12 +8659,106 @@
                 "type": "null"
               }
             ]
+          },
+          "epoch_constraints": {
+            "$ref": "#/definitions/AgentEpochConstraintsPatch"
           }
         },
         "additionalProperties": false,
         "required": [
           "agent_id"
-        ]
+        ],
+        "definitions": {
+          "AgentEpochConstraintsPatch": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "surfaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "prompt",
+                        "tools",
+                        "settings",
+                        "code"
+                      ]
+                    }
+                  },
+                  "locked_paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 512,
+                      "minLength": 1
+                    },
+                    "maxItems": 200
+                  },
+                  "model": {
+                    "$ref": "#/definitions/AgentEpochModelConstraintPatch"
+                  },
+                  "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                  },
+                  "max_minutes": {
+                    "anyOf": [
+                      {
+                        "title": "Max minutes",
+                        "type": "integer",
+                        "maximum": 1440,
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cost_margin_pct": {
+                    "title": "Cost margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                  },
+                  "reply_latency_margin_pct": {
+                    "title": "Reply latency margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "AgentEpochModelConstraintPatch": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "title": "Mode",
+                "type": "string",
+                "enum": [
+                  "locked",
+                  "approved"
+                ]
+              },
+              "approved": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "maxItems": 50
+              }
+            }
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -8709,7 +8803,8 @@
             "livekit_api_secret",
             "livekit_agent_name",
             "livekit_config_json",
-            "livekit_max_concurrency"
+            "livekit_max_concurrency",
+            "epoch_constraints"
           ]
         }
       },
@@ -9117,6 +9212,7 @@
               "upload",
               "credentials",
               "manual",
+              "skills",
               "move"
             ]
           },
@@ -9177,6 +9273,20 @@
               "$ref": "#/definitions/SecretReference"
             },
             "maxItems": 10
+          },
+          "attach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/AgentVersionSkillAttachItem"
+            }
+          },
+          "detach": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 200
           }
         },
         "additionalProperties": false,
@@ -9185,6 +9295,39 @@
           "kind"
         ],
         "definitions": {
+          "AgentVersionSkillAttachItem": {
+            "required": [
+              "skill_id",
+              "selector"
+            ],
+            "type": "object",
+            "properties": {
+              "skill_id": {
+                "title": "Skill id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "selector": {
+                "$ref": "#/definitions/AgentVersionSkillSelector"
+              }
+            }
+          },
+          "AgentVersionSkillSelector": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "title": "Label",
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              "version_id": {
+                "title": "Version id",
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
           "HarnessAgentConfigChange": {
             "type": "object",
             "properties": {
@@ -9277,7 +9420,9 @@
             "assistant_id",
             "secret_values",
             "remove_names",
-            "files"
+            "files",
+            "attach",
+            "detach"
           ]
         }
       },
@@ -13498,7 +13643,8 @@
             "type": "integer",
             "default": 1,
             "minimum": 1,
-            "maximum": 20
+            "maximum": 20,
+            "description": "Trials per scenario."
           }
         },
         "additionalProperties": false,
@@ -13654,6 +13800,21 @@
               }
             ]
           },
+          "source_run_id": {
+            "title": "Source run id",
+            "description": "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "only": {
+            "title": "Only",
+            "description": "The source run's scenarios to re-run, by their result over all trials.",
+            "type": "string",
+            "enum": [
+              "failed",
+              "flaky"
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -13690,7 +13851,9 @@
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
-            "max_credits"
+            "max_credits",
+            "source_run_id",
+            "only"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -17671,9 +17834,14 @@
               "goal",
               "-goal",
               "outcome",
-              "-outcome"
+              "-outcome",
+              "result",
+              "-result",
+              "trials_passed",
+              "-trials_passed"
             ],
-            "default": "-started_at"
+            "default": "-started_at",
+            "description": "result and trials_passed need rows=scenarios."
           },
           "page": {
             "type": "integer",
@@ -17684,7 +17852,17 @@
             "type": "integer",
             "default": 50,
             "minimum": 1,
-            "maximum": 100
+            "maximum": 100,
+            "description": "With rows=scenarios, at most 50 scenarios."
+          },
+          "rows": {
+            "type": "string",
+            "enum": [
+              "calls",
+              "scenarios"
+            ],
+            "default": "calls",
+            "description": "calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches."
           },
           "group_by": {
             "type": "string",
@@ -17696,9 +17874,11 @@
               "age",
               "attack",
               "task",
-              "status"
+              "status",
+              "actor"
             ],
-            "default": ""
+            "default": "",
+            "description": "actor needs rows=scenarios."
           },
           "group_key": {
             "anyOf": [
@@ -17735,6 +17915,7 @@
             "ordering",
             "page",
             "page_size",
+            "rows",
             "group_by",
             "group_key"
           ],
@@ -22381,6 +22562,11 @@
             "type": "string",
             "default": "",
             "maxLength": 500
+          },
+          "require_note_without_evidence": {
+            "title": "Require note without evidence",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -22411,7 +22597,8 @@
             "expected_digest",
             "evidence_run_id",
             "version",
-            "note"
+            "note",
+            "require_note_without_evidence"
           ]
         }
       },

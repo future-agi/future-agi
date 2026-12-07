@@ -28,6 +28,7 @@ Example:
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -46,6 +47,7 @@ class OutputSinkContext:
     status: str  # "SUCCESS" or "FAILED"
     config: dict[str, Any]  # Per-sink config
     metadata: dict[str, Any] = field(default_factory=dict)
+    graph_execution_id: UUID | None = None  # Run that produced the outputs
 
 
 class BaseOutputSink(ABC):

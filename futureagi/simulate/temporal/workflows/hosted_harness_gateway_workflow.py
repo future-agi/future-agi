@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 from temporalio import workflow
@@ -9,6 +10,7 @@ from temporalio.exceptions import ActivityError, ApplicationError, CancelledErro
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
+    HostedHarnessGatewayCheckpoint,
     HostedHarnessGatewayInput,
     HostedHarnessGatewayOutput,
     HostedHarnessLaunchFailureInput,
@@ -16,6 +18,9 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessLaunchRecoveryOutput,
     HostedHarnessPollOutput,
 )
+
+# At roughly 11 history events per poll, leave room below Temporal's 51,200 limit.
+_MAX_POLL_TURNS = 2_000
 
 
 @workflow.defn
@@ -29,23 +34,36 @@ class HostedHarnessGatewayWorkflow:
 
     @workflow.run
     async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
+        turns = 0
+        attempt_id = None
         backoff = input.initial_backoff_seconds
+        if input.checkpoint is not None:
+            attempt_id = input.checkpoint.attempt_id
+            backoff = input.checkpoint.backoff_seconds
+            # A cancel signal can also arrive before run() starts.
+            if input.checkpoint.cancel_requested:
+                self.cancel_requested = True
+            input = replace(input, checkpoint=None)
+
         while True:
             try:
-                launched = await workflow.execute_activity(
-                    "launch_hosted_harness_job",
-                    input,
-                    task_queue=QUEUE_RUNNER,
-                    # A cold runtime build can exceed twenty minutes; a short bound cancels and restarts it.
-                    start_to_close_timeout=timedelta(minutes=45),
-                    heartbeat_timeout=timedelta(seconds=30),
-                    retry_policy=RetryPolicy(
-                        maximum_attempts=input.max_infrastructure_attempts,
-                        initial_interval=timedelta(seconds=1),
-                        maximum_interval=timedelta(seconds=15),
-                    ),
-                    result_type=HostedHarnessLaunchOutput,
-                )
+                if attempt_id is None:
+                    launched = await workflow.execute_activity(
+                        "launch_hosted_harness_job",
+                        input,
+                        task_queue=QUEUE_RUNNER,
+                        # A cold build can exceed twenty minutes; a short timeout
+                        # would cancel it and restart the build.
+                        start_to_close_timeout=timedelta(minutes=45),
+                        heartbeat_timeout=timedelta(seconds=30),
+                        retry_policy=RetryPolicy(
+                            maximum_attempts=input.max_infrastructure_attempts,
+                            initial_interval=timedelta(seconds=1),
+                            maximum_interval=timedelta(seconds=15),
+                        ),
+                        result_type=HostedHarnessLaunchOutput,
+                    )
+                    attempt_id = launched.attempt_id
             except ActivityError as exc:
                 if isinstance(exc.cause, CancelledError):
                     raise
@@ -87,9 +105,31 @@ class HostedHarnessGatewayWorkflow:
                 # The activity response may have been lost after the sandbox
                 # and attempt were recorded. Resume polling that same attempt
                 # rather than creating a second sandbox or abandoning a live call.
-                launched = HostedHarnessLaunchOutput(attempt_id=recovery.attempt_id)
-            attempt_input = HostedHarnessAttemptInput(attempt_id=launched.attempt_id)
+                attempt_id = recovery.attempt_id
+            attempt_input = HostedHarnessAttemptInput(attempt_id=attempt_id)
             while True:
+                # No outstanding activity or timer. A per-turn patch lets old
+                # histories replay past the threshold, then rotate on the first
+                # eligible live turn instead of changing a recorded poll command.
+                if (
+                    turns > 0
+                    and (
+                        turns >= _MAX_POLL_TURNS
+                        or workflow.info().is_continue_as_new_suggested()
+                    )
+                    and workflow.patched(f"hosted-harness-poll-rollover-{turns}")
+                ):
+                    workflow.continue_as_new(
+                        replace(
+                            input,
+                            checkpoint=HostedHarnessGatewayCheckpoint(
+                                attempt_id=attempt_id,
+                                backoff_seconds=backoff,
+                                cancel_requested=self.cancel_requested,
+                            ),
+                        )
+                    )
+                turns += 1
                 if self.cancel_requested:
                     outcome = await workflow.execute_activity(
                         "cancel_hosted_harness_attempt",
@@ -131,7 +171,7 @@ class HostedHarnessGatewayWorkflow:
                         raise
                     workflow.logger.warning(
                         "Hosted harness poll temporarily unavailable for attempt %s: %s",
-                        launched.attempt_id,
+                        attempt_id,
                         exc,
                     )
                     await workflow.sleep(timedelta(seconds=15))
@@ -148,3 +188,4 @@ class HostedHarnessGatewayWorkflow:
                 await workflow.sleep(timedelta(seconds=15))
             await workflow.sleep(timedelta(seconds=backoff))
             backoff = min(backoff * 2, input.max_backoff_seconds)
+            attempt_id = None
