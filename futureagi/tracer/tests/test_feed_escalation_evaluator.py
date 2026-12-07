@@ -285,6 +285,108 @@ def test_scheduled_sweep_drains_more_than_one_batch(legacy_issue, monkeypatch):
     assert len(set(visited)) == 502
 
 
+def _due_siblings(cluster, count):
+    TraceErrorGroup.no_workspace_objects.bulk_create(
+        TraceErrorGroup(
+            project=cluster.project,
+            source="scanner",
+            target_type="error_feed",
+            cluster_id=f"due-{index}",
+            status="for_review",
+            status_origin="system",
+        )
+        for index in range(count)
+    )
+
+
+@pytest.fixture
+def sweep(monkeypatch):
+    """The sweep body, with re-enqueueing turned into a failure."""
+    from tracer.services.feed_escalation import sweep_feed_escalations
+
+    def no_continuation(*args, **kwargs):
+        raise AssertionError("the sweep must not re-enqueue itself")
+
+    monkeypatch.setattr(sweep_feed_escalations, "delay", no_continuation)
+    monkeypatch.setattr(sweep_feed_escalations, "apply_async", no_continuation)
+    return lambda cluster: sweep_feed_escalations._original_func(
+        workspace_id=str(cluster.project.workspace_id)
+    )
+
+
+def test_sweep_stops_at_its_budget_without_a_continuation(
+    legacy_issue, monkeypatch, sweep
+):
+    cluster, _scan = legacy_issue
+    _due_siblings(cluster, 3)
+    clock = [0.0]
+
+    def evaluate_and_spend_budget(key, **kwargs):
+        clock[0] = 1000.0
+        return "evaluated"
+
+    monkeypatch.setattr("tracer.services.feed_escalation.monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation.evaluate_issue", evaluate_and_spend_budget
+    )
+    assert sweep(cluster)["evaluated"] == 1
+
+
+def test_sweep_that_waited_past_its_budget_evaluates_nothing(
+    legacy_issue, monkeypatch, sweep
+):
+    cluster, _scan = legacy_issue
+    visited = []
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation._activity_seconds_left", lambda default: 40
+    )
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation.evaluate_issue",
+        lambda key, **kwargs: visited.append(key) or "evaluated",
+    )
+    assert sweep(cluster) == {"evaluated": 0, "error": 0, "stale": 0, "skipped": 0}
+    assert visited == []
+
+
+def test_cancelled_sweep_returns_after_the_issue_in_hand(
+    legacy_issue, monkeypatch, sweep
+):
+    cluster, _scan = legacy_issue
+    _due_siblings(cluster, 3)
+    visited = []
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation._activity_cancelled", lambda: bool(visited)
+    )
+    monkeypatch.setattr(
+        "tracer.services.feed_escalation.evaluate_issue",
+        lambda key, **kwargs: visited.append(key) or "evaluated",
+    )
+    assert sweep(cluster)["evaluated"] == 1
+    assert len(visited) == 1
+
+
+def test_database_error_on_one_issue_does_not_end_the_sweep(
+    legacy_issue, monkeypatch, sweep
+):
+    from django.db import DatabaseError
+
+    cluster, _scan = legacy_issue
+    _due_siblings(cluster, 3)
+    visited = []
+
+    def fail_first(key, **kwargs):
+        visited.append(key)
+        if len(visited) == 1:
+            raise DatabaseError("canceling statement due to lock timeout")
+        return "evaluated"
+
+    monkeypatch.setattr("tracer.services.feed_escalation.evaluate_issue", fail_first)
+    result = sweep(cluster)
+    assert result["error"] == 1
+    assert result["evaluated"] == 3
+    assert len(set(visited)) == 4
+
+
 def _legacy(cluster, status):
     # As written before 0117 or by an old pod during the rollout.
     TraceErrorGroup.no_workspace_objects.filter(pk=cluster.pk).update(

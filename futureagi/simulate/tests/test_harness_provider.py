@@ -1259,6 +1259,75 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
 @pytest.mark.django_db
 @override_settings(
     HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
+@pytest.mark.parametrize(
+    "detected, alias, stored",
+    [
+        pytest.param(["vapi"], "VAPI_API_KEY", "vapi", id="vapi"),
+        pytest.param(["retell"], "RETELL_API_KEY", "retell", id="retell"),
+        # The key's name alone leaves the job on ``auto``.
+        pytest.param([], "VAPI_API_KEY", "auto", id="names-only"),
+    ],
+)
+def test_create_stores_the_provider_connector_the_source_scan_settles(
+    user, workspace, detected, alias, stored
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {
+            alias: {
+                "key": "harness-provider-key",
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "version": "1",
+            }
+        },
+    }
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {"retry": _v1_payload()["retry"]}
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        patch(
+            "simulate.services.harness_provider.serialize_job",
+            return_value={"job": {"job_id": _Job.id}},
+        ),
+        patch(
+            "simulate.services.harness_provider._validate_required_credential_files",
+            return_value=(detected, [], 3, []),
+        ),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+        patch("simulate.services.harness_usage.require_harness_source_call_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"settle-{stored}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    # Stored on the job as admitted, before its agent version is made from it.
+    assert create.call_args.args[1]["agent"]["connector"] == stored
+
+
+@pytest.mark.django_db
+@override_settings(
+    HARNESS_PROVIDER="daytona",
     HARNESS_PUBLIC_BASE_URL="https://harness.example.test",
 )
 def test_daytona_saved_rerun_creates_new_run_and_preserves_prior_history(
@@ -2254,3 +2323,39 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
     assert "20 executions" in refused.value.message
+
+
+def test_sandbox_preflight_answers_every_declared_field():
+    from simulate.serializers.harness_job import HarnessPreflightResponseSerializer
+    from simulate.services.harness_provider import _sandbox_preflight_body
+
+    body = _sandbox_preflight_body(
+        {
+            "source": {"kind": "github"},
+            "agent": {"connector": "auto"},
+            "runtime": {"parallelism": 1},
+        },
+        {
+            "ready_to_submit": True,
+            "credentials": {
+                "requirements": [
+                    {
+                        "environment_name": "GOOGLE_APPLICATION_CREDENTIALS",
+                        "kind": "file",
+                        "required": True,
+                        "status": "configured",
+                    }
+                ]
+            },
+            "packaging": {},
+        },
+    )
+
+    declared = {
+        name
+        for name, field in HarnessPreflightResponseSerializer().fields.items()
+        if field.required
+    }
+    assert declared <= set(body)
+    assert body["rejected"] == []
+    assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]

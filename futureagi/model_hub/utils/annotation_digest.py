@@ -23,11 +23,13 @@ from django.contrib.auth import get_user_model
 from django.db.models import Count, Exists, Min, OuterRef, Q
 from django.utils import timezone
 
+from accounts.models.organization_membership import OrganizationMembership
 from model_hub.models.annotation_queues import (
     AnnotationNotificationState,
     AnnotationQueueAnnotator,
     QueueItem,
     annotation_queue_role_q,
+    annotation_queues_in_user_scope_q,
 )
 from model_hub.models.choices import (
     AnnotatorRole,
@@ -63,10 +65,16 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
     realtime delta track). When ``since`` is None we return the current
     state (used for daily digest).
     """
-    qs = QueueItem.objects.filter(
-        deleted=False,
-        queue__deleted=False,
-    ).exclude(status=QueueItemStatus.COMPLETED.value)
+    # Only queues the user is still an active member of: someone removed from
+    # the organization or workspace keeps old assignments but gets no digest.
+    qs = (
+        QueueItem.objects.filter(
+            deleted=False,
+            queue__deleted=False,
+        )
+        .filter(annotation_queues_in_user_scope_q(user, "queue"))
+        .exclude(status=QueueItemStatus.COMPLETED.value)
+    )
 
     # Match either single-assignee FK or multi-assignee M2M.
     qs = qs.filter(Q(assigned_to=user) | Q(assigned_users=user)).distinct()
@@ -97,9 +105,11 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
 
 def _reviewer_pending_by_queue(user, since: datetime | None = None) -> dict[str, dict]:
     """Return ``{queue_id: {queue, count, oldest}}`` for review work."""
-    # Queues where the user can review: explicit reviewers and managers.
+    # Queues where the user can review: explicit reviewers and managers who
+    # are still active members of the queue's organization and workspace.
     review_queue_ids = list(
         AnnotationQueueAnnotator.objects.filter(user=user, deleted=False)
+        .filter(annotation_queues_in_user_scope_q(user, "queue"))
         .filter(
             annotation_queue_role_q(
                 AnnotatorRole.REVIEWER.value,
@@ -220,13 +230,24 @@ def _backend_url() -> str:
 
 def _digest_candidates():
     """Active users on any live queue, as annotator or manager, or with an
-    item assigned on one. PostgreSQL finds them, one row per user, instead of
-    loading every membership and queue item into Python."""
+    item assigned on one, who still hold an active membership of that queue's
+    organization. PostgreSQL finds them, one row per user, instead of loading
+    every membership and queue item into Python. The per-user bucket queries
+    apply the full workspace rule."""
+    active_org_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=OuterRef(OuterRef("pk")), is_active=True
+    ).values("organization_id")
     on_a_queue = AnnotationQueueAnnotator.objects.filter(
-        user=OuterRef("pk"), deleted=False, queue__deleted=False
+        user=OuterRef("pk"),
+        deleted=False,
+        queue__deleted=False,
+        queue__organization__in=active_org_ids,
     )
     assigned = QueueItem.objects.filter(
-        assigned_to=OuterRef("pk"), deleted=False, queue__deleted=False
+        assigned_to=OuterRef("pk"),
+        deleted=False,
+        queue__deleted=False,
+        queue__organization__in=active_org_ids,
     )
     return User.objects.filter(is_active=True).filter(
         Exists(on_a_queue) | Exists(assigned)

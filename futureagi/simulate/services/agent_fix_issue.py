@@ -64,8 +64,14 @@ from simulate.selectors.evidence_import import (
     OPEN_CASE_STATUSES,
     import_evidence,
 )
+from simulate.services.agent_epoch_constraints import (
+    agent_for_environment,
+    enforce_agent_epoch_constraints,
+    read_epoch_constraints,
+)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import dispatch_run
+from simulate.services.agent_fix_notify import notify_issue_job_ended
 from simulate.services.agent_fix_runs import (
     all_in_test_split,
     launch_fix_run,
@@ -133,6 +139,7 @@ def create_issue_job(
     member_ids: list[str],
     user: Any,
     endpoint_base_url: str,
+    diagnosis_override: str | None = None,
 ) -> AgentFixIssueJob:
     """Start an epoch from ``issue`` on ``environment``: import ``member_ids`` (the
     plan's picks, after any swap) as evidence and ask the builder to draft them.
@@ -267,12 +274,14 @@ def create_issue_job(
                 "None of the picked traces could be read. Swap them for others.",
                 status_code=422,
             )
+        clean_override = (diagnosis_override or "").strip() or None
         job = AgentFixIssueJob.no_workspace_objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
             environment=environment,
             evidence_import=evidence_import,
             sample=sample,
+            launch={"diagnosis_override": clean_override} if clean_override else None,
             created_by=user,
         )
         if pending:
@@ -363,6 +372,12 @@ def _require_launchable(
             f"an epoch cannot change this agent's {', '.join(refused)}",
             status_code=422,
         )
+    enforce_agent_epoch_constraints(
+        agent_for_environment(environment),
+        surfaces=launch.surfaces,
+        locked_paths=launch.locked_paths,
+        allowed_models=launch.allowed_models,
+    )
     if blocked := _active_epoch_refusal(environment):
         raise blocked
     # Drafts are made from failures, so the epoch writes variations of what fails
@@ -571,17 +586,31 @@ def _run(
             trials=1,
             idempotency_key=f"issue-epoch:{locked.id}:baseline",
             for_agent_fix=True,
+            apply_policy=True,
         )
         if launch.max_minutes is None:
-            suite = HarnessSuiteMember.no_workspace_objects.filter(
-                suite_version_id=environment.suite_version_id
-            ).count()
-            # Every scenario of the suite is the epoch's to check, with variations of
-            # the most failing ones it can write them of.
-            variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
-            launch = launch.model_copy(
-                update={"max_minutes": default_max_minutes(suite + variations)}
+            constraints = read_epoch_constraints(agent_for_environment(environment))
+            if constraints.max_minutes is not None:
+                resolved_minutes = constraints.max_minutes
+            else:
+                suite = HarnessSuiteMember.no_workspace_objects.filter(
+                    suite_version_id=environment.suite_version_id
+                ).count()
+                # Every scenario of the suite is the epoch's to check, with variations of
+                # the most failing ones it can write them of.
+                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                resolved_minutes = default_max_minutes(suite + variations)
+            launch = launch.model_copy(update={"max_minutes": resolved_minutes})
+        if launch.diagnosis_override is None:
+            override = (
+                str(locked.launch.get("diagnosis_override") or "").strip() or None
+                if isinstance(locked.launch, dict)
+                else None
             )
+        else:
+            # An explicit blank string clears a Step-1 diagnosis override.
+            override = launch.diagnosis_override.strip() or None
+        launch = launch.model_copy(update={"diagnosis_override": override})
         locked.launch = launch.model_dump(mode="json")
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
@@ -688,6 +717,8 @@ def advance_issue_job(job_id: str) -> bool:
                 reply_latency_margin_pct=launch.reply_latency_margin_pct,
                 cost_margin_pct=launch.cost_margin_pct,
                 cost_limit_usd=launch.cost_limit_usd,
+                diagnosis_override=launch.diagnosis_override,
+                notify_user_ids=launch.notify_user_ids,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.
@@ -717,6 +748,8 @@ def _baseline_failed(job: AgentFixIssueJob) -> IssueJobEnding:
 def _set_ending(job: AgentFixIssueJob, ending: IssueJobEnding) -> None:
     job.ending = ending.model_dump()
     job.save(update_fields=["ending", "updated_at"])
+    job_id = job.id
+    transaction.on_commit(lambda: notify_issue_job_ended(job_id))
     logger.info("agent_fix_issue_job_ended", job=str(job.id), code=ending.code)
 
 

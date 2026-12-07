@@ -207,14 +207,23 @@ def _calculate_pass_fail_stats(eval_config, outputs):
 
 
 def _calculate_score_stats(eval_config, outputs):
-    """Calculate score statistics with percentiles"""
+    """Calculate score statistics with percentiles.
+
+    A stored score is raw; an eval set to reverse its output counts 1 - raw,
+    the same rule run results and the KPI averages use.
+    """
+    from simulate.services.run_results_v3_scoring import resolve_eval_scoring_spec
+
     total_calls = len(outputs)
+    reverse_output = resolve_eval_scoring_spec(eval_config).reverse_output
     valid_scores = []
 
     for output in outputs:
         value = output.get("output")
         if isinstance(value, int | float) and value is not None:
             score = float(value)
+            if reverse_output:
+                score = 1 - score
             valid_scores.append(score * 100)  # convert to percentage
 
     if not valid_scores:
