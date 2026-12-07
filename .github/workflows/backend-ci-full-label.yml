@@ -35,15 +35,18 @@ jobs:
         run: |
           set -euo pipefail
           note() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          # Never red: the batch train counts every check on a head.
+          give_up() { echo "::warning title=Backend CI full label::$1 Re-run all Backend CI jobs by hand."; exit 0; }
           # The head now, not the event's: an older head's run shares the pull
           # request's concurrency group, so re-running it cancels the current run.
-          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
-          [[ $head =~ ^[0-9a-f]{40}$ ]]
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha) || give_up "Could not read the pull request."
+          [[ $head =~ ^[0-9a-f]{40}$ ]] || give_up "Unexpected head: $head."
           cancelled=false
           # Up to 10 minutes for the changes job to plan, or for a cancel to land.
           for _ in $(seq 40); do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backend-ci.yml/runs?event=pull_request&head_sha=$head&per_page=20" \
-              --jq "[.workflow_runs[] | select(.head_sha == \"$head\")] | max_by(.created_at) // {} | \"\(.id // \"-\") \(.status // \"-\") \(.run_attempt // 1)\"")
+              --jq "[.workflow_runs[] | select(.head_sha == \"$head\")] | max_by(.created_at) // {} | \"\(.id // \"-\") \(.status // \"-\") \(.run_attempt // 1)\"") ||
+              give_up "Could not list the Backend CI runs."
             read -r id status attempt <<<"$run"
             if [[ $id == - ]]; then
               note "No Backend CI run on ${head:0:12} yet. The run that starts reads the ci:full label."
@@ -51,7 +54,8 @@ jobs:
             fi
             # The plan job runs only when the changes job selected the backend suite.
             plan=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/$attempt/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "plan") | "\(.status)/\(.conclusion // "")"')
+              --jq '.jobs[] | select(.name == "plan") | "\(.status)/\(.conclusion // "")"') ||
+              give_up "Could not list the jobs of Backend CI run $id."
             if [[ -n $plan && $plan != completed/skipped && $plan != completed/cancelled ]]; then
               note "Backend CI run $id (attempt $attempt) already selected the full backend suite."
               exit 0
@@ -60,7 +64,7 @@ jobs:
               if gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" > /dev/null; then
                 note "Re-ran Backend CI run $id with the full backend suite."
               else
-                echo "::warning title=Backend CI full label::Could not re-run Backend CI run $id. Re-run all its jobs by hand."
+                give_up "Could not re-run Backend CI run $id."
               fi
               exit 0
             fi
@@ -71,4 +75,4 @@ jobs:
             fi
             sleep 15
           done
-          echo "::warning title=Backend CI full label::Backend CI run $id did not settle in 10 minutes. Re-run all its jobs by hand."
+          give_up "Backend CI run $id did not settle in 10 minutes."

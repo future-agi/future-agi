@@ -1073,7 +1073,7 @@ class CandidateScope(unittest.TestCase):
         label = changes.split("      - name: Read the ci:full label\n", 1)[1]
         label = label.split("      - name: ", 1)[0]
         self.assertIn("        if: github.event_name == 'pull_request'\n", label)
-        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels"', label)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq ', label)
         self.assertIn("grep -qxF ci:full", label)
         # A failed read keeps the suite.
         self.assertIn("            full=true\n", label.split("          else\n", 1)[1])
@@ -1774,6 +1774,8 @@ if method == "POST":
                 item["status"] = "completed"
         json.dump(state, open(state_file, "w"))
     sys.exit(0)
+if state.get("reads_fail"):
+    sys.exit(1)
 if "/pulls/" in path:
     body = {"head": {"sha": state["head"]}}
 elif "/workflows/backend-ci.yml/runs" in path:
@@ -1860,6 +1862,12 @@ class FullLabelRerun(unittest.TestCase):
         # Backend CI itself never starts on a label (its required check).
         backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
         self.assertIn("    types: [opened, synchronize, reopened]\n", backend)
+        # The script finds the job named "plan", which runs only when the
+        # changes job selected the backend suite.
+        job = workflow_job(backend, "plan")
+        self.assertNotIn("\n    name:", job)
+        gate = job.split("\n    if: ", 1)[1].split("\n", 1)[0]
+        self.assertIn("needs.changes.outputs.backend == 'true'", gate)
 
     def test_a_narrowed_run_on_the_current_head_is_re_run(self):
         calls, summary = self.label_script(
@@ -1937,6 +1945,12 @@ class FullLabelRerun(unittest.TestCase):
         )
         self.assertEqual(calls, [])
         self.assertIn("did not settle in 10 minutes", summary)
+        # A failed read is a warning, never a red check on the head.
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": [], "plan": [""], "reads_fail": True}
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("Could not read the pull request", summary)
 
 
 if __name__ == "__main__":

@@ -220,7 +220,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          if names=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --paginate --jq '.[].name'); then
+          if names=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.labels[].name'); then
             if grep -qxF ci:full <<<"$names"; then full=true; else full=false; fi
           else
             echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
