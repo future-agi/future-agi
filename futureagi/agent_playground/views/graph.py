@@ -476,22 +476,17 @@ class GraphViewSet(ModelViewSet):
                     "status", GraphVersionStatus.DRAFT
                 )
 
-                if (
-                    nodes_data
-                    or node_connections_data
-                    or requested_status == GraphVersionStatus.ACTIVE
-                ):
-                    update_version_content(
-                        graph=graph,
-                        version=version,
-                        nodes_data=nodes_data,
-                        new_status=requested_status,
-                        commit_message=serializer.validated_data.get("commit_message"),
-                        node_connections_data=node_connections_data,
-                        user=request.user,
-                        organization=request.organization,
-                        workspace=request.workspace,
-                    )
+                update_version_content(
+                    graph=graph,
+                    version=version,
+                    nodes_data=nodes_data,
+                    new_status=requested_status,
+                    commit_message=serializer.validated_data.get("commit_message"),
+                    node_connections_data=node_connections_data,
+                    user=request.user,
+                    organization=request.organization,
+                    workspace=request.workspace,
+                )
 
             # Refresh and return
             version.refresh_from_db()
