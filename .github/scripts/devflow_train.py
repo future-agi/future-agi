@@ -253,7 +253,7 @@ RETRY_WAIT_SECONDS = 3 * 3600
 ASK_AGAIN_SECONDS = 30 * 60
 # After GitHub refuses a dequeue, the loop adopts nothing for this long.
 ADOPT_PAUSE_SECONDS = 30 * 60
-# What a GitHub write raises: an error answer, a network failure or timeout
+# What a GitHub call raises: an error answer, a network failure or timeout
 # (OSError), or a broken HTTP answer.
 WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
 
@@ -1465,7 +1465,8 @@ def plan(
     no_queue = repo.get("mergeQueue") is None
     # Members show as merged only when the rollup lands with a merge commit:
     # under squash or rebase they stay open and ride again. Any other method,
-    # or none read, pauses the train like no queue.
+    # or none read, pauses the train like no queue. GitHub.gather fills
+    # `configuration` from the branch rules API.
     method = ((repo.get("mergeQueue") or {}).get("configuration") or {}).get("mergeMethod")
     wrong_method = not no_queue and method != "MERGE"
     queue = [
@@ -1666,12 +1667,12 @@ PAGE = "{{ pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}"
 
 
 def queue_query() -> str:
-    """Dev's tip, the queue's merge method and build size, and one page of
-    its entries: place, state, and the files each adds."""
+    """Dev's tip and one page of its queue's entries: place, state, and the
+    files each adds. The queue's settings come from GitHub.queue_settings."""
     return REPO_VARS.format(
         ", $after: String",
         f'dev: ref(qualifiedName: "refs/heads/{BASE}") {{ target {{ oid }} }} '
-        f'mergeQueue(branch: "{BASE}") {{ configuration {{ mergeMethod maximumEntriesToBuild }} '
+        f'mergeQueue(branch: "{BASE}") {{ '
         "entries(first: 100, after: $after) "
         + PAGE.format(
             "position state jump solo"
@@ -1726,6 +1727,8 @@ class GitHub:
         self.check_cache: dict = {}  # head sha -> (monotonic time, runs)
         self.chains: dict = {}  # rollup head sha -> [(pr, member head)] or None
         self.listings: dict = {}  # (dev sha, app) -> migration file names
+        # Paths the last graphql() call could not read (its `optional`).
+        self.unreadable: list = []
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
         """Returns (status, parsed JSON or text). Raises on any 4xx/5xx it is not told to expect."""
@@ -1781,11 +1784,44 @@ class GitHub:
             raise RuntimeError(f"{method} {path}: {status} {str(out)[:500]}")
         return out
 
-    def graphql(self, query: str, **variables):
+    def graphql(self, query: str, optional: tuple = (), **variables):
+        """The data of one query; any error raises, except a FORBIDDEN under
+        an `optional` path prefix: that field reads as null, its path goes
+        to self.unreadable, and the caller decides."""
         out = self.call("POST", "graphql", {"query": query, "variables": variables})
-        if out.get("errors"):
-            raise RuntimeError(f"GraphQL errors: {out['errors']}")
+        self.unreadable, errors = [], []
+        for err in out.get("errors") or []:
+            path = tuple(err.get("path") or ())
+            if err.get("type") == "FORBIDDEN" and any(path[: len(o)] == o for o in optional):
+                self.unreadable.append(path)
+                print(f"::warning title=train read::{'.'.join(map(str, path))} is not readable: {err.get('message')}", flush=True)
+            else:
+                errors.append(err)
+        if errors or out.get("data") is None:
+            raise RuntimeError(f"GraphQL errors: {errors or out.get('errors')}")
         return out["data"]
+
+    def queue_settings(self) -> dict:
+        """Dev's merge queue settings in the names plan() reads, from the
+        branch rules API: GITHUB_TOKEN cannot read GraphQL's
+        mergeQueue.configuration (FORBIDDEN). An unreadable answer or no
+        merge_queue rule gives {}: no merge method, so the train pauses."""
+        try:
+            rules = self.call("GET", f"repos/{self.repo}/rules/branches/{BASE}?per_page=100")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train paused::dev's merge queue rule not read: {err}", flush=True)
+            return {}
+        rule = next(
+            (r for r in rules if isinstance(r, dict) and r.get("type") == "merge_queue"), None
+        ) if isinstance(rules, list) else None
+        if rule is None:
+            print("::warning title=train paused::dev's rules have no merge_queue rule", flush=True)
+            return {}
+        params = rule.get("parameters") or {}
+        return {
+            "mergeMethod": params.get("merge_method"),
+            "maximumEntriesToBuild": params.get("max_entries_to_build"),
+        }
 
     def required_checks(self) -> list:
         """Required checks on dev, readable with a read-only token."""
@@ -1833,9 +1869,14 @@ class GitHub:
     def gather(self) -> dict:
         """Dev's tip, the queue, the open rollups and the candidates."""
         owner, name = self.repo.split("/")
-        repo = self.graphql(queue_query(), owner=owner, name=name, after=None)["repository"]
+        repo = self.graphql(
+            queue_query(), optional=(("repository", "mergeQueue"),), owner=owner, name=name, after=None
+        )["repository"]
+        if self.unreadable:  # read as no queue: the train pauses
+            repo["mergeQueue"] = None
         queue = repo.get("mergeQueue")
         if queue is not None:
+            queue["configuration"] = self.queue_settings()
             # A backed-up queue holds more than one page of entries.
             first = queue["entries"]
             queue["entries"] = {"nodes": first["nodes"]}

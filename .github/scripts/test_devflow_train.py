@@ -502,6 +502,9 @@ class Checks(unittest.TestCase):
         seen = []
 
         class Paged(train.GitHub):
+            def request(self, method, path, body=None, raw=False):
+                return 200, MERGE_RULES
+
             def graphql(self, query, **variables):
                 seen.append(variables)
                 key = "mergeQueue" if "mergeQueue" in query else "search" if "search(" in query else "pullRequests"
@@ -515,6 +518,7 @@ class Checks(unittest.TestCase):
                 return {"search": page} if key == "search" else {"repository": {"pullRequests": page}}
 
         out = Paged("t", "o/r").gather()["repository"]
+        self.assertEqual(out["mergeQueue"]["configuration"], {"mergeMethod": "MERGE", "maximumEntriesToBuild": 6})
         self.assertEqual([n["number"] for n in out["admitted"]["nodes"]], list(range(1, 41)))
         self.assertEqual(out["rollups"]["nodes"], [])
         self.assertEqual(out["dev"]["target"]["oid"], DEV)
@@ -2591,6 +2595,78 @@ class RedReader(train.GitHub):
         raise AssertionError(path)
 
 
+# GET repos/o/r/rules/branches/dev: dev's active rules, the merge queue's among them.
+MERGE_RULES = [
+    {"type": "deletion"},
+    {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "max_entries_to_build": 6}},
+]
+
+
+class QueueReader(RedReader):
+    """tick()'s reader with the real gather() and graphql(): the GraphQL
+    pages and the rules API answer from here."""
+
+    gather = train.GitHub.gather
+
+    def __init__(self, rules, queue_errors=()):
+        super().__init__(data([pr_node(1), pr_node(2), pr_node(3)]), [])
+        self.rules, self.queue_errors = rules, list(queue_errors)
+
+    def request(self, method, path, body=None, raw=False):
+        self.paths.append(path)
+        if path.startswith("repos/o/r/rules/branches/dev"):
+            if isinstance(self.rules, Exception):
+                raise self.rules
+            return self.rules
+        query = body["query"]
+        empty = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+        if "mergeQueue" in query:
+            # GitHub answers a FORBIDDEN field as null and keeps the rest.
+            queue = {"entries": None if self.queue_errors else empty}
+            out = {"data": {"repository": {"dev": {"target": {"oid": DEV}}, "mergeQueue": queue}}}
+            return 200, {**out, "errors": self.queue_errors} if self.queue_errors else out
+        if "search(" in query:
+            return 200, {"data": {"search": {**empty, "nodes": self.payload["repository"]["admitted"]["nodes"]}}}
+        return 200, {"data": {"repository": {"pullRequests": empty}}}
+
+
+class QueueSettings(unittest.TestCase):
+    """The live loop's GITHUB_TOKEN gets FORBIDDEN on GraphQL's
+    mergeQueue.configuration: the merge method and build size come from the
+    branch rules API, and an unreadable queue pauses the train, never crashes it."""
+
+    def tick(self, reader):
+        return train.tick(reader, REQUIRED, cfg(), None)
+
+    def test_the_merge_method_comes_from_the_rules_api(self):
+        reader = QueueReader((200, MERGE_RULES))
+        out = self.tick(reader)
+        self.assertEqual((out["queue_method"], sorted(pr for b in out["batches"] for pr in b)), ("MERGE", [1, 2, 3]))
+        self.assertIn("repos/o/r/rules/branches/dev?per_page=100", reader.paths)
+
+    def test_anything_but_a_merge_queue_rule_with_merge_pauses(self):
+        squash = [{"type": "merge_queue", "parameters": {"merge_method": "SQUASH", "max_entries_to_build": 6}}]
+        cases = {
+            "squash": ((200, squash), "SQUASH"),
+            "no merge_queue rule": ((200, [{"type": "deletion"}]), None),
+            "refused": ((403, {"message": "Resource not accessible by integration"}), None),
+            "network": (TimeoutError("timed out"), None),
+        }
+        for name, (rules, method) in cases.items():
+            with self.subTest(name):
+                out = self.tick(QueueReader(rules))
+                self.assertEqual((out["queue_method"], out["batches"], out["solo"]), (method, [], []))
+                self.assertIn("paused: not MERGE", train.summary({**out, "mode": "dark"}))
+
+    def test_a_forbidden_queue_field_pauses_and_any_other_still_raises(self):
+        forbidden = {"type": "FORBIDDEN", "message": "Resource not accessible by integration"}
+        out = self.tick(QueueReader((200, MERGE_RULES), [{**forbidden, "path": ["repository", "mergeQueue", "entries"]}]))
+        self.assertTrue(out["no_queue"])
+        self.assertEqual((out["batches"], out["solo"]), ([], []))
+        with self.assertRaisesRegex(RuntimeError, "FORBIDDEN"):
+            self.tick(QueueReader((200, MERGE_RULES), [{**forbidden, "path": ["repository", "dev"]}]))
+
+
 def failed_job(i, name):
     return {"id": i, "name": name, "conclusion": "failure"}
 
@@ -3664,7 +3740,8 @@ class ReviewFixes(unittest.TestCase):
                 self.assertEqual((out["batches"], out["solo"]), ([], []))
                 self.assertEqual(out["rollup_actions"][0]["action"], "wait")
                 self.assertIn("paused: not MERGE", train.summary({**out, "mode": "dark"}))
-        self.assertIn("configuration { mergeMethod maximumEntriesToBuild }", train.queue_query())
+        # GITHUB_TOKEN cannot read it (FORBIDDEN): GitHub.queue_settings reads the rules API.
+        self.assertNotIn("configuration", train.queue_query())
 
     # 6c: a member that turns red after batching is dropped
     def test_a_member_that_turns_red_is_dropped_and_a_running_one_waits(self):
