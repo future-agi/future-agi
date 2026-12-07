@@ -2,6 +2,7 @@ package trajectory
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -210,6 +211,33 @@ func TestConfigSeenRedisOffUsesLocalOnly(t *testing.T) {
 	t.Fatal("seen_redis on (default) must share through Redis, or the test above is vacuous")
 }
 
+// From 2^43 MiB up, seen_redis_max_mb wraps negative when shifted to bytes,
+// and a negative byte cap means no absolute cap. Such values are rejected,
+// and the conversion saturates for a config that skipped Validate.
+func TestConfigSeenRedisMaxMBOverflow(t *testing.T) {
+	const top = "8796093022207" // 2^43 - 1
+	cfg, err := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": top}))
+	if err != nil {
+		t.Fatalf("largest representable cap rejected: %v", err)
+	}
+	if got := NewSeenStoreFor(cfg, nil).maxBytes; got != maxSeenRedisMaxMB<<20 || got <= 0 {
+		t.Fatalf("largest cap = %d bytes", got)
+	}
+	for _, v := range []string{"8796093022208", "9223372036854775807"} {
+		if _, err := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": v})); err == nil {
+			t.Fatalf("seen_redis_max_mb %s must be rejected", v)
+		}
+	}
+	over64 := maxSeenRedisMaxMB + 1
+	over := int(over64)
+	if err := (Config{SeenRedisMaxMB: over}).Validate(); err == nil {
+		t.Fatal("Validate accepted a cap that wraps when shifted to bytes")
+	}
+	if got := NewSeenStoreFor(Config{SeenRedisMaxMB: over}, nil).maxBytes; got != math.MaxInt64 {
+		t.Fatalf("unvalidated overflowing cap = %d bytes, want saturation", got)
+	}
+}
+
 func TestRequireDormantAcceptsDefaultsAndKillSwitch(t *testing.T) {
 	f := false
 	for _, ok := range []Config{{}, {Mode: ModeOff}, {BillDedupedBytes: &f}, Config{}.Normalize()} {
@@ -253,9 +281,10 @@ func TestNewSeenStoreForAppliesReuseAgeAndRedisCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Default: no absolute cap (0); only the fraction of Redis maxmemory
-	// applies. Nothing compares the instance's whole used_memory.
-	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != 0 || s.maxFrac != SeenDefaultRedisMaxFraction {
-		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d maxFrac=%v", s.MaxReuseAge(), s.maxBytes, s.maxFrac)
+	// bounds the reservations. The instance's whole used_memory is compared
+	// only with the separate instance stop (default 90% of maxmemory).
+	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != 0 || s.maxFrac != SeenDefaultRedisMaxFraction || s.stopFrac != SeenDefaultRedisStopFraction {
+		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d maxFrac=%v stopFrac=%v", s.MaxReuseAge(), s.maxBytes, s.maxFrac, s.stopFrac)
 	}
 
 	cfg, err := ConfigFromEnv(Config{ProjectTTL: 2 * time.Hour}, envOf(map[string]string{

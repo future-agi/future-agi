@@ -853,7 +853,7 @@ func TestSeenStoreStopsWritingAboveBudget(t *testing.T) {
 	seenV2WantAll(t, "cold with no denominator", env.pod().Check(ctx, items, seenV2TokB), SeenNew)
 	env.advance(seenMemProbeTTL)
 	maxMem.Store(100 << 20)
-	used.Store(80 << 20) // unrelated occupancy above 70% does not charge the store
+	used.Store(80 << 20) // unrelated occupancy above 70% (below the 90% instance stop) does not charge the store
 	pod.Commit(ctx, items, SeenStamp{Committer: seenV2TokA})
 	seenV2WantAll(t, "remote after recovery", env.pod().Check(ctx, items, seenV2TokB), SeenReuseOther)
 
