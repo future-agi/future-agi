@@ -261,7 +261,9 @@ def process_single_evaluation(user_eval_metric):
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _err_msg = (
                 "Agent evaluations are not available on your plan. "
                 "Use LLM-as-a-Judge or Code evaluations instead."
@@ -297,7 +299,9 @@ def process_single_evaluation(user_eval_metric):
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -389,7 +393,9 @@ def process_single_evaluation(user_eval_metric):
                 eval_id=str(user_eval_metric.id),
             )
             user_eval_metric.status = StatusType.NOT_STARTED.value
-            user_eval_metric.save()
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.NOT_STARTED.value
+            )
     except Exception as e:
         logger.exception(
             "process_single_evaluation_error",
@@ -471,7 +477,9 @@ def process_experiment_evaluation(user_eval_metric):
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
