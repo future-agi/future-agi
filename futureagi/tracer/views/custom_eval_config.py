@@ -8,7 +8,6 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
@@ -29,6 +28,8 @@ from tracer.serializers.custom_eval_config import (
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
 from tracer.utils.eval_tags import span_type_eval_tags
+
+logger = structlog.get_logger(__name__)
 
 
 def _scoped_eval_template(request, eval_template_id):
