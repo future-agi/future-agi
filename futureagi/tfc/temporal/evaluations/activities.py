@@ -42,6 +42,12 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "user", "eval_template", "workspace", "organization"
         ).get(id=evaluation_id)
 
+        # A settled run is never graded (or charged) again, e.g. on a retry
+        # after the result was saved, or once its start was recorded failed.
+        if evaluation.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
+            settled, evaluation = evaluation.status, None  # nothing to save
+            return {"evaluation_id": evaluation_id, "status": settled}
+
         # Mark as processing
         evaluation.status = StatusChoices.PROCESSING
         evaluation.save(update_fields=["status"])
@@ -107,10 +113,26 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
     except Exception as e:
         if evaluation is None:
             raise  # Let the activity report the original lookup failure.
-        from tfc.ee_gates import jev_error_message
+        from evaluations.engine.refusals import (
+            INPUT_TOO_LARGE_NOT_SENT,
+            input_too_large_refusal,
+        )
+        from tfc.ee_gates import describe_jev_error
 
+        # The same typed code and text the sync response gives, so a poll can
+        # tell a refused input or a Jev failure from any other error.
+        refusal = input_too_large_refusal(e)
+        described = None if refusal is not None else describe_jev_error(e)
+        if refusal is not None:
+            code, message = INPUT_TOO_LARGE_NOT_SENT, str(refusal)
+        elif described:
+            code, message = described["code"], described["message"]
+        else:
+            code, message = None, str(e)
         evaluation.status = StatusChoices.FAILED
-        evaluation.error_message = jev_error_message(e) or str(e)
+        evaluation.error_message = message
+        if code and isinstance(evaluation.metadata, (dict, type(None))):
+            evaluation.metadata = {**(evaluation.metadata or {}), "error_code": code}
 
         return {
             "evaluation_id": evaluation_id,

@@ -29,6 +29,7 @@ from evaluations.engine.refusals import (
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
+from model_hub.models.evaluation import StatusChoices as EvaluationStatus
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -330,6 +331,39 @@ def _standalone_error_response(gm, error):
     return response
 
 
+# What a settled poll reads; any other column would cost a query per poll.
+_POLL_RESULT_FIELDS = (
+    "id",
+    "status",
+    "input_data",
+    "reason",
+    "runtime",
+    "model_name",
+    "output_type",
+    "value",
+    "error_message",
+    "metadata",
+    "error_localizer_enabled",
+    "eval_template",
+    "eval_template__name",
+    "error_localizer",
+    "error_localizer__status",
+    "error_localizer__error_analysis",
+    "error_localizer__selected_input_key",
+    "error_localizer__error_message",
+)
+
+
+def _failure_code(metadata):
+    """The typed code of a failed run: its own, or its denial's; else None."""
+    if not isinstance(metadata, dict):
+        return None
+    if metadata.get("error_code"):
+        return metadata["error_code"]
+    denial = metadata.get("denial")
+    return denial.get("code") if isinstance(denial, dict) else None
+
+
 class StandaloneEvalView_v2(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
@@ -347,27 +381,33 @@ class StandaloneEvalView_v2(APIView):
         validation_error_response=sdk_validation_error_response,
     )
     def get(self, request, *args, **kwargs):
-        try:
-            eval_id = request.validated_query_data["eval_id"]
+        response = self._poll(request)
+        # Each poll must reach the server: a cached "processing" never ends.
+        response["Cache-Control"] = "private, no-store"
+        return response
 
-            evaluation = Evaluation.objects.select_related(
-                "eval_template", "error_localizer"
-            ).get(
-                id=eval_id,
+    def _poll(self, request):
+        try:
+            rows = Evaluation.objects.filter(
+                id=request.validated_query_data["eval_id"],
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
             )
-
-            if evaluation.status in [
-                StatusChoices.PENDING,
-                StatusChoices.PROCESSING,
-            ]:
+            # Most polls find the run unfinished: read its status alone, then
+            # load the result (no inputs or template config) only once settled.
+            status = rows.values_list("status", flat=True).get()
+            if status not in (EvaluationStatus.COMPLETED, EvaluationStatus.FAILED):
                 return self._gm.success_response(
                     {
-                        "eval_status": evaluation.status,
+                        "eval_status": status,
                         "result": "Evaluation is being processed.",
                     }
                 )
+            evaluation = (
+                rows.select_related("eval_template", "error_localizer")
+                .only(*_POLL_RESULT_FIELDS)
+                .get()
+            )
 
             response_data: dict[str, Any] = {
                 "eval_status": evaluation.status,
@@ -399,12 +439,15 @@ class StandaloneEvalView_v2(APIView):
                         evaluation.error_localizer.error_message
                     )
 
-            if evaluation.status == StatusChoices.FAILED:
+            if evaluation.status == EvaluationStatus.FAILED:
                 response_data["result"]["error_message"] = evaluation.error_message
                 if isinstance(evaluation.metadata, dict) and evaluation.metadata.get(
                     "denial"
                 ):
                     response_data["result"]["denial"] = evaluation.metadata["denial"]
+                error_code = _failure_code(evaluation.metadata)
+                if error_code:
+                    response_data["result"]["error_code"] = error_code
 
             return self._gm.success_response(response_data)
 
