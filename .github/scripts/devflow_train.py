@@ -255,7 +255,7 @@ class Config:
         # APPROVAL_MODE_TIGHT=1: the minimum final tier is medium.
         self.tight = os.environ.get("APPROVAL_MODE_TIGHT", "") == "1"
         self.train_login = bot_login(
-            os.environ.get("DEVFLOW_TRAIN_LOGIN") or "futureagi-devflow-train[bot]"
+            os.environ.get("DEVFLOW_TRAIN_LOGIN") or devflow_approval.TRAIN_LOGIN
         )
         # The approver App's login: its approval on a head counts like a
         # person's. Unset, only people count; never github-actions, which any
