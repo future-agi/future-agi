@@ -274,6 +274,7 @@ import type {
   AskCheckRequestApi,
   AskCheckResponseApi,
   AskDetailResponseApi,
+  AskEvaluationsResponseApi,
   AskLaunchRequestApi,
   AskLaunchResponseApi,
   AskListResponseApi,
@@ -101994,6 +101995,55 @@ export const simulateV3TestExecutionAskCheck = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(askCheckRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse200 = {
+  data: AskEvaluationsResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseSuccess =
+  simulateV3TestExecutionAskEvaluationsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskEvaluationsResponseError = (
+  | simulateV3TestExecutionAskEvaluationsResponse404
+  | simulateV3TestExecutionAskEvaluationsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse =
+  | simulateV3TestExecutionAskEvaluationsResponseSuccess
+  | simulateV3TestExecutionAskEvaluationsResponseError;
+
+export const getSimulateV3TestExecutionAskEvaluationsUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/evaluations/`;
+};
+
+export const simulateV3TestExecutionAskEvaluations = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskEvaluationsResponse> => {
+  return apiMutator<simulateV3TestExecutionAskEvaluationsResponse>(
+    getSimulateV3TestExecutionAskEvaluationsUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
