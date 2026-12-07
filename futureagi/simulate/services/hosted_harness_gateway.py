@@ -3569,11 +3569,13 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
-        if release is not None and isinstance(
-            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        if (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS or (
+            release is not None
+            and isinstance((payload.get("metadata") or {}).get(CODE_AGENT), dict)
         ):
-            # A code agent's run installs and starts its own code beside the world, so it
-            # reaches the package indexes and source hosts a build does.
+            # A build of a code agent's environment installs and starts the agent's own code to
+            # check what it builds, and a code agent's run starts it beside the world, so both
+            # reach the package indexes and source hosts authoring does.
             allowed_domains = _normalize_egress_domains(
                 [
                     *allowed_domains,

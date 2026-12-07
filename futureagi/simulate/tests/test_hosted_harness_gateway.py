@@ -2849,6 +2849,65 @@ def test_daytona_launch_uploads_contract_files_and_starts_one_session(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "source, reaches",
+    [
+        ({"kind": "archive", "archive_artifact_id": "a", "visibility": "public"}, True),
+        (
+            {
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "visibility": "public",
+            },
+            True,
+        ),
+        (
+            {
+                "kind": "remote",
+                "endpoint": "https://agent.example.com",
+                "visibility": "public",
+            },
+            False,
+        ),
+    ],
+)
+def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
+    organization, settings, monkeypatch, source, reaches
+):
+    """A build of a code agent's environment installs the agent's own code to check what it
+    builds, so its sandbox reaches PyPI and GitHub: without them the agent's `pip install` fails
+    when the sandbox drops the connection. A remote agent's build reaches neither."""
+    payload = _payload()
+    payload["source"] = source
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"build-egress-{source['kind']}"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", dict)
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
+        client.params.allowed_domains
+    )
+    assert reached == (
+        {"pypi.org", "files.pythonhosted.org", "github.com"} if reaches else set()
+    )
+
+
+@pytest.mark.django_db
 def test_a_fresh_build_runs_the_staged_pipeline_when_the_builder_session_is_off(
     organization, settings, monkeypatch
 ):
