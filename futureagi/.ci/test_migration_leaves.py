@@ -659,10 +659,16 @@ class WorkflowTest(unittest.TestCase):
             )
         return done.returncode, done.stdout + done.stderr
 
-    def test_a_migration_marked_export_ignore_is_still_read(self):
+    def export_ignore_group(self):
         # A group with two latest migrations, one of them marked export-ignore
-        # in .gitattributes, and the base copy of the script at its path.
+        # in .gitattributes, the app's apps.py (the step's archive pathspec
+        # names it, and a pathspec that matches nothing makes git archive
+        # fail), and the base copy of the script at its path.
         group = QueueRepo(self)
+        (group.root / "simulate" / "apps.py").write_text(
+            "from django.apps import AppConfig\n\n\n"
+            "class SimulateConfig(AppConfig):\n    name = 'simulate'\n"
+        )
         script = group.root / ".ci" / "migration_leaves.py"
         script.parent.mkdir()
         script.write_text((HERE / "migration_leaves.py").read_text())
@@ -670,30 +676,46 @@ class WorkflowTest(unittest.TestCase):
             "futureagi/simulate/migrations/0003_theirs.py export-ignore\n"
         )
         group.commit({"0003_mine": after_base(), "0003_theirs": after_base()}, "both")
-        head = group.git("rev-parse", "HEAD").strip()
         # The control: git archive leaves the marked file out, so a check that
-        # read the files with it would see one latest migration and pass.
-        archived = group.git("archive", "--format=tar", "HEAD", "futureagi")
+        # read the files with it would see one latest migration and pass. The
+        # step's own pathspecs both match, so its archive cannot fail here.
+        archived = group.git(
+            "archive", "--format=tar", "HEAD",
+            ":(glob)futureagi/**/migrations/*.py", ":(glob)futureagi/**/apps.py",
+        )
+        self.assertIn("simulate/apps.py", archived)
         self.assertIn("0003_mine.py", archived)
         self.assertNotIn("0003_theirs.py", archived)
-        for workflow, env in (
-            (
-                "e2e-ci.yml",
-                {
-                    "GITHUB_EVENT_NAME": "merge_group",
-                    "GITHUB_SHA": head,
-                    "GITHUB_WORKSPACE": str(group.repo),
-                    "BASE_SHA": head,
-                    "BASE_REF": "refs/heads/dev",
-                },
-            ),
-            ("frontend-develop.yml", {"BASE_SHA": head}),
-        ):
+        # No attributes override exists before the step runs.
+        attributes = group.repo / group.git("rev-parse", "--git-path", "info/attributes").strip()
+        self.assertFalse(attributes.exists())
+        return group
+
+    def test_a_migration_marked_export_ignore_is_still_read(self):
+        for workflow in ("e2e-ci.yml", "frontend-develop.yml"):
             with self.subTest(workflow=workflow):
                 if workflow == "frontend-develop.yml" and not shutil.which("timeout"):
                     self.skipTest("this step needs coreutils timeout")
+                # Each workflow's step gets its own repository, so it cannot
+                # pass on an attributes line the other step wrote.
+                group = self.export_ignore_group()
+                head = group.git("rev-parse", "HEAD").strip()
+                if workflow == "e2e-ci.yml":
+                    env = {
+                        "GITHUB_EVENT_NAME": "merge_group",
+                        "GITHUB_SHA": head,
+                        "GITHUB_WORKSPACE": str(group.repo),
+                        "BASE_SHA": head,
+                        "BASE_REF": "refs/heads/dev",
+                    }
+                else:
+                    env = {"BASE_SHA": head}
                 step = self.step(workflow, "changes", "One latest migration per app")
                 code, out = self.run_step(step, group.repo, **env)
+                # A doubt (a failed read or archive) exits 0 with a warning:
+                # here that is a test failure, never a pass.
+                self.assertNotIn("Could not read the migration files", out)
+                self.assertNotIn("::warning", out)
                 self.assertEqual(code, 1, out)
                 error = error_line(out)
                 self.assertIn("'simulate'", error)

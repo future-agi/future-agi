@@ -170,10 +170,12 @@ test("no two specs in this tree claim one flow id", () => {
   });
   assert.match(out, /Every flow id is claimed by one spec file\./);
   // An independent count from the raw text: every flowAnnotation({ id: '...'
-  // call with the id written first, on a line with no slash before it. The
-  // reader must claim each one, so a masking slip that drops a claim fails
-  // here instead of passing as no clash.
-  const direct = /^[^\n/]*\bflowAnnotation\(\{\s*id:\s*['"]([A-Z]+-E2E-\d{3})['"]/gm;
+  // call with the id written first, on a line with no slash or backtick before
+  // it that does not start like a block-comment line (" * "), so a call quoted
+  // in a comment or in template text is not counted. The reader must claim
+  // each one, so a masking slip that drops a claim fails here instead of
+  // passing as no clash.
+  const direct = /^(?![ \t]*\*)[^\n/`]*\bflowAnnotation\(\{\s*id:\s*['"]([A-Z]+-E2E-\d{3})['"]/gm;
   let counted = 0;
   for (const [file, text] of readFlowSpecFiles(e2e)) {
     const claimed = annotationIds(text);

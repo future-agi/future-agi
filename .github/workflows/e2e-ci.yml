@@ -191,7 +191,9 @@ jobs:
           # git archive leaves out every path the candidate marks export-ignore
           # in .gitattributes, so a migration could hide from the check.
           # $GIT_DIR/info/attributes outranks every .gitattributes, so this
-          # line makes git archive keep every path, byte for byte.
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
           all_paths() {
             local file; file=$(git rev-parse --git-path info/attributes) &&
               mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
