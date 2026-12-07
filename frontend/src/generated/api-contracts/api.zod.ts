@@ -96145,7 +96145,7 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
 });
 
 /**
- * Unified environment catalogue with 7 facets, search, and sort.
+ * List the unified environment catalogue with 7 facets, search, and sort.
  */
 export const simulateApiHarnessReleasesCatalogueQueryQMax = 200;
 

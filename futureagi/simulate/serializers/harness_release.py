@@ -411,7 +411,7 @@ class HarnessCatalogueQuerySerializer(serializers.Serializer):
     split = serializers.ChoiceField(
         choices=tuple(SPLIT_LABELS), required=False, allow_blank=True
     )
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # type: ignore[assignment]
         choices=tuple(SOURCE_LABELS), required=False, allow_blank=True
     )
     release = serializers.ChoiceField(
@@ -424,7 +424,7 @@ class HarnessCatalogueQuerySerializer(serializers.Serializer):
 
 class HarnessCatalogueFacetOptionSerializer(serializers.Serializer):
     value = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     count = serializers.IntegerField()
 
 
@@ -434,7 +434,7 @@ class HarnessCatalogueFacetsSerializer(serializers.Serializer):
     category = HarnessCatalogueFacetOptionSerializer(many=True)
     support = HarnessCatalogueFacetOptionSerializer(many=True)
     split = HarnessCatalogueFacetOptionSerializer(many=True)
-    source = HarnessCatalogueFacetOptionSerializer(many=True)
+    source = HarnessCatalogueFacetOptionSerializer(many=True)  # type: ignore[assignment]
     release = HarnessCatalogueFacetOptionSerializer(many=True)
 
 

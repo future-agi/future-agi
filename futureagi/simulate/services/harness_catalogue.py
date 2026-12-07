@@ -376,16 +376,16 @@ def _interest_summary_by_key(organization, user) -> dict[str, tuple[int, bool]]:
     )
     user_id = getattr(user, "id", None)
     if user_id is not None:
-        rows = queryset.values("entry_key").annotate(
+        user_rows = queryset.values("entry_key").annotate(
             interest_count=Count("id"),
             user_count=Count("id", filter=Q(user_id=user_id)),
         )
-    else:
-        rows = queryset.values("entry_key").annotate(interest_count=Count("id"))
-    return {
-        row["entry_key"]: (int(row["interest_count"]), bool(row.get("user_count", 0)))
-        for row in rows
-    }
+        return {
+            row["entry_key"]: (int(row["interest_count"]), bool(row["user_count"]))
+            for row in user_rows
+        }
+    anon_rows = queryset.values("entry_key").annotate(interest_count=Count("id"))
+    return {row["entry_key"]: (int(row["interest_count"]), False) for row in anon_rows}
 
 
 def _base_suite_of(suites: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -452,9 +452,9 @@ def _derive_splits_and_rl_access(
 
 def _safe_https_url(raw: Any) -> str | None:
     """Keep only well-formed https:// URLs from sealed release manifests."""
-    if not raw or not isinstance(raw, str):
+    if not isinstance(raw, str) or not raw:
         return None
-    cleaned = raw.strip()
+    cleaned: str = raw.strip()
     if not cleaned or len(cleaned) > 1024:
         return None
     if "\\" in cleaned or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
@@ -711,7 +711,7 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
     if not entry_key:
         return False
     if entry_key.startswith("ext:"):
-        return (
+        return bool(
             _external_entries_queryset(organization, workspace)
             .filter(entry_key=entry_key)
             .exists()

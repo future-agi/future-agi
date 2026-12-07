@@ -92467,7 +92467,7 @@ export const getSimulateApiHarnessReleasesCatalogueUrl = (
 };
 
 /**
- * Unified environment catalogue with 7 facets, search, and sort.
+ * List the unified environment catalogue with 7 facets, search, and sort.
  */
 export const simulateApiHarnessReleasesCatalogue = async (
   params?: SimulateApiHarnessReleasesCatalogueParams,

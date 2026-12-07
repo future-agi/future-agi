@@ -141966,6 +141966,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
         split_counts: {
+          title: "Split counts",
           type: "object",
           additionalProperties: {
             type: "integer",
@@ -142025,7 +142026,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         release: {
           $ref: "#/definitions/HarnessRelease",
-          "x-nullable": true,
         },
       },
     },

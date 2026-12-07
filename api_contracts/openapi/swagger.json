@@ -82794,7 +82794,7 @@
         "/simulate/api/harness-releases/catalogue/": {
             "get": {
                 "operationId": "simulate_api_harness-releases_catalogue",
-                "description": "Unified environment catalogue with 7 facets, search, and sort.",
+                "description": "List the unified environment catalogue with 7 facets, search, and sort.",
                 "parameters": [
                     {
                         "name": "q",
@@ -222817,32 +222817,93 @@
             },
             "x-nullable": true
         },
-        "HarnessCatalogueAddLinkRequest": {
+        "HarnessRelease": {
             "required": [
-                "url"
+                "id",
+                "digest",
+                "name",
+                "system",
+                "parent",
+                "provenance",
+                "tools",
+                "policy",
+                "suites",
+                "catalogue",
+                "derived_from"
             ],
             "type": "object",
             "properties": {
-                "url": {
-                    "title": "Url",
+                "id": {
+                    "title": "Id",
                     "type": "string",
-                    "maxLength": 1024
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "system": {
+                    "title": "System",
+                    "type": "boolean"
+                },
+                "parent": {
+                    "$ref": "#/definitions/HarnessReleaseParent"
+                },
+                "provenance": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReleaseProvenance"
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReleaseTool"
+                    }
+                },
+                "policy": {
+                    "$ref": "#/definitions/HarnessReleasePolicy"
+                },
+                "suites": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSuiteSummary"
+                    }
+                },
+                "catalogue": {
+                    "$ref": "#/definitions/HarnessReleaseCatalogue"
+                },
+                "derived_from": {
+                    "$ref": "#/definitions/HarnessReleaseSource"
+                },
+                "benchmark_release": {
+                    "title": "Benchmark release",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             }
         },
-        "HarnessCatalogueAddLinkResponse": {
+        "HarnessReleaseListResponse": {
             "required": [
-                "entry",
-                "created"
+                "results"
             ],
             "type": "object",
             "properties": {
-                "entry": {
-                    "$ref": "#/definitions/HarnessCatalogueEntry"
-                },
-                "created": {
-                    "title": "Created",
-                    "type": "boolean"
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessRelease"
+                    }
                 }
             }
         },
@@ -223043,6 +223104,7 @@
                     }
                 },
                 "split_counts": {
+                    "title": "Split counts",
                     "type": "object",
                     "additionalProperties": {
                         "type": "integer"
@@ -223109,8 +223171,7 @@
                     "x-nullable": true
                 },
                 "release": {
-                    "$ref": "#/definitions/HarnessRelease",
-                    "x-nullable": true
+                    "$ref": "#/definitions/HarnessRelease"
                 }
             }
         },
@@ -223194,6 +223255,34 @@
                 }
             }
         },
+        "HarnessCatalogueListResponse": {
+            "required": [
+                "results",
+                "total",
+                "filtered_total",
+                "facets"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueEntry"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "filtered_total": {
+                    "title": "Filtered total",
+                    "type": "integer"
+                },
+                "facets": {
+                    "$ref": "#/definitions/HarnessCatalogueFacets"
+                }
+            }
+        },
         "HarnessCatalogueInterestRequest": {
             "required": [
                 "entry_key"
@@ -223231,121 +223320,32 @@
                 }
             }
         },
-        "HarnessCatalogueListResponse": {
+        "HarnessCatalogueAddLinkRequest": {
             "required": [
-                "results",
-                "total",
-                "filtered_total",
-                "facets"
+                "url"
             ],
             "type": "object",
             "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessCatalogueEntry"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "filtered_total": {
-                    "title": "Filtered total",
-                    "type": "integer"
-                },
-                "facets": {
-                    "$ref": "#/definitions/HarnessCatalogueFacets"
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 1024
                 }
             }
         },
-        "HarnessRelease": {
+        "HarnessCatalogueAddLinkResponse": {
             "required": [
-                "id",
-                "digest",
-                "name",
-                "system",
-                "parent",
-                "provenance",
-                "tools",
-                "policy",
-                "suites",
-                "catalogue",
-                "derived_from"
+                "entry",
+                "created"
             ],
             "type": "object",
             "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
+                "entry": {
+                    "$ref": "#/definitions/HarnessCatalogueEntry"
                 },
-                "digest": {
-                    "title": "Digest",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "system": {
-                    "title": "System",
+                "created": {
+                    "title": "Created",
                     "type": "boolean"
-                },
-                "parent": {
-                    "$ref": "#/definitions/HarnessReleaseParent"
-                },
-                "provenance": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessReleaseProvenance"
-                    }
-                },
-                "tools": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessReleaseTool"
-                    }
-                },
-                "policy": {
-                    "$ref": "#/definitions/HarnessReleasePolicy"
-                },
-                "suites": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessSuiteSummary"
-                    }
-                },
-                "catalogue": {
-                    "$ref": "#/definitions/HarnessReleaseCatalogue"
-                },
-                "derived_from": {
-                    "$ref": "#/definitions/HarnessReleaseSource"
-                },
-                "benchmark_release": {
-                    "title": "Benchmark release",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                }
-            }
-        },
-        "HarnessReleaseListResponse": {
-            "required": [
-                "results"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessRelease"
-                    }
                 }
             }
         },
