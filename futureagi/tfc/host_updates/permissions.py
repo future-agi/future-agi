@@ -47,7 +47,9 @@ class HostUpdateAuthentication(APIKeyAuthentication):
         self._set_workspace_context(request, user)
         return user, token
 
-    def _set_workspace_context(self, request, user):
+    def _set_workspace_context(self, request, user, *, browser_session=False):
+        # ``browser_session`` is accepted for the parent's signature only:
+        # this endpoint always resolves an organization and exempts nothing.
         explicit = request.headers.get("X-Organization-Id")
         if explicit is not None:
             try:

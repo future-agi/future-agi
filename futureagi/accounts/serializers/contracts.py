@@ -88,6 +88,9 @@ class LoginRequestSerializer(serializers.Serializer):
     password = serializers.CharField()
     remember_me = serializers.BooleanField(required=False, default=False)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
+    # The token of an emailed invite link the client kept for this sign-in:
+    # accepted under it before the session's organization is decided.
+    invite_token = serializers.CharField(required=False, allow_blank=True)
 
 
 class TokenRefreshRequestSerializer(serializers.Serializer):

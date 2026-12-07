@@ -918,8 +918,11 @@ class TestEdgeCasesAndRaceConditions:
 
         client.stop_workspace_injection()
 
-    def test_deleted_membership_can_be_recreated(self, api_client, owner1, org_a):
-        """User who was removed can be re-invited (soft deactivate allows this)."""
+    def test_a_removed_members_reinvite_waits_for_the_accept(
+        self, api_client, owner1, org_a
+    ):
+        """A removed user can be re-invited; the membership comes back on when
+        they accept."""
         from conftest import WorkspaceAwareAPIClient
 
         # Create and remove a user
@@ -964,14 +967,27 @@ class TestEdgeCasesAndRaceConditions:
             format="json",
         )
 
-        # Should succeed (re-activates deactivated membership)
+        # Should succeed; the membership stays off until the person accepts.
         assert response.status_code in [status.HTTP_200_OK, status.HTTP_201_CREATED]
+        client.stop_workspace_injection()
 
-        # Verify membership restored
+        from accounts.models.organization_invite import (
+            InviteStatus,
+            OrganizationInvite,
+        )
+
+        membership.refresh_from_db()
+        assert membership.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=org_a, target_email=user.email
+        )
+        assert invite.status == InviteStatus.PENDING
+
+        # The accept turns it back on.
+        invite.accept(user)
+
         membership.refresh_from_db()
         assert membership.is_active is True
-
-        client.stop_workspace_injection()
 
 
 # =============================================================================

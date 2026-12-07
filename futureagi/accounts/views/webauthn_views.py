@@ -2,13 +2,14 @@ import json
 
 import structlog
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.webauthn_credential import WebAuthnCredential
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import NotFromInviteLink, RequiresIndependentAuth
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -39,7 +40,7 @@ logger = structlog.get_logger(__name__)
 class PasskeyRegisterOptionsView(APIView):
     """POST /accounts/passkey/register/options/ - Get registration options."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, NotFromInviteLink]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -59,7 +60,7 @@ class PasskeyRegisterOptionsView(APIView):
 class PasskeyRegisterVerifyView(APIView):
     """POST /accounts/passkey/register/verify/ - Verify registration."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, NotFromInviteLink]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -85,9 +86,21 @@ class PasskeyRegisterVerifyView(APIView):
 
             expected_challenge = base64url_to_bytes(stored_challenge)
 
-            credential = verify_registration(
-                request.user, credential_response, expected_challenge, name=name
+            from accounts.views.rbac_views import (
+                record_passkey_added_without_second_factor,
+                session_skips_second_factor,
             )
+
+            # Read before the passkey is stored, as storing it enrolls one.
+            skips_second_factor = session_skips_second_factor(request)
+            # The passkey and the record that it was added without the
+            # enrolled second factor commit together, or neither does.
+            with transaction.atomic():
+                credential = verify_registration(
+                    request.user, credential_response, expected_challenge, name=name
+                )
+                if skips_second_factor:
+                    record_passkey_added_without_second_factor(request.user, credential)
 
             # If this is the user's first 2FA method, generate recovery codes
             from accounts.services.recovery_service import (
@@ -139,9 +152,11 @@ class PasskeyDetailView(APIView):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = [IsAuthenticated]
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method in {"PATCH", "DELETE"}:
             permission_classes.append(RequiresIndependentAuth)
+        if self.request.method == "DELETE":
+            permission_classes.append(NotFromInviteLink)
         return [permission() for permission in permission_classes]
 
     @validated_request(
@@ -248,8 +263,16 @@ class PasskeyAuthenticateVerifyView(APIView):
             # Clean up challenge
             cache.delete(f"webauthn_auth_challenge:{session_id}")
 
-            # Issue tokens
-            tokens = issue_tokens(user)
+            # Issue tokens. The session records that a passkey started it: a
+            # full sign-in, under which a mailed invite token may accept
+            # (``session_may_accept_invite``), unless the passkey was added
+            # from a session that skipped the enrolled second factor
+            # (``passkey_sign_in_origin``). A passkey sign-in shows no
+            # mailbox, so it accepts no invite by itself.
+            from accounts.views.rbac_views import passkey_sign_in_origin
+
+            origin = passkey_sign_in_origin(user, credential)
+            tokens = issue_tokens(user, auth_origin=origin)
             return Response(tokens)
 
         except WebAuthnCredential.DoesNotExist:

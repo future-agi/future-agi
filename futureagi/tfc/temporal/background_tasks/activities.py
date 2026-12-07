@@ -30,6 +30,26 @@ def run_post_registration_activity(
     )
 
 
+@temporal_activity(time_limit=120, queue="default", max_retries=0)
+def deliver_address_invite_activity(
+    organization_id: str,
+    email: str,
+    invited_by_id: str,
+    workspace_id: str | None = None,
+):
+    """Send an invited address what it should get, off the request path.
+
+    Creates the inactive account a new address needs and emails it, or tells
+    an active account it was invited. Failures are logged, never retried, so
+    an address is not emailed twice.
+    """
+    from accounts.services.address_invite import deliver_address_invite
+
+    return deliver_address_invite(
+        organization_id, email, invited_by_id, workspace_id=workspace_id
+    )
+
+
 @temporal_activity(time_limit=120, queue="default")
 def publish_demo_trace_activity(trace_id: str):
     """Retry CH publication using saved IDs without creating another demo project."""
@@ -149,6 +169,7 @@ def ingest_kb_files_activity(file_metadata: dict, kb_id: str, org_id: str):
 
 __all__ = [
     "run_post_registration_activity",
+    "deliver_address_invite_activity",
     "process_huggingface_dataset_activity",
     "delete_compare_folder_activity",
     "prepare_compare_dataset_activity",

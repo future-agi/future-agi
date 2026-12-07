@@ -25,11 +25,15 @@ from accounts.authentication import generate_encrypted_message
 from accounts.gcp_marketplace_utils import encode_oauth_state, read_oauth_state
 from accounts.gcp_marketplace_utils import process_signup as marketplace_signup
 from accounts.models.auth_token import (
+    AUTH_ORIGIN_GITHUB,
+    AUTH_ORIGIN_GOOGLE,
+    AUTH_ORIGIN_MICROSOFT,
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     AuthToken,
     AuthTokenType,
 )
 from accounts.models.user import User
+from accounts.services.token_service import accept_pending_invites
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -58,6 +62,7 @@ from saml2_auth.serializers import (
 )
 from saml2_auth.services import (
     SamlDenied,
+    accept_invites_for_saml_sign_in,
     admit_attempt,
     build_sp_client,
     claim_attempt,
@@ -295,15 +300,15 @@ class CompleteView(APIView):
             )
             facts = verify_assertion_bindings(parsed, attempt, idp)
             subject = parsed.get_subject()
-            user = resolve_assertion_user(
-                parsed.get_identity() or {}, getattr(subject, "text", None)
-            )
+            identity = parsed.get_identity() or {}
+            user = resolve_assertion_user(identity, getattr(subject, "text", None))
             require_active_membership(user, idp.organization)
             token = issue_token(
                 attempt_id=attempt.id,
                 user=user,
                 not_on_or_after=facts.not_on_or_after,
             )
+            accept_invites_for_saml_sign_in(user, identity, idp.organization)
             security_logger.info(
                 "saml_login_succeeded",
                 org_id=str(idp.organization_id),
@@ -907,11 +912,21 @@ class Auth0CallbackView(APIView):
                     MixpanelModes.GOOGLE.value,
                 )
 
+                # Google asserted, for this request, that the address is
+                # verified (``verify_google_id_token`` refuses any other
+                # token): this sign-in shows the mailbox, and accepts the
+                # pending invites to that same address
+                # (``sign_in_proves_mailbox``). Only the boolean true is
+                # that assertion. Used here, never stored.
+                if decoded.get("email_verified") is True:
+                    accept_pending_invites(user_model, idp_verified_email=user_email)
+
                 access_token = AuthToken.objects.create(
                     user=user_model,
                     auth_type=AuthTokenType.ACCESS.value,
                     last_used_at=timezone.now(),
                     is_active=True,
+                    auth_origin=AUTH_ORIGIN_GOOGLE,
                 )
 
                 access_token_encrypted = generate_encrypted_message(
@@ -949,6 +964,25 @@ class Auth0CallbackView(APIView):
             encoded = urlsafe_base64_encode(b"Unable to process OAuth callback")
             redirect_url = f"{default_error_next_url}&reason={encoded}"
             return HttpResponseRedirect(redirect_url)
+
+
+def _github_primary_verified_email(headers):
+    """The address GitHub lists as both primary and verified for the signed-in
+    user (``/user/emails``), or None. Any failed or malformed read is None,
+    so nothing is accepted on it."""
+    try:
+        response = requests.get(
+            f"{GITHUB_API_ENDPOINT}/user/emails", headers=headers, timeout=10
+        )
+        if response.status_code != 200:
+            return None
+        for entry in response.json():
+            if entry.get("primary") and entry.get("verified"):
+                address = entry.get("email")
+                return address if isinstance(address, str) and address else None
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        return None
+    return None
 
 
 class GithubCallbackView(APIView):
@@ -1048,11 +1082,21 @@ class GithubCallbackView(APIView):
                 MixpanelModes.GITHUB.value,
             )
 
+            # GitHub lists, for this request, the addresses it has verified
+            # (``/user/emails``). Only the primary, verified one shows the
+            # mailbox, and accepts the pending invites to that same address
+            # when it is the account's (``sign_in_proves_mailbox``). Used
+            # here, never stored.
+            verified_email = _github_primary_verified_email(user_headers)
+            if verified_email:
+                accept_pending_invites(user_model, idp_verified_email=verified_email)
+
             access_token = AuthToken.objects.create(
                 user=user_model,
                 auth_type=AuthTokenType.ACCESS.value,
                 last_used_at=timezone.now(),
                 is_active=True,
+                auth_origin=AUTH_ORIGIN_GITHUB,
             )
 
             access_token_encrypted = generate_encrypted_message(
@@ -1419,11 +1463,16 @@ class MicrosoftCallbackView(APIView):
                     )
                     next_url = get_started_url
 
+            # This sign-in accepts no invite by itself: no claim Microsoft
+            # sends shows the mailbox itself (``xms_edov`` says the directory
+            # owns the domain). The session it starts accepts an invite with
+            # the link mailed to the address (``session_may_accept_invite``).
             access_token = AuthToken.objects.create(
                 user=user_model,
                 auth_type=AuthTokenType.ACCESS.value,
                 last_used_at=timezone.now(),
                 is_active=True,
+                auth_origin=AUTH_ORIGIN_MICROSOFT,
             )
 
             access_token_encrypted = generate_encrypted_message(

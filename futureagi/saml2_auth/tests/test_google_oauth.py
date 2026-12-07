@@ -367,6 +367,8 @@ def test_google_callback_requires_identity_claims(identity_server, google_user, 
 UNVERIFIED_EMAIL = {
     "false": {"claims": {"email_verified": False}},
     "false-string": {"claims": {"email_verified": "false"}},
+    # Google sends a JSON boolean; a string, even "true", is not it.
+    "true-string": {"claims": {"email_verified": "true"}},
     "missing": {"omit": ("email_verified",)},
 }
 
@@ -397,6 +399,102 @@ def test_google_callback_requires_verified_email_for_new_user(identity_server, c
     _assert_denied(client, response, before)
     assert User.objects.count() == users
     assert not User.objects.filter(email="google-new@example.test").exists()
+
+
+def _pending_invite_elsewhere(user):
+    """A pending org Admin invite to another organization for ``user``, with
+    the inactive organization row its dual write leaves."""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    inviting = Organization.objects.create(name="Synthetic Inviting Org")
+    row = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=inviting,
+        role="Member",
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=inviting,
+        target_email=user.email.upper(),
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        sent_by_org_admin=True,
+    )
+    return row, invite
+
+
+@pytest.mark.django_db
+def test_a_google_verified_sign_in_accepts_the_invite_to_its_address(
+    identity_server, google_user
+):
+    """Google asserts the address is verified, for this request: the
+    sign-in shows the mailbox, so it accepts the pending invite to that
+    same address (any case) and turns its membership on."""
+    from accounts.models.organization_invite import InviteStatus
+
+    row, invite = _pending_invite_elsewhere(google_user)
+    before = AuthToken.objects.filter(user=google_user).count()
+
+    _, response = _callback()
+
+    _assert_signed_in(response, google_user, before)
+    row.refresh_from_db()
+    invite.refresh_from_db()
+    assert row.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
+    assert invite.accepted_by_id == google_user.id
+
+
+@pytest.mark.django_db
+def test_a_google_sign_in_with_a_second_factor_leaves_the_invite_pending(
+    identity_server, google_user
+):
+    """The same verified sign-in, by an account with a second factor
+    enrolled: the sign-in asks for no factor, so it still signs in but
+    accepts nothing. The invite stays pending and its row off, for an
+    accept after the factor (``session_may_accept_invite``)."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.totp_device import UserTOTPDevice
+
+    UserTOTPDevice.objects.create(
+        user=google_user, confirmed=True, secret_encrypted="synthetic-totp-fixture"
+    )
+    row, invite = _pending_invite_elsewhere(google_user)
+    before = AuthToken.objects.filter(user=google_user).count()
+
+    _, response = _callback()
+
+    _assert_signed_in(response, google_user, before)
+    row.refresh_from_db()
+    invite.refresh_from_db()
+    assert row.is_active is False
+    assert invite.status == InviteStatus.PENDING
+    assert invite.accepted_by_id is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", list(UNVERIFIED_EMAIL))
+def test_a_google_sign_in_without_a_verified_email_leaves_the_invite_pending(
+    identity_server, google_user, case
+):
+    """Without Google's verified flag the sign-in is refused, and the
+    invite stays pending with its row off."""
+    from accounts.models.organization_invite import InviteStatus
+
+    row, invite = _pending_invite_elsewhere(google_user)
+    identity_server["issue"](**UNVERIFIED_EMAIL[case])
+    before = AuthToken.objects.count()
+
+    client, response = _callback()
+
+    _assert_denied(client, response, before)
+    row.refresh_from_db()
+    invite.refresh_from_db()
+    assert row.is_active is False
+    assert invite.status == InviteStatus.PENDING
 
 
 @pytest.mark.django_db

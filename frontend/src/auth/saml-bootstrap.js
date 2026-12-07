@@ -5,6 +5,7 @@ import {
   SS_KEY_ORG_LEVEL,
   SS_KEY_ORG_NAME,
   SS_KEY_ORG_ROLE,
+  SS_KEY_PENDING_INVITE_ACCEPT,
   SS_KEY_USER_ID,
   SS_KEY_WORKSPACE_DISPLAY_NAME,
   SS_KEY_WORKSPACE_ID,
@@ -30,6 +31,9 @@ export const SESSION_KEYS_TO_CLEAR = [
   SS_KEY_WORKSPACE_ROLE,
   SS_KEY_WS_LEVEL,
   SS_KEY_WORKSPACE_ORG_ID,
+  // A kept invite is not carried across an SSO sign-in; its link, opened
+  // again in the signed-in session, accepts it.
+  SS_KEY_PENDING_INVITE_ACCEPT,
 ];
 
 export function isSafeSamlNext(next) {

@@ -7,6 +7,7 @@ with Temporal workflows for better reliability and observability.
 
 from tfc.temporal.background_tasks.activities import (
     delete_compare_folder_activity,
+    deliver_address_invite_activity,
     ingest_kb_files_activity,
     prepare_compare_dataset_activity,
     process_huggingface_dataset_activity,
@@ -15,6 +16,7 @@ from tfc.temporal.background_tasks.activities import (
 
 __all__ = [
     "run_post_registration_activity",
+    "deliver_address_invite_activity",
     "process_huggingface_dataset_activity",
     "delete_compare_folder_activity",
     "prepare_compare_dataset_activity",

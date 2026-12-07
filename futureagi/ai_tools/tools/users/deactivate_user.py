@@ -17,26 +17,25 @@ class DeactivateUserTool(BaseTool):
     name = "deactivate_user"
     description = (
         "Deactivates a user in this organization (soft disable): their "
-        "memberships here go inactive and their data is preserved. The account "
-        "itself is turned off, so the user can no longer log in, only when they "
-        "have no other active organization. Requires admin permissions."
+        "memberships here go inactive, any invite still pending for them here "
+        "is cancelled, and their data is preserved. The account itself is "
+        "turned off, so the user can no longer log in, only when they have no "
+        "other active organization. Requires admin permissions, above the "
+        "user's own level unless an Owner."
     )
     category = "users"
     input_model = DeactivateUserInput
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
-        from django.db import transaction
-
-        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
-        from accounts.models.workspace import WorkspaceMembership
-        from accounts.services.organization_access import (
-            is_organization_admin,
-            membership_level,
-        )
+        from accounts.services.organization_access import is_organization_admin
         from accounts.views.workspace_management import clear_user_redis_cache
+        from ai_tools.tools.users.remove_user import (
+            RemovalRefused,
+            removal_refusal,
+            remove_from_organization,
+        )
         from sockets.membership import close_sockets_for_membership
-        from tfc.constants.levels import Level
 
         org = context.organization
         actor = context.user
@@ -60,14 +59,9 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
-        ):
-            return ToolResult.error(
-                "Only Owners can deactivate another Owner.",
-                error_code="PERMISSION_DENIED",
-            )
+        refusal = removal_refusal(actor, target_user, org, verb="deactivate")
+        if refusal is not None:
+            return ToolResult.error(refusal, error_code="PERMISSION_DENIED")
 
         if not target_user.is_active:
             return ToolResult.error(
@@ -75,32 +69,24 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        # As DeactivateUserAPIView does: the memberships in this organization
-        # go inactive, and the account goes off only when no other
-        # organization membership is active. Lock order: the account row,
-        # then its membership rows.
-        clear_user_redis_cache(target_user.id)
-        with transaction.atomic():
-            target_user.lock_row()
-            OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, organization=org
-            ).update(is_active=False)
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=target_user, workspace__organization=org
-            ).update(is_active=False)
-            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, is_active=True
-            ).exists()
-            if not has_other_orgs:
-                # Recorded as this organization's, so only it can turn the
-                # account back on.
-                target_user.deactivate_account(org.id)
+        # The removal remove_user makes (``remove_from_organization``): under
+        # the account locks, both ranks read again and each pending invite
+        # here checked; the invites cancelled, so their links no longer turn
+        # the membership on; the memberships here inactive, kept; the account
+        # off only when no other organization membership is active.
+        try:
+            remove_from_organization(actor, target_user, org, verb="deactivate")
+        except RemovalRefused as exc:
+            return ToolResult.error(exc.message, error_code="PERMISSION_DENIED")
 
+        # After the commit, so no request in between caches the rows as on.
+        clear_user_redis_cache(target_user.id)
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
 
         # The account stays on when another organization membership is active.
-        if has_other_orgs:
+        # Read from the row: the removal above may have turned it off.
+        if User.objects.filter(pk=target_user.pk, is_active=True).exists():
             status = "Deactivated in this organization"
             action = (
                 "User is removed from this organization. Their account stays "

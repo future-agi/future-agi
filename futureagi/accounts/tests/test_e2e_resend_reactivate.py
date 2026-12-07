@@ -1526,7 +1526,9 @@ class TestDeactivatedAccountStaysInactive:
         )
 
         with patch("tfc.ee_gating.is_oss", return_value=True):
-            links = build_invite_links([former_member.email, "link_invitee@test.com"])
+            links = build_invite_links(
+                [former_member.email, "link_invitee@test.com"], org
+            )
 
         assert set(links) == {"link_invitee@test.com"}
 
@@ -1659,13 +1661,13 @@ class TestFirstActivationStillWorks:
         assert not _has_active_membership(invitee, org)
         real_accept = OrganizationInvite.accept
 
-        def cancel_then_accept(invite, user):
+        def cancel_then_accept(invite, user, **kwargs):
             # The view found the invite pending; a cancel commits before
             # accept() takes the invite's lock.
             OrganizationInvite.objects.filter(pk=invite.pk).update(
                 status=InviteStatus.CANCELLED
             )
-            return real_accept(invite, user)
+            return real_accept(invite, user, **kwargs)
 
         with (
             patch.object(OrganizationInvite, "accept", cancel_then_accept),
@@ -1750,7 +1752,7 @@ class TestFirstActivationStillWorks:
         assert invitee.activated_at is None
         assert invitee.is_deactivated is False
         with patch("tfc.ee_gating.is_oss", return_value=True):
-            links = build_invite_links([email])
+            links = build_invite_links([email], org)
         assert set(links) == {email}
 
         client = _anonymous()
@@ -1785,8 +1787,13 @@ class TestAcceptedInviteRecordsTheAccount:
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == former_member.id
 
-    def test_signing_in_records_the_account(self, org, default_ws):
-        # Signing in accepts a pending invite to another organization.
+    def test_an_idp_verified_sign_in_records_the_account(self, org, default_ws):
+        # A sign-in whose identity provider asserted the address is verified
+        # (a Google sign-in) accepts a pending invite to another
+        # organization. A password sign-in accepts nothing, and leaves it
+        # pending. (Before, the password sign-in accepted it.)
+        from accounts.services.token_service import accept_pending_invites
+
         member = _make_user(
             org, "signin_accept@test.com", "Member", Level.MEMBER, default_ws
         )
@@ -1800,6 +1807,12 @@ class TestAcceptedInviteRecordsTheAccount:
         resp = _sign_in(member)
 
         assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id is None
+
+        accept_pending_invites(member, idp_verified_email=member.email)
+
         invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id
@@ -1824,11 +1837,12 @@ class TestAcceptedInviteRecordsTheAccount:
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id
 
-    def test_inviting_back_a_removed_member_records_the_account(
+    def test_inviting_back_a_removed_member_records_the_account_on_accept(
         self, owner_client, org, default_ws
     ):
-        # An active account whose membership here was turned off is let back
-        # in at once, and its invite is marked accepted for it.
+        # An active account whose membership here was turned off is not let
+        # back in by the invite: it stays pending, recording no account,
+        # until the member accepts it, and the accept records the account.
         email = "returning_member@test.com"
         member = _make_user(org, email, "Member", Level.MEMBER, default_ws)
         OrganizationMembership.all_objects.filter(user=member, organization=org).update(
@@ -1843,6 +1857,15 @@ class TestAcceptedInviteRecordsTheAccount:
         assert resp.status_code == status.HTTP_200_OK, resp.content
         assert resp.data["result"]["invited"] == [email]
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id is None
+        assert not OrganizationMembership.all_objects.filter(
+            user=member, organization=org, is_active=True
+        ).exists()
+
+        invite.accept(member)
+
+        invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id
         assert _has_active_membership(member, org)
@@ -1969,7 +1992,7 @@ class TestPreStampDeactivatedAccountStaysInactive:
         )
 
         with patch("tfc.ee_gating.is_oss", return_value=True):
-            links = build_invite_links([pre_stamp_member.email, invitee.email])
+            links = build_invite_links([pre_stamp_member.email, invitee.email], org)
 
         assert set(links) == {invitee.email}
 
@@ -2208,8 +2231,10 @@ def _has_current_membership(account, organization):
 @pytest.mark.django_db
 class TestWaitingMembershipOfADeactivatedAccount:
     """A membership still waiting on an invite when another organization
-    turned the account off is dropped with that invite, so it is never
-    restored as if the user had been a member."""
+    turned the account off is kept, inactive, when that invite is cancelled
+    or a Reactivate here is refused: rows are kept on every exit. Nothing
+    turns it on but the user's accept, or Reactivate by an organization
+    Admin or Owner here once the account is back on."""
 
     def _invite_then_turn_off(self, inviting, former_member, owner_client, org):
         client, inviting_org, inviting_ws = inviting
@@ -2232,7 +2257,7 @@ class TestWaitingMembershipOfADeactivatedAccount:
         assert former_member.deactivation_source == str(org.id)
         return invite
 
-    def _turn_back_on_then_refused_here(
+    def _turn_back_on_then_only_reactivate_here(
         self, inviting, former_member, owner_client, org
     ):
         client, inviting_org, _ = inviting
@@ -2241,14 +2266,17 @@ class TestWaitingMembershipOfADeactivatedAccount:
         former_member.refresh_from_db()
         assert former_member.is_active is True
         assert _has_active_membership(former_member, org)
-
-        refused = _reactivate(client, former_member)
-
-        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        # Turning the account back on elsewhere turns nothing on here.
         assert not _has_active_membership(former_member, inviting_org)
-        assert not _has_current_membership(former_member, inviting_org)
+        assert _has_current_membership(former_member, inviting_org)
 
-    def test_cancelling_the_invite_drops_the_waiting_membership(
+        # Reactivate by an Owner here is the one way without an accept.
+        resp = _reactivate(client, former_member)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert _has_active_membership(former_member, inviting_org)
+
+    def test_cancelling_the_invite_keeps_the_waiting_membership(
         self, inviting_org_client, former_member, owner_client, org
     ):
         client, inviting_org, _ = inviting_org_client
@@ -2263,12 +2291,13 @@ class TestWaitingMembershipOfADeactivatedAccount:
         assert resp.status_code == status.HTTP_200_OK, resp.content
         invite.refresh_from_db()
         assert invite.status == InviteStatus.CANCELLED
-        assert not _has_current_membership(former_member, inviting_org)
-        self._turn_back_on_then_refused_here(
+        assert not _has_active_membership(former_member, inviting_org)
+        assert _has_current_membership(former_member, inviting_org)
+        self._turn_back_on_then_only_reactivate_here(
             inviting_org_client, former_member, owner_client, org
         )
 
-    def test_a_refused_reactivate_drops_the_waiting_membership(
+    def test_a_refused_reactivate_keeps_the_waiting_membership(
         self, inviting_org_client, former_member, owner_client, org
     ):
         client, inviting_org, _ = inviting_org_client
@@ -2284,8 +2313,9 @@ class TestWaitingMembershipOfADeactivatedAccount:
         assert former_member.deactivation_source == str(org.id)
         invite.refresh_from_db()
         assert invite.status == InviteStatus.CANCELLED
-        assert not _has_current_membership(former_member, inviting_org)
-        self._turn_back_on_then_refused_here(
+        assert not _has_active_membership(former_member, inviting_org)
+        assert _has_current_membership(former_member, inviting_org)
+        self._turn_back_on_then_only_reactivate_here(
             inviting_org_client, former_member, owner_client, org
         )
 

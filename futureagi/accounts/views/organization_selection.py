@@ -146,7 +146,9 @@ class OrganizationSelectionView(APIView):
 
             # An already-open session never posts /accounts/token/ again.
             # Loading the org list is the request that session already makes,
-            # so a pending invite is accepted here before the list is built.
+            # under the sign-in rule (``accept_pending_invites``). It passes
+            # no verified address, so it accepts nothing
+            # (``sign_in_proves_mailbox``).
             # Only the person's own signed-in session accepts: an API key or
             # another automated caller is not the user saying yes.
             from accounts.authentication import is_browser_session

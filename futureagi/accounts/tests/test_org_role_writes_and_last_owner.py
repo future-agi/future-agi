@@ -254,6 +254,46 @@ class TestUserRoleUpdateLegacyField:
         assert account.organization_role == OrganizationRoles.ADMIN
         assert _row(account, org).level == Level.ADMIN
 
+    def test_a_passkey_marker_written_during_the_change_is_kept(self, org):
+        """The view loads the account, then saves its new role. A passkey
+        marker written to the account's config in between, as a passkey
+        registration writes it, is still there after the role is saved."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from accounts.views import workspace_management
+        from accounts.views.rbac_views import (
+            PASSKEYS_ADDED_WITHOUT_SECOND_FACTOR_KEY,
+            record_passkey_added_without_second_factor,
+        )
+
+        owner = _account(org, "owner@futureagi.com", "Owner", Level.OWNER)
+        workspace = _workspace(org, owner)
+        account = _account(org, "member@futureagi.com", "Member", Level.MEMBER)
+        client = self._client(owner, workspace)
+        passkey_id = "synthetic-passkey-id"
+        check = workspace_management.is_last_active_owner
+
+        def write_then_check(*args, **kwargs):
+            # Runs inside the role write: after the view loaded the account
+            # and before it saves the new role.
+            record_passkey_added_without_second_factor(
+                User.objects.get(pk=account.pk), SimpleNamespace(id=passkey_id)
+            )
+            return check(*args, **kwargs)
+
+        with patch.object(
+            workspace_management, "is_last_active_owner", side_effect=write_then_check
+        ) as wrapped:
+            response = self._post(client, account, OrganizationRoles.ADMIN, workspace)
+
+        assert wrapped.call_count == 1
+        assert response.status_code == status.HTTP_200_OK, response.content
+        account.refresh_from_db()
+        assert account.organization_role == OrganizationRoles.ADMIN
+        stored = account.config.get(PASSKEYS_ADDED_WITHOUT_SECOND_FACTOR_KEY)
+        assert stored == [passkey_id]
+
 
 # ── The last-owner check locks the Owner rows it counts ─────────────────────
 

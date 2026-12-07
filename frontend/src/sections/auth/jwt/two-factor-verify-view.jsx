@@ -13,6 +13,7 @@ import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
 import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
+import { acceptPendingInvite } from "src/auth/pending-invite-accept";
 import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 
 import axiosInstance, { endpoints } from "src/utils/axios";
@@ -121,6 +122,7 @@ export default function TwoFactorVerifyView() {
 
     // login() expects a response-shaped object with { status, data }
     await login({ status: 200, data });
+    await acceptPendingInvite(enqueueSnackbar);
 
     localStorage.setItem("initial-render", "done");
     router.push(postLoginPath);

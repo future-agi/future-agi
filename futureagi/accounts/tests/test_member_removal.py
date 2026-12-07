@@ -13,6 +13,7 @@ import pytest
 from rest_framework import status
 
 from accounts.models.organization import Organization
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -400,10 +401,11 @@ class TestOrganizationCreate:
 class TestReInviteDeactivatedMember:
     """Tests for re-inviting a previously removed member."""
 
-    def test_reinvite_restores_membership(
+    def test_reinvite_waits_for_the_accept_then_restores_membership(
         self, auth_client, member_user, organization, workspace
     ):
-        """Re-inviting a deactivated member restores their memberships."""
+        """Re-inviting a removed member leaves their membership off and the
+        invite pending; their accept restores the memberships."""
         _remove_member(auth_client, member_user)
 
         # Verify deactivated
@@ -429,7 +431,17 @@ class TestReInviteDeactivatedMember:
         )
         assert response.status_code == status.HTTP_200_OK, response.json()
 
-        # Verify membership restored
+        # The invite alone turns nothing on
+        org_mem.refresh_from_db()
+        assert org_mem.is_active is False
+        pending = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email__iexact=member_user.email,
+            status=InviteStatus.PENDING,
+        )
+
+        # The member's accept restores the membership
+        pending.accept(member_user)
         org_mem.refresh_from_db()
         assert org_mem.is_active is True
 

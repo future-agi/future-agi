@@ -1,18 +1,22 @@
 import re
 import ssl
+from functools import partial
+from typing import Any
 
 import structlog
 from django.contrib.auth.tokens import (
     default_token_generator,
 )
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models import User
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.serializers.contracts import (
@@ -28,6 +32,27 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
+from accounts.services.address_invite import (
+    GRANT_ADDED,
+    GRANT_RAISED,
+    GRANT_REFUSED_ERROR,
+    GRANT_UNCHANGED,
+    WorkspaceGrantRefused,
+    check_workspace_grant,
+    classify_addresses,
+    display_name_for,
+    grant_member_workspace,
+    invite_address,
+    invite_created_account,
+    normalise_email,
+    workspace_level_for_role,
+)
+from accounts.services.invite_grants import (
+    INVITE_CREATE,
+    INVITE_OVERWRITE,
+    InviteGrantRefused,
+    check_pending_invite_grant,
+)
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _refuse_peer_workspace_admin_rows,
@@ -36,11 +61,13 @@ from accounts.services.workspace_membership import create_workspace_membership
 from accounts.utils import (
     generate_password,
     lock_account_and_membership,
+    persist_pending_org_invite,
     resolve_org,
     resolve_org_role,
+    send_invite_email,
 )
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
+from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -48,6 +75,33 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+_ORGANIZATION_LEVEL_ROLES = (
+    OrganizationRoles.OWNER,
+    OrganizationRoles.ADMIN,
+    OrganizationRoles.MEMBER,
+    OrganizationRoles.MEMBER_VIEW_ONLY,
+)
+
+
+def _attach_roles(role):
+    """The organization role (None for a workspace role) and the workspace
+    role a pending invite is written with for a requested ``role``, as
+    ``persist_pending_org_invite`` takes them."""
+    org_role = role if role in _ORGANIZATION_LEVEL_ROLES else None
+    workspace_role = RoleMapping.get_workspace_role(role) if org_role else role
+    return org_role, workspace_role
+
+
+def _no_live_row_here(account, organization):
+    """Whether ``account`` has organization rows here and none of them is
+    active and not deleted: a removed member's, or rows a cancel or an
+    earlier invite left, soft-deleted ones included. Such an account is no
+    member here, whatever its legacy ``User.organization`` names."""
+    rows = OrganizationMembership._base_manager.filter(
+        user=account, organization=organization
+    )
+    return rows.exists() and not rows.filter(is_active=True, deleted=False).exists()
 
 
 class WorkspaceManagementView(APIView):
@@ -707,6 +761,35 @@ class WorkspaceMembershipView(APIView):
         if not isinstance(users_data, list):
             return self._gm.bad_request("Users data must be a list")
 
+        if not has_org_permission:
+            return self._add_below_admin(organization, workspace, user, users_data)
+
+        # A deactivated account gets no membership here: it comes back only
+        # through Reactivate. The whole request is refused before any write,
+        # with the answer the other invite endpoints give, an account created
+        # for an invite included.
+        lowered = [normalise_email(entry.get("email", "")) for entry in users_data]
+        candidates = User.objects.annotate(email_lower=Lower("email")).filter(
+            email_lower__in=[email for email in lowered if email], is_active=False
+        )
+        for inactive_account in candidates:
+            if inactive_account.is_deactivated:
+                logger.info(
+                    "workspace_members_refused_deactivated_account",
+                    user_id=str(inactive_account.id),
+                )
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+
+        # An address whose account was created for an invite gets its pending
+        # invite written at the requested levels (``_attach_invited_account``).
+        # Every such address is checked first, as any other pending invite
+        # is, so one refusal refuses the batch before anything is written.
+        try:
+            for user_data in users_data:
+                self._check_attach_grant(organization, workspace, user, user_data)
+        except InviteGrantRefused as exc:
+            return self._gm.forbidden_response(exc.message)
+
         # Define organization-level and workspace-level roles
         organization_level_roles = [
             OrganizationRoles.OWNER,
@@ -718,7 +801,7 @@ class WorkspaceMembershipView(APIView):
         errors = []
 
         for user_data in users_data:
-            user_email = user_data.get("email", "").lower()
+            user_email = normalise_email(user_data.get("email", ""))
             user_role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
 
             if not user_email:
@@ -728,8 +811,51 @@ class WorkspaceMembershipView(APIView):
             try:
                 # Find user in organization
                 target_user = User.objects.filter(
-                    email=user_email, organization=organization
+                    email__iexact=user_email, organization=organization
                 ).first()
+
+                if target_user is not None and _no_live_row_here(
+                    target_user, organization
+                ):
+                    # No member here (``_no_live_row_here``): it gets a
+                    # pending invite, as the organization invite does, and
+                    # no row is written or turned on. Its accept turns the
+                    # membership on; Reactivate by an org Admin or Owner is
+                    # the one way without one.
+                    self._attach_invited_account(
+                        organization, workspace, user, user_email, user_role
+                    )
+                    added_users.append(
+                        {
+                            "email": target_user.email,
+                            "name": target_user.name,
+                            "role": user_role,
+                            "action": "invited",
+                        }
+                    )
+                    continue
+
+                if not target_user:
+                    # An account created for an invite has no home
+                    # organization; attach it rather than create a duplicate.
+                    target_user = invite_created_account(user_email)
+                    if target_user is not None:
+                        self._attach_invited_account(
+                            organization, workspace, user, user_email, user_role
+                        )
+                        # No membership is written before the accept: the
+                        # account may be bound to another organization's
+                        # invite and turned on through that one's link. The
+                        # accept of this invite writes the rows here.
+                        added_users.append(
+                            {
+                                "email": target_user.email,
+                                "name": target_user.name,
+                                "role": user_role,
+                                "action": "invited",
+                            }
+                        )
+                        continue
 
                 if not target_user:
                     # Check if user is invited to organization
@@ -832,16 +958,21 @@ class WorkspaceMembershipView(APIView):
                                     # User will only have workspace-level access
                                     org_role = None
 
-                                # Create new user
-                                target_user = User.objects.create(
-                                    email=user_email,
-                                    name=name,
-                                    organization=organization,
-                                    invited_by=user,
-                                    organization_role=org_role,
-                                    is_active=False,  # User needs to activate account
-                                    config={"defaultWorkspaceId": str(workspace.id)},
-                                )
+                                # Create new user. A savepoint of its own, so
+                                # a clash with an existing account leaves the
+                                # request's transaction usable.
+                                with transaction.atomic():
+                                    target_user = User.objects.create(
+                                        email=user_email,
+                                        name=name,
+                                        organization=organization,
+                                        invited_by=user,
+                                        organization_role=org_role,
+                                        is_active=False,  # Activated on accept
+                                        config={
+                                            "defaultWorkspaceId": str(workspace.id),
+                                        },
+                                    )
 
                                 # Set password
                                 target_user.set_password(password)
@@ -872,6 +1003,23 @@ class WorkspaceMembershipView(APIView):
                                     [user_email],
                                 )
 
+                            except IntegrityError as exc:
+                                # An account already holds the address. The
+                                # answer names neither the constraint nor
+                                # the account; the log names the class only.
+                                logger.warning(
+                                    "workspace_members_create_refused",
+                                    error_class=type(exc).__name__,
+                                )
+                                errors.append(
+                                    {
+                                        "email": user_email,
+                                        "error": get_error_message(
+                                            "CANNOT_INVITE_ADDRESS"
+                                        ),
+                                    }
+                                )
+                                continue
                             except Exception as e:
                                 errors.append(
                                     {
@@ -940,6 +1088,155 @@ class WorkspaceMembershipView(APIView):
             return self._gm.bad_request(response_data)
 
         return self._gm.create_response(response_data)
+
+    def _add_below_admin(self, organization, workspace, actor, users_data):
+        """The whole request for a caller below organization Admin.
+
+        Addresses are normalised and each taken once. Every entry is
+        validated, repeats included, and a repeated address is taken at the
+        highest level asked for it, so the answer does not depend on the
+        order. Every address is checked (``check_workspace_grant``) before
+        anything is written; one refusal refuses the batch. An address that is
+        not an active member goes through ``invite_address`` (a pending
+        invite, and a queued delivery task when the call created or changed
+        it); an active member gets the workspace through
+        ``grant_member_workspace`` (never lowered, ``invited_by`` kept). The
+        view's transaction makes the batch atomic.
+        """
+        summary = {"id": str(workspace.id), "name": workspace.name}
+        requested: dict[str, Any] = {}
+        errors = []
+        for user_data in users_data:
+            email = normalise_email(user_data.get("email", ""))
+            if not email:
+                errors.append({"email": email, "error": "Email is required"})
+                continue
+            role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            level = workspace_level_for_role(role)
+            if level is None:
+                errors.append({"email": email, "error": "Invalid role"})
+                continue
+            requested[email] = max(level, requested.get(email, level))
+        if errors:
+            return self._gm.bad_request(
+                {"workspace": summary, "added_users": [], "errors": errors}
+            )
+
+        targets = classify_addresses(list(requested), organization, [workspace.id])
+        try:
+            for email, level in requested.items():
+                check_workspace_grant(target=targets[email], requested_level=level)
+        except WorkspaceGrantRefused:
+            return self._gm.forbidden_response(get_error_message(GRANT_REFUSED_ERROR))
+
+        actions = {
+            GRANT_ADDED: "added",
+            GRANT_RAISED: "role_updated",
+            GRANT_UNCHANGED: "already_member",
+        }
+        added_users = []
+        for email, level in requested.items():
+            target = targets[email]
+            if not target.is_member:
+                invite_address(
+                    email=email,
+                    organization=organization,
+                    workspace_access=[{"workspace_id": workspace.id, "level": level}],
+                    invited_by=actor,
+                )
+                added_users.append(
+                    {
+                        "email": email,
+                        "name": display_name_for(email),
+                        "role": Level.to_ws_role(level),
+                        "action": "invited",
+                    }
+                )
+                continue
+            outcome, held = grant_member_workspace(
+                workspace=workspace,
+                account=target.account,
+                level=level,
+                granted_by=actor,
+            )
+            added_users.append(
+                {
+                    "email": target.account.email,
+                    "name": target.account.name,
+                    "role": Level.to_ws_role(held),
+                    "action": actions[outcome],
+                }
+            )
+        return self._gm.create_response(
+            {"workspace": summary, "added_users": added_users}
+        )
+
+    def _check_attach_grant(self, organization, workspace, actor, user_data):
+        """Raise ``InviteGrantRefused`` unless ``actor`` may write the pending
+        invite ``_attach_invited_account`` would write for this entry.
+
+        Only an entry the loop gives a pending invite is checked: an account
+        of this organization (legacy ``User.organization``) with no live row
+        here (``_no_live_row_here``), or an address with no account of this
+        organization whose account was created for an invite. The invite is
+        an overwrite of the pending one ``persist_pending_org_invite``
+        replaces, expired or not, and otherwise a create, at the requested
+        organization and workspace levels. An unknown role is left to the
+        loop, which answers it per entry.
+        """
+        email = normalise_email(user_data.get("email", ""))
+        if not email:
+            return
+        legacy = User.objects.filter(
+            email__iexact=email, organization=organization
+        ).first()
+        if legacy is not None:
+            if not _no_live_row_here(legacy, organization):
+                return
+        elif invite_created_account(email) is None:
+            return
+        role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+        try:
+            org_role, workspace_role = _attach_roles(role)
+            org_level = Level.from_string(org_role) if org_role else Level.VIEWER
+            ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
+        except (TypeError, ValueError):
+            return
+        pending = OrganizationInvite.objects.filter(
+            organization=organization,
+            target_email=email,
+            status=InviteStatus.PENDING,
+        ).first()
+        check_pending_invite_grant(
+            actor,
+            organization,
+            operation=INVITE_OVERWRITE if pending is not None else INVITE_CREATE,
+            org_level=org_level,
+            workspace_levels={str(workspace.id): ws_level},
+            existing_invite=pending,
+        )
+
+    def _attach_invited_account(self, organization, workspace, actor, email, role):
+        """Organization Admin+ adding an address whose account was created for
+        an invite, or an account of this organization with no live row here:
+        refresh the pending invite to this grant, so the account's link is
+        one the accept view takes. ``_check_attach_grant`` has passed for it.
+        No membership is written here or by the caller: the accept of this
+        invite writes the rows.
+
+        The invite mail goes out once the request's writes are committed, as
+        for every other invite write: the link in it is bound to this live
+        invite (``send_invite_email``)."""
+        org_role, workspace_role = _attach_roles(role)
+        persist_pending_org_invite(
+            organization=organization,
+            target_email=email,
+            org_role=org_role,
+            workspace_role=workspace_role,
+            workspaces=[workspace],
+            invited_by=actor,
+        )
+        transaction.on_commit(partial(send_invite_email, email, organization, actor))
 
     @validated_request(
         responses={

@@ -47,11 +47,20 @@ import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
+import {
+  INVITE_SIGN_IN_NOTICE,
+  acceptPendingInvite,
+  hasPendingInviteAccept,
+  isSignInRequired,
+  keptInviteToken,
+  settleInviteSentWithSignIn,
+  storePendingInviteAccept,
+} from "src/auth/pending-invite-accept";
 
 // ----------------------------------------------------------------------
 
 export default function JwtLoginView() {
-  const { login } = useAuthContext();
+  const { login, authenticated } = useAuthContext();
   const postLoginPath = usePostLoginPath();
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
@@ -76,6 +85,9 @@ export default function JwtLoginView() {
   const showSocial = !(modeConfirmed && isOSS);
 
   const [inviteFailed, setInviteFailed] = useState(false);
+  // Read on every render: the sign-in page may be this same instance, after
+  // the link's page moved here.
+  const showInviteNotice = !token && hasPendingInviteAccept();
 
   const { mutate: acceptInvitation } = useMutation({
     mutationFn: () =>
@@ -88,7 +100,22 @@ export default function JwtLoginView() {
         },
       });
     },
+    // Every failure is reported below, so the app-wide handler adds none.
+    meta: { errorHandled: true },
     onError: (error) => {
+      // An account that is active already accepts under a normal sign-in:
+      // keep the accept for this tab and sign in, with no password form.
+      if (isSignInRequired(error)) {
+        storePendingInviteAccept(uuid, token);
+        if (authenticated) {
+          acceptPendingInvite(enqueueSnackbar).then(() =>
+            router.replace(postLoginPath),
+          );
+        } else {
+          navigate(paths.auth.jwt.login, { replace: true });
+        }
+        return;
+      }
       setInviteFailed(true);
       // If user is logged in as different user, redirect to the invite page
       // which has proper UI for handling this case
@@ -215,16 +242,26 @@ export default function JwtLoginView() {
       [PropertyName.status]: true,
     });
     // trackEvent(Events.loginStarted);
+    // An invite kept for this sign-in goes with the credentials: the server
+    // accepts it before deciding which organization the session opens in,
+    // so a person with no organization yet lands in the one they accept.
+    const inviteToken = keptInviteToken();
     try {
       const response = await axiosInstance.post(endpoints.auth.login, {
         email: data.email,
         password: data.password,
         remember_me: data.rememberMe,
         recaptcha_response: token,
+        ...(inviteToken ? { invite_token: inviteToken } : {}),
       });
       // trackEvent(Events.loginCompleted);
 
       if (response.status === 200) {
+        // Answered with a session: the kept invite was accepted or refused
+        // with it. A second-factor step keeps it for after that step.
+        if (inviteToken && !response.data.requires_two_factor) {
+          settleInviteSentWithSignIn(response, enqueueSnackbar);
+        }
         // User was removed from their org — redirect to org-removed page
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
@@ -377,6 +414,8 @@ export default function JwtLoginView() {
 
       if (verifyRes.status === 200) {
         await login(verifyRes);
+        // A passkey sign-in is a full one: a kept invite is sent under it.
+        await acceptPendingInvite(enqueueSnackbar);
         if (returnTo) localStorage.setItem("initial-render", "done");
         router.push(returnTo || postLoginPath);
         localStorage.removeItem("redirectUrl");
@@ -487,6 +526,9 @@ export default function JwtLoginView() {
 
   const renderForm = (
     <Stack spacing={2} sx={{ maxWidth: "440px" }}>
+      {showInviteNotice && (
+        <Alert severity="info">{INVITE_SIGN_IN_NOTICE}</Alert>
+      )}
       <RegionSelect />
       <RHFTextField
         name="email"

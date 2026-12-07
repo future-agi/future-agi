@@ -38,6 +38,10 @@ describe("SAML bootstrap barrier", () => {
     localStorage.setItem("rememberMe", "true");
     sessionStorage.setItem("organizationId", "org-b");
     sessionStorage.setItem("workspaceId", "workspace-b");
+    sessionStorage.setItem(
+      "pendingInviteAccept",
+      JSON.stringify({ uuid: "user-1", token: "SYNTHETIC-ACCEPT-CODE-4f2e" }),
+    );
     window.history.replaceState(
       null,
       "",
@@ -50,6 +54,8 @@ describe("SAML bootstrap barrier", () => {
     expect(localStorage.getItem("refreshToken")).toBeNull();
     expect(sessionStorage.getItem("organizationId")).toBeNull();
     expect(sessionStorage.getItem("workspaceId")).toBeNull();
+    // An SSO session cannot accept a kept invite, so it is dropped.
+    expect(sessionStorage.getItem("pendingInviteAccept")).toBeNull();
     expect(sessionStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBe(
       "saml-generation",
     );

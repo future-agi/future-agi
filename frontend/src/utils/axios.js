@@ -491,6 +491,9 @@ export const endpoints = {
         uidb64,
         token,
       }),
+    // Called, not read at import: the path enters the generated contract
+    // with the next contracts regeneration.
+    acceptWithToken: () => apiPath("/accounts/organization/invite/accept/"),
   },
   model: {
     list: apiPath("/model-hub/custom-models/"),

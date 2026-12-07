@@ -262,6 +262,11 @@ export const Accounts2faVerifyTotpCreateResponse = zod.object({
        frontend can render a "Set Password" page.
 POST — set the user's password, activate the account, accept the invite,
        and return JWT tokens for auto-login.
+
+An account that is active already has a password, and may have a second
+sign-in step: for it the link records nothing. GET and POST both answer
+403 ``sign_in_required`` and leave the link usable; after a normal sign-in
+the client sends the link's token to ``InviteAcceptWithTokenAPIView``.
  * @summary Accept an invitation link.
  */
 export const AccountsAcceptInvitationReadParams = zod.object({
@@ -280,6 +285,11 @@ export const AccountsAcceptInvitationReadResponse = zod.object({
        frontend can render a "Set Password" page.
 POST — set the user's password, activate the account, accept the invite,
        and return JWT tokens for auto-login.
+
+An account that is active already has a password, and may have a second
+sign-in step: for it the link records nothing. GET and POST both answer
+403 ``sign_in_required`` and leave the link usable; after a normal sign-in
+the client sends the link's token to ``InviteAcceptWithTokenAPIView``.
  * @summary Accept an invitation link.
  */
 export const AccountsAcceptInvitationCreateParams = zod.object({
@@ -807,6 +817,31 @@ export const AccountsOrganizationInviteCreateResponse = zod.object({
 });
 
 /**
+ * Accept an invite for an account that is active already: the token of the
+invite link emailed to the address, under a full sign-in of the account
+by any way it signs in (``accept_invite_with_token``). An invite list
+shown in the product carries no token, so it cannot accept on its own.
+
+Every refusal gets the same answer.
+ * @summary POST /accounts/organization/invite/accept/
+ */
+export const accountsOrganizationInviteAcceptCreateBodyTokenMax = 255;
+
+export const AccountsOrganizationInviteAcceptCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(accountsOrganizationInviteAcceptCreateBodyTokenMax),
+});
+
+export const AccountsOrganizationInviteAcceptCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+  }),
+});
+
+/**
  * DELETE /accounts/organization/invite/cancel/
 Hard deletes the invite record.
  */
@@ -946,8 +981,14 @@ organization turned it off (``User.deactivation_source``). With
 turned back on when this organization holds its only membership. One
 turned off by staff never is. Any other such account gets the
 no-deactivated-membership answer, and the only change is that an invite
-still pending for it here is cancelled, along with the membership that
-was waiting on it.
+still pending for it here is cancelled; its membership stays as it is.
+
+Turning an organization membership back on takes an organization Admin
+or Owner of this organization (``is_org_admin_here``): it is the one way
+a membership comes back on without the person's own accept. A Workspace
+Admin below org Admin only turns back on workspace rows, in workspaces
+they administer, of a member whose organization membership is active
+(``_restore_in_managed_workspaces``).
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const AccountsOrganizationMembersReactivateCreateBody = zod.object({
@@ -1632,6 +1673,7 @@ export const AccountsTokenCreateBody = zod.object({
   password: zod.string().min(1),
   remember_me: zod.boolean().default(accountsTokenCreateBodyRememberMeDefault),
   recaptcha_response: zod.string().optional(),
+  invite_token: zod.string().optional(),
 });
 
 export const AccountsTokenCreateResponse = zod.object({

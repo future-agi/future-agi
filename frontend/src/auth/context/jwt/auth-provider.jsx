@@ -25,6 +25,7 @@ import {
   SS_KEY_ORG_LEVEL,
   SS_KEY_ORG_NAME,
   SS_KEY_ORG_ROLE,
+  SS_KEY_PENDING_INVITE_ACCEPT,
   SS_KEY_USER_ID,
 } from "src/utils/sessionKeys";
 import {
@@ -212,6 +213,7 @@ export function AuthProvider({ children }) {
         logger.info("Token cleared in another tab, logging out this tab");
         queryClient.clear();
         sessionStorage.removeItem(SS_KEY_USER_ID);
+        sessionStorage.removeItem(SS_KEY_PENDING_INVITE_ACCEPT);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
         return;
@@ -338,6 +340,8 @@ export function AuthProvider({ children }) {
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
+      // An invite kept for this tab's next sign-in is not the next account's.
+      sessionStorage.removeItem(SS_KEY_PENDING_INVITE_ACCEPT);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
       resetAllUserStores();
       dispatch({

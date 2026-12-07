@@ -110,6 +110,21 @@ def _invite_payload(email, org_level, workspace=None, ws_level=Level.WORKSPACE_V
     return payload
 
 
+def _assert_viewer_invite_only(organization, email):
+    """A workspace admin's invite: a pending Viewer invite, and no account or
+    membership written before the invite is accepted."""
+    invite = OrganizationInvite.objects.get(
+        organization=organization,
+        target_email=email,
+        status=InviteStatus.PENDING,
+    )
+    assert invite.level == Level.VIEWER
+    assert not User.objects.filter(email__iexact=email).exists()
+    assert not OrganizationMembership._base_manager.filter(
+        user__email__iexact=email
+    ).exists()
+
+
 INVITE_URL = "/accounts/organization/invite/"
 RESEND_URL = "/accounts/organization/invite/resend/"
 CANCEL_URL = "/accounts/organization/invite/cancel/"
@@ -428,12 +443,9 @@ class TestWsLevelInvitePermissions:
             )
             # Succeeds but at Viewer level (not Member)
             assert resp.status_code == status.HTTP_200_OK, resp.json()
-            # Verify the created membership is at Viewer level, not Member
-            mem = OrganizationMembership.objects.get(
-                user__email="wstarget2@example.com",
-                organization=organization,
-            )
-            assert mem.level == Level.VIEWER
+            # The pending invite is at Viewer level, not Member; membership
+            # waits for the accept.
+            _assert_viewer_invite_only(organization, "wstarget2@example.com")
         finally:
             client.stop_workspace_injection()
 
@@ -455,11 +467,7 @@ class TestWsLevelInvitePermissions:
                 format="json",
             )
             assert resp.status_code == status.HTTP_200_OK, resp.json()
-            mem = OrganizationMembership.objects.get(
-                user__email="wstarget3@example.com",
-                organization=organization,
-            )
-            assert mem.level == Level.VIEWER
+            _assert_viewer_invite_only(organization, "wstarget3@example.com")
         finally:
             client.stop_workspace_injection()
 
@@ -481,11 +489,7 @@ class TestWsLevelInvitePermissions:
                 format="json",
             )
             assert resp.status_code == status.HTTP_200_OK, resp.json()
-            mem = OrganizationMembership.objects.get(
-                user__email="wstarget4@example.com",
-                organization=organization,
-            )
-            assert mem.level == Level.VIEWER
+            _assert_viewer_invite_only(organization, "wstarget4@example.com")
         finally:
             client.stop_workspace_injection()
 
@@ -597,10 +601,11 @@ class TestTargetUserStateVariations:
         # Multi-org support: user from another org can be invited successfully
         assert "otherorg@example.com" in result["invited"]
 
-    def test_invite_deactivated_member_reactivates(
+    def test_invite_deactivated_member_waits_for_the_accept(
         self, auth_client, organization, workspace
     ):
-        """Inviting a deactivated member re-activates their membership."""
+        """Inviting a removed member leaves the membership off and the invite
+        pending; the person's accept turns the membership back on."""
         member = _make_user_with_role(
             organization, "deactivated@futureagi.com", "Member", Level.MEMBER
         )
@@ -618,9 +623,21 @@ class TestTargetUserStateVariations:
         )
         assert resp.status_code == status.HTTP_200_OK, resp.json()
 
-        # Verify membership re-activated (source of truth)
+        # The row stays off until the accept; the invite waits for it.
+        org_mem.refresh_from_db()
+        assert org_mem.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="deactivated@futureagi.com",
+        )
+        assert invite.status == InviteStatus.PENDING
+
+        invite.accept(member)
+
         org_mem.refresh_from_db()
         assert org_mem.is_active is True
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
 
     def test_invite_user_with_expired_invite(
         self, auth_client, organization, workspace

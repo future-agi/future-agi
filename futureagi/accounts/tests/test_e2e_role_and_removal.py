@@ -28,6 +28,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services import member_role_service
+from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.token_service import accept_pending_invites
 from accounts.views.rbac_views import InviteCreateAPIView
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
@@ -814,7 +815,7 @@ class TestPostRemovalState:
         assert entry is not None
         assert entry["status"] == "Deactivated"
 
-    def test_reinvite_restores_membership(
+    def test_reinvite_waits_for_the_accept_then_restores_membership(
         self, auth_client, member_user, organization, workspace
     ):
         self._remove(auth_client, member_user)
@@ -837,6 +838,15 @@ class TestPostRemovalState:
             user=member_user,
             organization=organization,
         )
+        assert org_mem.is_active is False
+        pending = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email__iexact=member_user.email,
+            status=InviteStatus.PENDING,
+        )
+
+        pending.accept(member_user)
+        org_mem.refresh_from_db()
         assert org_mem.is_active is True
 
     def test_user_organization_membership_deactivated_after_removal(
@@ -2069,8 +2079,14 @@ class TestWorkspaceAdminScope:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
-        assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(resp.json())
+        # An address-based request: the answer any address gets, and the
+        # invite is left as it is. With no workspace the request is refused.
+        if include_managed:
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+            assert resp.json()["result"]["invited"] == [email]
+        else:
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+            assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(resp.json())
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.workspace_access == before
@@ -2099,7 +2115,9 @@ class TestWorkspaceAdminScope:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        # The answer any address gets; the invite is left as it is.
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        assert resp.json()["result"]["invited"] == [email]
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.workspace_access == [
@@ -2111,14 +2129,19 @@ class TestWorkspaceAdminScope:
     ):
         email = "scope-pending-own@example.com"
         invite = self._pending_invite(user, organization, email, [workspace])
+        invite.workspace_access = [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+        ]
+        invite.save(update_fields=["workspace_access"])
 
+        # Below org Admin an entry is raised, never lowered.
         resp = ws_admin_client.post(
             INVITE_URL,
             {
                 "emails": [email],
                 "org_level": Level.VIEWER,
                 "workspace_access": [
-                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
                 ],
             },
             format="json",
@@ -2127,7 +2150,7 @@ class TestWorkspaceAdminScope:
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         invite.refresh_from_db()
         assert invite.workspace_access == [
-            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
         ]
 
     def test_org_admin_can_overwrite_pending_invite(
@@ -3003,9 +3026,9 @@ class TestWorkspaceAdminScope:
         )
 
         assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
-        from accounts.services.invite_grants import InviteGrantRefused
-
-        assert InviteGrantRefused.message in str(resp.json())
+        # Below org Admin, any level other than the invite's is refused
+        # before the shared check runs.
+        assert get_error_message("INVITE_LEVEL_SET_FORBIDDEN") in str(resp.json())
         invite.refresh_from_db()
         assert invite.level == Level.VIEWER
         assert invite.created_at == created_at
@@ -3019,6 +3042,9 @@ class TestWorkspaceAdminScope:
         invite = self._pending_invite(
             user, organization, "scope-resend-same@example.com", [workspace]
         )
+        # Below org Admin only an invite stored as an org Admin's or Owner's
+        # is resent (``resend_refused``).
+        OrganizationInvite.objects.filter(id=invite.id).update(sent_by_org_admin=True)
         created_at = self._backdate(invite, 2)
         payload = {"invite_id": str(invite.id)}
         if send_level:
@@ -3038,6 +3064,10 @@ class TestWorkspaceAdminScope:
         invite = self._pending_invite(
             user, organization, "scope-resend-expired@example.com", [workspace]
         )
+        # Stored as an org Admin's, so ``resend_refused`` lets it through and
+        # only the expiry refuses it: the same invite, not expired, is resent
+        # (test_ws_admin_can_resend_at_the_same_level).
+        OrganizationInvite.objects.filter(id=invite.id).update(sent_by_org_admin=True)
         created_at = self._backdate(invite, 30)
         assert invite.is_expired
 
@@ -3046,9 +3076,12 @@ class TestWorkspaceAdminScope:
         )
 
         assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert resp.json()["message"] == InviteGrantRefused.message
         invite.refresh_from_db()
         assert invite.created_at == created_at
         assert invite.is_expired
+        assert invite.sent_by_org_admin is True
+        assert invite.status == InviteStatus.PENDING
 
     def test_org_admin_can_change_invite_level_on_resend(
         self, org_admin_client, user, organization, workspace
@@ -4239,8 +4272,10 @@ class TestInviteAcceptRaceWithRoleUpdate:
         release = threading.Event()
 
         def sign_in_accept():
-            # Signing in accepts every pending invite of the account.
-            return accept_pending_invites(User.objects.get(pk=target.pk))
+            # A sign-in whose identity provider asserts the account's address
+            # accepts its pending invites (``sign_in_proves_mailbox``).
+            signed_in = User.objects.get(pk=target.pk)
+            return accept_pending_invites(signed_in, idp_verified_email=target.email)
 
         def role_update():
             # The view sets the request's organization before the service runs.

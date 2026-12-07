@@ -196,10 +196,11 @@ class TestMemberTableStatusAccuracy:
         emails = [r["email"] for r in results]
         assert "cancel@example.com" not in emails
 
-    def test_reinvite_deactivated_member_becomes_active(
+    def test_reinvite_deactivated_member_is_pending_until_accept(
         self, auth_client, organization, workspace, user
     ):
-        """6. Re-inviting a deactivated member restores them to Active."""
+        """6. Re-inviting a deactivated member lists them as Pending; their
+        accept restores them to Active."""
         member = _make_user(
             organization, "reinvite@futureagi.com", "Member", Level.MEMBER
         )
@@ -209,8 +210,8 @@ class TestMemberTableStatusAccuracy:
             {"user_id": str(member.id)},
             format="json",
         )
-        # Re-invite (the user is an existing active user, so the invite
-        # is auto-deleted and the membership is restored)
+        # Re-invite: the invite stays pending and the membership off until
+        # the member accepts it.
         resp = auth_client.post(
             INVITE_CREATE_URL,
             {"emails": ["reinvite@futureagi.com"], "org_level": Level.MEMBER},
@@ -222,6 +223,17 @@ class TestMemberTableStatusAccuracy:
         results = _get_results(resp)
         emails = {r["email"]: r for r in results}
         assert "reinvite@futureagi.com" in emails
+        assert emails["reinvite@futureagi.com"]["status"] == "Pending"
+
+        OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="reinvite@futureagi.com",
+            status=InviteStatus.PENDING,
+        ).accept(member)
+
+        resp = auth_client.get(MEMBER_LIST_URL)
+        results = _get_results(resp)
+        emails = {r["email"]: r for r in results}
         assert emails["reinvite@futureagi.com"]["status"] == "Active"
 
     def test_role_update_reflected_in_list(self, auth_client, organization, workspace):

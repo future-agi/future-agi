@@ -52,6 +52,45 @@ def invite_workspace_levels(invite: OrganizationInvite) -> dict[str, int]:
     }
 
 
+def _as_level(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def reinvite_operation(
+    existing_invite: OrganizationInvite | None,
+    org_level: int,
+    workspace_levels: Mapping[Any, int],
+) -> str:
+    """The operation a new invite for an address performs on its live pending
+    invite (``existing_invite``, or None when there is none).
+
+    - No live invite: ``INVITE_CREATE``.
+    - The same org level, and no requested workspace that is new or at a
+      higher level than on the live invite: ``INVITE_RESEND``, which
+      refreshes it. A caller who may not overwrite the invite
+      (``may_overwrite_invite``) keeps its workspaces and levels on a
+      resend, so one that drops or lowers them changes nothing there.
+    - A change of org level, or more workspace access: ``INVITE_OVERWRITE``.
+    """
+    if existing_invite is None:
+        return INVITE_CREATE
+    if org_level != existing_invite.level:
+        return INVITE_OVERWRITE
+    held = {
+        ws_id: _as_level(level)
+        for ws_id, level in invite_workspace_levels(existing_invite).items()
+    }
+    for ws_id, level in workspace_levels.items():
+        requested = _as_level(level)
+        current = held.get(str(ws_id))
+        if requested is None or current is None or requested > current:
+            return INVITE_OVERWRITE
+    return INVITE_RESEND
+
+
 def check_pending_invite_grant(
     actor: User,
     organization: Organization | None,
@@ -83,7 +122,8 @@ def check_pending_invite_grant(
     Below org Admin, on every operation, the actor:
     - offers org Viewer at most, and on an existing invite exactly the level
       it already offers;
-    - names only workspaces they administer, each below Workspace Admin;
+    - names only workspaces they administer, each below Workspace Admin, and
+      on create, resend and overwrite at least one;
     - administers every workspace on an existing invite, each held there
       below Workspace Admin, and an invite with no workspace is not theirs;
     - does not act on an expired invite.
@@ -114,6 +154,8 @@ def check_pending_invite_grant(
         actor_level, org_level
     ):
         raise InviteGrantRefused()
+    if operation != INVITE_CANCEL and not workspace_levels:
+        raise InviteGrantRefused()
 
     # None here would mean org-wide authority, which this branch has already
     # ruled out: it counts as no workspace at all.
@@ -137,6 +179,34 @@ def check_pending_invite_grant(
         ),
         managed,
     )
+
+
+def may_overwrite_invite(
+    actor: User,
+    organization: Organization | None,
+    invite: OrganizationInvite,
+    org_level: int,
+    workspace_levels: Mapping[Any, int],
+) -> bool:
+    """Whether ``actor`` may overwrite ``invite`` with an invite offering
+    ``org_level`` and ``workspace_levels`` (``check_pending_invite_grant``
+    with ``INVITE_OVERWRITE``).
+
+    A caller who may only resend the invite keeps the workspaces and levels
+    it offers: a resend can neither drop nor lower them.
+    """
+    try:
+        check_pending_invite_grant(
+            actor,
+            organization,
+            operation=INVITE_OVERWRITE,
+            org_level=org_level,
+            workspace_levels=workspace_levels,
+            existing_invite=invite,
+        )
+    except InviteGrantRefused:
+        return False
+    return True
 
 
 def _check_org_admin(

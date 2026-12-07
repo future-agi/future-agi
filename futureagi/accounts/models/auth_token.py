@@ -14,6 +14,30 @@ class AuthTokenOrigin(models.TextChoices):
     SAML = "saml"
 
 
+# Stored ``auth_origin`` values outside the field's choices on purpose, so
+# the field definition, and its migrations, stay as they are. Only "saml"
+# has a meaning elsewhere; every check for it compares that exact value.
+# A refreshed access token keeps its refresh token's origin.
+# The normal login view, by password, on an account with no second factor
+# enrolled.
+AUTH_ORIGIN_PASSWORD = "password"
+# The normal login view, by password and then the second factor.
+AUTH_ORIGIN_PASSWORD_2FA = "password_2fa"
+# The invite link that activated the account and set its password.
+AUTH_ORIGIN_INVITE_LINK = "invite_link"
+# A passkey sign-in, with no password.
+AUTH_ORIGIN_PASSKEY = "passkey"
+# A passkey sign-in with a passkey added from a session that had not
+# completed the second factor the account had enrolled then
+# (``PASSKEYS_ADDED_WITHOUT_SECOND_FACTOR_KEY``).
+AUTH_ORIGIN_PASSKEY_UNPROVEN = "passkey_unproven"
+# A sign-in through an identity provider's OAuth callback. SAML sign-ins
+# store AuthTokenOrigin.SAML. None of these asks for a second factor.
+AUTH_ORIGIN_GOOGLE = "google"
+AUTH_ORIGIN_GITHUB = "github"
+AUTH_ORIGIN_MICROSOFT = "microsoft"
+
+
 class AuthToken(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(

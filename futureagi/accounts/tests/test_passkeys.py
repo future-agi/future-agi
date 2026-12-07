@@ -601,6 +601,50 @@ class TestPasskeyAuthenticateVerify:
 
     @patch(
         "accounts.services.webauthn_service.verify_authentication_response",
+        return_value=FakeAuthenticationVerification(),
+    )
+    @patch(
+        "accounts.services.webauthn_service.base64url_to_bytes",
+        return_value=FAKE_CHALLENGE,
+    )
+    def test_authenticate_verify_records_a_passkey_session(
+        self, mock_b64, mock_verify, user
+    ):
+        """The session records that a passkey started it, so an emailed
+        invite token may accept under it; the sign-in itself accepts no
+        invite."""
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import AUTH_ORIGIN_PASSKEY, AuthToken
+
+        passkey = _create_passkey_for_user(user)
+        session_id = self._setup_auth_challenge()
+
+        response = APIClient().post(
+            "/accounts/passkey/authenticate/verify/",
+            {
+                "session_id": session_id,
+                "credential": {
+                    "id": passkey.credential_id,
+                    "rawId": passkey.credential_id,
+                    "type": "public-key",
+                    "response": {
+                        "authenticatorData": "dGVzdA",
+                        "clientDataJSON": "dGVzdA",
+                        "signature": "dGVzdA",
+                    },
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200
+        for issued in (response.json()["access"], response.json()["refresh"]):
+            token_id = decrypt_message(issued)["id"]
+            stored = AuthToken.objects.get(id=token_id)
+            assert stored.auth_origin == AUTH_ORIGIN_PASSKEY
+
+    @patch(
+        "accounts.services.webauthn_service.verify_authentication_response",
         autospec=True,
         return_value=FakeAuthenticationVerification(),
     )

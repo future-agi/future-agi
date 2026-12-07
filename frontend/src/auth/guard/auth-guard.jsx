@@ -17,6 +17,7 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import { ROLES } from "src/utils/rolePermissionMapping";
 import { usePostLoginPath } from "src/hooks/useDeploymentMode";
+import { SS_KEY_PENDING_INVITE_ACCEPT } from "src/utils/sessionKeys";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 
 // ----------------------------------------------------------------------
@@ -68,6 +69,10 @@ function Container({ children }) {
           localStorage.setItem("refreshToken", refreshToken);
         }
         localStorage.setItem("accessToken", sso_token);
+        // A kept invite is not carried across an identity provider's
+        // sign-in: dropped here, and its link, opened again in this
+        // signed-in session, accepts it.
+        sessionStorage.removeItem(SS_KEY_PENDING_INVITE_ACCEPT);
 
         if (isNewOAuthUser) {
           localStorage.setItem("isNewOAuthSignup", "1");
