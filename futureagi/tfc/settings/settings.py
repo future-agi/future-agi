@@ -1427,10 +1427,9 @@ RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", Fa
 RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
     "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
 )
-RL_SESSION_REQUIRE_ISOLATION = _rl_flag(
-    "RL_SESSION_REQUIRE_ISOLATION",
-    HOSTED_SANDBOX_PROVIDER.strip().lower() == "e2b",
-)
+# Off until the E2B template pin is updated to an agent-learning-kit release with the
+# isolation marker; the deployment PR that moves the template pin turns this on.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]

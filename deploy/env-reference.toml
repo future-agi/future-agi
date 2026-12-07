@@ -906,7 +906,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["RL_SESSION_REQUIRE_ISOLATION"]
-    default = "`true` with `HOSTED_SANDBOX_PROVIDER=e2b`, else `false`"
+    default = "`false`"
     setups = ["S", "D", "H"]
     text = "Whether an RL session sandbox must run the agent's code as its own OS user, away from the hidden checks. True refuses a session whose sandbox image cannot isolate (the trainer gets 410 `sandbox_isolation_unavailable`): rebuild the E2B template from an agent-learning-kit release that has the isolation marker, or set false to serve without isolation. Daytona cannot isolate, so it needs false."
 
