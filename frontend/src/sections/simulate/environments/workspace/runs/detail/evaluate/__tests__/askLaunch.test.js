@@ -5,6 +5,9 @@ import {
   isRetryable,
   launchKeyOf,
   mayHaveStarted,
+  markAnswered,
+  markUnanswered,
+  unansweredOn,
 } from "../askLaunch";
 
 describe("launchKeyOf", () => {
@@ -21,6 +24,17 @@ describe("launchKeyOf", () => {
     const one = launchKeyOf("key-run-2", '{"q":1}');
     expect(launchKeyOf("key-run-2", '{"q":2}')).not.toBe(one);
     expect(launchKeyOf("key-run-3", '{"q":1}')).not.toBe(one);
+  });
+});
+
+describe("unansweredOn", () => {
+  it("holds a run whose launch got no answer until one of its launches is answered", () => {
+    expect(unansweredOn("doubt-run-1")).toBe(false);
+    markUnanswered("doubt-run-1");
+    expect(unansweredOn("doubt-run-1")).toBe(true);
+    expect(unansweredOn("doubt-run-2")).toBe(false);
+    markAnswered("doubt-run-1");
+    expect(unansweredOn("doubt-run-1")).toBe(false);
   });
 });
 

@@ -272,10 +272,19 @@ describe("AskTrialsComposer", () => {
     );
     expect(onMaybeLaunched).toHaveBeenCalledTimes(1);
     expect(first.onLaunched).not.toHaveBeenCalled();
+
+    // An edit is another request, with its own key: the warning stays.
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      " Or calm?",
+    );
+    expect(screen.getByText(/may have started/)).toBeInTheDocument();
     first.unmount();
 
-    // Cancelled and opened again: the same question is the same ask.
+    // Cancelled and opened again: still said, and the same question is the
+    // same ask.
     const second = renderComposer({ executionId: "ask-key-2" });
+    expect(screen.getByText(/may have started/)).toBeInTheDocument();
     await user.type(
       screen.getByRole("textbox", { name: "Question 1" }),
       "Was the caller upset?",
@@ -288,6 +297,10 @@ describe("AskTrialsComposer", () => {
     );
     expect(launchAsk.mock.calls[1][2].launchKey).toBe(
       launchAsk.mock.calls[0][2].launchKey,
+    );
+    // Answered: nothing is left in doubt.
+    await waitFor(() =>
+      expect(screen.queryByText(/may have started/)).not.toBeInTheDocument(),
     );
   });
 

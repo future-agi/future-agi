@@ -123,12 +123,17 @@ describe("useAskCheck", () => {
 
     // It may have started: said so, and the results are read again.
     expect(first.result.current.notice).toMatch(/may have started/);
+    // An edit clears the notice, but not the doubt.
+    expect(first.result.current.unanswered).toBe(true);
+    act(() => first.result.current.clearNotice());
+    expect(first.result.current.unanswered).toBe(true);
     expect(first.onMaybeLaunched).toHaveBeenCalledTimes(1);
     expect(first.onLaunched).not.toHaveBeenCalled();
     first.unmount();
 
     // Cancel and open again: the same request is the same ask.
     const second = renderCheck({ executionId: "hook-run-4" });
+    expect(second.result.current.unanswered).toBe(true);
     await waitFor(
       () => expect(second.result.current.canLaunch).toBe(true),
       SLOW,
@@ -136,6 +141,7 @@ describe("useAskCheck", () => {
     await act(() => second.result.current.launch());
     expect(keyOf(1)).toBe(keyOf(0));
     expect(second.onLaunched).toHaveBeenCalledWith("ask-new");
+    expect(second.result.current.unanswered).toBe(false);
     second.unmount();
 
     // Answered: the next launch of it is a new ask.
