@@ -83,7 +83,11 @@ def test_rl_run_tool_schemas(registry):
 def test_rl_tools_refuse_oauth_without_api_key(
     registry, user, organization, workspace, name, arguments
 ):
-    from mcp_server.api_executor import APIExecutionError, DjangoAPIExecutor, MCPRequestContext
+    from mcp_server.api_executor import (
+        APIExecutionError,
+        DjangoAPIExecutor,
+        MCPRequestContext,
+    )
 
     executor = DjangoAPIExecutor()
     oauth_context = MCPRequestContext(
@@ -103,7 +107,11 @@ def test_rl_tools_execute_through_real_mcp_executor_with_api_key(
     registry, user, organization, workspace
 ):
     from accounts.models import OrgApiKey
-    from mcp_server.api_executor import APIExecutionError, DjangoAPIExecutor, MCPRequestContext
+    from mcp_server.api_executor import (
+        APIExecutionError,
+        DjangoAPIExecutor,
+        MCPRequestContext,
+    )
 
     key = OrgApiKey.objects.create(
         name="RL MCP test key",
