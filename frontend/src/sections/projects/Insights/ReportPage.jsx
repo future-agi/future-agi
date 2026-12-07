@@ -22,11 +22,13 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useRouter } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -62,7 +64,7 @@ import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
 import { reportMetaParts, summaryIncomplete } from "./insightsReport";
 import { shownScopeLabel } from "./insightsScope";
 import { ReportProvider, useReportModel } from "./reportContext";
-import { ErrorState } from "./parts";
+import { ErrorState, ToneChip } from "./parts";
 
 const CONTENT_WIDTH = 1180;
 
@@ -71,6 +73,7 @@ const CONTENT_WIDTH = 1180;
 function InlineName({ config }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(config.name);
   const cancelled = useRef(false);
@@ -91,6 +94,7 @@ function InlineName({ config }) {
         current ? { ...current, name: updated?.name || name } : current,
       );
       queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
+      if (inHub) enqueueSnackbar("Report renamed", { variant: "success" });
       setEditing(false);
       return updated;
     });
@@ -146,6 +150,7 @@ function InlineName({ config }) {
         title={canRun ? `${config.name} · click to rename` : config.name}
         onClick={() => {
           if (!canRun) return;
+          cancelled.current = false;
           setValue(config.name);
           setEditing(true);
         }}
@@ -158,6 +163,7 @@ function InlineName({ config }) {
         aria-label="Rename report"
         disabled={!canRun}
         onClick={() => {
+          cancelled.current = false;
           setValue(config.name);
           setEditing(true);
         }}
@@ -171,7 +177,7 @@ function InlineName({ config }) {
 
 InlineName.propTypes = { config: PropTypes.object.isRequired };
 
-function ReportHeader({
+export function ReportHeader({
   config,
   run,
   busy,
@@ -183,6 +189,7 @@ function ReportHeader({
 }) {
   const [anchor, setAnchor] = useState(null);
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   const lens = lensFor(run?.settings?.lens || config.lens);
   const scope = shownScopeLabel(
     run?.scope?.label ? run.scope : config.latest_run?.scope,
@@ -203,6 +210,15 @@ function ReportHeader({
           flexWrap="wrap"
           sx={{ mt: 0.5 }}
         >
+          {/* In the hub, what the report reads is a chip before the meta line. */}
+          {inHub && (
+            <ToneChip
+              label={unitTitle(config.unit)}
+              icon="solar:layers-minimalistic-linear"
+              title="What this report reads"
+              sx={{ mr: 1 }}
+            />
+          )}
           {/* What the report reads, as one meta line. */}
           <Typography
             component="span"
@@ -213,7 +229,7 @@ function ReportHeader({
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            {unitTitle(config.unit)} ·{" "}
+            {!inHub && `${unitTitle(config.unit)} · `}
             {lens.key === "custom" ? "Custom question" : lens.title}
             {scope && (
               <>
@@ -789,6 +805,7 @@ export default function ReportPage({
           open={editing}
           projectId={projectId}
           config={config}
+          hasRun={Boolean(run || latest)}
           scopeLabel={run?.scope?.label || latest?.scope?.label}
           onClose={() => setEditing(false)}
           onRunNow={() => {

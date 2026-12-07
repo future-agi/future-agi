@@ -1,0 +1,444 @@
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const mocks = vi.hoisted(() => ({
+  patch: vi.fn(),
+  snack: vi.fn(),
+}));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => mocks.snack(...args),
+}));
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: vi.fn(),
+    post: vi.fn(),
+    patch: (...args) => mocks.patch(...args),
+    delete: vi.fn(),
+  },
+  readQuery: vi.fn(() => new Promise(() => {})),
+  endpoints: {
+    project: {
+      insightsConfigs: () => "/tracer/insights/configs/",
+      insightsConfig: (id) => `/tracer/insights/configs/${id}/`,
+      insightsRuns: () => "/tracer/insights/runs/",
+      insightsRun: (id) => `/tracer/insights/runs/${id}/`,
+      insightsRunUnits: (id) => `/tracer/insights/runs/${id}/units/`,
+      insightsEstimate: () => "/tracer/insights/estimate/",
+    },
+  },
+}));
+
+// The drawer's filter bar and attribute editor are not under test here.
+vi.mock("src/sections/projects/ScopeFilterBar", () => ({
+  default: () => null,
+}));
+vi.mock("../NewReportTune", () => ({ AttributesEditor: () => null }));
+
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import ReportRail from "../ReportRail";
+import EditDrawer from "../EditDrawer";
+import { ReportHeader } from "../ReportPage";
+import { unitTitle } from "../insightsLenses";
+
+const HUB = { inHub: true, projectId: "p1", setProject: () => {} };
+
+function renderIn(ui, { hub = false } = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const theme = createTheme({ palette: palette("light"), typography });
+  const tree = (
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>{ui}</MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+  return render(
+    hub ? (
+      <InsightsHubContext.Provider value={HUB}>
+        {tree}
+      </InsightsHubContext.Provider>
+    ) : (
+      tree
+    ),
+  );
+}
+
+// Five categories: 40, 30, 15, 10 and 5 of 100.
+const CATEGORIES = [
+  ["c1", "Refunds", 40],
+  ["c2", "Order status", 30],
+  ["c3", "Sizing", 15],
+  ["c4", "Returns", 10],
+  ["c5", "Discounts", 5],
+];
+
+const config = {
+  id: "cfg-1",
+  name: "What people ask",
+  unit: "sessions",
+  lens: "usage",
+  question: "What are people asking for?",
+  has_taxonomy: true,
+  attributes: [],
+  sample_size: 300,
+  scope: { preset: "fixed", label: "Handed over" },
+  taxonomy: {
+    tops: CATEGORIES.map(([id, name]) => ({ id, name, level: 1 })),
+  },
+  latest_run: {
+    id: "run-1",
+    status: "completed",
+    stage: "done",
+    created_at: "2026-11-20T10:00:00Z",
+    finished_at: "2026-11-20T10:05:00Z",
+    sample_size: 100,
+    analysed_count: 100,
+    distribution: CATEGORIES.map(([id, name, count]) => ({
+      category_id: id,
+      name,
+      count,
+      share: count / 100,
+      status: "active",
+    })),
+    scope: { label: "All" },
+  },
+};
+
+const ok = (result) => Promise.resolve({ data: { status: true, result } });
+
+beforeEach(() => {
+  mocks.patch.mockImplementation((url, body) => ok({ ...config, ...body }));
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("Reports rail card legend", () => {
+  const renderRail = (options) =>
+    renderIn(
+      <ReportRail
+        configsQuery={{ data: [config], isLoading: false, isError: false }}
+        selectedId={config.id}
+        onToggle={() => {}}
+        onNew={() => {}}
+        onOpen={() => {}}
+        onRerun={() => {}}
+        onDeleted={() => {}}
+      />,
+      options,
+    );
+
+  it("keeps the top 3 in the hub and counts the rest in +N more", async () => {
+    renderRail({ hub: true });
+    expect(screen.getByText("Refunds")).toBeInTheDocument();
+    expect(screen.getByText("Order status")).toBeInTheDocument();
+    expect(screen.getByText("Sizing")).toBeInTheDocument();
+    expect(screen.queryByText("Returns")).toBeNull();
+    expect(screen.queryByText("Discounts")).toBeNull();
+    const more = screen.getByText("+2 more");
+    fireEvent.mouseOver(more);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Returns 10% · Discounts 5%");
+  });
+
+  it("shows no overflow when the run has 3 categories or fewer", () => {
+    const three = {
+      ...config,
+      latest_run: {
+        ...config.latest_run,
+        distribution: config.latest_run.distribution.slice(0, 3),
+      },
+    };
+    renderIn(
+      <ReportRail
+        configsQuery={{ data: [three], isLoading: false, isError: false }}
+        onToggle={() => {}}
+        onNew={() => {}}
+        onOpen={() => {}}
+        onRerun={() => {}}
+        onDeleted={() => {}}
+      />,
+      { hub: true },
+    );
+    expect(screen.getByText("Sizing")).toBeInTheDocument();
+    expect(screen.queryByText(/^\+\d+ more$/)).toBeNull();
+  });
+
+  it("counts every hidden category, including those the bar folds into Other", async () => {
+    // Eight categories: the bar keeps 5 and folds the smallest 3 into Other.
+    const eight = [
+      ...CATEGORIES,
+      ["c6", "Shipping", 4],
+      ["c7", "Gift cards", 3],
+      ["c8", "Warranty", 2],
+    ];
+    const wide = {
+      ...config,
+      taxonomy: { tops: eight.map(([id, name]) => ({ id, name, level: 1 })) },
+      latest_run: {
+        ...config.latest_run,
+        distribution: eight.map(([id, name, count]) => ({
+          category_id: id,
+          name,
+          count,
+          share: count / 109,
+          status: "active",
+        })),
+      },
+    };
+    renderIn(
+      <ReportRail
+        configsQuery={{ data: [wide], isLoading: false, isError: false }}
+        onToggle={() => {}}
+        onNew={() => {}}
+        onOpen={() => {}}
+        onRerun={() => {}}
+        onDeleted={() => {}}
+      />,
+      { hub: true },
+    );
+    expect(screen.getByText("Sizing")).toBeInTheDocument();
+    expect(screen.queryByText("Other")).toBeNull();
+    fireEvent.mouseOver(screen.getByText("+5 more"));
+    const tip = await screen.findByRole("tooltip");
+    ["Returns", "Discounts", "Shipping", "Gift cards", "Warranty"].forEach(
+      (name) => expect(tip).toHaveTextContent(name),
+    );
+    expect(tip).not.toHaveTextContent("Other");
+  });
+
+  const withUnmatched = (rows) => ({
+    ...config,
+    latest_run: {
+      ...config.latest_run,
+      distribution: [
+        ...rows,
+        {
+          category_id: "u1",
+          name: "Other",
+          count: 25,
+          share: 0.2,
+          status: "unmatched",
+        },
+      ],
+    },
+  });
+
+  const renderOne = (one) =>
+    renderIn(
+      <ReportRail
+        configsQuery={{ data: [one], isLoading: false, isError: false }}
+        onToggle={() => {}}
+        onNew={() => {}}
+        onOpen={() => {}}
+        onRerun={() => {}}
+        onDeleted={() => {}}
+      />,
+      { hub: true },
+    );
+
+  it("keeps unmatched rows out of +N more and lists them last as Other", async () => {
+    // Five named categories plus 25 unmatched, of 125.
+    renderOne(withUnmatched(config.latest_run.distribution));
+    expect(screen.queryByText("Other")).toBeNull();
+    const more = screen.getByRole("button", { name: /^2 more: / });
+    expect(more).toHaveTextContent("+2 more");
+    fireEvent.mouseOver(more);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Returns 8% · Discounts 4% · Other 20%");
+  });
+
+  it("shows Other in the legend when 3 named categories or fewer remain", () => {
+    renderOne(withUnmatched(config.latest_run.distribution.slice(0, 3)));
+    expect(screen.getByText("Sizing")).toBeInTheDocument();
+    expect(screen.getByText("Other")).toBeInTheDocument();
+    expect(screen.queryByText(/^\+\d+ more$/)).toBeNull();
+  });
+
+  it("keeps the full legend on the Observe page", () => {
+    renderRail();
+    CATEGORIES.forEach(([, name]) =>
+      expect(screen.getByText(name)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/^\+\d+ more$/)).toBeNull();
+  });
+});
+
+describe("Report header", () => {
+  const renderHeader = (options) =>
+    renderIn(
+      <ReportHeader
+        config={config}
+        run={config.latest_run}
+        onRunNow={() => {}}
+        onEdit={() => {}}
+        onRediscover={() => {}}
+        onDelete={() => {}}
+        onDetails={() => {}}
+      />,
+      options,
+    );
+
+  it("shows the unit as a chip in the hub", () => {
+    renderHeader({ hub: true });
+    const unit = unitTitle(config.unit);
+    const chip = screen.getByText(unit).closest(".MuiChip-root");
+    expect(chip).not.toBeNull();
+    const meta = screen.getByTestId("report-meta");
+    expect(meta.textContent.startsWith(unit)).toBe(false);
+    expect(meta).not.toHaveTextContent(`${unit} ·`);
+    expect(meta).toHaveTextContent("Usage");
+  });
+
+  it("keeps the unit in the meta line on the Observe page", () => {
+    renderHeader();
+    const unit = unitTitle(config.unit);
+    expect(document.querySelector(".MuiChip-root")).toBeNull();
+    expect(
+      screen.getByTestId("report-meta").textContent.startsWith(`${unit} · `),
+    ).toBe(true);
+  });
+
+  const nameBox = () => screen.queryByRole("textbox", { name: "Report name" });
+
+  const rename = (value) => {
+    fireEvent.click(screen.getByRole("button", { name: "Rename report" }));
+    const input = nameBox();
+    fireEvent.change(input, { target: { value } });
+    return input;
+  };
+
+  it("says Report renamed once the hub saves a new name", async () => {
+    renderHeader({ hub: true });
+    fireEvent.blur(rename("Top questions"));
+    await waitFor(() =>
+      expect(mocks.snack).toHaveBeenCalledWith("Report renamed", {
+        variant: "success",
+      }),
+    );
+    expect(mocks.patch).toHaveBeenCalledWith(
+      `/tracer/insights/configs/${config.id}/`,
+      { name: "Top questions" },
+    );
+    expect(mocks.snack).toHaveBeenCalledTimes(1);
+  });
+
+  it("says Report renamed when Enter saves the name", async () => {
+    renderHeader({ hub: true });
+    const input = rename("Top questions");
+    input.focus();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(mocks.snack).toHaveBeenCalledWith("Report renamed", {
+        variant: "success",
+      }),
+    );
+    expect(mocks.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the next rename after an edit is cancelled", async () => {
+    renderHeader({ hub: true });
+    fireEvent.keyDown(rename("Something else"), { key: "Escape" });
+    await waitFor(() => expect(nameBox()).toBeNull());
+    fireEvent.blur(rename("Top questions"));
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.snack).toHaveBeenCalledTimes(1));
+  });
+
+  it("says nothing when the rename fails", async () => {
+    mocks.patch.mockImplementation(() =>
+      Promise.reject(Object.assign(new Error("Failed"), { statusCode: 500 })),
+    );
+    renderHeader({ hub: true });
+    fireEvent.blur(rename("Top questions"));
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(nameBox()).not.toBeDisabled());
+    expect(mocks.snack).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when the name is unchanged or the edit is cancelled", async () => {
+    renderHeader({ hub: true });
+    fireEvent.blur(rename(config.name));
+    await waitFor(() => expect(nameBox()).toBeNull());
+    const input = rename("Something else");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(nameBox()).toBeNull());
+    expect(mocks.patch).not.toHaveBeenCalled();
+    expect(mocks.snack).not.toHaveBeenCalled();
+  });
+
+  it("renames without a toast on the Observe page", async () => {
+    renderHeader();
+    fireEvent.blur(rename("Top questions"));
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(nameBox()).toBeNull());
+    expect(mocks.snack).not.toHaveBeenCalled();
+  });
+});
+
+describe("Edit report drawer", () => {
+  const renderDrawer = (options, { hasRun = true } = {}) =>
+    renderIn(
+      <EditDrawer
+        open
+        projectId="p1"
+        config={config}
+        hasRun={hasRun}
+        scopeLabel="Handed over"
+        onClose={() => {}}
+        onRunNow={() => {}}
+      />,
+      options,
+    );
+
+  const footerOf = () =>
+    screen.getByRole("button", { name: "Save" }).parentElement;
+
+  it("says the run on screen stays as it is beside Save in the hub", () => {
+    renderDrawer({ hub: true });
+    expect(
+      within(footerOf()).getByText("This run stays as it is."),
+    ).toBeInTheDocument();
+  });
+
+  it("has no note for a report that has not run yet", () => {
+    renderDrawer({ hub: true }, { hasRun: false });
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(screen.queryByText("This run stays as it is.")).toBeNull();
+  });
+
+  it("shows what blocks Save instead of the note", () => {
+    renderDrawer({ hub: true });
+    fireEvent.change(screen.getByDisplayValue(config.name), {
+      target: { value: " " },
+    });
+    expect(within(footerOf()).getByText("Add a name")).toBeInTheDocument();
+    expect(screen.queryByText("This run stays as it is.")).toBeNull();
+  });
+
+  it("has no note on the Observe page", () => {
+    renderDrawer();
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(screen.queryByText("This run stays as it is.")).toBeNull();
+  });
+});

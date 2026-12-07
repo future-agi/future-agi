@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
@@ -36,6 +37,7 @@ import {
 import {
   buildColorOrder,
   buildSegments,
+  isMutedCategory,
   runTops,
 } from "./insightsDistribution";
 import {
@@ -59,13 +61,51 @@ import { ErrorState, StackedBar, Swatch } from "./parts";
 
 export const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
+// Inside the Insights hub a card's legend keeps the top 3; the rest are
+// counted in "+N more", with their names and shares on hover.
+const HUB_LEGEND_ITEMS = 3;
 
 const lensLabel = (key) => {
   const lens = lensFor(key);
   return lens.key === "custom" ? "Custom" : lens.title;
 };
 
-function CardLegend({ segments }) {
+// Every named category of the run past the ones shown, largest first, and
+// what no category took as one trailing Other. Counted from the run itself:
+// the bar's segments fold the smallest into Other.
+function legendOverflow(items = [], shown = []) {
+  const shownIds = new Set(shown.map((segment) => segment.id));
+  const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
+  const shareOf = (count) => (total ? count / total : 0);
+  const named = items
+    .filter((item) => !isMutedCategory(item) && !shownIds.has(item.id))
+    .sort((a, b) => (b.count || 0) - (a.count || 0))
+    .map((item) => ({ name: item.name, share: shareOf(item.count || 0) }));
+  const otherCount = items
+    .filter((item) => isMutedCategory(item))
+    .reduce((sum, item) => sum + (item.count || 0), 0);
+  return {
+    named,
+    other:
+      otherCount > 0 ? { name: "Other", share: shareOf(otherCount) } : null,
+  };
+}
+
+function CardLegend({ segments, items = [] }) {
+  const { inHub } = useInsightsHub();
+  // Only named categories overflow; Other is never counted in "+N more".
+  const overflows =
+    inHub &&
+    items.filter((item) => !isMutedCategory(item)).length > HUB_LEGEND_ITEMS;
+  const shown = overflows
+    ? segments.filter((segment) => !segment.muted).slice(0, HUB_LEGEND_ITEMS)
+    : segments.slice(0, LEGEND_ITEMS);
+  const { named: hidden, other } = overflows
+    ? legendOverflow(items, shown)
+    : { named: [], other: null };
+  const hiddenText = [...hidden, ...(other ? [other] : [])]
+    .map((item) => `${item.name} ${formatPercent(item.share)}`)
+    .join(" · ");
   return (
     <Box
       component="ul"
@@ -79,7 +119,7 @@ function CardLegend({ segments }) {
         rowGap: 0.25,
       }}
     >
-      {segments.slice(0, LEGEND_ITEMS).map((segment) => (
+      {shown.map((segment) => (
         <Stack
           key={segment.id}
           component="li"
@@ -106,11 +146,44 @@ function CardLegend({ segments }) {
           </Typography>
         </Stack>
       ))}
+      {hidden.length > 0 && (
+        <Box component="li" sx={{ display: "flex", alignItems: "center" }}>
+          {/* Focusable so the hidden names reach keyboard users too; a click
+              stays here, since the card itself opens the report. */}
+          <Tooltip describeChild arrow title={hiddenText}>
+            <Box
+              component="button"
+              type="button"
+              aria-label={`${hidden.length} more: ${hiddenText}`}
+              onClick={(event) => event.stopPropagation()}
+              sx={{
+                p: 0,
+                border: 0,
+                bgcolor: "transparent",
+                font: "inherit",
+                typography: "caption",
+                color: "text.secondary",
+                cursor: "default",
+                fontVariantNumeric: "tabular-nums",
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                },
+              }}
+            >
+              {`+${hidden.length} more`}
+            </Box>
+          </Tooltip>
+        </Box>
+      )}
     </Box>
   );
 }
 
-CardLegend.propTypes = { segments: PropTypes.array.isRequired };
+CardLegend.propTypes = {
+  segments: PropTypes.array.isRequired,
+  items: PropTypes.array,
+};
 
 function CardMenu({ config, onRerun, onRename, onDelete }) {
   const [anchor, setAnchor] = useState(null);
@@ -406,7 +479,7 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       ) : segments.length > 0 ? (
         <Stack spacing={1}>
           <StackedBar segments={segments} height={8} />
-          <CardLegend segments={segments} />
+          <CardLegend segments={segments} items={runTops(run)} />
         </Stack>
       ) : null}
 
