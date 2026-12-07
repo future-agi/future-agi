@@ -117,7 +117,9 @@ def test_a_jev_run_bills_once_with_the_metering_event(
     from ee.usage.services.config import BillingConfig
 
     config = _config(auth_client, user, workspace, model)
-    error, events, post, send = _execute(config)
+    # Row holds config.model while the initial saved version snapshot does not.
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=0):
+        error, events, post, send = _execute(config)
     assert error is None
     assert post.call_count == 1
     send.assert_called_once()
