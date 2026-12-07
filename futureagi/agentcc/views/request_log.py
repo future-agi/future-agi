@@ -20,6 +20,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesMcpKey
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
@@ -417,7 +418,13 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_session_detail_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @action(detail=False, methods=["get"])
+    # Reads rows while streaming, after an MCP key's closing mark, and a row's
+    # error_message is upstream free text that can quote a simulation's prompt.
+    @action(
+        detail=False,
+        methods=["get"],
+        permission_classes=[IsAuthenticated, RefusesMcpKey],
+    )
     def export(self, request):
         """Export filtered request logs as CSV or JSON."""
         try:

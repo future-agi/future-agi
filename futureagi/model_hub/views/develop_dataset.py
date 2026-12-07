@@ -62,6 +62,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.user import User
+from accounts.permissions import RefusesMcpKey
 from agentic_eval.core.embeddings.embedding_manager import (
     EmbeddingManager,
     model_manager,
@@ -7423,7 +7424,8 @@ class DatatypeConverter:
 
 class DownloadDatasetView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response; dataset rows can hold scenarios and evidence sources.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @swagger_auto_schema(
@@ -15229,7 +15231,8 @@ class CompareDatasetsView(APIView):
 
 class DownloadComparisonDatasetView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response of dataset cells, as DownloadDatasetView.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         request_serializer=CompareDatasetSerializer,

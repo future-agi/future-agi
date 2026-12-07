@@ -24,6 +24,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesMcpKey
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.models import CallExecution, TestExecution
 from simulate.models.harness_versioning import TaskSplit
@@ -1504,7 +1505,8 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
 
 
 class RunExportV3View(APIView):
-    permission_classes = [IsAuthenticated]
+    # Streams goals, ideal outcomes and transcripts after the response exists.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,

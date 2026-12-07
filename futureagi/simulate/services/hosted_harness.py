@@ -4,7 +4,8 @@ import hashlib
 import json
 import secrets
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -16,6 +17,7 @@ from django.db import transaction
 from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
     AgentVersion,
     CallExecution,
@@ -415,6 +417,7 @@ def run_idempotency_key(environment: HostedHarnessJob, idempotency_key: str) -> 
 # The environment's own bookkeeping, which a job made from its payload must not carry:
 # its build spend would be billed again and its markers would act on the new job.
 RUN_DROPPED_METADATA = (
+    FULL_SCOPE_READ_AT,
     "build_source_selection",
     "build_source_pin",
     "source_review_id",
@@ -3882,6 +3885,16 @@ def _derive_agent_name_from_job(job: HostedHarnessJob) -> str:
     return _derive_name_from_job(job)
 
 
+@contextmanager
+def lock_job_for_payload_update(job: HostedHarnessJob) -> Iterator[None]:
+    """Merge changes into the current payload, not a snapshot from before the lock."""
+    with transaction.atomic():
+        job.refresh_from_db(
+            from_queryset=HostedHarnessJob._base_manager.select_for_update()
+        )
+        yield
+
+
 def provision_scenarios(
     attempt: HostedHarnessAttempt, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -3907,9 +3920,11 @@ def provision_job_scenarios(
         and job.test_execution_id is None
     ):
         # A build holds what its harness built; the count it was asked for was the starting brief.
-        job.scenario_count = len(persona_keys)
-        job.payload = {**(job.payload or {}), "scenario_count": len(persona_keys)}
-        job.save(update_fields=["scenario_count", "payload", "updated_at"])
+        with lock_job_for_payload_update(job):
+            if job.environment_id is None and job.test_execution_id is None:
+                job.scenario_count = len(persona_keys)
+                job.payload["scenario_count"] = job.scenario_count
+                job.save(update_fields=["scenario_count", "payload", "updated_at"])
     if len(persona_keys) != job.scenario_count:
         raise HostedHarnessError(
             "scenario_count_mismatch",

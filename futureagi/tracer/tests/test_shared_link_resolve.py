@@ -557,6 +557,132 @@ def test_restricted_call_shared_link_enforces_acl(
     assert allowed.json()["data"]["id"] == str(voice_call.id)
 
 
+def _other_org_owner(email):
+    """An owner of another organization with active memberships, so their own
+    keys authenticate there."""
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    organization = Organization.objects.create(
+        name=f"Key Owner Org {uuid.uuid4().hex[:8]}"
+    )
+    owner = User.objects.create_user(
+        email=email,
+        password="testpassword123",
+        name="Other Org Owner",
+        organization=organization,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=owner,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    owner_workspace = Workspace.no_workspace_objects.create(
+        name=f"Key Owner Workspace {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=owner,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=owner,
+        workspace=owner_workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    return owner, owner_workspace
+
+
+def _org_key(user, workspace, kind):
+    from accounts.models import OrgApiKey
+
+    return OrgApiKey.no_workspace_objects.create(
+        name=kind,
+        organization=workspace.organization,
+        workspace=workspace,
+        type=kind,
+        user=user,
+    )
+
+
+def _resolve_with_key(client, key, path):
+    return client.get(
+        path, HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("access_type", ["public", "restricted"])
+def test_mcp_key_of_another_organization_cannot_resolve_a_shared_call(
+    api_client, auth_client, chat_call, access_type
+):
+    from conftest import WorkspaceAwareAPIClient
+
+    email = f"key-owner-{uuid.uuid4().hex[:8]}@example.com"
+    response = _share_call(
+        auth_client,
+        chat_call,
+        access_type=access_type,
+        emails=[email] if access_type == "restricted" else None,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+    path = f"/tracer/shared/{response.json()['result']['token']}/"
+    owner, owner_workspace = _other_org_owner(email)
+
+    # The same person's ordinary key still resolves it: the refusal is the MCP key's own.
+    ordinary = _resolve_with_key(
+        api_client, _org_key(owner, owner_workspace, "user"), path
+    )
+    assert ordinary.status_code == status.HTTP_200_OK, ordinary.content
+    assert len(ordinary.json()["data"]["transcript"]) == 1
+
+    refused = _resolve_with_key(
+        api_client, _org_key(owner, owner_workspace, "mcp"), path
+    )
+    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert "this shared resource" in refused.content.decode()
+    assert "Where is my refund?" not in refused.content.decode()
+
+    # A browser session of the other organization is unchanged.
+    session = WorkspaceAwareAPIClient()
+    session.force_authenticate(user=owner)
+    session.set_workspace(owner_workspace)
+    try:
+        viewed = session.get(path)
+    finally:
+        session.stop_workspace_injection()
+    assert viewed.status_code == status.HTTP_200_OK, viewed.content
+    assert len(viewed.json()["data"]["transcript"]) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("access_type", ["public", "restricted"])
+def test_mcp_key_of_the_link_organization_still_resolves_it(
+    api_client, auth_client, user, workspace, chat_call, access_type
+):
+    # A restricted link admits its creator, whose key this is.
+    response = _share_call(auth_client, chat_call, access_type=access_type)
+    assert response.status_code == status.HTTP_201_CREATED
+    resolved = _resolve_with_key(
+        api_client,
+        _org_key(user, workspace, "mcp"),
+        f"/tracer/shared/{response.json()['result']['token']}/",
+    )
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["id"] == str(chat_call.id)
+
+
 @pytest.mark.django_db
 def test_call_shared_link_create_rejects_out_of_scope_calls(
     auth_client,

@@ -55,6 +55,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     canonical_json_bytes,
     create_hosted_job,
+    lock_job_for_payload_update,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -2508,9 +2509,13 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         }
     if run is not None and "run_failure" in outcome:
         fail_unscheduled_run(run)
-    metadata = job.payload["metadata"]
-    metadata["adaptation_result"] = {**metadata["adaptation_result"], **outcome}
-    job.save(update_fields=["payload", "updated_at"])
+    with lock_job_for_payload_update(job):
+        recorded = job.payload["metadata"]["adaptation_result"]
+        # Two completions can each find no outcome before either records one. The
+        # first recorded outcome stands; the other is not added beside it.
+        if not {"run", "run_failure"} & set(recorded):
+            recorded.update(outcome)
+            job.save(update_fields=["payload", "updated_at"])
     return job
 
 

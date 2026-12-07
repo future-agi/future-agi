@@ -2,6 +2,7 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from django.http import JsonResponse
 from django.utils.deprecation import MiddlewareMixin
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,19 @@ class WorkspaceContextMiddleware(MiddlewareMixin):
 
     def process_response(self, request, response):
         clear_workspace_context()
+        mark = getattr(request, "_close_mcp_key_read", None)
+        if mark is not None:
+            try:
+                mark()
+            except Exception as exc:  # noqa: BLE001 - withhold data on any closing failure
+                logger.error("mcp_key_closing_read_mark_failed: %s", type(exc).__name__)
+                return JsonResponse(
+                    {"detail": "Full-access read accounting is unavailable."}, status=503
+                )
+            # No streaming body that could return held-back cases reaches here for the
+            # key: the view refused it first (accounts.permissions.RefusesMcpKey), or the
+            # trainer authenticator did, and the rest are allow-listed
+            # (MCP_KEY_STREAMING_ALLOWED).
         return response
 
     def process_exception(self, request, exception):

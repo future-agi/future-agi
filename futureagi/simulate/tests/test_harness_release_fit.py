@@ -8,6 +8,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from accounts.models.workspace import Workspace
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -25,6 +26,7 @@ from simulate.services.harness_fit import (
     resolved_pairing,
     suggested_pairing,
 )
+from simulate.services.harness_verify import mark_full_scope_read
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
@@ -1176,6 +1178,7 @@ def test_a_sealed_run_mode_adaptation_runs_its_measurable_cases(
     adaptation.payload["metadata"]["adaptation_result"] = {
         "composition_id": str(composition.id)
     }
+    adaptation.save(update_fields=["payload"])
     started = {}
     run = type(
         "Run",
@@ -1205,8 +1208,14 @@ def test_a_sealed_run_mode_adaptation_runs_its_measurable_cases(
         lambda job_id, *args: started.setdefault("dispatched", job_id),
     )
 
+    mark_full_scope_read(organization.pk)
+    stamp = HostedHarnessJob.no_workspace_objects.get(pk=adaptation.pk).payload[
+        "metadata"
+    ][FULL_SCOPE_READ_AT]
     adaptation = harness_releases._run_measurable(adaptation, str(composition.id))
+    adaptation.refresh_from_db()
 
+    assert adaptation.payload["metadata"][FULL_SCOPE_READ_AT] == stamp
     assert started["checked"] == started["environment"] == composition.id
     assert started["scenario_keys"] == ["a", "c"]
     assert started["dispatched"] == "run-1"
@@ -1255,6 +1264,7 @@ def test_a_run_that_cant_start_says_why_on_the_adaptation(
     adaptation.payload["metadata"]["adaptation_result"] = {
         "composition_id": str(composition.id)
     }
+    adaptation.save(update_fields=["payload"])
     created = []
 
     def refuse(environment):
@@ -1275,6 +1285,81 @@ def test_a_run_that_cant_start_says_why_on_the_adaptation(
         "run_failure": said,
     }
     assert created == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("this_one", ["fails", "starts"])
+def test_two_completions_keep_only_the_first_recorded_outcome(
+    organization, retail, monkeypatch, this_one
+):
+    """Both completions found no outcome before either recorded one: the outcome the
+    other recorded while this one was starting stands, success or failure."""
+    from simulate.services import harness_releases, harness_usage, hosted_harness
+    from simulate.temporal import client
+
+    retail.manifest = {"scenarios": [{"key": "a"}]}
+    retail.save(update_fields=["manifest"])
+    composition = _adaptation(organization)
+    composition.payload["metadata"]["release_composition"] = {
+        "suite": {"digest": retail.digest}
+    }
+    composition.save(update_fields=["payload"])
+    adaptation = _adaptation(organization, mode="run")
+    adaptation.payload["metadata"]["adaptation_result"] = {
+        "composition_id": str(composition.id)
+    }
+    adaptation.save(update_fields=["payload"])
+    mark_full_scope_read(organization.pk)
+    stamp = HostedHarnessJob.no_workspace_objects.get(pk=adaptation.pk).payload[
+        "metadata"
+    ][FULL_SCOPE_READ_AT]
+    # What the other completion recorded: the opposite of this one's outcome.
+    other = (
+        {"run": {"job_id": "run-0", "run_test_id": "rt-0", "test_execution_id": "te-0"}}
+        if this_one == "fails"
+        else {"run_failure": {"code": "run_not_started", "message": "not started"}}
+    )
+
+    def other_completion_records():
+        stored = HostedHarnessJob.no_workspace_objects.get(pk=adaptation.pk).payload
+        stored["metadata"]["adaptation_result"].update(other)
+        HostedHarnessJob.no_workspace_objects.filter(pk=adaptation.pk).update(
+            payload=stored
+        )
+
+    run = type(
+        "Run",
+        (),
+        {
+            "id": "run-1",
+            "state": HostedHarnessJob.State.QUEUED,
+            "run_test_id": "rt-1",
+            "test_execution_id": "te-1",
+            "payload": {"retry": _payload()["retry"]},
+        },
+    )()
+
+    def usage(environment):
+        other_completion_records()
+        if this_one == "fails":
+            raise HostedHarnessError("parallelism_unavailable", "no capacity now")
+
+    monkeypatch.setattr(harness_usage, "require_harness_call_usage", usage)
+    monkeypatch.setattr(
+        hosted_harness, "create_selected_harness_run", lambda *a, **k: (run, True)
+    )
+    monkeypatch.setattr(
+        client, "start_hosted_harness_gateway_workflow", lambda *args: None
+    )
+
+    harness_releases._run_measurable(adaptation, str(composition.id))
+
+    adaptation.refresh_from_db()
+    assert adaptation.payload["metadata"]["adaptation_result"] == {
+        "composition_id": str(composition.id),
+        **other,
+    }
+    assert adaptation.payload["metadata"][FULL_SCOPE_READ_AT] == stamp
 
 
 @pytest.mark.parametrize(

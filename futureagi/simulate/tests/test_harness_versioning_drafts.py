@@ -733,6 +733,12 @@ class TestSave:
         )
         assert row.number == number == max(_members(s1).values()) + 1
         assert _members(suite)[EXTRA_KEY] == number
+        identities = HarnessSuiteMember.no_workspace_objects.values_list(
+            "scenario_key", "scenario_id"
+        )
+        assert set(identities.filter(suite_version=s1)) == set(
+            identities.filter(suite_version=suite).exclude(scenario_key=EXTRA_KEY)
+        )
         assert [
             one["name"]
             for one in HostedHarnessStageOutput.no_workspace_objects.get(

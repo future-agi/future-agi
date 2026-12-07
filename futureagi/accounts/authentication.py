@@ -473,7 +473,7 @@ class APIKeyAuthentication(BaseAuthentication):
             self._bind_user_context(user)
 
             # Set workspace context after API key authentication
-            self._set_workspace_context(request, user)
+            self._set_key_context(request, user)
             record_client_seen(
                 getattr(request, "workspace", None),
                 request.headers.get("User-Agent"),
@@ -482,6 +482,18 @@ class APIKeyAuthentication(BaseAuthentication):
             return user, None
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
+
+    def _set_key_context(self, request, user):
+        self._set_workspace_context(request, user)
+        if request.org_api_key.type == "mcp":
+            # This dedicated agent key also works outside the tool dispatcher.
+            from mcp_server.held_back import mcp_key_read_marker
+
+            mark = mcp_key_read_marker(request.org_api_key)
+            mark()
+            # DRF authenticates its wrapper; middleware receives the Django request.
+            http_request = getattr(request, "_request", request)
+            http_request._close_mcp_key_read = mark
 
     def _set_workspace_context(self, request, user):
         """Set workspace context after successful authentication.
@@ -949,7 +961,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         request.org_api_key = org_api_key
         self._bind_user_context(user)
-        self._set_workspace_context(request, user)
+        self._set_key_context(request, user)
         return user, None
 
 
