@@ -6451,6 +6451,9 @@ def test_task_create_prompt_slug_equals_uses_bounded_span_route_contract() -> No
     assert omitted_payload["metadata"]["total_rows_is_lower_bound"] is True
     assert explicit_false_response[0] == "error"
     assert explicit_false_response[1][0] == 503
+    # The refusal says how to get an answer; a plain retry cannot succeed.
+    assert explicit_false_response[2]["code"] == "exact_total_unavailable"
+    assert "cursor_mode=true" in explicit_false_response[1][1]
     assert status == "ok"
     bounded_kwargs = bounded_read.call_args.kwargs
     assert isinstance(bounded_kwargs["builder"], SpanListQueryBuilderV2)
