@@ -115,7 +115,10 @@ describe("useAskCheck", () => {
   it("keeps the launch key after a launch that got no answer, even in a new composer, until one is answered", async () => {
     launchAsk.mockRejectedValueOnce({ message: "Network Error" });
     const first = renderCheck({ executionId: "hook-run-4" });
-    await waitFor(() => expect(first.result.current.canLaunch).toBe(true), SLOW);
+    await waitFor(
+      () => expect(first.result.current.canLaunch).toBe(true),
+      SLOW,
+    );
     await act(() => first.result.current.launch());
 
     // It may have started: said so, and the results are read again.
@@ -126,7 +129,10 @@ describe("useAskCheck", () => {
 
     // Cancel and open again: the same request is the same ask.
     const second = renderCheck({ executionId: "hook-run-4" });
-    await waitFor(() => expect(second.result.current.canLaunch).toBe(true), SLOW);
+    await waitFor(
+      () => expect(second.result.current.canLaunch).toBe(true),
+      SLOW,
+    );
     await act(() => second.result.current.launch());
     expect(keyOf(1)).toBe(keyOf(0));
     expect(second.onLaunched).toHaveBeenCalledWith("ask-new");
@@ -134,7 +140,10 @@ describe("useAskCheck", () => {
 
     // Answered: the next launch of it is a new ask.
     const third = renderCheck({ executionId: "hook-run-4" });
-    await waitFor(() => expect(third.result.current.canLaunch).toBe(true), SLOW);
+    await waitFor(
+      () => expect(third.result.current.canLaunch).toBe(true),
+      SLOW,
+    );
     await act(() => third.result.current.launch());
     expect(keyOf(2)).not.toBe(keyOf(0));
   });

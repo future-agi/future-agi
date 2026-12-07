@@ -1,10 +1,8 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { v4 as uuidv4 } from "uuid";
+import { useMemo, useState } from "react";
 import {
   Alert,
   Box,
-  Button,
   CircularProgress,
   Link,
   ListSubheader,
@@ -20,25 +18,21 @@ import {
 } from "@mui/material";
 
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
-import {
-  MAX_ASK_CALLS,
-  checkAsk,
-  launchAsk,
-} from "src/api/simulate-environments/runAsks";
 import { useAskEvaluations } from "src/api/simulate-environments/runEvaluations";
 
-import { SCOPES, creditsLabel } from "./askModel";
+import AskFooter, { AskFailure } from "./AskFooter";
+import { SCOPES } from "./askModel";
 import {
   EVAL_READS,
   evaluationAskBody,
   evaluationGroupsOf,
-  failureTextOf,
   inputsOf,
   isMapped,
   mappingOf,
 } from "./evalModel";
 import { DOCS_HREF } from "./resultStatus";
 import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
+import useAskCheck from "./useAskCheck";
 
 /*
   Use an evaluation: score this run's saved trials with one of the
@@ -48,8 +42,6 @@ import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
   task checks and scores are never rewritten.
 */
 
-// A check waits this long after the last change (as Ask a question does).
-const CHECK_DELAY_MS = 500;
 // Refusals that mean what the person saw is out of date: check again.
 // `answers_changed` and `answers_required`: an ask priced by use is held to
 // the number of answers its check showed.
@@ -76,11 +68,14 @@ const groupSx = {
   lineHeight: "28px",
 };
 
-/** The evaluation and mapping an earlier result used, to score again. */
+/**
+ * The evaluation and mapping an earlier result used, to score again. A saved
+ * result names its evaluation and keeps its mapping, so it is found by name.
+ */
 const seedOf = (initial) => {
   const used = initial?.questions?.[0]?.configured_eval;
   return {
-    evalKey: used?.eval_config_id || used?.name || null,
+    evalName: used?.name || null,
     picked: used?.mapping || {},
     scope:
       SCOPES.find((one) => one.label === initial?.note)?.value ||
@@ -96,6 +91,7 @@ export default function UseEvaluationComposer({
   disabledReason = null,
   onCancel,
   onLaunched,
+  onMaybeLaunched,
 }) {
   const [start] = useState(() => seedOf(initial));
   const offered = useAskEvaluations(executionId);
@@ -110,32 +106,20 @@ export default function UseEvaluationComposer({
   // and forth keeps the person's choices.
   const [pickedBy, setPickedBy] = useState({});
   const [scope, setScope] = useState(start.scope);
-  const [check, setCheck] = useState(null);
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState(null);
-  // A failed check with no code (the network, a timeout) may pass if sent
-  // again; a coded refusal says why and stands until something changes.
-  const [errorCoded, setErrorCoded] = useState(false);
-  const [notice, setNotice] = useState(null);
-  const [recheck, setRecheck] = useState(0);
-  const [launching, setLaunching] = useState(false);
-  const requestRef = useRef(0);
-  const launchingRef = useRef(false);
-
   // The one being asked again, else the first the environment has applied.
+  // When the one asked again is no longer offered, none is picked for the
+  // person: they are told, and choose.
+  const seeded = start.evalName
+    ? all.find((one) => one.name === start.evalName) || null
+    : null;
+  const seedGone = !!start.evalName && !seeded && !evalKey && all.length > 0;
   const evaluation =
     all.find((one) => one.key === evalKey) ||
-    all.find(
-      (one) =>
-        start.evalKey && [one.eval_config_id, one.name].includes(start.evalKey),
-    ) ||
-    all[0] ||
+    seeded ||
+    (start.evalName ? null : all[0]) ||
     null;
   const picked = {
-    ...(evaluation &&
-    [evaluation.eval_config_id, evaluation.name].includes(start.evalKey)
-      ? start.picked
-      : {}),
+    ...(evaluation && evaluation === seeded ? start.picked : {}),
     ...(pickedBy[evaluation?.key] || {}),
   };
   const inputs = inputsOf(evaluation);
@@ -152,8 +136,9 @@ export default function UseEvaluationComposer({
       one.value === scope ||
       (calls.complete && one.n > 0),
   );
+  // An evaluation's call limit is the server's: it fits the calls its
+  // grading time allows, and its refusal says how many.
   const requested = options.find((one) => one.value === scope)?.n ?? 0;
-  const overLimit = requested > MAX_ASK_CALLS;
 
   const label = SCOPES.find((one) => one.value === scope)?.label;
   const bodyKey = JSON.stringify(
@@ -170,78 +155,42 @@ export default function UseEvaluationComposer({
   // The same request object for as long as its contents stay the same, so a
   // check is sent only when what would be asked changes.
   const body = useMemo(() => JSON.parse(bodyKey), [bodyKey]);
-  const canCheck =
-    !!executionId && !!body && requested > 0 && !overLimit && !disabledReason;
+  const canCheck = !!executionId && !!body && requested > 0 && !disabledReason;
 
-  // Any change throws the last check away; the new one is sent once the
-  // person stops changing things. Nothing is written by a check.
-  useEffect(() => {
-    requestRef.current += 1;
-    const request = requestRef.current;
-    setCheck(null);
-    setError(null);
-    if (!canCheck) {
-      setChecking(false);
-      return undefined;
-    }
-    setChecking(true);
-    const timer = setTimeout(async () => {
-      try {
-        const result = await checkAsk(executionId, body);
-        // One key per check, so a launch sent again returns the same ask.
-        if (request === requestRef.current)
-          setCheck({ ...result, launchKey: uuidv4() });
-      } catch (failure) {
-        if (request === requestRef.current) {
-          setError(failureTextOf(failure, "Couldn't check these trials"));
-          setErrorCoded(!!failure?.code);
-        }
-      } finally {
-        if (request === requestRef.current) setChecking(false);
-      }
-    }, CHECK_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [body, canCheck, executionId, recheck]);
+  const {
+    check,
+    checking,
+    error,
+    retryable,
+    recheck,
+    notice,
+    clearNotice,
+    launching,
+    launch,
+    canLaunch,
+  } = useAskCheck({
+    executionId,
+    body,
+    canCheck,
+    stale: STALE,
+    checkFailed: "Couldn't check these trials",
+    launchFailed: "Couldn't start the evaluation",
+    onLaunched,
+    onMaybeLaunched,
+  });
 
   const pick = (input, read) => {
-    setNotice(null);
+    clearNotice();
     setPickedBy((current) => ({
       ...current,
       [evaluation.key]: { ...current[evaluation.key], [input.key]: read },
     }));
   };
 
-  const launch = async () => {
-    if (launchingRef.current || !check || !body) return;
-    launchingRef.current = true;
-    setLaunching(true);
-    setNotice(null);
-    try {
-      const launched = await launchAsk(executionId, body, check);
-      onLaunched(launched.id);
-    } catch (failure) {
-      setNotice(failureTextOf(failure, "Couldn't start the evaluation"));
-      if (STALE.has(failure?.code)) setRecheck((n) => n + 1);
-    } finally {
-      launchingRef.current = false;
-      setLaunching(false);
-    }
-  };
-
   const checked = check?.questions?.[0] ?? null;
   const shownN = checked ? checked.ready : requested;
-  const canLaunch =
-    !!check &&
-    !check.refusal &&
-    check.answers > 0 &&
-    !checking &&
-    !launching &&
-    !disabledReason;
-  const price = check
-    ? creditsLabel(check.credits_estimate) ||
-      (check.priced_by_use?.length
-        ? "priced on what it uses"
-        : "no credits charged")
+  const waiting = !evaluation
+    ? "the cost shows once an evaluation is chosen"
     : mapped
       ? "the cost shows once the trials are checked"
       : "the cost shows once every field is mapped";
@@ -315,7 +264,7 @@ export default function UseEvaluationComposer({
               size="small"
               value={evaluation?.key ?? ""}
               onChange={(event) => {
-                setNotice(null);
+                clearNotice();
                 setEvalKey(event.target.value);
               }}
               inputProps={{ "aria-label": "Evaluation" }}
@@ -343,66 +292,88 @@ export default function UseEvaluationComposer({
                 {evaluation.description}
               </Typography>
             )}
-          </Box>
-
-          <Box>
-            <FieldLabel>Fields it needs</FieldLabel>
-            <Table size="small" sx={{ maxWidth: 560 }}>
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ ...headSx, width: 180 }}>Field</TableCell>
-                  <TableCell sx={headSx}>Reads</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {inputs.map((input) => (
-                  <TableRow key={input.key} sx={{ height: ROW_HEIGHT.default }}>
-                    <TableCell
-                      sx={{ ...cellSx, color: "text.primary", fontWeight: 500 }}
-                    >
-                      {input.label}
-                    </TableCell>
-                    <TableCell sx={{ ...cellSx, py: 0.5 }}>
-                      <TextField
-                        select
-                        size="small"
-                        value={mapping[input.key] || ""}
-                        onChange={(event) => pick(input, event.target.value)}
-                        SelectProps={{
-                          displayEmpty: true,
-                          renderValue: (value) =>
-                            EVAL_READS.find((one) => one.value === value)
-                              ?.label ?? "Choose what it reads",
-                        }}
-                        inputProps={{ "aria-label": `${input.label} reads` }}
-                        sx={{ minWidth: 220 }}
-                      >
-                        {EVAL_READS.map((one) => (
-                          <MenuItem key={one.value} value={one.value}>
-                            {one.label}
-                          </MenuItem>
-                        ))}
-                      </TextField>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            {!mapped && (
+            {evaluation?.group === "applied" && (
               <Typography
-                sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
-                data-testid="eval-unmapped"
+                sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
               >
-                Choose what every field reads to continue.
+                Graded with its own settings, not the ones this environment runs
+                it with, so its scores can differ from the run&apos;s own.
               </Typography>
             )}
+            {seedGone && (
+              <Alert severity="info" sx={{ mt: 1 }}>
+                {`${start.evalName}, which this result used, isn't offered for this run any more. Choose an evaluation.`}
+              </Alert>
+            )}
           </Box>
+
+          {evaluation && (
+            <Box>
+              <FieldLabel>Fields it needs</FieldLabel>
+              <Table size="small" sx={{ maxWidth: 560 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ ...headSx, width: 180 }}>Field</TableCell>
+                    <TableCell sx={headSx}>Reads</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {inputs.map((input) => (
+                    <TableRow
+                      key={input.key}
+                      sx={{ height: ROW_HEIGHT.default }}
+                    >
+                      <TableCell
+                        sx={{
+                          ...cellSx,
+                          color: "text.primary",
+                          fontWeight: 500,
+                        }}
+                      >
+                        {input.label}
+                      </TableCell>
+                      <TableCell sx={{ ...cellSx, py: 0.5 }}>
+                        <TextField
+                          select
+                          size="small"
+                          value={mapping[input.key] || ""}
+                          onChange={(event) => pick(input, event.target.value)}
+                          SelectProps={{
+                            displayEmpty: true,
+                            renderValue: (value) =>
+                              EVAL_READS.find((one) => one.value === value)
+                                ?.label ?? "Choose what it reads",
+                          }}
+                          inputProps={{ "aria-label": `${input.label} reads` }}
+                          sx={{ minWidth: 220 }}
+                        >
+                          {EVAL_READS.map((one) => (
+                            <MenuItem key={one.value} value={one.value}>
+                              {one.label}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {!mapped && (
+                <Typography
+                  sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
+                  data-testid="eval-unmapped"
+                >
+                  Choose what every field reads to continue.
+                </Typography>
+              )}
+            </Box>
+          )}
 
           <ScopePicker
             scope={scope}
             options={options}
             onScope={(value) => {
-              setNotice(null);
+              clearNotice();
               setScope(value);
             }}
             runLabel={runLabel}
@@ -419,79 +390,31 @@ export default function UseEvaluationComposer({
               {calls.error?.message || "Couldn't read this run's trials"}
             </Alert>
           )}
-          {overLimit && (
-            <Alert severity="warning" data-testid="eval-over-limit">
-              {`One evaluation reads up to ${MAX_ASK_CALLS} trials; this choice has ${requested}.`}
-            </Alert>
-          )}
           {check?.refusal && (
             <Alert severity="warning" data-testid="eval-refusal">
               {check.refusal.message}
             </Alert>
           )}
-          {(notice || error) && (
-            <Alert
-              severity="error"
-              data-testid="eval-error"
-              action={
-                error && !notice && !errorCoded ? (
-                  <Button
-                    color="inherit"
-                    size="small"
-                    onClick={() => setRecheck((n) => n + 1)}
-                  >
-                    Check again
-                  </Button>
-                ) : undefined
-              }
-            >
-              {notice || error}
-            </Alert>
-          )}
+          <AskFailure
+            testId="eval-error"
+            notice={notice}
+            error={error}
+            retryable={retryable}
+            onRetry={recheck}
+          />
         </Stack>
       )}
 
-      {/* Pinned to the bottom while the form is short, and sticky once it
-          scrolls, as on Ask a question. */}
-      <Stack
-        spacing={0.75}
-        sx={{
-          mt: "auto",
-          position: "sticky",
-          bottom: 0,
-          zIndex: 1,
-          bgcolor: "background.paper",
-          borderTop: 1,
-          borderColor: "divider",
-          py: 1.5,
-        }}
-      >
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          Extra to the run&apos;s task checks · {price}.
-        </Typography>
-        <Stack direction="row" alignItems="center" spacing={1.5}>
-          <Button
-            variant="contained"
-            color="primary"
-            disabled={!canLaunch}
-            onClick={launch}
-          >
-            {launching
-              ? "Starting…"
-              : `Evaluate ${shownN} ${shownN === 1 ? "trial" : "trials"}`}
-          </Button>
-          {onCancel && (
-            <Button onClick={onCancel} sx={{ color: "text.secondary" }}>
-              Cancel
-            </Button>
-          )}
-          {disabledReason && (
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {disabledReason}
-            </Typography>
-          )}
-        </Stack>
-      </Stack>
+      <AskFooter
+        check={check}
+        waiting={waiting}
+        shownN={shownN}
+        canLaunch={canLaunch}
+        launching={launching}
+        onLaunch={launch}
+        onCancel={onCancel}
+        aside={disabledReason}
+      />
     </Box>
   );
 }
@@ -511,4 +434,6 @@ UseEvaluationComposer.propTypes = {
   disabledReason: PropTypes.string,
   onCancel: PropTypes.func,
   onLaunched: PropTypes.func.isRequired,
+  // A launch got no answer and may have started an ask: read the results again.
+  onMaybeLaunched: PropTypes.func,
 };

@@ -115,11 +115,6 @@ export const checkAsk = (executionId, body) =>
     .then((response) => response.data);
 
 /**
- * Launches the ask the person accepted. `check` is the check they saw: the
- * backend refuses when the calls or the cost changed since. Its `launchKey`
- * makes a repeat of this launch return the ask it started.
- */
-/**
  * The launch request: the check's body, what the person saw on the check, and
  * the check's launch key. A question priced by use has no price before it runs,
  * so an ask with one is also held to the number of answers the check showed.
@@ -134,6 +129,11 @@ export const launchBodyOf = (body, check) => ({
   launch_key: check.launchKey,
 });
 
+/**
+ * Launches the ask the person accepted. `check` is the check they saw: the
+ * backend refuses when the calls or the cost changed since. Its `launchKey`
+ * makes a repeat of this launch return the ask it started.
+ */
 export const launchAsk = (executionId, body, check) =>
   axios
     .post(endpoints.runResultsV3.asks(executionId), launchBodyOf(body, check))

@@ -86,6 +86,9 @@ export default function EvaluateTab({
     setSeed(null);
     openAsk(id);
   };
+  // A launch got no answer: it may have started, so the results are read again.
+  const maybeLaunched = () =>
+    queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
   const stop = async () => {
     if (!openId || stopping) return;
     setStopping(true);
@@ -238,6 +241,7 @@ export default function EvaluateTab({
               disabledReason={disabledReason}
               onCancel={asks.length ? () => setComposing(false) : undefined}
               onLaunched={launched}
+              onMaybeLaunched={maybeLaunched}
             />
           ) : (
             <AskTrialsComposer
@@ -249,6 +253,7 @@ export default function EvaluateTab({
               disabledReason={disabledReason}
               onCancel={asks.length ? () => setComposing(false) : undefined}
               onLaunched={launched}
+              onMaybeLaunched={maybeLaunched}
             />
           )
         ) : detail.error ? (
