@@ -2108,6 +2108,15 @@ class RerunOperationView(APIView):
                         }
                     )
 
+            if operation_type == "vector_db":
+                # Stored columns can keep the provider in a nested config.
+                provider_config = effective_metadata
+                if not provider_config.get("sub_type"):
+                    provider_config = effective_metadata.get("vector_db_config")
+                provider_error = vector_db_config_error(provider_config)
+                if provider_error:
+                    return self._gm.bad_request(provider_error)
+
             config_error = self._rerun_config_error(operation_type, effective_metadata)
             if config_error:
                 return self._gm.bad_request(get_error_message(config_error))
@@ -2127,10 +2136,6 @@ class RerunOperationView(APIView):
                 effective_metadata.get("embedding_config")
             ):
                 return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
-            if operation_type == "vector_db":
-                address_error = vector_db_config_error(effective_metadata)
-                if address_error:
-                    return self._gm.bad_request(address_error)
 
             if metadata:
                 column.metadata = effective_metadata
@@ -3044,35 +3049,22 @@ def conditional_column_async(
                 row = future_to_row[future]
                 try:
                     value, value_infos = future.result()
-                    existing_cell = existing_cells_map.get(str(row.id))
+                    cell = existing_cells_map.get(str(row.id))
+                    if cell is None:
+                        cell = Cell(
+                            dataset_id=dataset_id, column_id=new_column_id, row=row
+                        )
 
-                    if existing_cell:
-                        if value_infos and "reason" in value_infos:
-                            existing_cell.value = None
-                            existing_cell.value_infos = json.dumps(value_infos)
-                            existing_cell.status = CellStatus.ERROR.value
-                        else:
-                            existing_cell.value = value
-                            existing_cell.value_infos = json.dumps(
-                                value_infos if value_infos else {}
-                            )
-                            existing_cell.status = CellStatus.PASS.value
-                            total_processed += 1
-                        existing_cell.save()
+                    cell.value_infos = json.dumps(value_infos or {})
+                    if value_infos and "reason" in value_infos:
+                        cell.value = None
+                        cell.status = CellStatus.ERROR.value
+                        failed_cells += 1
                     else:
-                        # Create new cell if it doesn't exist during rerun
-                        new_cell = Cell(
-                            dataset_id=dataset_id,
-                            column_id=new_column_id,
-                            row=row,
-                            value=None,
-                            value_infos=json.dumps(value_infos if value_infos else {}),
-                            status=CellStatus.PASS.value,
-                        )
-                        new_cell.save()
-                        logger.error(
-                            f"Created new cell for row {row.id} in column {new_column_id} during rerun"
-                        )
+                        cell.value = value
+                        cell.status = CellStatus.PASS.value
+                        total_processed += 1
+                    cell.save()
 
                 except Exception as e:
                     logger.error("traceback : ", traceback.format_exc())
