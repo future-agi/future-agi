@@ -12934,6 +12934,13 @@
                         "type": "boolean"
                     },
                     {
+                        "name": "guardrail_activity",
+                        "in": "query",
+                        "description": "True: requests a guardrail triggered or that had a guardrail check skipped because it cannot run as configured.",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
                         "name": "is_stream",
                         "in": "query",
                         "required": false,
@@ -123924,6 +123931,12 @@
                 "warned": {
                     "title": "Warned",
                     "type": "boolean"
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "description": "Guardrail checks left out because they cannot run as configured.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },

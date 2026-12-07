@@ -56,6 +56,13 @@ class GatewayRequestLogQuerySerializer(serializers.Serializer):
     cache_hit = serializers.BooleanField(required=False)
     fallback_used = serializers.BooleanField(required=False)
     guardrail_triggered = serializers.BooleanField(required=False)
+    guardrail_activity = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "True: requests a guardrail triggered or that had a guardrail check "
+            "skipped because it cannot run as configured."
+        ),
+    )
     is_stream = serializers.BooleanField(required=False)
     started_after = serializers.DateTimeField(required=False)
     started_before = serializers.DateTimeField(required=False)

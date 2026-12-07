@@ -3,8 +3,10 @@ package futureagi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -431,6 +433,81 @@ func TestFutureAGI_MissingEvalID(t *testing.T) {
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
 	if result.Pass || result.Err == nil {
 		t.Fatal("expected typed execution failure: missing eval_id")
+	}
+}
+
+// A check that can never run as configured reports a configuration failure,
+// which misconfigured_action governs under fail_open. Its message names no
+// configured value.
+func TestFutureAGI_ConfigurationErrorsAreMisconfigured(t *testing.T) {
+	for name, cfg := range map[string]map[string]interface{}{
+		"missing api_key":    {"eval_id": "15", "api_key": "", "secret_key": "synthetic-secret"},
+		"missing secret_key": {"eval_id": "15", "api_key": "synthetic-key", "secret_key": ""},
+		"missing keys":       {"eval_id": "15"},
+		"missing eval_id":    {"api_key": "synthetic-key", "secret_key": "synthetic-secret"},
+		"duplicate eval_ids": {"eval_ids": []string{"15", "15"}, "api_key": "synthetic-key", "secret_key": "synthetic-secret"},
+		"base_url no scheme": {"eval_id": "15", "api_key": "synthetic-key", "secret_key": "synthetic-secret", "base_url": "synthetic-host.example.test"},
+		"base_url not http":  {"eval_id": "15", "api_key": "synthetic-key", "secret_key": "synthetic-secret", "base_url": "ftp://synthetic-host.example.test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The organization's constructor never reads keys or URL from the
+			// environment, so a missing value stays missing.
+			g := NewForOrg("test", cfg, false)
+			result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+			if result.Pass || !errors.Is(result.Err, guardrails.ErrGuardrailMisconfigured) {
+				t.Fatalf("got pass=%v err=%v, want a configuration failure", result.Pass, result.Err)
+			}
+			for _, value := range []string{"synthetic-key", "synthetic-secret", "synthetic-host"} {
+				if strings.Contains(result.Message, value) || strings.Contains(result.Err.Error(), value) {
+					t.Fatalf("failure names a configured value: %q", result.Err)
+				}
+			}
+		})
+	}
+}
+
+// A request with no text passes before any call, as it did before the
+// base_url was checked: an unusable base_url is reported only when there is
+// text to send.
+func TestFutureAGI_NoTextPassesBeforeTheBaseURLCheck(t *testing.T) {
+	cfg := map[string]interface{}{
+		"eval_id": "15", "api_key": "synthetic-key", "secret_key": "synthetic-secret",
+		"base_url": "ftp://synthetic-host.example.test",
+	}
+	for name, msgs := range map[string][]models.Message{
+		"no messages":   nil,
+		"empty message": {makeMsg("user", "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := NewForOrg("test", cfg, false).Check(context.Background(), makeInput(msgs))
+			if !result.Pass || result.Err != nil {
+				t.Fatalf("got pass=%v err=%v, want a pass with no text", result.Pass, result.Err)
+			}
+		})
+	}
+	withText := NewForOrg("test", cfg, false).Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+	if withText.Pass || !errors.Is(withText.Err, guardrails.ErrGuardrailMisconfigured) {
+		t.Fatalf("with text: got pass=%v err=%v, want a configuration failure", withText.Pass, withText.Err)
+	}
+}
+
+// An unavailable evaluation API stays an execution failure, which fail_open
+// may admit.
+func TestFutureAGI_UnavailableAPIIsNotMisconfigured(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	g := New("test", map[string]interface{}{
+		"eval_id": "15", "api_key": "k", "secret_key": "s", "base_url": srv.URL,
+	})
+	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+	if result.Pass || result.Err == nil {
+		t.Fatal("expected an execution failure")
+	}
+	if errors.Is(result.Err, guardrails.ErrGuardrailMisconfigured) {
+		t.Fatalf("an unavailable API reported a configuration failure: %v", result.Err)
 	}
 }
 

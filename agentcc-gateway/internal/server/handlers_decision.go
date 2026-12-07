@@ -141,6 +141,14 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		if resp == nil {
 			return models.ErrInternal("no response from provider")
 		}
+		// The vendor's answer is relayed byte for byte, except that the
+		// gateway alone writes agentcc_metadata: the vendor's, at any depth,
+		// is not relayed, and an answer that names it but cannot be read is
+		// not relayed at all. Decided here, before the post-plugins log and
+		// price the call, so they see the 502 the client gets.
+		if err := stripUpstreamMetadata(&resp.Body); err != nil {
+			return err
+		}
 		rc.DecisionResponse = resp
 		rc.ResolvedModel = resp.Model
 		if rc.ResolvedModel == "" {
@@ -160,7 +168,7 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 	if rc.DecisionResponse == nil {
@@ -169,6 +177,7 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	}
 
 	h.setAgentccHeaders(w, rc)
+	// The answer, without the vendor's agentcc_metadata (see providerCall).
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(rc.DecisionResponse.Body)

@@ -300,9 +300,8 @@ func main() {
 			} else if mcpsec.IsMCPSecConfig(rule.Config) {
 				guardrailRegistry[rule.Name] = mcpsec.New(rule.Name, rule.Config)
 				slog.Info("registered MCP security guardrail", "name", rule.Name)
-			} else if external.IsExternalProviderConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = external.New(rule.Name, rule.Config)
-				slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
+			} else if g := staticExternalRule(rule); g != nil {
+				guardrailRegistry[rule.Name] = g
 			}
 		}
 
@@ -356,25 +355,7 @@ func main() {
 			case "data-leakage-prevention":
 				return leakage.New(cfg)
 			}
-			if futureagi.IsFutureAGIConfig(cfg) {
-				return futureagi.NewForOrg(name, cfg, orgAllowPrivate, platformEvalOrigins...)
-			}
-			if webhook.IsWebhookConfig(cfg) {
-				return webhook.NewForOrg(name, cfg, orgAllowPrivate)
-			}
-			if expression.IsExpressionConfig(cfg) {
-				return expression.New(name, cfg)
-			}
-			if toolperm.IsToolPermConfig(cfg) {
-				return toolperm.New(name, cfg)
-			}
-			if mcpsec.IsMCPSecConfig(cfg) {
-				return mcpsec.New(name, cfg)
-			}
-			if external.IsExternalProviderConfig(cfg) {
-				return external.NewForOrg(name, cfg, orgAllowPrivate)
-			}
-			return nil
+			return orgConfiguredGuardrail(name, cfg, orgAllowPrivate, platformEvalOrigins)
 		}
 
 		guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
@@ -389,6 +370,7 @@ func main() {
 			"pre_guardrails", grEngine.PreCount(),
 			"post_guardrails", grEngine.PostCount(),
 			"registry_size", len(guardrailRegistry),
+			"misconfigured_action", grEngine.MisconfiguredAction(),
 		)
 	}
 
@@ -576,6 +558,8 @@ func main() {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
+		// Misconfigured checks admitted in warn mode, by the engine and the plugin.
+		grEngine.SetMetrics(metricsRegistry)
 	}
 
 	// Create OTel plugin.
@@ -690,6 +674,51 @@ func main() {
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.
 	<-shutdownDone
+}
+
+// orgConfiguredGuardrail builds an organization's check that is not a
+// built-in from the shape of its config, or returns nil when no check claims
+// it. A config that names a provider no other check claims is built as an
+// external check even when the provider is unknown, rather than being
+// silently skipped. misconfigured_action alone decides that check, not
+// fail_open: warn (the default) leaves it out of the request and reports it
+// (a log line and a count once per config change, and the
+// x-agentcc-guardrail-misconfigured response header on every request); block
+// refuses the request with guardrail_unavailable.
+func orgConfiguredGuardrail(name string, cfg map[string]interface{}, allowPrivate bool, platformEvalOrigins []string) guardrails.Guardrail {
+	if futureagi.IsFutureAGIConfig(cfg) {
+		return futureagi.NewForOrg(name, cfg, allowPrivate, platformEvalOrigins...)
+	}
+	if webhook.IsWebhookConfig(cfg) {
+		return webhook.NewForOrg(name, cfg, allowPrivate)
+	}
+	if expression.IsExpressionConfig(cfg) {
+		return expression.New(name, cfg)
+	}
+	if toolperm.IsToolPermConfig(cfg) {
+		return toolperm.New(name, cfg)
+	}
+	if mcpsec.IsMCPSecConfig(cfg) {
+		return mcpsec.New(name, cfg)
+	}
+	if external.NamesProvider(cfg) {
+		return external.NewForOrg(name, cfg, allowPrivate)
+	}
+	return nil
+}
+
+// staticExternalRule builds an operator's rule whose config names a provider,
+// once no other check has claimed the config, as an external check, or
+// returns nil when the config names none. The provider need not be known: a
+// rule whose provider is unknown is built all the same, so the engine applies
+// misconfigured_action to it (warn: left out and reported; block: refused)
+// instead of the rule being silently skipped.
+func staticExternalRule(rule config.GuardrailRuleConfig) guardrails.Guardrail {
+	if !external.NamesProvider(rule.Config) {
+		return nil
+	}
+	slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
+	return external.New(rule.Name, rule.Config)
 }
 
 // findRuleConfig extracts the Config map for a named guardrail rule.

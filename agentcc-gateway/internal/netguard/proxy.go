@@ -80,27 +80,24 @@ func proxyAddr(u *url.URL) string {
 }
 
 // checkHost refuses a request to host when host names a cloud metadata service
-// or resolves to any address not Allowed. Like DialContext, it logs what it
-// refused and leaves the address out of the error.
+// or is or resolves to any address not Allowed. Like DialContext, it logs what
+// it refused and leaves the address out of the error.
 func checkHost(ctx context.Context, host string, allowPrivate bool) error {
-	if IsMetadataHost(host) {
-		slog.Warn("refused an outbound request", "host", host, "class", Forbidden)
-		return &refusedError{&BlockedError{Class: Forbidden}}
+	if blocked, decided := literalVerdict(host, allowPrivate); decided {
+		if blocked == nil {
+			return nil
+		}
+		slog.Warn("refused an outbound request", "host", host, "ip", blocked.IP, "class", blocked.Class)
+		return &refusedError{blocked}
 	}
-	if i := strings.IndexByte(host, '%'); i >= 0 {
-		host = host[:i] // IPv6 zone
+	host = withoutZone(host)
+	addrs, err := lookupIPAddr(ctx, host)
+	if err != nil {
+		return err
 	}
 	var ips []net.IP
-	if ip := net.ParseIP(host); ip != nil {
-		ips = []net.IP{ip}
-	} else {
-		addrs, err := lookupIPAddr(ctx, host)
-		if err != nil {
-			return err
-		}
-		for _, a := range addrs {
-			ips = append(ips, a.IP)
-		}
+	for _, a := range addrs {
+		ips = append(ips, a.IP)
 	}
 	if len(ips) == 0 {
 		return &refusedError{&BlockedError{}}
@@ -112,4 +109,41 @@ func checkHost(ctx context.Context, host string, allowPrivate bool) error {
 		}
 	}
 	return nil
+}
+
+// RefusedLiteral reports whether a request to host is refused before any
+// lookup, by the policy every request through Transport is checked against
+// (checkHost): host names a cloud metadata service, or is an IP address (an
+// IPv6 zone aside) that is not Allowed. A check configured with such an
+// endpoint can never reach it, which its constructor can tell without a
+// call. A name that needs a lookup is not decided here (false): the request's
+// own check decides it when it is sent.
+func RefusedLiteral(host string, allowPrivate bool) bool {
+	blocked, decided := literalVerdict(host, allowPrivate)
+	return decided && blocked != nil
+}
+
+// literalVerdict decides host without a lookup when it can: a metadata name
+// is refused, and an IP address is allowed (nil) or refused for its class.
+// decided is false for any other name.
+func literalVerdict(host string, allowPrivate bool) (blocked *BlockedError, decided bool) {
+	if IsMetadataHost(host) {
+		return &BlockedError{Class: Forbidden}, true
+	}
+	ip := net.ParseIP(withoutZone(host))
+	if ip == nil {
+		return nil, false
+	}
+	if class := Classify(ip); !class.Allowed(allowPrivate) {
+		return &BlockedError{IP: ip, Class: class}, true
+	}
+	return nil, true
+}
+
+// withoutZone is host without an IPv6 zone ("%eth0").
+func withoutZone(host string) string {
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		return host[:i]
+	}
+	return host
 }

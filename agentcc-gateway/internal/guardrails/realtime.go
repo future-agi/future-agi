@@ -54,11 +54,11 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 		}
 		return bound, validateRealtimeRules(bound)
 	}
-	add := func(stage Stage, rule resolvedRule) {
+	add := func(stage Stage, rule resolvedRule) *models.APIError {
 		if merged != nil {
 			if ov, ok := merged.Overrides[rule.guardrail.Name()]; ok {
 				if ov.Disabled {
-					return
+					return nil
 				}
 				if ov.Action != "" {
 					rule.action = parseAction(ov.Action)
@@ -74,8 +74,15 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 		case policy.RequestPolicyStrict:
 			rule.action, rule.threshold = ActionBlock, 0
 		}
+		// A static rule whose provider is unknown, or whose own config keeps
+		// it from running, is decided before it is bound, as chat decides it.
+		if unusableCheck(rule.guardrail) {
+			_, err := p.realtimeLeftOut(rc, "", 0, rule.guardrail.Name(), rule.guardrail.Name(), rule.guardrail, rule.action)
+			return err
+		}
 		rule.mode = "sync"
 		bound.rules[stage] = append(bound.rules[stage], rule)
+		return nil
 	}
 	if p.engine != nil {
 		for _, rule := range p.engine.unresolved {
@@ -95,19 +102,25 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 			if requested == policy.RequestPolicyStrict {
 				action = ActionBlock
 			}
-			if action == ActionBlock {
-				return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
+			if _, err := p.realtimeLeftOut(rc, "", 0, rule.Name, rule.Name, nil, action); err != nil {
+				return nil, err
 			}
 		}
-		for _, rule := range p.engine.preGuardrails {
-			add(StagePre, rule)
-		}
-		for _, rule := range p.engine.postGuardrails {
-			add(StagePost, rule)
+		for stage, rules := range [2][]resolvedRule{StagePre: p.engine.preGuardrails, StagePost: p.engine.postGuardrails} {
+			for _, rule := range rules {
+				// A stand-in for an unresolved rule was decided above.
+				if isUnbuildableRule(rule.guardrail) {
+					continue
+				}
+				if err := add(Stage(stage), rule); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	if p.tenantStore != nil {
-		org := p.tenantStore.Get(rc.Metadata["org_id"])
+		orgID := rc.Metadata["org_id"]
+		org, revision := p.tenantStore.GetWithRevision(orgID)
 		if org != nil && org.Guardrails != nil {
 			for name, check := range org.Guardrails.Checks {
 				if check == nil || !check.Enabled || (p.engine != nil && p.engine.HasRule(name)) {
@@ -126,10 +139,24 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 				if requested == policy.RequestPolicyStrict {
 					action = ActionBlock
 				}
-				g := p.getGuardrail(rc.Metadata["org_id"], name, check)
-				if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
+				g := p.getGuardrail(orgID, name, check)
+				if g == nil && !p.resolvesChecks() {
+					// No guardrail plugin is installed: the stand-in plugin has
+					// nothing to build any check with, so this says nothing
+					// about the check's own config. A blocking check refuses
+					// the session, whatever misconfigured_action says.
 					if action == ActionBlock {
 						return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
+					}
+					continue
+				}
+				// A check that cannot be built, that has no usable stage, whose
+				// provider is unknown or whose own config keeps it from running
+				// is decided before it is bound, as chat decides it.
+				noStage := g == nil || (g.Stage() != StagePre && g.Stage() != StagePost)
+				if noStage || unusableCheck(g) {
+					if _, err := p.realtimeLeftOut(rc, orgID, revision, name, name, g, action); err != nil {
+						return nil, err
 					}
 					continue
 				}
@@ -137,7 +164,9 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 				if org.Guardrails.TimeoutMs > 0 {
 					timeout = time.Duration(org.Guardrails.TimeoutMs) * time.Millisecond
 				}
-				add(g.Stage(), resolvedRule{guardrail: g, action: parseAction(check.Action), threshold: check.ConfidenceThreshold, timeout: timeout})
+				if err := add(g.Stage(), resolvedRule{guardrail: g, action: parseAction(check.Action), threshold: check.ConfidenceThreshold, timeout: timeout}); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -172,7 +201,7 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 		return nil
 	}
 	orgID := rc.Metadata["org_id"]
-	org := p.tenantStore.Get(orgID)
+	org, revision := p.tenantStore.GetWithRevision(orgID)
 	if org == nil || org.Guardrails == nil {
 		return nil
 	}
@@ -196,8 +225,22 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 				continue
 			}
 			g := p.getKeyPolicyGuardrail(orgID, name, keyPolicyCacheKey(name, pol.ID, check), check)
-			if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
+			if g == nil && !p.resolvesChecks() {
+				// No guardrail plugin is installed (see BindRealtime): the
+				// blocking check refuses the session.
 				return realtimeUnsupported("configured guardrail implementation or stage is unavailable")
+			}
+			// A check that cannot be built, that has no usable stage, whose
+			// config or threshold cannot be used, whose provider is unknown
+			// or whose own config keeps it from running is decided before it
+			// is bound, as chat decides it. (One for a direction the session
+			// cannot read is left out below, as any.)
+			noStage := g == nil || (g.Stage() != StagePre && g.Stage() != StagePost)
+			if noStage || (unusableCheck(g) && readable[g.Stage()]) {
+				if _, err := p.realtimeLeftOut(rc, orgID, revision, name, keyPolicySkipKey(pol.ID, name), g, action); err != nil {
+					return err
+				}
+				continue
 			}
 			if !readable[g.Stage()] {
 				continue
@@ -208,6 +251,47 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 		}
 	}
 	return nil
+}
+
+// resolvesChecks reports whether the plugin has anything to build a check
+// with: a registry or a factory. The speech handler's stand-in for a missing
+// guardrail plugin has neither.
+func (p *GuardrailPlugin) resolvesChecks() bool {
+	return p.registry != nil || p.dynamicFactory != nil
+}
+
+// realtimeLeftOut decides, before a speech session binds it, a check that can
+// never run: g is nil (no implementation), has no usable stage, or is one
+// unusableCheck knows never runs (an unknown provider, a stand-in, a check
+// whose own config keeps it from running). It reports whether the check is
+// left out of the session and
+// the refusal, if any. As on chat, the gateway's misconfigured_action alone
+// decides, not fail_open. Warn leaves it out: it is reported once per revision
+// of the org's config (key names it in the report memory; a static rule has
+// orgID "" and revision 0) and counted in the request's
+// MisconfiguredMetadataKey, which the upgrade response carries. Block refuses
+// the session when the check's action is block; a check whose action is warn
+// or log is left out all the same, reported (on a relay it could only write a
+// log line, while binding it would install the hold filter).
+func (p *GuardrailPlugin) realtimeLeftOut(rc *models.RequestContext, orgID string, revision uint64, name, key string, g Guardrail, action Action) (bool, *models.APIError) {
+	unknown := g != nil && hasUnknownProvider(g)
+	if g != nil && !unusableCheck(g) && (g.Stage() == StagePre || g.Stage() == StagePost) {
+		return false, nil
+	}
+	if p.misconfigured.blocks() {
+		if action == ActionBlock {
+			return true, realtimeUnsupported("configured guardrail implementation or stage is unavailable")
+		}
+		p.misconfigured.reportSkippedAs(orgID, name, key, revision)
+		return true, nil
+	}
+	if unknown {
+		p.misconfigured.skipUnknownProviderAs(orgID, name, key, revision)
+	} else {
+		p.misconfigured.reportSkippedAs(orgID, name, key, revision)
+	}
+	markMisconfigured(rc, 1)
+	return true, nil
 }
 
 // validateRealtimeRules refuses a session whose blocking checks could not

@@ -228,7 +228,10 @@ func TestGuardrailIntegrationR2ConfigPushAcrossRoutes(t *testing.T) {
 				failOpen                          bool
 				status                            int
 			}{
-				{"invalid-closed", "enforce", "block", "sequential", "a", false, 503},
+				// Invalid config can never run: on Enforce the default
+				// misconfigured_action warn leaves the check out, whatever
+				// fail_open says, and records no outcome for it.
+				{"invalid-closed", "enforce", "block", "sequential", "a", false, 200},
 				{"invalid-open", "enforce", "block", "parallel", "a", true, 200},
 				{"invalid-monitor", "monitor", "block", "parallel", "a", false, 200},
 				{"invalid-warn", "enforce", "warn", "sequential", "a", false, 200},
@@ -269,7 +272,9 @@ func TestGuardrailIntegrationR2ConfigPushAcrossRoutes(t *testing.T) {
 					}
 					t.Logf("route=%s key=%s mode=%s action=%s enabled=%v active=present scope=key priority=2 stage=pre timeout_ms=1000", rt.path, tc.key, tc.mode, tc.action, policy.Checks[name].Enabled)
 					routeR2AssertWire(t, delta, tc.status, w, rt.upstream, expected)
-					if strings.HasPrefix(tc.name, "invalid-") {
+					if strings.HasPrefix(tc.name, "invalid-") && tc.mode == "enforce" {
+						integrationR2AssertUnattributed(t, audit)
+					} else if strings.HasPrefix(tc.name, "invalid-") {
 						outcome := "logged"
 						if tc.action == "warn" {
 							outcome = "warned"

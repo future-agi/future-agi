@@ -47,7 +47,12 @@ func newAporiaAdapter(cfg map[string]interface{}) *aporiaAdapter {
 	}
 }
 
+// buildRequest appends the project's validation path to the endpoint, so an
+// endpoint with a fragment is refused (see refuseFragment).
 func (a *aporiaAdapter) buildRequest(ctx context.Context, text string) (*http.Request, error) {
+	if err := refuseFragment(a.endpoint); err != nil {
+		return nil, err
+	}
 	url := fmt.Sprintf("%s/%s/validate", strings.TrimRight(a.endpoint, "/"), a.projectID)
 	payload := aporiaRequest{
 		Messages: []aporiaMessage{

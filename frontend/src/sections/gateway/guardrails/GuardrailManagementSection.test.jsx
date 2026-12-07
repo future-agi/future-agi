@@ -67,7 +67,7 @@ describe("GuardrailManagementSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("lists guardrail-triggered requests with a query the API contract accepts", async () => {
+  it("lists guardrail-triggered and skipped-check requests", async () => {
     mockParams = { tab: "logs" };
     const get = vi.spyOn(axiosInstance, "get").mockResolvedValue({
       data: {
@@ -97,12 +97,20 @@ describe("GuardrailManagementSection", () => {
 
     expect(await screen.findByText("gpt-4o-mini")).toBeInTheDocument();
     const [url] = get.mock.calls[0];
-    expect(url).toContain("guardrail_triggered=true");
+    // Triggered guardrails and requests with a check the gateway skipped.
+    const sent = new URL(url, "http://localhost");
+    expect(sent.searchParams.getAll("guardrail_activity")).toEqual(["true"]);
     // Outside production builds the axios contract guard rejects undeclared
-    // query params before the request is sent, so the tab stayed empty.
-    expect(
-      validateContractedRequestConfig({ url, method: "get" }),
-    ).toMatchObject({ ok: true });
+    // query params before the request is sent, which left the tab empty. The
+    // exact URL the tab sends, guardrail_activity included, must pass the
+    // contract generated from the backend's request-log query serializer.
+    const verdict = validateContractedRequestConfig({
+      url: `${sent.pathname}${sent.search}`,
+      method: "get",
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.skipped).toBeUndefined();
+    expect(verdict.endpoint).toBeDefined();
   });
 
   it("derives the overview type label from the guardrail name", () => {
@@ -213,6 +221,23 @@ describe("GuardrailManagementSection", () => {
     await runPlayground({ status_code: 200, blocked: false, warned: true });
 
     expect(await screen.findByText("WARNING (200)")).toBeInTheDocument();
+  });
+
+  it("shows a request with only skipped checks as skipped, not as passing", async () => {
+    await runPlayground({
+      status_code: 200,
+      blocked: false,
+      warned: false,
+      skipped: 1,
+    });
+
+    expect(await screen.findByText("SKIPPED (200)")).toBeInTheDocument();
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Request passed all guardrails and completed successfully.",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the real status code in the Recent Tests history", async () => {

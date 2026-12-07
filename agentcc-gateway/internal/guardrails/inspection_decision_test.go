@@ -119,8 +119,10 @@ func TestSelectedOutputUsesReaderNotCreatorAndRechecksCurrentPolicy(t *testing.T
 		t.Fatalf("reader output not inspected: %v calls=%d", err, g.calls)
 	}
 	// A later read resolves the reader's changed policy, not a creator or prior
-	// read verdict. The unavailable checker follows ordinary fail-closed rules.
-	pol.Checks = map[string]*tenant.GuardrailCheck{"missing-check": {Enabled: true, Action: "block"}}
+	// read verdict. The unavailable checker (config that does not decode) is
+	// decided by misconfigured_action alone: block refuses it.
+	p.misconfigured = newMisconfiguredPolicy(MisconfiguredBlock)
+	pol.Checks = map[string]*tenant.GuardrailCheck{"missing-check": {Enabled: true, Action: "block", ConfigurationError: "invalid_config"}}
 	p.tenantStore.Set("org", &tenant.OrgConfig{Guardrails: cfg})
 	rc := keyTestContext("reader")
 	defer rc.Release()
@@ -192,12 +194,16 @@ func TestSelectedOutputRevisionPreservesCompletedInputInvocation(t *testing.T) {
 			// fail-open snapshot. A subsequent POST resolution must not erase
 			// that completed decision when the tenant config is replaced.
 			pol := keyTestPolicy("selected", "enforce", "block", false)
+			// An outage: an unavailable PRE check that fail_open governs (a
+			// check that can never run as configured is decided by
+			// misconfigured_action alone).
+			outage := &mockGuardrail{name: "secret", stage: StagePre, result: ExecutionFailure("synthetic provider unavailable")}
 			output := &runtimeAdmissionCheck{name: "output", stage: StagePost}
 			if withOutputCheck {
 				pol.Checks["output"] = &tenant.GuardrailCheck{Enabled: true, Action: "block"}
 			}
 			cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}
-			p := keyTestPlugin(cfg, map[string]Guardrail{"output": output})
+			p := keyTestPlugin(cfg, map[string]Guardrail{"secret": outage, "output": output})
 			rc := keyTestContext("key-a")
 			defer rc.Release()
 			providers := 0
@@ -241,6 +247,8 @@ func TestSelectedStoredOutputRevisionRechecksSameReceipt(t *testing.T) {
 	pol := keyTestPolicy("reader-current", "enforce", "block", false)
 	cfg := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}
 	p := keyTestPlugin(cfg, map[string]Guardrail{"secret": g})
+	// Block mode refuses the changed check, which can never run.
+	p.misconfigured = newMisconfiguredPolicy(MisconfiguredBlock)
 	rc := storedInspectionContext(false, true)
 	defer rc.Release()
 	if err := p.AdmitSelectedOutput(context.Background(), rc); err != nil || g.calls != 1 || rc.Inspection.ReleaseError() != nil {

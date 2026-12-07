@@ -67,21 +67,91 @@ func TestRealtimeChecksOwnTheirInputs(t *testing.T) {
 	}
 }
 
+// A blocking check with no implementation, or whose provider is unknown, is
+// decided before a speech session binds it, as chat decides it: under
+// misconfigured_action block the session is refused; under warn (the
+// default) the check is left out, nothing is bound for it, and the request
+// is flagged for the upgrade response. A key policy's check included.
 func TestRealtimeMissingBlockingImplementation(t *testing.T) {
-	for _, source := range []string{"static", "managed"} {
-		t.Run(source, func(t *testing.T) {
-			cfg := config.GuardrailsConfig{Rules: []config.GuardrailRuleConfig{{Name: "missing", Stage: "post", Action: "block"}}}
+	for _, source := range []string{"static", "static-stage", "static-provider", "managed", "managed-provider", "key-policy"} {
+		for _, action := range []string{MisconfiguredWarn, MisconfiguredBlock} {
+			t.Run(source+"/"+action, func(t *testing.T) {
+				cfg := config.GuardrailsConfig{MisconfiguredAction: action}
+				registry := map[string]Guardrail{}
+				store := tenant.NewStore()
+				gcfg := &tenant.GuardrailConfig{}
+				switch source {
+				case "static":
+					cfg.Rules = []config.GuardrailRuleConfig{{Name: "missing", Stage: "post", Action: "block"}}
+				case "static-stage":
+					registry["missing"] = realtimeTestCheck{"missing", func(context.Context, *CheckInput) *CheckResult { return &CheckResult{Pass: true} }}
+					cfg.Rules = []config.GuardrailRuleConfig{{Name: "missing", Stage: "synthetic-stage", Action: "block"}}
+				case "static-provider":
+					registry["missing"] = unknownProviderStub{name: "missing"}
+					cfg.Rules = []config.GuardrailRuleConfig{{Name: "missing", Stage: "pre", Action: "block"}}
+				case "managed":
+					gcfg.Checks = map[string]*tenant.GuardrailCheck{"missing": {Enabled: true, Action: "block"}}
+				case "managed-provider":
+					registry["missing"] = unknownProviderStub{name: "missing"}
+					gcfg.Checks = map[string]*tenant.GuardrailCheck{"missing": {Enabled: true, Action: "block"}}
+				case "key-policy":
+					gcfg.KeyPolicies = []*tenant.KeyGuardrailPolicy{{
+						ID: "pol", Name: "pol", Mode: "enforce", KeyIDs: []string{"key_a"},
+						Checks: map[string]*tenant.GuardrailCheck{"missing": {Enabled: true, Action: "block", ConfidenceThreshold: 0.5}},
+					}}
+				}
+				store.Set("org", &tenant.OrgConfig{Guardrails: gcfg})
+				engine := NewEngine(cfg, registry)
+				plugin := NewPlugin(engine, registry, nil, nil, store)
+				rc := models.AcquireRequestContext()
+				defer rc.Release()
+				rc.Metadata["org_id"] = "org"
+				rc.Metadata["auth_key_id"] = "key_a"
+				bound, err := plugin.BindRealtime(rc, RealtimeTextBoth)
+				if action == MisconfiguredBlock {
+					if err == nil || err.Code != "realtime_guardrail_unsupported" {
+						t.Fatalf("block mode must refuse, got %v", err)
+					}
+					if rc.Metadata[MisconfiguredMetadataKey] != "" {
+						t.Fatalf("a refused session was flagged: %q", rc.Metadata[MisconfiguredMetadataKey])
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("warn mode must leave the check out, got %v", err)
+				}
+				if bound.Has(StagePre) || bound.Has(StagePost) {
+					t.Fatal("a check that can never run was bound and installs the hold filter")
+				}
+				if rc.Metadata[MisconfiguredMetadataKey] != "1" {
+					t.Fatalf("misconfigured flag = %q, want 1", rc.Metadata[MisconfiguredMetadataKey])
+				}
+			})
+		}
+	}
+}
+
+// Under warn, a speech session's left-out check whose action is warn or log
+// is left out too, so it installs no hold filter; under block it is left out
+// and reported, and the session goes on.
+func TestRealtimeNonBlockingCheckThatCannotRunIsNotBound(t *testing.T) {
+	for _, action := range []string{MisconfiguredWarn, MisconfiguredBlock} {
+		t.Run(action, func(t *testing.T) {
+			registry := map[string]Guardrail{"missing": unknownProviderStub{name: "missing"}}
 			store := tenant.NewStore()
-			if source == "managed" {
-				cfg.Rules = nil
-				store.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{"missing": {Enabled: true, Action: "block"}}}})
-			}
-			plugin := NewPlugin(NewEngine(cfg, nil), nil, nil, nil, store)
+			store.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
+				"missing": {Enabled: true, Action: "warn"},
+			}}})
+			plugin := NewPlugin(NewEngine(config.GuardrailsConfig{MisconfiguredAction: action}, registry), registry, nil, nil, store)
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
 			rc.Metadata["org_id"] = "org"
-			if _, err := plugin.BindRealtime(rc, RealtimeTextBoth); err == nil || err.Code != "realtime_guardrail_unsupported" {
-				t.Fatalf("missing implementation must refuse, got %v", err)
+			bound, err := plugin.BindRealtime(rc, RealtimeTextBoth)
+			if err != nil {
+				t.Fatalf("a check whose action does not block refused the session: %v", err)
+			}
+			if bound.Has(StagePre) || bound.Has(StagePost) {
+				t.Fatal("a check that can never run was bound and installs the hold filter")
 			}
 		})
 	}

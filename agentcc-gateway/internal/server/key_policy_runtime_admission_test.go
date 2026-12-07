@@ -194,23 +194,21 @@ func TestKeyPolicyRuntimeUnavailableHTTP(t *testing.T) {
 							cfg := &tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(name, mode, "block", enabled, map[string]interface{}{})}}
 							srv, audit := runtimePolicyServer(t, upstream.URL, cfg, nil)
 							w := runtimePolicySend(srv, guardedRoutes[0], stream, "a")
-							blocked := enabled && mode == "enforce" && !failOpen
+							// A check with no implementation can never run: on
+							// Enforce the default misconfigured_action warn leaves
+							// it out, whatever fail_open says, records no outcome
+							// for it and flags the response.
+							leftOut := enabled && mode == "enforce"
 							wantStatus, wantCalls := 200, 1
-							if blocked {
-								wantStatus, wantCalls = 503, 0
-							}
 							if w.Code != wantStatus || up.served() != wantCalls {
 								t.Fatalf("status=%d calls=%d; want %d/%d", w.Code, up.served(), wantStatus, wantCalls)
 							}
-							if blocked && !strings.Contains(w.Body.String(), "guardrail_unavailable") {
-								t.Fatal("missing unavailable error")
-							}
-							if enabled {
-								outcome := "logged"
-								if blocked {
-									outcome = "blocked"
+							if leftOut {
+								if results, _ := audit.snapshot(); len(results) != 0 || w.Header().Get("x-agentcc-guardrail-misconfigured") != "1" {
+									t.Fatalf("results=%+v header=%q, want none and 1", results, w.Header().Get("x-agentcc-guardrail-misconfigured"))
 								}
-								assertRuntimeAttribution(t, audit, outcome, mode)
+							} else if enabled {
+								assertRuntimeAttribution(t, audit, "logged", mode)
 							} else if results, _ := audit.snapshot(); len(results) != 0 {
 								t.Fatalf("disabled check recorded results: %+v", results)
 							}

@@ -28,7 +28,11 @@ def _run_playground(auth_client, status_code, headers):
             format="json",
         )
     assert response.status_code == status.HTTP_200_OK, response.json()
-    result = response.json()["result"]
+    return response.json()["result"]
+
+
+def _outcome(auth_client, status_code, headers):
+    result = _run_playground(auth_client, status_code, headers)
     return result["blocked"], result["warned"]
 
 
@@ -56,4 +60,27 @@ class TestPlaygroundOutcome:
     def test_reports_blocked_and_warned(
         self, auth_client, status_code, headers, expected
     ):
-        assert _run_playground(auth_client, status_code, headers) == expected
+        assert _outcome(auth_client, status_code, headers) == expected
+
+    # The gateway's x-agentcc-guardrail-misconfigured header counts the checks
+    # it left out because they cannot run as configured. A request with only
+    # such checks is not a pass: the playground reports them as skipped.
+    @pytest.mark.parametrize(
+        ("status_code", "headers", "skipped", "warned"),
+        [
+            (200, {"x-agentcc-guardrail-misconfigured": "2"}, 2, False),
+            (200, {"X-Agentcc-Guardrail-Misconfigured": "1"}, 1, False),
+            (200, {"x-agentcc-guardrail-misconfigured": "1", **TRIGGERED}, 1, True),
+            (403, {"x-agentcc-guardrail-misconfigured": "1"}, 1, False),
+            (200, {}, 0, False),
+            (200, {"x-agentcc-guardrail-misconfigured": "not-a-number"}, 0, False),
+            (200, {"x-agentcc-guardrail-misconfigured": "-3"}, 0, False),
+        ],
+    )
+    def test_reports_skipped_checks(
+        self, auth_client, status_code, headers, skipped, warned
+    ):
+        result = _run_playground(auth_client, status_code, headers)
+        assert result["skipped"] == skipped
+        assert result["warned"] is warned
+        assert result["blocked"] is (status_code == 403)

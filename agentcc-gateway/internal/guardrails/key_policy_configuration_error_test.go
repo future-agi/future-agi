@@ -26,55 +26,68 @@ func configurationErrorPolicy(t *testing.T) *tenant.KeyGuardrailPolicy {
 	return &policy
 }
 
+// A check whose config did not decode can never run. On Enforce,
+// misconfigured_action alone decides it, whatever fail_open says: warn leaves
+// it out and flags the request; block refuses the request when its action is
+// block and records the unavailable outcome otherwise. A Monitor policy
+// records it in either mode. It is never run, and its valid sibling still is.
 func TestKeyPolicyConfigurationErrorUsesUnavailableEnvelope(t *testing.T) {
-	for _, mode := range []string{"enforce", "monitor"} {
-		for _, failOpen := range []bool{false, true} {
-			for _, action := range []string{"block", "warn", "log"} {
-				for _, pipelineMode := range []string{"parallel", "sequential"} {
-					t.Run(fmt.Sprintf("%s/open=%v/%s/%s", mode, failOpen, action, pipelineMode), func(t *testing.T) {
-						policy := configurationErrorPolicy(t)
-						policy.Mode = mode
-						policy.Checks["secret"].Action = action
-						policy.Checks["secret"].ConfidenceThreshold = 1
-						invalid := &runtimeAdmissionCheck{name: "secret", stage: StagePre}
-						sibling := &runtimeAdmissionCheck{name: "sibling", stage: StagePre}
-						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"secret": invalid, "sibling": sibling})
-						p.dynamicFactory = func(name string, cfg map[string]interface{}) Guardrail {
-							if name == "secret" {
-								t.Error("attempted to construct a check marked invalid")
+	for _, misconfigured := range []string{MisconfiguredWarn, MisconfiguredBlock} {
+		for _, mode := range []string{"enforce", "monitor"} {
+			for _, failOpen := range []bool{false, true} {
+				for _, action := range []string{"block", "warn", "log"} {
+					for _, pipelineMode := range []string{"parallel", "sequential"} {
+						t.Run(fmt.Sprintf("%s/%s/open=%v/%s/%s", misconfigured, mode, failOpen, action, pipelineMode), func(t *testing.T) {
+							policy := configurationErrorPolicy(t)
+							policy.Mode = mode
+							policy.Checks["secret"].Action = action
+							policy.Checks["secret"].ConfidenceThreshold = 1
+							invalid := &runtimeAdmissionCheck{name: "secret", stage: StagePre}
+							sibling := &runtimeAdmissionCheck{name: "sibling", stage: StagePre}
+							p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"secret": invalid, "sibling": sibling})
+							p.misconfigured = newMisconfiguredPolicy(misconfigured)
+							p.dynamicFactory = func(name string, cfg map[string]interface{}) Guardrail {
+								if name == "secret" {
+									t.Error("attempted to construct a check marked invalid")
+								}
+								return nil // exercise static fallback without discarding the marker
 							}
-							return nil // exercise static fallback without discarding the marker
-						}
-						rc := keyTestContext("key-a")
-						defer rc.Release()
-						res := p.ProcessRequest(context.Background(), rc)
-						blocked := mode == "enforce" && action == "block" && !failOpen
-						if blocked {
-							if res.Error == nil || res.Error.Code != "guardrail_unavailable" || res.Error.Status != 503 {
-								t.Errorf("expected unavailable refusal, got %+v", res)
+							rc := keyTestContext("key-a")
+							defer rc.Release()
+							res := p.ProcessRequest(context.Background(), rc)
+							enforce := mode == "enforce"
+							leftOut := enforce && misconfigured == MisconfiguredWarn
+							blocked := enforce && misconfigured == MisconfiguredBlock && action == "block"
+							if blocked {
+								if res.Error == nil || res.Error.Code != "guardrail_unavailable" || res.Error.Status != 503 {
+									t.Errorf("expected unavailable refusal, got %+v", res)
+								}
+							} else if res.Action != pipeline.Continue {
+								t.Errorf("nonblocking control refused: %+v", res)
 							}
-						} else if res.Action != pipeline.Continue {
-							t.Errorf("nonblocking control refused: %+v", res)
-						}
-						if invalid.calls != 0 {
-							t.Error("invalid configuration executed as a passing check")
-						}
-						if !blocked && sibling.calls != 1 {
-							t.Errorf("valid sibling lost: calls=%d", sibling.calls)
-						}
-						found := false
-						for _, result := range rc.GuardrailResults {
-							if result.Name == "secret" {
-								found = true
-								if !strings.Contains(result.Message, "unavailable") {
-									t.Errorf("invalid check did not record execution failure: %+v", result)
+							if invalid.calls != 0 {
+								t.Error("invalid configuration executed as a passing check")
+							}
+							if !blocked && sibling.calls != 1 {
+								t.Errorf("valid sibling lost: calls=%d", sibling.calls)
+							}
+							if flag := rc.Metadata[MisconfiguredMetadataKey]; leftOut != (flag == "1") {
+								t.Errorf("misconfigured flag = %q, left out = %v", flag, leftOut)
+							}
+							found := false
+							for _, result := range rc.GuardrailResults {
+								if result.Name == "secret" {
+									found = true
+									if !strings.Contains(result.Message, "unavailable") {
+										t.Errorf("invalid check did not record execution failure: %+v", result)
+									}
 								}
 							}
-						}
-						if !found {
-							t.Error("missing invalid check attribution")
-						}
-					})
+							if found == leftOut {
+								t.Errorf("invalid check attribution = %v, want %v", found, !leftOut)
+							}
+						})
+					}
 				}
 			}
 		}

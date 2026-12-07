@@ -1680,12 +1680,12 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 	}
 
 	if err := h.processTextInspection(ctx, rc, "chat.completions", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
 	if rc.Response == nil {
-		models.WriteError(w, models.ErrInternal("no response from provider"))
+		writePipelineError(w, rc, models.ErrInternal("no response from provider"))
 		return
 	}
 
@@ -1746,12 +1746,12 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 	}
 
 	if err := h.processTextInspection(ctx, rc, "chat.completions", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
 	if rc.Response == nil {
-		models.WriteError(w, models.ErrInternal("no response from provider"))
+		writePipelineError(w, rc, models.ErrInternal("no response from provider"))
 		return
 	}
 
@@ -1908,12 +1908,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	// Run pre-plugins before opening the upstream stream.
 	if err := h.processTextInspection(ctx, rc, "chat.completions", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		// Short-circuited (e.g., cache hit) - return as JSON even if stream was requested.
+		setMisconfiguredHeader(w, rc, 0)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(rc.Response)
@@ -1921,12 +1922,16 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 
 	if chunks == nil {
-		models.WriteError(w, models.ErrInternal("no stream from provider"))
+		writePipelineError(w, rc, models.ErrInternal("no stream from provider"))
 		return
 	}
 
 	// Set Prism headers after pre-plugins have run but before the streaming body starts.
 	h.setAgentccHeadersForProvider(w, rc, servingProvider)
+	// The post stage runs after these headers go out: add the checks it will
+	// leave out, known before the response, to the misconfigured count now.
+	// The stream's terminal metadata carries the count it actually recorded.
+	setMisconfiguredHeader(w, rc, h.pendingMisconfigured(rc))
 	sseWriter.WriteHeaders()
 
 	// Create a cancellable context for stream guardrail checks.
@@ -2219,6 +2224,40 @@ func (h *Handlers) setAgentccHeaders(w http.ResponseWriter, rc *models.RequestCo
 	h.setAgentccHeadersForProvider(w, rc, provider)
 }
 
+// setMisconfiguredHeader sets x-agentcc-guardrail-misconfigured to the number
+// of checks left out of the request because they can never run
+// (misconfigured_action warn): the ones the request's metadata counts, plus
+// pending, the ones a stage that has not run yet will leave out. It is set on
+// any response the request gets, an error included. Callers cannot set the
+// count: guardrail_ metadata keys are reserved.
+func setMisconfiguredHeader(w http.ResponseWriter, rc *models.RequestContext, pending int) {
+	n, _ := strconv.Atoi(rc.Metadata[guardrails.MisconfiguredMetadataKey])
+	if n+pending > 0 {
+		w.Header().Set("x-agentcc-guardrail-misconfigured", strconv.Itoa(n+pending))
+	}
+}
+
+// writePipelineError writes err, returned by the request pipeline, as the
+// response, with the misconfigured-check count the request carries.
+func writePipelineError(w http.ResponseWriter, rc *models.RequestContext, err error) {
+	setMisconfiguredHeader(w, rc, 0)
+	models.WriteErrorFromError(w, err)
+}
+
+// pendingMisconfigured is the number of checks the response stage will leave
+// out of rc because they can never run, for a response whose headers go out
+// before that stage runs (a stream).
+func (h *Handlers) pendingMisconfigured(rc *models.RequestContext) int {
+	if h.engine == nil {
+		return 0
+	}
+	plugin, ok := h.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin)
+	if !ok {
+		return 0
+	}
+	return plugin.PendingMisconfigured(rc)
+}
+
 // Chat retries can switch between base and org instances with the same ID.
 // Pass the successful instance rather than reconstructing it from routing metadata.
 func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
@@ -2253,6 +2292,7 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 	if rc.Flags.GuardrailTriggered {
 		w.Header().Set("x-agentcc-guardrail-triggered", "true")
 	}
+	setMisconfiguredHeader(w, rc, 0)
 	if rc.Flags.FallbackUsed {
 		w.Header().Set("x-agentcc-fallback-used", "true")
 	}
@@ -2518,6 +2558,12 @@ func isBlockedMetadataKey(key string) bool {
 		return true
 	case "provider_locked", "provider_lock_target":
 		// Lock results belong to the server; provider_lock remains a caller request.
+		return true
+	case "input_characters":
+		// The characters a speech or embedContent call is priced by. Only the
+		// handler sets it, once the call has an answer to bill: a caller's own
+		// count would price a call that failed or was answered with the
+		// gateway's 502.
 		return true
 	}
 	return false

@@ -122,6 +122,19 @@ logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
+# The gateway's count of guardrail checks it left out of a request because
+# they can never run as configured (misconfigured_action warn).
+MISCONFIGURED_HEADER = "x-agentcc-guardrail-misconfigured"
+
+
+def _skipped_count(value):
+    """The non-negative count a misconfigured header carries, 0 if unreadable."""
+    try:
+        return max(int(str(value).strip()), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 # What update-provider answers when the request keeps part of the saved
 # credentials (no key sent, or only part of the AWS keys) and they cannot be
 # decrypted, so nothing can be kept or merged.
@@ -1471,12 +1484,15 @@ class AgentccGatewayViewSet(ViewSet):
             # Extract guardrail info from response
             guardrail_info = {}
             triggered = False
+            skipped = 0
             for key, val in headers.items():
                 lk = key.lower()
                 if "guardrail" in lk or "x-agentcc" in lk:
                     guardrail_info[key] = val
                 if lk == "x-agentcc-guardrail-triggered":
                     triggered = str(val).lower() == "true"
+                if lk == MISCONFIGURED_HEADER:
+                    skipped = _skipped_count(val)
             blocked = status_code in (403, 446)
 
             return self._gm.success_response(
@@ -1490,6 +1506,9 @@ class AgentccGatewayViewSet(ViewSet):
                     # guardrail-triggered header; 246 is the legacy warn code.
                     "warned": status_code == 246
                     or (triggered and not blocked and status_code < 400),
+                    # Checks the gateway left out because they can never run
+                    # as configured: the request did not pass them.
+                    "skipped": skipped,
                 }
             )
         except GatewayClientError as e:

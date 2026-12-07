@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -56,8 +57,11 @@ func newBedrockAdapter(cfg map[string]interface{}) *bedrockAdapter {
 }
 
 func (a *bedrockAdapter) buildRequest(ctx context.Context, text string) (*http.Request, error) {
-	url := fmt.Sprintf("%s/guardrail/%s/version/%s/apply",
-		strings.TrimRight(a.endpoint, "/"), a.guardrailID, a.guardrailVersion)
+	// The guardrail id and version are path segments: escaped, a "/", "%",
+	// "?" or "#" in either stays inside its segment instead of changing the
+	// path, query or fragment, or making the URL unparsable on every call.
+	applyURL := fmt.Sprintf("%s/guardrail/%s/version/%s/apply",
+		strings.TrimRight(a.endpoint, "/"), url.PathEscape(a.guardrailID), url.PathEscape(a.guardrailVersion))
 
 	payload := bedrockRequest{
 		Source: "INPUT",
@@ -78,7 +82,7 @@ func (a *bedrockAdapter) buildRequest(ctx context.Context, text string) (*http.R
 		headers["X-Aws-Secret-Key"] = a.secretKey
 	}
 
-	return makeJSONRequest(ctx, url, payload, headers)
+	return makeJSONRequest(ctx, applyURL, payload, headers)
 }
 
 func (a *bedrockAdapter) parseResponse(body []byte) *guardrails.CheckResult {

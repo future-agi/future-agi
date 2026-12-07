@@ -19,6 +19,13 @@ type Store struct {
 	configHash map[string][32]byte // SHA-256 of serialized config per org
 	onChange   func(orgID string)  // optional callback fired when an org config changes
 
+	// revisions numbers each org's config: a new number, from lastRevision,
+	// whenever Set, LoadBulk or a changing MergeBulk stores one, so a number
+	// is never reused, even for a config that reverts to an earlier one.
+	// Guarded by mu, like configs.
+	revisions    map[string]uint64
+	lastRevision uint64
+
 	// redactors caches the per-org privacy.Redactor built from configs.
 	// It lives here rather than in the plugins that use it so that every
 	// path which changes a config also drops the stale redactor — a missed
@@ -37,7 +44,28 @@ func NewStore() *Store {
 		configs:    make(map[string]*OrgConfig),
 		configHash: make(map[string][32]byte),
 		redactors:  make(map[string]*privacy.Redactor),
+		revisions:  make(map[string]uint64),
 	}
+}
+
+// nextRevision gives orgID's config a new revision number. Called with mu held.
+func (s *Store) nextRevision(orgID string) {
+	if s.revisions == nil {
+		s.revisions = make(map[string]uint64)
+	}
+	s.lastRevision++
+	s.revisions[orgID] = s.lastRevision
+}
+
+// GetWithRevision returns the org config for the given org ID, or nil if not
+// found, with its revision number: a number that changes whenever the org's
+// stored config changes and is never reused, read under the same lock. It
+// reads no config content, so callers can tell configs apart without
+// serializing them.
+func (s *Store) GetWithRevision(orgID string) (*OrgConfig, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.configs[orgID], s.revisions[orgID]
 }
 
 // SetOnChange registers a callback that is invoked (outside the lock) for
@@ -62,6 +90,7 @@ func (s *Store) Set(orgID string, cfg *OrgConfig) {
 	s.mu.Lock()
 	s.configs[orgID] = cfg
 	s.configHash[orgID] = hashConfig(cfg)
+	s.nextRevision(orgID)
 	delete(s.redactors, orgID)
 	s.mu.Unlock()
 }
@@ -71,6 +100,7 @@ func (s *Store) Delete(orgID string) {
 	s.mu.Lock()
 	delete(s.configs, orgID)
 	delete(s.configHash, orgID)
+	delete(s.revisions, orgID)
 	delete(s.redactors, orgID)
 	s.mu.Unlock()
 }
@@ -99,8 +129,10 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.configs = make(map[string]*OrgConfig, len(configs))
+	s.revisions = make(map[string]uint64, len(configs))
 	for k, v := range configs {
 		s.configs[k] = v
+		s.nextRevision(k)
 	}
 	// LoadBulk replaces every config and deliberately fires no onChange, so
 	// nothing downstream would otherwise learn these redactors are stale.
@@ -133,6 +165,7 @@ func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[str
 		if _, inResponse := allOrgIDs[orgID]; !inResponse {
 			delete(s.configs, orgID)
 			delete(s.configHash, orgID)
+			delete(s.revisions, orgID)
 			changed = append(changed, orgID)
 		}
 	}
@@ -143,6 +176,7 @@ func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[str
 		newHash := hashes[orgID]
 		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {
 			changed = append(changed, orgID)
+			s.nextRevision(orgID)
 		}
 		s.configs[orgID] = cfg
 		s.configHash[orgID] = newHash

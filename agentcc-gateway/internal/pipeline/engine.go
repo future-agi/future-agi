@@ -139,7 +139,11 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 			"error", rc.LoggedError(err),
 			"elapsed", providerElapsed,
 		)
-		e.RunPostPlugins(ctx, rc)
+		// The client gets err, whatever a post-plugin then reports (an output
+		// guardrail finds no output to inspect, and refuses): err stays the
+		// request's recorded error, which the request log, the trace and the
+		// metrics read as its outcome.
+		e.runPostPlugins(ctx, rc, true)
 		return err
 	}
 	rc.RecordTiming("provider", time.Since(start))
@@ -192,7 +196,18 @@ func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *mo
 // response is refused instead of sent. The error is also recorded on rc, so
 // the plugins after it, logging among them, see the request as refused. A
 // streamed response is already sent, so its caller has nothing to refuse.
+//
+// A stream the relay ended with the provider's failure
+// (rc.Flags.ProviderFailed) is run as Process runs a failed provider call:
+// the failure stays the request's recorded error (see recordPostError).
 func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return e.runPostPlugins(ctx, rc, rc.Flags.ProviderFailed)
+}
+
+// runPostPlugins is RunPostPlugins. With providerFailed, the provider call
+// has failed and its error, the one the client gets, is recorded on rc: a
+// sequential plugin's error then does not replace it (see recordPostError).
+func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, providerFailed bool) *models.APIError {
 	attachInspection(ctx, rc)
 	// Streaming handlers can invoke RunPostPlugins directly after Process returns,
 	// so reattach RequestContext here as well.
@@ -219,7 +234,7 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 				"error", result.Error.Message,
 				"request_id", rc.RequestID,
 			)
-			rc.AddError(result.Error)
+			recordPostError(rc, result.Error, providerFailed)
 			if blocked == nil {
 				blocked = result.Error
 			}
@@ -277,6 +292,21 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 		rc.RecordTiming("post_"+p.Name(), durations[i])
 	}
 	return blocked
+}
+
+// recordPostError records err, a sequential post-plugin's error, on rc, as
+// the error the request now fails with: the plugins after it, and the request
+// log, which reads rc's last error, see the request as refused. When the
+// provider call failed (providerFailed), the client gets the provider's error
+// and nothing else, so err is not recorded (the plugin's warning above still
+// names it): the provider's error stays rc's last error, and its first when
+// it was the first, which the request log (the last), the trace and the
+// audit record (the first) read as the request's outcome.
+func recordPostError(rc *models.RequestContext, err error, providerFailed bool) {
+	if providerFailed {
+		return
+	}
+	rc.AddError(err)
 }
 
 // postPriority is where p's response-side work runs among the sequential

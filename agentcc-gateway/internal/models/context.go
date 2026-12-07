@@ -93,6 +93,12 @@ type RequestContext struct {
 	// Inspection is typed, request-local policy evidence, never caller metadata.
 	Inspection *InspectionState `json:"-"`
 
+	// MisconfiguredSkips names the selected-key checks already counted on this
+	// request as left out because they can never run, so a repeated pass over
+	// the request (a re-admission, a retry) does not count one again. Gateway
+	// state only, never caller metadata.
+	MisconfiguredSkips map[string]struct{} `json:"-"`
+
 	// GuardrailInspectionOnly marks a Request projection that is not the body
 	// forwarded by the selected route (native legacy completions). Keeping Request
 	// available to other plugins does not make its remediation wire-backed.
@@ -200,6 +206,11 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// ProviderFailed marks a relayed stream the gateway ended with the
+	// provider's failure, already recorded on the request: the post-plugins
+	// then run as after a failed provider call, and a post-plugin's error
+	// does not replace that failure as the request's outcome.
+	ProviderFailed bool
 }
 
 var requestContextPool = sync.Pool{
@@ -236,6 +247,7 @@ func (rc *RequestContext) Release() {
 	rc.SelectedGuardrailRequest = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
+	rc.MisconfiguredSkips = nil
 	rc.GuardrailInspectionOnly = false
 	rc.GuardrailInputUnsupported = ""
 	rc.GuardrailOutputUnsupported = ""

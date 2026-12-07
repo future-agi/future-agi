@@ -32,7 +32,9 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 			g.message = v
 		}
 	}
-	if g.expr != "" {
+	// Parsed once, here; an empty expression, or one that does not parse,
+	// leaves parsed nil (see ConfigurationProblem).
+	if strings.TrimSpace(g.expr) != "" {
 		parsed, err := parse(g.expr)
 		if err == nil {
 			g.parsed = parsed
@@ -57,8 +59,18 @@ func (g *ExpressionGuardrail) RealtimeReady() error {
 	return err
 }
 
+// ConfigurationProblem reports whether the expression is empty or does not
+// parse (guardrails.ConfigurationProblemCheck): the check can never run, and
+// misconfigured_action decides it (warn: left out and reported by name;
+// block: refused).
+func (g *ExpressionGuardrail) ConfigurationProblem() bool { return g.parsed == nil }
+
 func (g *ExpressionGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
-	if g.parsed == nil || input == nil {
+	if g.parsed == nil {
+		// The message never quotes the expression.
+		return guardrails.ConfigurationFailure("expression is empty or does not parse")
+	}
+	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
 

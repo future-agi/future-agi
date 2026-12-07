@@ -123,8 +123,9 @@ func TestConfig1602UnavailableModes(t *testing.T) {
 		for _, mode := range []string{"enforce", "monitor"} {
 			for _, failOpen := range []bool{false, true} {
 				for _, action := range []string{"block", "warn", "log"} {
-					for _, pipelineMode := range []string{"parallel", "sequential"} {
-						t.Run(fmt.Sprintf("%s/%s/open=%v/%s/%s", name, mode, failOpen, action, pipelineMode), func(t *testing.T) {
+					for _, run := range misconfiguredRuns() {
+						pipelineMode, misconfigured := run.pipelineMode, run.misconfigured
+						t.Run(fmt.Sprintf("%s/%s/open=%v/%s/%s/%s", name, mode, failOpen, action, pipelineMode, misconfigured), func(t *testing.T) {
 							g := &config1602Check{runtimeAdmissionCheck: runtimeAdmissionCheck{name: name, stage: StagePre}}
 							if name == "prompt-injection" {
 								g.configErr = errors.New("invalid original selector")
@@ -137,12 +138,17 @@ func TestConfig1602UnavailableModes(t *testing.T) {
 								"sibling": {Enabled: true, Action: "warn"},
 							}}
 							p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{name: g, "sibling": sibling})
+							p.misconfigured = newMisconfiguredPolicy(misconfigured)
 							rc := keyTestContext("key-a")
 							defer rc.Release()
 							rc.Request.Messages[0].Content = json.RawMessage(`"Please describe the weather."`)
 							completeKeyTestContext(rc)
 							result := p.ProcessRequest(context.Background(), rc)
-							blocked := mode == "enforce" && action == "block" && !failOpen
+							// A check that can never run as configured follows
+							// misconfigured_action alone on Enforce: warn leaves it
+							// out, block refuses it (if its action is block).
+							leftOut := mode == "enforce" && misconfigured == MisconfiguredWarn
+							blocked := mode == "enforce" && action == "block" && misconfigured == MisconfiguredBlock
 							if blocked {
 								if result.Error == nil || result.Error.Code != "guardrail_unavailable" || result.Error.Status != 503 {
 									t.Fatalf("missing unavailable refusal: %+v", result)
@@ -165,8 +171,11 @@ func TestConfig1602UnavailableModes(t *testing.T) {
 									}
 								}
 							}
-							if !found {
-								t.Fatal("missing unavailable attribution")
+							if found == leftOut {
+								t.Fatalf("unavailable attribution = %v, left out = %v", found, leftOut)
+							}
+							if flag := rc.Metadata[MisconfiguredMetadataKey]; leftOut != (flag == "1") {
+								t.Fatalf("misconfigured flag = %q, left out = %v", flag, leftOut)
 							}
 						})
 					}

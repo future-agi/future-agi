@@ -767,6 +767,60 @@ type GuardrailsConfig struct {
 	DefaultTimeout time.Duration            `yaml:"default_timeout" json:"default_timeout"`
 	Rules          []GuardrailRuleConfig    `yaml:"rules" json:"rules"`
 	Streaming      StreamingGuardrailConfig `yaml:"streaming" json:"streaming"`
+
+	// MisconfiguredAction is what fail_open does with a check that can never
+	// run as configured: "warn" (the default) admits it, as fail_open admits
+	// an outage, and reports it in a log line and a counter; "block" refuses
+	// it. A problem known before any call follows this setting alone, with
+	// or without fail_open; one found only by a call (an endpoint answering
+	// 401 or 403) is refused without fail_open. An organization's
+	// fail_open follows this setting too. Covered: a Future AGI check missing
+	// its keys, eval_id or a usable base_url; an external check whose endpoint
+	// is unusable; for a provider that needs a credential, a missing one when
+	// the check calls the provider's default endpoint (no endpoint or base_url
+	// other than that default), or any other configured endpoint answering
+	// 401 or 403 (an unavailable one stays an outage); a webhook with an
+	// empty or unusable url; and a key-policy check whose config does not
+	// decode, whose implementation has no usable stage, or whose config or
+	// threshold the check rejects. A
+	// monitor policy admits such a check in either mode, and a check whose
+	// action is warn or log lets the request through: both are reported, on
+	// each request, with a count labelled reason="admitted".
+	//
+	// An organization's check, a key policy's Enforce check or a static rule
+	// whose config names a provider the gateway does not know is decided by
+	// this setting alone, with or without fail_open (the gateway's for a
+	// rule, the organization's for its checks), on chat and on speech
+	// sessions alike. "warn" leaves the check out and lets the request
+	// through: a warning log line (organization, check name, reason) and a
+	// count (reason="unknown_provider") once per change of the organization's
+	// config (any change, including disabling and re-enabling the check or
+	// reverting to an earlier config), and the
+	// x-agentcc-guardrail-misconfigured response header (the number of checks
+	// left out) on every such request: on an error response too, on a stream
+	// (with the post stage's checks counted before it runs; the terminal
+	// metadata x-agentcc-include-metadata asks for carries the count too), and
+	// on a speech session's upgrade response. "block" refuses the request with
+	// guardrail_unavailable (a speech session with realtime_guardrail_unsupported);
+	// a check whose action is warn or log still lets it through, reported. A
+	// rule in async mode is decided the same way, before the request goes on.
+	// Outages keep following fail_open. A static rule is reported once per
+	// gateway start, and does not stand in for an organization's check of the
+	// same name: that check runs (or, with no config of its own, is decided
+	// the same way).
+	//
+	// A check config with no provider, url or expression is not built. An
+	// organization's own check, or a key policy's Enforce check, that is not
+	// built this way or whose name has no implementation, and a static rule
+	// whose name has no implementation or whose stage is unknown, follow the
+	// same rule as an unknown provider: "warn" skips it (log line and count,
+	// with reason="skipped", once per change of the organization's config, or
+	// once per gateway start for a static rule; the response header on every
+	// request), "block" refuses the request with guardrail_unavailable.
+	//
+	// Counts are labelled with the reason only; the check's name, which the
+	// organization chooses, appears in the log line only, capped in length.
+	MisconfiguredAction string `yaml:"misconfigured_action" json:"misconfigured_action"`
 }
 
 // StreamingGuardrailConfig controls guardrails on streaming responses.
@@ -1304,9 +1358,10 @@ func loadDefaults() *Config {
 			MaxEntries: 10000,
 		},
 		Guardrails: GuardrailsConfig{
-			Enabled:        false,
-			FailOpen:       true,
-			DefaultTimeout: 5 * time.Second,
+			Enabled:             false,
+			FailOpen:            true,
+			MisconfiguredAction: "warn",
+			DefaultTimeout:      5 * time.Second,
 		},
 		Logging: LoggingConfig{
 			Level:  "info",
@@ -1757,6 +1812,12 @@ func (c *Config) Validate() error {
 
 	if err := c.validateOTel(); err != nil {
 		return err
+	}
+
+	switch c.Guardrails.MisconfiguredAction {
+	case "", "warn", "block":
+	default:
+		return fmt.Errorf("guardrails.misconfigured_action must be \"warn\" or \"block\", got %q", c.Guardrails.MisconfiguredAction)
 	}
 
 	return nil

@@ -19,16 +19,18 @@ func selectedPrincipal(rc *models.RequestContext) (orgID, keyID string) {
 	return rc.Metadata["org_id"], rc.Metadata["auth_key_id"]
 }
 
-func (p *GuardrailPlugin) selectedConfig(rc *models.RequestContext) (string, string, *tenant.GuardrailConfig) {
+// selectedConfigAt returns the selected principal, the org's guardrail config
+// and the revision of the stored config it was read at, read together.
+func (p *GuardrailPlugin) selectedConfigAt(rc *models.RequestContext) (string, string, *tenant.GuardrailConfig, uint64) {
 	orgID, keyID := selectedPrincipal(rc)
 	if p.tenantStore == nil || orgID == "" || keyID == "" {
-		return orgID, keyID, nil
+		return orgID, keyID, nil, 0
 	}
-	org := p.tenantStore.Get(orgID)
+	org, revision := p.tenantStore.GetWithRevision(orgID)
 	if org == nil {
-		return orgID, keyID, nil
+		return orgID, keyID, nil, revision
 	}
-	return orgID, keyID, org.Guardrails
+	return orgID, keyID, org.Guardrails, revision
 }
 
 // selectedCheckStage keeps unavailable checks applicable to the content an
@@ -111,11 +113,11 @@ func inspectionCapability(rc *models.RequestContext, stage Stage, requireComplet
 // rule, cache, observer, or accounting plugin runs here. Supported stages remain
 // required and pending until the actual projected payload has been checked.
 func (p *GuardrailPlugin) AdmitSelectedOperation(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	orgID, keyID, cfg := p.selectedConfig(rc)
+	orgID, keyID, cfg, revision := p.selectedConfigAt(rc)
 	if cfg == nil {
 		return nil
 	}
-	resolved := p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg)
+	resolved := p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg, revision)
 	if rc.Inspection == nil {
 		rc.Inspection = models.NewInspectionState(models.InspectionContract{})
 	}
@@ -124,6 +126,18 @@ func (p *GuardrailPlugin) AdmitSelectedOperation(ctx context.Context, rc *models
 			continue
 		}
 		for _, c := range entry.checks {
+			// A check that can never run and is left out (misconfigured_action
+			// warn) inspects nothing, so it requires no stage decision. It is
+			// reported and flagged here, at admission: a route that serves
+			// stored content runs no check stage after it, and a stream sends
+			// its headers before the post stage runs. The request counts it
+			// once, so the stage that runs it later does not count it again.
+			if p.leftOutKeyPolicyCheck(c.g) {
+				if notApplicable, _, _ := inspectionCapability(rc, selectedCheckStage(rc, c.g), false); !notApplicable {
+					p.leaveOutKeyPolicyCheck(rc, orgID, resolved.revision, entry.policy.ID, c)
+				}
+				continue
+			}
 			if parseAction(c.check.Action) != ActionBlock {
 				continue
 			}
@@ -149,24 +163,24 @@ func (p *GuardrailPlugin) AdmitSelectedRequest(ctx context.Context, rc *models.R
 	if err := p.AdmitSelectedOperation(ctx, rc); err != nil {
 		return err
 	}
-	orgID, _, cfg := p.selectedConfig(rc)
+	orgID, _, cfg, revision := p.selectedConfigAt(rc)
 	if cfg == nil {
 		return nil
 	}
-	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePre).Error
+	return p.runKeyPolicies(ctx, rc, orgID, cfg, revision, StagePre).Error
 }
 
 // AdmitSelectedOutput resolves current reader policy for nonbillable stored
 // reads. The same implementation runs in ProcessResponse after org/static work.
 func (p *GuardrailPlugin) AdmitSelectedOutput(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	orgID, _, cfg := p.selectedConfig(rc)
+	orgID, _, cfg, revision := p.selectedConfigAt(rc)
 	if cfg == nil {
 		return nil
 	}
 	if rc.Inspection == nil {
 		rc.Inspection = models.NewInspectionState(models.InspectionContract{})
 	}
-	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePost).Error
+	return p.runKeyPolicies(ctx, rc, orgID, cfg, revision, StagePost).Error
 }
 
 // refreshInspection is used only around successful, trusted guardrail work that

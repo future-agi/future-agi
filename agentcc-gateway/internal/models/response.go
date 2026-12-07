@@ -24,6 +24,10 @@ type ChatCompletionResponse struct {
 }
 
 func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {
+	// agentcc_metadata is the gateway's own key, on a whole response as on a
+	// chunk (see StreamChunk): one from upstream, in any case and at any
+	// depth (in a message, a choice or a provider's own field), is not kept.
+	data = withoutReservedKeys(data)
 	type Alias ChatCompletionResponse
 	var a Alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -33,6 +37,9 @@ func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {
 	extra, err := captureExtra(data, reflect.TypeFor[ChatCompletionResponse]())
 	if err != nil {
 		return err
+	}
+	if len(extra) == 0 {
+		extra = nil
 	}
 	r.Extra = extra
 	return nil
@@ -97,6 +104,9 @@ type Usage struct {
 
 // UnmarshalJSON normalizes input/output token aliases while preserving provider extras.
 func (u *Usage) UnmarshalJSON(data []byte) error {
+	// A provider's usage block is relayed with its extra counters, so it
+	// cannot carry the gateway's agentcc_metadata either.
+	data = withoutReservedKeys(data)
 	type Alias Usage
 	var a struct {
 		Alias
@@ -171,15 +181,28 @@ type StreamChunk struct {
 }
 
 func (c *StreamChunk) UnmarshalJSON(data []byte) error {
+	// agentcc_metadata is the gateway's own: its cost, latency and
+	// guardrail_misconfigured count, set only on the chunks the gateway
+	// writes itself (see buildStreamingMetadataChunk). A decoded chunk comes
+	// from upstream, which cannot supply any of it: the whole object is
+	// dropped, in any case and at any depth, so a cost an upstream writes
+	// never reaches the client that adds up the chunks' costs, nor credits.
+	data = withoutReservedKeys(data)
 	type Alias StreamChunk
 	var a Alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
 	*c = StreamChunk(a)
+	// Data that names the key but could not be cleaned (not valid JSON) does
+	// not reach here: the decoder above refuses it.
+	c.AgentccMetadata = nil
 	extra, err := captureExtra(data, reflect.TypeFor[StreamChunk]())
 	if err != nil {
 		return err
+	}
+	if len(extra) == 0 {
+		extra = nil
 	}
 	c.Extra = extra
 	return nil
@@ -197,6 +220,9 @@ func (c StreamChunk) MarshalJSON() ([]byte, error) {
 type AgentccStreamMetadata struct {
 	Cost      float64 `json:"cost"`
 	LatencyMs int64   `json:"latency_ms"`
+	// GuardrailMisconfigured is the number of checks left out of the request
+	// because they can never run, the post stage's included (omitted at 0).
+	GuardrailMisconfigured int `json:"guardrail_misconfigured,omitempty"`
 }
 
 type StreamChoice struct {

@@ -175,8 +175,16 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if err != nil {
 			return err
 		}
-		respBody = body
 		recordServedBy(callRC, rp)
+		// The gateway alone writes agentcc_metadata: the upstream's is not
+		// relayed, nor stored for a later read. A body that names it but
+		// cannot be read is neither, and that is decided here, before usage
+		// is read from it and before the post-plugins run: they log and
+		// price the 502 the client gets, not a 200 it never does.
+		if err := stripUpstreamMetadata(&body); err != nil {
+			return err
+		}
+		respBody = body
 		applyResponsesUsage(callRC, body)
 		callRC.GuardrailResponse = assistantText(responsesOutputText(body))
 		setNativeOutputProjection(callRC, "responses", body)
@@ -184,7 +192,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	}
 
 	if err := h.processTextInspection(ctx, rc, "responses.create", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
@@ -241,7 +249,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	}
 
 	if err := h.processTextInspection(ctx, rc, "responses.create", providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		writePipelineError(w, rc, err)
 		return
 	}
 
@@ -319,9 +327,45 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			fail(readErr)
 			return
 		}
-		eventType := responsesEventType(ev)
+		relayed, dropped := withoutUpstreamMetadata(ev)
+		eventType := responsesEventType(relayed)
+		if dropped && eventType == "" {
+			eventType = droppedResponsesEventType(ev.Data())
+		}
+		ev = relayed
 		if strings.HasSuffix(eventType, ".delta") {
 			streamed.addEvent(ev.Data())
+		}
+		if dropped && responsesTerminalEvents[eventType] {
+			// The terminal event named agentcc_metadata in data the gateway
+			// could not read, so it is not relayed: the stream ends with an
+			// error event rather than stop without its last event.
+			endDroppedTerminal(ctx, rc, stream, func(apiErr *models.APIError) {
+				rc.AddError(apiErr)
+				writeAndFlush(w, flusher, responsesStreamErrorEvent(apiErr))
+			}, finalize)
+			return
+		}
+		if dropped && eventType == "error" {
+			// An upstream error event whose data was not relayed would not
+			// be dispatched: the client gets the gateway's own error event
+			// instead, quoting nothing of the upstream's.
+			endDroppedError(ctx, rc, stream, func(apiErr *models.APIError) {
+				rc.AddError(apiErr)
+				writeAndFlush(w, flusher, responsesStreamErrorEvent(apiErr))
+			}, finalize)
+			return
+		}
+		// A terminal event name with no data ends the stream too, as the
+		// upstream's own end of it: what follows is drained (bounded), never
+		// relayed. No client dispatches it as the completion, so the client
+		// gets the route's error event and the request is recorded as failed.
+		if responsesTerminalEvents[eventType] && !hasDataField(ev.Raw) {
+			endDatalessTerminal(ctx, rc, stream, func(apiErr *models.APIError) {
+				rc.AddError(apiErr)
+				writeAndFlush(w, flusher, responsesStreamErrorEvent(apiErr))
+			}, finalize)
+			return
 		}
 		if responsesTerminalEvents[eventType] {
 			if data := ev.Data(); readErr == nil || json.Valid(data) {
@@ -382,6 +426,21 @@ func responsesEventType(ev streaming.Event) string {
 	}
 	_ = json.Unmarshal(ev.Data(), &payload)
 	return payload.Type
+}
+
+// droppedResponsesEventType is the terminal type named in the data of an
+// event that has no event: line and whose data withoutUpstreamMetadata
+// dropped, or "" when it names none. That data is not readable JSON, so its
+// type field cannot be read: the type is looked for as a quoted string. A
+// stray match only ends, with an error, a stream whose data the gateway
+// could not read; a missed terminal event would end it as if cut short.
+func droppedResponsesEventType(data []byte) string {
+	for name := range responsesTerminalEvents {
+		if bytes.Contains(data, []byte(`"`+name+`"`)) {
+			return name
+		}
+	}
+	return ""
 }
 
 // applyResponsesUsage moves a Responses API response's model and usage onto
@@ -466,9 +525,16 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A response stored before its agentcc_metadata was dropped on the way
+	// in is cleaned on the way out.
+	body, apiErr := withoutUpstreamMetadataBody(stored.Body)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(stored.Body)
+	w.Write(body)
 }
 
 // DeleteResponse handles DELETE /v1/responses/{id}.

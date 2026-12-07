@@ -51,18 +51,25 @@ func TestKeyPolicyRuntimeResolvesOnceForAdmission(t *testing.T) {
 			if created != 1 {
 				t.Fatalf("factory attempts=%d want=1", created)
 			}
+			wantResults := 1
 			if resolution == "unavailable" {
+				// A check with no implementation is left out under the
+				// default misconfigured_action warn, and flagged.
 				if res.Action != pipeline.Continue {
-					t.Fatalf("fail-open missing check refused: %+v", res)
+					t.Fatalf("missing check refused: %+v", res)
 				}
+				if rc.Metadata[MisconfiguredMetadataKey] != "1" {
+					t.Fatalf("misconfigured flag = %q, want 1", rc.Metadata[MisconfiguredMetadataKey])
+				}
+				wantResults = 0
 			} else if res.Error == nil || res.Error.Code != "stream_guardrail_unsupported" {
 				t.Fatalf("post check admission=%+v", res)
 			}
 			if g.calls != 0 {
 				t.Fatal("admission ran a post check without output")
 			}
-			if len(rc.GuardrailResults) != 1 {
-				t.Fatalf("results=%+v", rc.GuardrailResults)
+			if len(rc.GuardrailResults) != wantResults {
+				t.Fatalf("results=%+v, want %d", rc.GuardrailResults, wantResults)
 			}
 			encoded, _ := json.Marshal(rc.GuardrailResults)
 			if strings.Contains(string(encoded), "synthetic-private-config") {
@@ -89,7 +96,11 @@ func TestKeyPolicyRuntimeUnavailableModesAndInvalidStage(t *testing.T) {
 						defer rc.Release()
 						rc.IsStream = true
 						res := p.ProcessRequest(context.Background(), rc)
-						blocked := mode == "enforce" && !failOpen
+						// With no implementation, or none with a usable stage,
+						// an Enforce check is left out under the default
+						// misconfigured_action warn, whatever fail_open says.
+						leftOut := mode == "enforce"
+						blocked := mode == "enforce" && !failOpen && !leftOut
 						if blocked {
 							if res.Error == nil || res.Error.Code != "guardrail_unavailable" || res.Error.Status != 503 {
 								t.Fatalf("missing unavailable refusal: %+v", res)
@@ -97,8 +108,12 @@ func TestKeyPolicyRuntimeUnavailableModesAndInvalidStage(t *testing.T) {
 						} else if res.Action != pipeline.Continue {
 							t.Fatalf("nonblocking mode refused: %+v", res)
 						}
-						if len(rc.GuardrailResults) != 1 {
-							t.Fatalf("attribution=%+v", rc.GuardrailResults)
+						wantResults := 1
+						if leftOut {
+							wantResults = 0
+						}
+						if len(rc.GuardrailResults) != wantResults {
+							t.Fatalf("attribution=%+v, want %d", rc.GuardrailResults, wantResults)
 						}
 						if mode == "monitor" && (rc.Flags.GuardrailTriggered || !rc.Flags.GuardrailMonitored || rc.Metadata["guardrail_action"] != "") {
 							t.Fatal("monitor affected client-facing flags")
@@ -164,13 +179,13 @@ func TestKeyPolicyRuntimeResolutionScope(t *testing.T) {
 	rc := keyTestContext("key-a")
 	defer rc.Release()
 	ctx := p.withResolvedKeyPolicies(context.Background(), rc)
-	if got := p.keyPoliciesForInvocation(ctx, "org", "key-b", cfg); len(got.policies) != 0 {
+	if got := p.keyPoliciesForInvocation(ctx, "org", "key-b", cfg, 0); len(got.policies) != 0 {
 		t.Fatal("resolution crossed key identity")
 	}
-	if got := p.keyPoliciesForInvocation(ctx, "other", "key-a", &tenant.GuardrailConfig{}); len(got.policies) != 0 {
+	if got := p.keyPoliciesForInvocation(ctx, "other", "key-a", &tenant.GuardrailConfig{}, 0); len(got.policies) != 0 {
 		t.Fatal("resolution crossed org identity")
 	}
-	if got := p.keyPoliciesForInvocation(ctx, "org", "key-a", cfg); len(got.policies) != 1 {
+	if got := p.keyPoliciesForInvocation(ctx, "org", "key-a", cfg, 0); len(got.policies) != 1 {
 		t.Fatal("selected key resolution missing")
 	}
 }

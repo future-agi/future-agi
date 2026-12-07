@@ -8,11 +8,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/expression"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/validation"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/webhook"
 )
+
+// misconfiguredBlock sets misconfigured_action block: an expression that is
+// empty or does not parse can never run, and only block refuses the session
+// for it (warn leaves it out and reports it).
+func misconfiguredBlock(cfg *config.GuardrailsConfig, _ map[string]guardrails.Guardrail) {
+	cfg.MisconfiguredAction = guardrails.MisconfiguredBlock
+}
 
 func TestSpeechGuardrailsCheckerReadiness(t *testing.T) {
 	for _, tc := range []struct {
@@ -44,7 +52,7 @@ func TestSpeechGuardrailsCheckerReadiness(t *testing.T) {
 		{"wrong_pattern_list", validation.New(map[string]interface{}{"require_patterns": "hello"}), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newSpeechFixture(t, "cartesia", "pre", "static", "block", nil, speechRule(tc.check, 0))
+			f := newSpeechFixture(t, "cartesia", "pre", "static", "block", nil, speechRule(tc.check, 0), misconfiguredBlock)
 			client, resp, err := f.dial(t, "/cartesia/tts/websocket", nil)
 			if !tc.ready {
 				if client != nil {

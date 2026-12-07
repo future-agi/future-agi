@@ -95,14 +95,17 @@ func TestNumericReadinessRealHTTP(t *testing.T) {
 				{name: "warn", mode: "enforce", action: "warn", key: "selected", input: trigger, outcome: "warned", status: 200},
 				{name: "log", mode: "enforce", action: "log", key: "selected", input: trigger, outcome: "logged", status: 200},
 				{name: "unselected", mode: "enforce", action: "block", key: "unselected", input: trigger, status: 200},
-				{name: "overflow-block", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", outcome: "blocked", status: 503},
-				{name: "overflow-fail-open", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", failOpen: true, outcome: "logged", status: 200},
+				// Config the check rejects can never run: on Enforce the
+				// default misconfigured_action warn leaves the check out,
+				// whatever fail_open says, and records no outcome for it.
+				{name: "overflow-block", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", status: 200},
+				{name: "overflow-fail-open", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", failOpen: true, status: 200},
 				{name: "overflow-monitor", mode: "monitor", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", outcome: "logged", status: 200},
-				{name: "overflow-warn", mode: "enforce", action: "warn", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", outcome: "warned", status: 200},
-				{name: "overflow-log", mode: "enforce", action: "log", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", outcome: "logged", status: 200},
+				{name: "overflow-warn", mode: "enforce", action: "warn", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", status: 200},
+				{name: "overflow-log", mode: "enforce", action: "log", key: "selected", input: "The weather is pleasant today.", invalid: "overflow", status: 200},
 				{name: "overflow-unselected", mode: "enforce", action: "block", key: "unselected", input: trigger, invalid: "overflow", status: 200},
-				{name: "malformed-count", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "malformed", outcome: "blocked", status: 503},
-				{name: "unreachable", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "unreachable", outcome: "blocked", status: 503},
+				{name: "malformed-count", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "malformed", status: 200},
+				{name: "unreachable", mode: "enforce", action: "block", key: "selected", input: "The weather is pleasant today.", invalid: "unreachable", status: 200},
 			} {
 				t.Run(fmt.Sprintf("dynamic=%v/%s/%s", dynamic, pipelineMode, tc.name), func(t *testing.T) {
 					cfg := map[string]interface{}{
