@@ -618,14 +618,14 @@ func TestStampEndUser_KnownType_Passthrough(t *testing.T) {
 	}
 }
 
-func TestStampSession_PresentEmptyName_Stamps(t *testing.T) {
-	// Python gate is `session_name is not None` on a bare .get — present-empty
-	// session.id ("") still stamps (with name "").
+func TestStampSession_PresentEmptyName_Null(t *testing.T) {
+	// A present but empty session.id ("") means no session on every writer:
+	// no trace_session_id is stamped. See session_gate_test.go for the other
+	// no-session values.
 	traces := buildObserveSpanWith("", false, "", false, "", true) // session.id = ""
 	rows, _ := Convert(traces)
-	want := detid.TraceSessionID(stampProject, "").String()
-	if rows[0]["trace_session_id"] != want {
-		t.Errorf("present-empty session.id must stamp with name \"\": got %#v want %s", rows[0]["trace_session_id"], want)
+	if rows[0]["trace_session_id"] != nil {
+		t.Errorf("present-empty session.id must yield nil trace_session_id, got %#v", rows[0]["trace_session_id"])
 	}
 }
 

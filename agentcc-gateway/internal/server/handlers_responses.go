@@ -417,6 +417,7 @@ func applyResponsesUsage(rc *models.RequestContext, body []byte) {
 // makes the OpenAI SDKs raise; without it they hand the event to code that
 // may read only text deltas, and the failure goes unseen.
 func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
+	message := models.RedactForCaller(apiErr.Message)
 	data, _ := json.Marshal(struct {
 		Type    string             `json:"type"`
 		Code    string             `json:"code"`
@@ -426,10 +427,10 @@ func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
 	}{
 		Type:    "error",
 		Code:    apiErr.Code,
-		Message: apiErr.Message,
+		Message: message,
 		Param:   apiErr.Param,
 		Error: models.ErrorDetail{
-			Message: apiErr.Message,
+			Message: message,
 			Type:    apiErr.Type,
 			Param:   apiErr.Param,
 			Code:    apiErr.Code,

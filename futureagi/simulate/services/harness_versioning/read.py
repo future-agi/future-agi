@@ -273,7 +273,7 @@ def _candidate_state(version: Any, states: Mapping[str, str]) -> str | None:
     return None
 
 
-def _agent_definition_id(job: HostedHarnessJob) -> Any:
+def environment_agent_definition_id(job: HostedHarnessJob) -> Any:
     if job.agent_version_id:
         definition_id = (
             AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -312,7 +312,7 @@ def agent_in_lineage(job: HostedHarnessJob, agent_id: Any) -> bool:
     from a request scopes it here."""
     from simulate.services.harness_agent_versions import lineage_version_ids
 
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if (
         definition_id is None
         or not AgentVersion.no_workspace_objects.filter(
@@ -336,7 +336,7 @@ def _agent_versions(
     so a stray pin never lists another workspace's versions. The environment's pinned
     version is always listed, even soft-deleted, so a pin always has its default row.
     """
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if definition_id is None:
         return []
     scope = {
@@ -501,6 +501,7 @@ def _agent_item(
     from simulate.services.harness_agent_versions import (
         _held_elsewhere,
         agent_pick_allowed,
+        public_preflight_report,
         requested_here,
         version_credential_names,
     )
@@ -571,7 +572,7 @@ def _agent_item(
         "preflight_status": (
             (runtime.preflight_status or None) if runtime is not None else None
         ),
-        "preflight_report": report,
+        "preflight_report": public_preflight_report(report),
         "preflighted_at": (
             runtime.preflighted_at.isoformat()
             if runtime is not None and runtime.preflighted_at

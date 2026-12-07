@@ -5,9 +5,29 @@ case "$PROFILE" in
   tuned) export UV_COMPILE_BYTECODE=false UV_LINK_MODE=hardlink ;;
   *) echo 'Unknown backend setup profile' >&2; exit 2 ;;
 esac
+# `up` never pulls (--pull never), so a registry error cannot fail the health
+# gate unretried. The images come from the retried prefetch the job started in
+# the background (backend-ci.yml); a job with no prefetch pulls them here.
+pull_images() {
+  local log=$RUNNER_TEMP/service-pull.log status_file=$RUNNER_TEMP/service-pull.status status
+  if [[ ! -e $log ]]; then
+    bash "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/registry-retry.sh" "Service image pull" \
+      docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
+    return
+  fi
+  # Retries and timeouts bound the prefetch; this only covers a prefetch that died.
+  for _ in $(seq 900); do [[ -s $status_file ]] && break; sleep 2; done
+  cat "$log"
+  [[ -s $status_file ]] || { echo "::error::The service image prefetch did not finish."; return 1; }
+  status=$(< "$status_file")
+  if [[ $status != 0 ]]; then
+    echo "::error::The service image prefetch failed (exit $status); the test services are not started."
+    return 1
+  fi
+}
 compose() {
   local started=$SECONDS status=0
-  docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180 || status=$?
+  pull_images && docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 || status=$?
   printf 'Service startup and health: %ss (exit %s)\n' "$((SECONDS-started))" "$status"
   return "$status"
 }

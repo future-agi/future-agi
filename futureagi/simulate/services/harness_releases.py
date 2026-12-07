@@ -22,7 +22,7 @@ import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -452,10 +452,29 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     "catalogue"
                 ),
                 "derived_from": _derived_from(organization, environment),
+                "container_image": container_image_provenance(manifest),
                 "benchmark_release": benchmark_release_summary_for_release(environment),
             }
         )
     return results
+
+
+def container_image_provenance(
+    manifest: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Container-image provenance for a release sealed from a pinned container image, else None."""
+    metadata = (manifest or {}).get("metadata")
+    if (
+        not isinstance(metadata, Mapping)
+        or metadata.get("source_kind") != "container_image"
+    ):
+        return None
+    return {
+        "image_ref": metadata.get("image_ref") or None,
+        "resolved_image_digest": metadata.get("resolved_image_digest") or None,
+        "runtime": metadata.get("runtime") or None,
+        "inspected_at": metadata.get("inspected_at") or None,
+    }
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -621,6 +640,60 @@ def scenario_documents(
     ]
 
 
+def _checked_environment(environment_dir: Path) -> dict[str, Any]:
+    release = _verified(environment_dir, "release.json")
+    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
+        raise _error("release_invalid", "release.json is not an environment release")
+    return release
+
+
+def _store_environment(
+    organization,
+    environment_dir: Path,
+    release: dict[str, Any],
+) -> HarnessEnvironmentRelease:
+    """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
+    parent = None
+    if release.get("extends"):
+        parent = _visible(
+            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
+        )
+        if parent is None:
+            raise _error("release_parent_missing", "register the parent release first")
+    existing = HarnessEnvironmentRelease.no_workspace_objects.filter(
+        organization=organization, digest=release["digest"]
+    ).first()
+    if existing is not None:
+        return existing
+    object_key = _key(organization, "environment", release["digest"])
+    _upload(object_key, _archive(environment_dir))
+    return HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        digest=release["digest"],
+        name=release["name"],
+        parent=parent,
+        object_key=object_key,
+        manifest=release,
+        tools=_read(environment_dir, "tools.json"),
+        policy=_read(environment_dir, "policy.json"),
+    )
+
+
+def register_environment_release(
+    environment_dir: Path, *, organization=None
+) -> HarnessEnvironmentRelease:
+    """Store one sealed environment release without a suite.
+
+    Recomputes the release digest, verifies every file against `release.json`, resolves an
+    extension's parent, uploads its archive, and creates or reuses the
+    `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
+    """
+    environment_dir = Path(environment_dir)
+    release = _checked_environment(environment_dir)
+    with owned_by_organization(organization), transaction.atomic():
+        return _store_environment(organization, environment_dir, release)
+
+
 def register_release(
     environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
@@ -632,9 +705,7 @@ def register_release(
     rows.
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
-    release = _verified(environment_dir, "release.json")
-    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
-        raise _error("release_invalid", "release.json is not an environment release")
+    release = _checked_environment(environment_dir)
     suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
@@ -652,31 +723,9 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
-    parent = None
-    if release.get("extends"):
-        parent = _visible(
-            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
-        )
-        if parent is None:
-            raise _error("release_parent_missing", "register the parent release first")
 
     with owned_by_organization(organization), transaction.atomic():
-        environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
-            organization=organization, digest=release["digest"]
-        ).first()
-        if environment is None:
-            object_key = _key(organization, "environment", release["digest"])
-            _upload(object_key, _archive(environment_dir))
-            environment = HarnessEnvironmentRelease.no_workspace_objects.create(
-                organization=organization,
-                digest=release["digest"],
-                name=release["name"],
-                parent=parent,
-                object_key=object_key,
-                manifest=release,
-                tools=_read(environment_dir, "tools.json"),
-                policy=_read(environment_dir, "policy.json"),
-            )
+        environment = _store_environment(organization, environment_dir, release)
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment
         )
@@ -1755,6 +1804,7 @@ def adaptation_payload(
         },
         "agent_version_id": str(agent_version.id),
         "parallelism": parallelism,
+        # The build re-stamps this reference after applying the connected version's final config.
         "agent": agent_reference(
             agent_version, connector, payload["agent"].get("config") or {}
         ),
@@ -2480,6 +2530,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                 ],
                 trials=1,
                 idempotency_key=key,
+                apply_policy=False,
             )
         if run.state == HostedHarnessJob.State.QUEUED:
             retry = run.payload["retry"]
@@ -2852,15 +2903,15 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None
+    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
 ) -> HostedHarnessJob:
-    """Finish a copy from its `design-output`: a completed design registers the sealed
-    environment and suite as the organization's own releases and records them in
-    `metadata.customization_result`; anything else fails the job with the reason."""
+    """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
+    registers the sealed environment and suite as the organization's own releases and records
+    them in `metadata.customization_result`; anything else fails the job with the reason."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if not customization_settled(locked):
-            _settle_customization(locked, output)
+            _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 
 
@@ -2884,7 +2935,7 @@ def _check_copy_lineage(output: Path, source: dict[str, Any]) -> None:
 
 
 def _customized(
-    job: HostedHarnessJob, output: Path
+    job: HostedHarnessJob, output: Path, attempt_id: Any
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The copy's registered releases, or why there are none."""
     result = _read_object(output, "result.json")
@@ -2894,6 +2945,11 @@ def _customized(
         return {}, _customization_failure(
             str(failure.get("code") or "design_failed"),
             str(failure.get("message") or "the design did not finish"),
+        )
+    if result.get("attempt_id") != str(attempt_id):
+        # Only the design this attempt ran is registered as the copy.
+        return {}, _customization_failure(
+            "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     _check_copy_lineage(output, (customization_of(job) or {}).get("source") or {})
     environment, suite = register_release(
@@ -2913,9 +2969,10 @@ def _settle_customization(
     output: Path | None,
     *,
     failure: dict[str, Any] | None = None,
+    attempt_id: Any = None,
 ) -> None:
-    """Record the outcome of a copy, or the `failure` it already has; the caller holds its row
-    lock."""
+    """Record the outcome of a copy from attempt `attempt_id`'s `output`, or the `failure` it
+    already has; the caller holds its row lock."""
     from simulate.models import HostedHarnessConversation
 
     result: dict[str, Any] = {}
@@ -2929,7 +2986,7 @@ def _settle_customization(
             )
         else:
             try:
-                result, failure = _customized(job, Path(output))
+                result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
     now = timezone.now()
