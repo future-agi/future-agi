@@ -8,26 +8,41 @@ import { creditsLabel } from "./askModel";
   or launch, and the footer with the price and Evaluate.
 */
 
+const UNANSWERED =
+  "An earlier launch on this run got no answer and may have started: look for it in the results before evaluating again.";
+
 /**
  * A launch failure (`notice`) or a failed check (`error`). Check again is
- * offered only for a check that may pass if sent again unchanged.
+ * offered only for a check that may pass if sent again unchanged. While a
+ * launch on the run is `unanswered` and no notice says so, that stays said.
  */
-export function AskFailure({ testId, notice, error, retryable, onRetry }) {
-  if (!notice && !error) return null;
+export function AskFailure({
+  testId,
+  notice,
+  error,
+  retryable,
+  unanswered,
+  onRetry,
+}) {
   return (
-    <Alert
-      severity="error"
-      data-testid={testId}
-      action={
-        error && !notice && retryable ? (
-          <Button color="inherit" size="small" onClick={onRetry}>
-            Check again
-          </Button>
-        ) : undefined
-      }
-    >
-      {notice || error}
-    </Alert>
+    <>
+      {unanswered && !notice && <Alert severity="info">{UNANSWERED}</Alert>}
+      {(notice || error) && (
+        <Alert
+          severity="error"
+          data-testid={testId}
+          action={
+            error && !notice && retryable ? (
+              <Button color="inherit" size="small" onClick={onRetry}>
+                Check again
+              </Button>
+            ) : undefined
+          }
+        >
+          {notice || error}
+        </Alert>
+      )}
+    </>
   );
 }
 AskFailure.propTypes = {
@@ -35,6 +50,7 @@ AskFailure.propTypes = {
   notice: PropTypes.string,
   error: PropTypes.string,
   retryable: PropTypes.bool,
+  unanswered: PropTypes.bool,
   onRetry: PropTypes.func.isRequired,
 };
 

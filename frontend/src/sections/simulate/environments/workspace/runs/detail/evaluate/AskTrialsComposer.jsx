@@ -165,6 +165,7 @@ export default function AskTrialsComposer({
     recheck,
     notice,
     clearNotice,
+    unanswered,
     launching,
     launch,
     canLaunch,
@@ -356,6 +357,7 @@ export default function AskTrialsComposer({
           notice={notice}
           error={error}
           retryable={retryable}
+          unanswered={unanswered}
           onRetry={recheck}
         />
       </Stack>

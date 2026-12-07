@@ -165,6 +165,7 @@ export default function UseEvaluationComposer({
     recheck,
     notice,
     clearNotice,
+    unanswered,
     launching,
     launch,
     canLaunch,
@@ -400,6 +401,7 @@ export default function UseEvaluationComposer({
             notice={notice}
             error={error}
             retryable={retryable}
+            unanswered={unanswered}
             onRetry={recheck}
           />
         </Stack>

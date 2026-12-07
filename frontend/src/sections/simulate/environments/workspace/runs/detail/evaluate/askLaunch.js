@@ -25,6 +25,20 @@ export function forgetLaunchKey(executionId, bodyKey) {
   keys.delete(slotOf(executionId, bodyKey));
 }
 
+// Runs where a launch got no answer: until one of their launches is answered,
+// each composer on the run says an earlier launch may have started. An edit is
+// another request with its own key, so only this warning covers it.
+const unanswered = new Set();
+
+/** A launch on this run got no answer: it may have started an ask. */
+export const markUnanswered = (executionId) => unanswered.add(executionId);
+
+/** A launch on this run was answered: the person is shown where it went. */
+export const markAnswered = (executionId) => unanswered.delete(executionId);
+
+/** Whether a launch on this run got no answer and none has been answered since. */
+export const unansweredOn = (executionId) => unanswered.has(executionId);
+
 /** No answer came back, or the server failed: the launch may have started. */
 export const mayHaveStarted = (failure) => {
   const status = failure?.statusCode;

@@ -6,7 +6,10 @@ import {
   forgetLaunchKey,
   isRetryable,
   launchKeyOf,
+  markAnswered,
+  markUnanswered,
   mayHaveStarted,
+  unansweredOn,
 } from "./askLaunch";
 import { failureTextOf } from "./evalModel";
 
@@ -37,6 +40,9 @@ const MAY_HAVE_STARTED =
  * @param {(askId: string) => void} o.onLaunched
  * @param {() => void} [o.onMaybeLaunched] a launch got no answer and may have
  *   started an ask: read the results again
+ * @returns `unanswered` stays true, through edits and a new composer on the
+ *   run, until a launch on the run is answered; `notice` is the last launch's
+ *   failure, cleared by an edit
  */
 export default function useAskCheck({
   executionId,
@@ -56,6 +62,8 @@ export default function useAskCheck({
   const [notice, setNotice] = useState(null);
   const [rechecks, setRechecks] = useState(0);
   const [launching, setLaunching] = useState(false);
+  // A launch on this run got no answer, here or in a composer closed since.
+  const [unanswered, setUnanswered] = useState(() => unansweredOn(executionId));
   // Only the latest check may land; a launch is never sent twice at once.
   const requestRef = useRef(0);
   const launchingRef = useRef(false);
@@ -99,11 +107,15 @@ export default function useAskCheck({
         launchKey: launchKeyOf(executionId, bodyKey),
       });
       forgetLaunchKey(executionId, bodyKey);
+      markAnswered(executionId);
+      setUnanswered(false);
       onLaunched(launched.id);
     } catch (failed) {
       if (mayHaveStarted(failed)) {
         // The key is kept, so sending it again returns the ask if it started.
         setNotice(MAY_HAVE_STARTED);
+        markUnanswered(executionId);
+        setUnanswered(true);
         onMaybeLaunched?.();
       } else {
         setNotice(failureTextOf(failed, launchFailed));
@@ -125,6 +137,7 @@ export default function useAskCheck({
     recheck: () => setRechecks((n) => n + 1),
     notice,
     clearNotice: () => setNotice(null),
+    unanswered,
     launching,
     launch,
     // A check is cleared whenever a new one starts, so none shows while checking.
