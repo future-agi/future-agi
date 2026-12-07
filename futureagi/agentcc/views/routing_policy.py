@@ -128,6 +128,8 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
+            # Refused, naming the policy and field, before any version changes.
+            merge_routing_policies([instance])
 
             with transaction.atomic():
                 AgentccRoutingPolicy.no_workspace_objects.filter(
@@ -141,6 +143,8 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             data = AgentccRoutingPolicySerializer(instance).data
             data.update(self._sync_fields(synced))
             return self._gm.success_response(data)
+        except RoutingPolicyRejected as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("routing_policy_activate_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -203,8 +207,11 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
                 organization=org, is_active=True, deleted=False
             ).order_by("name")
 
-            # Raises RoutingPolicyRejected before any version is written.
-            merge_routing_policies(active_policies)
+            # An explicit sync refuses a policy the gateway cannot apply,
+            # naming it, before any version is written; any other push
+            # skips that policy (merge_routing_policies, non-strict).
+            if reject:
+                merge_routing_policies(active_policies)
 
             with transaction.atomic():
                 config = (

@@ -143,6 +143,26 @@ class TestMergeRoutingPolicies:
         assert "'legacy' v3" in str(rejected.value)
         assert "default_strategy" in str(rejected.value)
 
+    @pytest.mark.parametrize(
+        ("config", "path"),
+        [
+            ({"adaptive": {"smoothing_factor": "NaN"}}, "adaptive"),
+            ({"adaptive": {"smoothing_factor": "1e999"}}, "adaptive"),
+            ({"failover": {"max_attempts": 2**63}}, "failover.max_attempts"),
+            (
+                {"conditional_routes": [{"value": 10**400}]},
+                "conditional_routes[0].value",
+            ),
+        ],
+    )
+    def test_a_value_the_gateway_cannot_read_is_refused_naming_it(self, config, path):
+        with pytest.raises(RoutingPolicyRejected) as rejected:
+            merge_routing_policies([_policy("odd", config, version=2)])
+
+        assert "'odd' v2" in str(rejected.value)
+        assert rejected.value.paths == [path]
+        assert path in str(rejected.value)
+
 
 class TestApplyRoutingPolicies:
     def test_no_active_policy_returns_the_saved_routing_itself(self):
@@ -171,6 +191,23 @@ class TestApplyRoutingPolicies:
         )
 
         assert effective == {"strategy": "round_robin", "default_model": "o3"}
+
+    def test_a_value_the_gateway_cannot_read_is_skipped_by_path(self):
+        odd = _policy("odd", {"adaptive": {"smoothing_factor": "NaN"}})
+
+        with patch.object(routing_policy_merge, "logger") as merge_logger:
+            effective = apply_routing_policies(
+                {"strategy": "round_robin"},
+                [odd, _policy("ok", {"default_model": "o3"})],
+            )
+
+        assert effective == {"strategy": "round_robin", "default_model": "o3"}
+        merge_logger.warning.assert_called_once_with(
+            "routing_policy_skipped",
+            policy_id=str(odd.id),
+            policy_version=1,
+            error_locations=["adaptive"],
+        )
 
     def test_a_skipped_policy_increments_the_skip_counter(self):
         with patch.object(routing_policy_merge, "cache") as cache:

@@ -10,6 +10,7 @@ from rest_framework.renderers import JSONRenderer
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.routing_policy import AgentccRoutingPolicy
+from agentcc.services import routing_policy_merge
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     ORG_PAYLOAD_MAX_BYTES,
@@ -48,6 +49,16 @@ UI_SAVED_ROUTING = {
     "failover": {"enabled": True, "max_attempts": 3},
     "retry": {"enabled": True, "max_retries": 2},
 }
+
+# Policy configs the contract takes but the gateway cannot decode, with the
+# field path a refusal names.
+UNREADABLE_POLICIES = [
+    ({"adaptive": {"smoothing_factor": "NaN"}}, "adaptive"),
+    ({"adaptive": {"smoothing_factor": "1e999"}}, "adaptive"),
+    ({"failover": {"max_attempts": 2**63}}, "failover.max_attempts"),
+]
+
+CLIENT = "agentcc.services.config_push.get_gateway_client"
 
 
 @pytest.fixture
@@ -90,6 +101,22 @@ def _pushed_routing(mock_push):
     org_id, config = mock_push.call_args.args
     with patch("agentcc.services.config_push._assemble_providers", return_value={}):
         return _build_payload(org_id, config)["routing"]
+
+
+def _sent_routing(client):
+    """The routing in each payload the patched gateway client was sent."""
+    return [
+        call.args[1]["routing"]
+        for call in client.return_value.set_org_config.call_args_list
+    ]
+
+
+def _policy_rows(organization):
+    return list(
+        AgentccRoutingPolicy.no_workspace_objects.filter(organization=organization)
+        .order_by("name", "version")
+        .values_list("name", "version", "is_active")
+    )
 
 
 class TestValidateOrgConfig:
@@ -525,30 +552,121 @@ class TestRejectedConfigDoesNotBecomeActive:
         assert result["gateway_warning"] == ROUTING_POLICY_NO_CONFIG_WARNING
         mock_push.assert_not_called()
 
-    @patch("agentcc.services.config_push.push_org_config", return_value=True)
-    def test_a_save_beside_an_active_policy_the_contract_lacks_names_it(
-        self, mock_push, auth_client, organization
+    def test_a_save_beside_an_active_policy_the_contract_lacks_skips_it(
+        self, auth_client, organization
     ):
-        # Not a strict sync: the save is kept and the warning names the
-        # stored policy that stopped the push.
+        # Not an explicit sync: the stored policy the contract refuses is
+        # left out, and the push carries the new one.
         _make_config(organization, routing={"strategy": "round_robin"})
         _make_policy(
             organization, "legacy", {"default_strategy": "round-robin"}, version=3
         )
 
+        with patch(CLIENT) as client:
+            response = auth_client.post(
+                "/agentcc/routing-policies/",
+                {"name": "fastest", "config": {"strategy": "fastest"}},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert response.json()["result"]["gateway_synced"] is True
+        assert _versions(organization) == [(1, False), (2, True)]
+        assert _sent_routing(client) == [{"strategy": "fastest"}]
+
+    @pytest.mark.parametrize(("config", "path"), UNREADABLE_POLICIES)
+    @patch("agentcc.services.config_push.push_org_config", return_value=True)
+    def test_a_policy_the_gateway_cannot_read_is_refused_at_save(
+        self, mock_push, auth_client, organization, config, path
+    ):
+        _make_config(organization, routing={"strategy": "round_robin"})
+
         response = auth_client.post(
             "/agentcc/routing-policies/",
-            {"name": "fastest", "config": {"strategy": "fastest"}},
+            {"name": "odd", "config": config},
             format="json",
         )
 
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert path in json.dumps(response.json())
+        assert _policy_rows(organization) == []
+        assert _versions(organization) == [(1, True)]
+        mock_push.assert_not_called()
+
+    def test_a_stored_policy_the_gateway_cannot_read_is_skipped_by_a_save(
+        self, auth_client, gateway_id, organization
+    ):
+        # Saved before such values were refused. A Fallbacks save still
+        # becomes active and is pushed, without the policy.
+        _make_config(organization, routing={"strategy": "round_robin"})
+        odd = _make_policy(
+            organization, "odd", {"adaptive": {"smoothing_factor": "NaN"}}
+        )
+
+        with (
+            patch(CLIENT) as client,
+            patch.object(routing_policy_merge, "logger") as merge_logger,
+        ):
+            response = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/update-config/",
+                {"routing": {"fallback_enabled": True}},
+                format="json",
+            )
+
         assert response.status_code == status.HTTP_200_OK, response.json()
-        result = response.json()["result"]
-        assert result["gateway_synced"] is False
-        warning = result["gateway_warning"]
-        assert warning.startswith("Policy saved, but not sent to the gateway")
-        assert "'legacy' v3" in warning
-        assert "default_strategy: Extra inputs are not permitted" in warning
+        assert response.json()["result"]["gateway_synced"] is True
+        assert _versions(organization) == [(1, False), (2, True)]
+        assert _sent_routing(client) == [
+            {"strategy": "round_robin", "fallback_enabled": True}
+        ]
+        merge_logger.warning.assert_any_call(
+            "routing_policy_skipped",
+            policy_id=str(odd.id),
+            policy_version=1,
+            error_locations=["adaptive"],
+        )
+        assert "odd" not in str(merge_logger.mock_calls)
+
+    @patch("agentcc.services.config_push.push_org_config", return_value=True)
+    def test_sync_names_an_active_policy_the_gateway_cannot_read(
+        self, mock_push, auth_client, organization
+    ):
+        _make_config(organization, routing={"strategy": "round_robin"})
+        _make_policy(
+            organization, "odd", {"adaptive": {"smoothing_factor": "NaN"}}, version=3
+        )
+
+        response = auth_client.post("/agentcc/routing-policies/sync/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(response.json())
+        assert "'odd' v3" in body
+        assert "adaptive" in body
+        assert _versions(organization) == [(1, True)]
+        mock_push.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"adaptive": {"smoothing_factor": "NaN"}},
+            {"default_strategy": "round-robin"},
+        ],
+    )
+    @patch("agentcc.services.config_push.push_org_config", return_value=True)
+    def test_activate_refuses_a_version_the_gateway_cannot_apply(
+        self, mock_push, auth_client, organization, config
+    ):
+        _make_config(organization, routing={"strategy": "round_robin"})
+        _make_policy(organization, "smart", {"strategy": "fastest"})
+        stale = _make_policy(organization, "smart", config, is_active=False, version=2)
+
+        response = auth_client.post(f"/agentcc/routing-policies/{stale.id}/activate/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(response.json())
+        assert "'smart' v2" in body
+        assert next(iter(config)) in body
+        assert _policy_rows(organization) == [("smart", 1, True), ("smart", 2, False)]
         assert _versions(organization) == [(1, True)]
         mock_push.assert_not_called()
 
@@ -651,29 +769,30 @@ class TestRejectedConfigDoesNotBecomeActive:
         }
         assert _active_routing(organization) == UI_SAVED_ROUTING
 
-    @patch("agentcc.services.config_push.push_org_config", return_value=True)
     def test_deleting_the_last_active_policy_restores_the_ui_saved_routing(
-        self, mock_push, auth_client, organization
+        self, auth_client, organization
     ):
         _make_config(organization, routing=UI_SAVED_ROUTING)
-        created = auth_client.post(
-            "/agentcc/routing-policies/",
-            {"name": "no-failover", "config": {"failover": {"enabled": False}}},
-            format="json",
-        )
-        assert created.status_code == status.HTTP_200_OK, created.json()
-        assert created.json()["result"]["gateway_synced"] is True
-        assert _pushed_routing(mock_push)["failover"] == {"enabled": False}
+        with patch(CLIENT) as client:
+            created = auth_client.post(
+                "/agentcc/routing-policies/",
+                {"name": "no-failover", "config": {"failover": {"enabled": False}}},
+                format="json",
+            )
+            assert created.status_code == status.HTTP_200_OK, created.json()
+            assert created.json()["result"]["gateway_synced"] is True
 
-        response = auth_client.delete(
-            f"/agentcc/routing-policies/{created.json()['result']['id']}/"
-        )
+            response = auth_client.delete(
+                f"/agentcc/routing-policies/{created.json()['result']['id']}/"
+            )
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True
         assert _active_routing(organization) == UI_SAVED_ROUTING
-        assert _pushed_routing(mock_push) == UI_SAVED_ROUTING
-        assert mock_push.call_count == 2
+        # What each push sent, as built when it ran.
+        first, second = _sent_routing(client)
+        assert first["failover"] == {"enabled": False}
+        assert second == UI_SAVED_ROUTING
 
     @patch("agentcc.services.config_push.push_org_config", return_value=True)
     def test_policy_rank_ignores_name_case(self, mock_push, auth_client, organization):

@@ -1,6 +1,7 @@
 """Lay active routing policies over an org's saved routing for the gateway."""
 
 import contextlib
+import json
 
 import structlog
 from django.core.cache import cache
@@ -24,6 +25,11 @@ _PER_KEY_ROUTING_FIELDS = ("model_fallbacks", "model_timeouts", "access_groups")
 class RoutingPolicyRejected(ValueError):
     """An active routing policy sets something the gateway contract lacks."""
 
+    def __init__(self, message, paths=()):
+        super().__init__(message)
+        # Field paths only, safe to log: the message repeats what was typed.
+        self.paths = list(paths)
+
 
 def policy_rank(policy):
     """Sort key: name A before Z ignoring case, then newer version, then id."""
@@ -32,18 +38,40 @@ def policy_rank(policy):
 
 def policy_fields(config, label="This routing policy"):
     """`config` in contract fields; an empty failover-group value is unset."""
+    from agentcc.services.config_push import (
+        _int64_paths,
+        _shown_path,
+        _undecodable_paths,
+    )
+
     try:
         fields = RoutingConfig.model_validate(config or {}).model_dump(
             exclude_none=True
         )
     except ValidationError as e:
+        paths = [".".join(str(part) for part in error["loc"]) for error in e.errors()]
         problems = "; ".join(
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
             for error in e.errors()
         )
         raise RoutingPolicyRejected(
-            f"{label} has settings the gateway cannot apply. {problems}"
+            f"{label} has settings the gateway cannot apply. {problems}", paths
         ) from e
+    # Values the contract takes but the gateway cannot decode ("NaN", 1e999,
+    # an integer past int64): the org payload would be refused on every push.
+    found = _undecodable_paths(fields)
+    bad = {*found["unencodable"], *found["out_of_range"]}
+    _int64_paths(RoutingConfig, fields, "", bad)
+    for field, value in fields.items():
+        try:
+            json.dumps(value, allow_nan=False)
+        except ValueError:
+            bad.add(field)
+    if bad:
+        paths = sorted({_shown_path(path) for path in bad})
+        raise RoutingPolicyRejected(
+            f"{label} has values the gateway cannot read: {', '.join(paths)}", paths
+        )
     return {
         f: v for f, v in fields.items() if v not in ({}, []) or f not in FAILOVER_GROUP
     }
@@ -68,17 +96,11 @@ def merge_routing_policies(policies, saved_routing=None, strict=True):
                 raise
             # Ids and field paths only: the name and the message repeat
             # what the user typed.
-            cause = e.__cause__
             logger.warning(
                 "routing_policy_skipped",
                 policy_id=str(policy.id),
                 policy_version=policy.version,
-                error_locations=[
-                    ".".join(str(part) for part in error["loc"])
-                    for error in cause.errors()
-                ]
-                if isinstance(cause, ValidationError)
-                else [],
+                error_locations=e.paths,
             )
             with contextlib.suppress(Exception):
                 cache.add(SKIPPED_COUNTER_KEY, 0, None)
