@@ -35,7 +35,7 @@ const bubble = (c, cx, cy, s, text = String(s.n)) => {
         textAnchor="middle"
         fontSize={type.sm}
         fontWeight="600"
-        fill={s.bad || s.refused ? c.onColour : c.paper}
+        fill={s.bad ? c.onBad : s.refused ? c.onWarn : c.paper}
       >
         {text}
       </text>

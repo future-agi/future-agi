@@ -9,8 +9,8 @@ import React, {
 } from "react";
 import MultiTrack from "wavesurfer-multitrack";
 import PropTypes from "prop-types";
-import { Icon } from "@iconify/react";
-import { Box, IconButton, Stack, Typography, useTheme } from "@mui/material";
+import { alpha, useTheme } from "@mui/material/styles";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import { darkenColor } from "src/utils/utils";
 import AudioDownloadButton from "src/sections/test-detail/AudioDownloadButton";
 import RecordingFailure from "./RecordingFailure";
@@ -42,8 +42,10 @@ const MultiTrackAudioPlayer = ({
   onInstance,
 }) => {
   const theme = useTheme();
+  const isDarkMode = theme.palette.mode === "dark";
   const cursorColor = theme.palette.text.primary;
   const trackBackground = theme.palette.background.paper;
+  const fallbackWaveColor = theme.palette.text.secondary;
   const multiTrackAudioRef = useRef(null);
   const mtRef = useRef(null);
   const mediasRef = useRef([]);
@@ -124,13 +126,21 @@ const MultiTrackAudioPlayer = ({
     };
     medias.forEach((media) => media.addEventListener("pause", onMediaPause));
 
-    const tracks = playable.map(({ url, color, name, peaks }, index) => ({
+    const tracks = playable.map(({ url, color, name, peaks }, index) => {
+      const baseColor = color || fallbackWaveColor;
+      const waveColor = isDarkMode ? alpha(baseColor, 0.42) : baseColor;
+      const progressColor = isDarkMode
+        ? baseColor
+        : baseColor.startsWith("#")
+          ? darkenColor(baseColor, 0.5, 0.5)
+          : alpha(baseColor, 0.65);
+      return {
       id: `track-${index}`,
       url,
       peaks: peaks ? [peaks] : undefined,
       options: {
-        waveColor: color || "#94A3B8",
-        progressColor: darkenColor(color || "#94A3B8", 0.5, 0.5),
+        waveColor,
+        progressColor,
         height: height,
         barWidth: 2,
         barGap: 5,
@@ -143,7 +153,8 @@ const MultiTrackAudioPlayer = ({
         media: medias[index],
       },
       name: `${name}`,
-    }));
+      };
+    });
 
     const multitrack = new MultiTrack(tracks, {
       container: multiTrackAudioRef.current,
@@ -196,7 +207,7 @@ const MultiTrackAudioPlayer = ({
     };
     // `attempt` is the retry lever: bumping it tears the tracks down and
     // rebuilds them from scratch.
-  }, [playable, height, cursorColor, trackBackground, attempt]);
+  }, [playable, height, cursorColor, trackBackground, isDarkMode, fallbackWaveColor, attempt]);
 
   useEffect(() => {
     if (!isReady || reportedInstanceRef.current || !mtRef.current) return;
@@ -324,12 +335,10 @@ const MultiTrackAudioPlayer = ({
               opacity: isReady ? 1 : 0.5,
             }}
           >
-            <Icon
+            <Iconify
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
               width={20}
-              height={20}
-              color="text.primary"
-              style={{ pointerEvents: "none" }}
+              sx={{ color: "text.primary", pointerEvents: "none" }}
             />
           </IconButton>
           <ShowComponent condition={allowDownload && isReady}>

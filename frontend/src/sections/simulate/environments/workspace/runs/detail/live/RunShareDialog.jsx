@@ -244,7 +244,7 @@ export default function RunShareDialog({
           borderRadius: "8px",
           border: "1px solid",
           borderColor: "divider",
-          bgcolor: "background.default",
+          bgcolor: "background.neutral",
         }}
       >
         <Box
@@ -252,7 +252,7 @@ export default function RunShareDialog({
             width: 28,
             height: 28,
             borderRadius: "6px",
-            bgcolor: "background.paper",
+            bgcolor: "background.overlay",
             border: "1px solid",
             borderColor: "divider",
             display: "flex",
@@ -295,7 +295,7 @@ export default function RunShareDialog({
             borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
-            bgcolor: "background.paper",
+            bgcolor: "background.neutral",
           }}
         >
           <Stack spacing={0.5} sx={{ minWidth: 0 }}>

@@ -40,7 +40,7 @@ const activeRingPulse = keyframes`
 function stateColorFor(state, isActive) {
   if (state === LIVE_PARTICIPANT_STATE.ERROR) return "status.danger.fg";
   if (state === LIVE_PARTICIPANT_STATE.WAITING) return "status.warning.fg";
-  if (isActive) return "primary.main";
+  if (isActive) return "status.discovery.fg";
   if (state === LIVE_PARTICIPANT_STATE.DONE) return "text.primary";
   return "text.tertiary";
 }
@@ -120,6 +120,10 @@ function HandoffArcsSvg({ nodes, handoffs, callerActive }) {
   const centerXOf = (index) =>
     index * NODE_COLUMN_WIDTH + NODE_COLUMN_WIDTH / 2;
 
+  const discoveryColor =
+    theme.palette.status?.discovery?.solid ?? theme.palette.primary.main;
+  const dangerColor =
+    theme.palette.status?.danger?.fg ?? theme.palette.error.main;
   const primaryMarkerId = `${markerPrefix}-primary`;
   const returnMarkerId = `${markerPrefix}-return`;
   const errorMarkerId = `${markerPrefix}-error`;
@@ -151,7 +155,7 @@ function HandoffArcsSvg({ nodes, handoffs, callerActive }) {
             markerHeight="6"
             orient="auto"
           >
-            <path d="M0,0 L8,4 L0,8 z" fill={theme.palette.primary.main} />
+            <path d="M0,0 L8,4 L0,8 z" fill={discoveryColor} />
           </marker>
           <marker
             id={returnMarkerId}
@@ -173,7 +177,7 @@ function HandoffArcsSvg({ nodes, handoffs, callerActive }) {
             markerHeight="6"
             orient="auto"
           >
-            <path d="M0,0 L8,4 L0,8 z" fill={theme.palette.error.main} />
+            <path d="M0,0 L8,4 L0,8 z" fill={dangerColor} />
           </marker>
         </defs>
         {uniqueArcs.map((arc, arcIndex) => {
@@ -192,10 +196,10 @@ function HandoffArcsSvg({ nodes, handoffs, callerActive }) {
             baseY - lift,
           );
           const strokeColor = arc.isError
-            ? theme.palette.error.main
+            ? dangerColor
             : arc.isReturn
               ? theme.palette.text.secondary
-              : theme.palette.primary.main;
+              : discoveryColor;
           const markerId = arc.isError
             ? errorMarkerId
             : arc.isReturn
@@ -259,13 +263,13 @@ function ParticipantGraphNode({
     : isError
       ? "status.danger.fg"
       : isCoordinator
-        ? "primary.main"
+        ? "status.discovery.fg"
         : "status.info.fg";
 
   const avatarRingColor = isError
     ? "status.danger.solid"
     : node.isActive
-      ? "primary.main"
+      ? "status.discovery.solid"
       : selected
         ? "border.selected"
         : null;

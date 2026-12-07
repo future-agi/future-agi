@@ -434,7 +434,7 @@ function StreamingIndicator({ prefersReducedMotion }) {
               width: (theme) => theme.spacing(0.625),
               height: (theme) => theme.spacing(0.625),
               borderRadius: "50%",
-              bgcolor: "primary.main",
+              bgcolor: "status.discovery.solid",
               animation: prefersReducedMotion
                 ? "none"
                 : `${typingBounce} 1s ease-in-out infinite`,
@@ -466,7 +466,7 @@ function ThreadTurnRow({
 
   const speakerLabel = resolveSpeakerLabel(turn, roleLabels, isMultiAgent);
   const speakerColor = isAgent
-    ? "primary.main"
+    ? "status.discovery.fg"
     : isWorker
       ? "status.info.fg"
       : "text.tertiary";
