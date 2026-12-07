@@ -148,7 +148,10 @@ const (
 	// store shares a noeviction instance with the usage stream and metering,
 	// and dedup must never be what pushes their writes into OOM. Above it,
 	// new items are not recorded in the shared store, so other pods write and
-	// bill them as new; entries shared earlier are still read and reused. It
+	// bill them as new; entries shared earlier are still read and reused,
+	// except that an entry due for a refresh (newest shared generation two or
+	// three back) cannot be refreshed, so it is re-written (credited, not
+	// billed) on every request on every pod until it ages out. It
 	// never blocks or fails a usage or metering write. It has no effect while
 	// Redis reports maxmemory 0. Matches DefaultSeenRedisStopPercent.
 	SeenDefaultRedisStopFraction = 0.9
@@ -402,8 +405,10 @@ type SeenStore struct {
 	// elements, so eviction finds the least recently used unconfirmed entry
 	// in O(1) instead of walking ll.
 	unconf *list.List
-	// evictVisits counts the list nodes examined to choose eviction victims.
-	// Tests read it to check that each eviction costs O(1).
+	// evictVisits counts every list node examined while choosing an eviction
+	// victim; it is bumped at each examination inside the selection, so any
+	// walk added there must count each node it reads. Tests read it to check
+	// that each eviction costs O(1).
 	evictVisits uint64
 
 	epochGate   chan struct{}
@@ -1066,12 +1071,15 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 		// unconf holds exactly the unconfirmed entries in ll order, so its
 		// back is the least recently used unconfirmed entry; without one the
 		// victim is the back of ll. Either way one node is examined.
-		victim := s.ll.Back()
+		var victim *list.Element
 		if u := s.unconf.Back(); u != nil {
+			s.evictVisits++
 			victim = u.Value.(*list.Element)
+		} else if b := s.ll.Back(); b != nil {
+			s.evictVisits++
+			victim = b
 		}
 		if victim != nil {
-			s.evictVisits++
 			s.removeLocked(victim)
 		}
 	}
