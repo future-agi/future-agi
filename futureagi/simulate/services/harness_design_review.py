@@ -1199,6 +1199,7 @@ def approve(
     build could not be started. A design read with picked sources accepts them in the
     same transaction; the source review's worker starts the build once they are applied."""
     from simulate.services.agent_contracts import remove_contract
+    from simulate.services.harness_agent_versions import _side_row, browser_gate
     from simulate.services.harness_designs import AWAITING_REVIEW
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
@@ -1212,6 +1213,8 @@ def approve(
     _require_open_at(first, revision)
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
+    # The reading may have found a browser agent; refused before the build starts.
+    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
     edits = first.get("edits") or []
     seed_key = (
         _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""
