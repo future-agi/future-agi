@@ -783,6 +783,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		})
 	}
 
+	// The credentials sent to A2A agents and upstream MCP servers are removed
+	// from every error text the gateway records, as the provider credentials
+	// are at startup.
+	models.AddConfigSecrets(cfg.AgentCredentials()...)
+
 	// MCP gateway.
 	if cfg.MCP.Enabled {
 		endpoint := cfg.MCP.Endpoint
@@ -859,7 +864,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			ctx, cancel := context.WithTimeout(startup, 30*time.Second)
 			if err := client.Connect(ctx); err != nil {
-				slog.Error("failed to connect to MCP server", "server", id, "error", err)
+				slog.Error("failed to connect to MCP server", "server", id, "error", models.RedactSecrets(err.Error()))
 				cancel()
 				continue
 			}

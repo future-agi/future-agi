@@ -198,16 +198,56 @@ def test_the_copy_is_designed_from_the_staged_ready_world(
     assert "/work/releases/suite" in launch.prepare_command
 
 
+@pytest.mark.django_db
+def test_the_copys_design_job_names_its_attempt(submit, monkeypatch):
+    """agent-learning-kit's design control process requires `metadata.design.attempt_id`; a
+    copy's job.json carries the attempt it was launched for, as a design's does."""
+    from simulate.services import hosted_harness_gateway
+    from simulate.services.harness_capacity import SandboxCapacity
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    monkeypatch.setattr(harness_releases, "_download", lambda key: b"archive")
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *args, **kwargs: SandboxCapacity("selected", 6, 12288, 20, 1),
+    )
+    monkeypatch.setattr(hosted_harness_gateway, "_platform_simulator_material", dict)
+    submit()
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+
+    attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+    design = dispatched["metadata"]["design"]
+    assert design["attempt_id"] == str(attempt.id)
+    assert design["template"] == job.payload["metadata"]["design"]["template"]
+    # The stored job keeps no attempt: each launch names its own.
+    job.refresh_from_db()
+    assert "attempt_id" not in job.payload["metadata"]["design"]
+
+
 def _result(directory: Path, document: dict) -> Path:
     (directory / "result.json").write_text(json.dumps(document))
     return directory
 
 
+ATTEMPT = "attempt-1"
+
+
 def _sealed(
-    output: Path, *, derived_from: str | None, template_suite: str | None
+    output: Path,
+    *,
+    derived_from: str | None,
+    template_suite: str | None,
+    attempt_id=ATTEMPT,
 ) -> Path:
-    """A completed design's output: the copy's environment and suite manifests, each sealed
-    with its digest, naming the source they were made from."""
+    """Attempt `attempt_id`'s completed design output: the copy's environment and suite
+    manifests, each sealed with its digest, naming the source they were made from."""
     from simulate.services.harness_releases import _release_digest
 
     for name, manifest in (
@@ -224,7 +264,7 @@ def _sealed(
         path.parent.mkdir(parents=True, exist_ok=True)
         manifest = {**manifest, "files": []}
         path.write_text(json.dumps({**manifest, "digest": _release_digest(manifest)}))
-    return _result(output, {"status": "completed"})
+    return _result(output, {"status": "completed", "attempt_id": str(attempt_id)})
 
 
 @pytest.mark.django_db
@@ -277,7 +317,7 @@ class TestSettleCustomization:
             template_suite=retail.digest,
         )
 
-        settled = complete_customization(job, output)
+        settled = complete_customization(job, output, ATTEMPT)
 
         assert settled.state == HostedHarnessJob.State.COMPLETED
         result = settled.payload["metadata"]["customization_result"]
@@ -330,13 +370,35 @@ class TestSettleCustomization:
         )
         releases = HarnessEnvironmentRelease.no_workspace_objects.count()
 
-        settled = complete_customization(job, output)
+        settled = complete_customization(job, output, ATTEMPT)
 
         assert settled.state == HostedHarnessJob.State.FAILED
         assert settled.failure["code"] == "customization_lineage_invalid"
         # Refused before register_release: nothing uploaded, no release rows.
         assert stored == []
         assert HarnessEnvironmentRelease.no_workspace_objects.count() == releases
+
+    def test_another_attempts_sealed_copy_is_not_registered(
+        self, job, retail, tmp_path, monkeypatch
+    ):
+        registered = []
+        monkeypatch.setattr(
+            harness_releases,
+            "register_release",
+            lambda *args, **kwargs: registered.append(args),
+        )
+        output = _sealed(
+            tmp_path,
+            derived_from=f"release:{retail.environment.digest}",
+            template_suite=retail.digest,
+            attempt_id="attempt-0",
+        )
+
+        settled = complete_customization(job, output, ATTEMPT)
+
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "design_attempt_mismatch"
+        assert registered == []
 
     def test_a_design_that_stopped_fails_with_its_reason(self, job, tmp_path):
         output = _result(
@@ -347,7 +409,7 @@ class TestSettleCustomization:
             },
         )
 
-        settled = complete_customization(job, output)
+        settled = complete_customization(job, output, ATTEMPT)
 
         assert settled.state == HostedHarnessJob.State.FAILED
         assert settled.failure["code"] == "design_stopped"
@@ -635,16 +697,18 @@ def test_a_parked_copy_continues_and_seals(
         return environment, suite
 
     monkeypatch.setattr(harness_releases, "register_release", register)
+    attempt = _attempted(job)
     sealed = _tree(
         _sealed(
             tmp_path,
             derived_from=f"release:{retail.environment.digest}",
             template_suite=retail.digest,
+            attempt_id=attempt.id,
         )
     )
     settled = _gateway(
         _sandbox({"/tmp/design.tar.gz": _targz(sealed)})
-    )._finish_customization(_attempted(job))
+    )._finish_customization(attempt)
 
     assert settled.state == HostedHarnessJob.State.COMPLETED
     assert settled.payload["metadata"]["customization_result"]["scenario_count"] == 2

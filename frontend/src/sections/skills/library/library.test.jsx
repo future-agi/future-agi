@@ -865,7 +865,7 @@ describe("Archived skills (UX iteration 5, LIB1)", () => {
     expect(screen.getByText("Skills you archive appear here. Restoring brings back their versions, labels and history.")).toBeVisible();
     empty.unmount();
     show({ query: { scopeKey, error: { response: { status: 403 } } } });
-    expect(screen.getByText("Only workspace admins can see archived skills.")).toBeVisible();
+    expect(screen.getByText("Only workspace or organization admins can see archived skills.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Restore/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to skills" }));
   });

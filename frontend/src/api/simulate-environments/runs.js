@@ -44,6 +44,23 @@ export function listRunTestExecutions(
     .then((res) => res.data);
 }
 
+// A run's scenarios by result from the server's flat `scenarios_*` fields, with
+// the scored ones the pass rate divides by; null from a server without them.
+export function scenarioCountsOf(raw) {
+  if (raw?.scenarios_passed == null) return null;
+  const passed = raw.scenarios_passed;
+  const flaky = raw.scenarios_flaky ?? 0;
+  const failed = raw.scenarios_failed ?? 0;
+  return {
+    passed,
+    flaky,
+    failed,
+    running: raw.scenarios_running ?? 0,
+    not_scored: raw.scenarios_not_scored ?? 0,
+    scored: passed + flaky + failed,
+  };
+}
+
 // Maps one raw execution row to the workspace run shape. The camelCase field
 // mapping mirrors the product's TestRunsGrid over the same `results[]`:
 // `total_chats` (chat/prompt) falls back to `calls_attempted` (voice). The
@@ -85,9 +102,29 @@ export function executionToRun(raw) {
     trialsPassed: raw.trials_passed,
     trialsEvaluated: raw.trials_evaluated,
     trialsInconclusive: raw.trials_inconclusive,
+    // Scenarios that passed every trial, 0-100, and the counts behind it; null
+    // from a server that only counts calls.
+    scenarioPassRate: raw.scenario_pass_rate ?? null,
+    scenarioCounts: scenarioCountsOf(raw),
+    // The change from the run before it, as the server reads it: points of
+    // scenario pass and flaky scenarios; null for the first run.
+    previousRunId: raw.previous_run_id ?? null,
+    deltaScenarioPassRate: raw.delta_scenario_pass_rate ?? null,
+    deltaFlaky: raw.delta_flaky ?? null,
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
-    runState: runStateFor(raw.status, raw.stop),
+    runState: runStateFor(
+      raw.status,
+      raw.stop,
+      hasOutcomes || raw?.outcome_errored != null
+        ? {
+            errored: raw?.outcome_errored ?? errored,
+            passed,
+            failed,
+            connectedCalls: raw?.connected_calls ?? 0,
+          }
+        : null,
+    ),
     executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,
     unfinished: raw?.unfinished ?? null,

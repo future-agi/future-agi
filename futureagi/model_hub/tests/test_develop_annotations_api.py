@@ -1193,6 +1193,39 @@ class TestUserViewSet:
             str(user_id) for user_id in view.get_queryset().values_list("id", flat=True)
         }
 
+    def test_workspace_member_queryset_leaves_out_a_legacy_workspace_admin_row(
+        self, organization, workspace, user
+    ):
+        """An org row holding the ("workspace_admin", 8) pair an old data
+        migration stored is not organization Admin, so without a workspace row
+        it is not listed for this workspace."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from model_hub.views.develop_annotations import UserViewSet
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        legacy_user = User.objects.create_user(
+            email="legacy-workspace-admin@example.com",
+            password="testpassword123",
+            name="Legacy Workspace Admin",
+            organization=None,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=legacy_user,
+            organization=organization,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.ADMIN,
+            is_active=True,
+        )
+
+        view = UserViewSet()
+        view.kwargs = {"organization_id": str(organization.id)}
+        view.request = SimpleNamespace(query_params={}, workspace=workspace, user=user)
+
+        assert str(legacy_user.id) not in {
+            str(user_id) for user_id in view.get_queryset().values_list("id", flat=True)
+        }
+
     def test_workspace_only_requester_without_org_membership_is_refused(
         self, organization, workspace
     ):

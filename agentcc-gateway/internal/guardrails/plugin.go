@@ -563,7 +563,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	if res.err != nil {
 		slog.Error("dynamic guardrail error",
 			"guardrail", g.Name(),
-			"error", res.err,
+			"error", loggedGuardrailError(res.err),
 			"fail_open", failOpen,
 		)
 		return &CheckResult{

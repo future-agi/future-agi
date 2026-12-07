@@ -74,7 +74,7 @@ describe("modalityIcon", () => {
 
 describe("isPlatformSource", () => {
   it("covers agents whose setup the platform reads or keeps", () => {
-    ["vapi", "retell", "phone", "livekit"].forEach((source) =>
+    ["vapi", "retell", "phone", "livekit", "livekit_bridge"].forEach((source) =>
       expect(isPlatformSource(source)).toBe(true),
     );
   });
@@ -98,6 +98,10 @@ describe("sourceLabel", () => {
     expect(sourceLabel("livekit")).toBe("LiveKit");
     expect(sourceLabel("vapi")).toBe("Vapi");
     expect(sourceLabel("retell")).toBe("Retell");
+  });
+
+  it("names a LiveKit bridge agent LiveKit", () => {
+    expect(sourceLabel("livekit_bridge")).toBe("LiveKit");
   });
 
   it("humanises a source it has never seen", () => {
@@ -281,6 +285,19 @@ describe("filter panel rows", () => {
 });
 
 describe("tracingProjectLabel", () => {
+  it("shows a phone agent no tracing project, linked or not", () => {
+    const none = { text: "—", id: null, empty: true };
+    expect(
+      tracingProjectLabel({ source: "phone", observeProject: null }),
+    ).toEqual(none);
+    expect(
+      tracingProjectLabel({
+        source: "phone",
+        observeProject: { id: "proj-1", name: "billing-prod" },
+      }),
+    ).toEqual(none);
+  });
+
   it("shows the linked project name and id when linked", () => {
     expect(
       tracingProjectLabel({

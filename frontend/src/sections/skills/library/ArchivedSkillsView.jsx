@@ -55,7 +55,7 @@ function Archived({ scopeKey, query, page = 1, pageSize = 25, onPageChange, onRe
   const back = onBack && <Button variant="outlined" onClick={onBack}>Back to skills</Button>;
   let body;
   if (!scoped || query.isLoading) body = <ContentSkeleton variant="rows" rows={4} label="Loading archived skills" />;
-  else if (denied) body = <EmptyState title="Only workspace admins can see archived skills." description="Ask a workspace admin to restore a skill for you." action={back} />;
+  else if (denied) body = <EmptyState title="Only workspace or organization admins can see archived skills." description="Ask a workspace admin to restore a skill for you." action={back} />;
   else if (query.error) body = <ErrorState title="Couldn't load archived skills." detail="Try loading the list again." onRetry={query.refetch} />;
   else if (!rows.length) body = <EmptyState title="No archived skills" description="Skills you archive appear here. Restoring brings back their versions, labels and history." action={back} />;
   else body = <>

@@ -44,6 +44,42 @@ export function listEntitledErrorFeedSpecs(dir: string = E2E_DIR): string[] {
   });
 }
 
+const SET_TIMEOUT = /\btest\.setTimeout\(\s*(\d[\d_]*)\s*\)/g;
+
+/**
+ * An Error Feed spec's weight for splitting the suite into legs: the sum of
+ * the budgets its tests set with test.setTimeout, or Playwright's 120 s
+ * default when it sets none. These specs never run on the ordinary legs, so
+ * .test-durations.json has no time for them; their budgets are the measure
+ * that lives in the checkout.
+ */
+export function errorFeedSpecWeight(source: string): number {
+  let total = 0;
+  for (const match of source.matchAll(SET_TIMEOUT)) total += Number(match[1].replaceAll('_', ''));
+  return total > 0 ? total : 120_000;
+}
+
+/**
+ * E2E_ERROR_FEED_LEG=k/N runs leg k's share of the entitled Error Feed specs.
+ * The split is planShards over the spec files on disk, weighted by their
+ * budgets, so every leg of a run computes the same plan and each spec runs on
+ * exactly one leg. Unset means one leg with every spec (local runs). A leg
+ * with no specs is an error, never an empty green run.
+ */
+export function errorFeedLegSpecs(value: string | undefined = process.env.E2E_ERROR_FEED_LEG,
+  dir: string = E2E_DIR): string[] {
+  const files = listEntitledErrorFeedSpecs(dir);
+  const leg = parseShard(value);
+  if (!leg || leg.total === 1) return files;
+  const special = files.find(file => /[*?[\]{}()!\\]/.test(file));
+  if (special) throw new Error(`shard: spec path "${special}" contains a glob character`);
+  const weights: Record<string, number> = {};
+  for (const file of files) weights[file] = errorFeedSpecWeight(readFileSync(path.join(dir, file), 'utf8'));
+  const mine = planShards(files, weights, leg.total)[leg.index - 1];
+  if (!mine.length) throw new Error(`shard: Error Feed leg ${value} has no spec files (${files.length} in total)`);
+  return mine;
+}
+
 /** Seconds of test time per spec file, as scripts/shard-report.mjs recorded them. */
 export function readDurations(file: string = DURATIONS_FILE): Record<string, number> {
   const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));

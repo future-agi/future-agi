@@ -206,8 +206,14 @@ async def _start_activity_async(
             _extra_start_kwargs["id_conflict_policy"] = id_conflict_policy
         if start_delay is not None:
             _extra_start_kwargs["start_delay"] = start_delay
+        workflow_class = activity_metadata.get("workflow_class") or TaskRunnerWorkflow
+        # A class may say it cannot be started yet (a setting off until its
+        # workers are deployed); the job then starts as it did before it.
+        may_start = getattr(workflow_class, "may_start", None)
+        if may_start is not None and not may_start():
+            workflow_class = TaskRunnerWorkflow
         await client.start_workflow(
-            (activity_metadata.get("workflow_class") or TaskRunnerWorkflow).run,
+            workflow_class.run,
             TaskRunnerInput(
                 activity_name=activity_name,
                 args=safe_args,

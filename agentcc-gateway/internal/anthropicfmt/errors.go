@@ -25,11 +25,12 @@ type errorBody struct {
 }
 
 // newErrorBody redacts like the other dialect writers: an upstream message can
-// carry a credential in a URL, and this is a boundary a response leaves through.
+// carry a credential in a URL, or the gateway's own provider credential, and
+// this is a boundary a response leaves through.
 func newErrorBody(errorType, message, code string) errorBody {
 	body := errorBody{Type: "error"}
 	body.Error.Type = errorType
-	body.Error.Message = models.RedactCredentials(message)
+	body.Error.Message = models.RedactForCaller(message)
 	body.Error.Code = code
 	return body
 }
