@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 from django.core.cache import cache
 from django.http import HttpResponse
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
 from accounts.authentication import (
     MAX_LOGIN_ATTEMPTS_PER_HOUR,
@@ -170,6 +170,7 @@ def test_an_unreachable_cache_while_refunding_still_returns_the_response():
 
 
 @pytest.mark.unit
+@override_settings(DJANGO_ADMIN_ENABLED=True, DJANGO_ADMIN_PATH="admin/")
 def test_failed_admin_sign_ins_count_although_the_form_answers_200():
     # The admin re-renders its form with 200 on a wrong password.
     failing = _middleware(200)
@@ -184,9 +185,19 @@ def test_failed_admin_sign_ins_count_although_the_form_answers_200():
 
 
 @pytest.mark.unit
+@override_settings(DJANGO_ADMIN_ENABLED=True, DJANGO_ADMIN_PATH="admin/")
 def test_successful_admin_sign_ins_redirect_and_are_refunded():
     succeeding = _middleware(302)
     for _ in range(MAX_LOGIN_ATTEMPTS_PER_HOUR * 2):
         assert succeeding(_post("/admin/login/")).status_code == 302
     assert not cache.get(FAILURES)
     assert cache.get(f"blocked_ip_{ADDRESS}") is None
+
+
+@pytest.mark.unit
+@override_settings(DJANGO_ADMIN_ENABLED=True, DJANGO_ADMIN_PATH="ops/staff/")
+def test_failed_custom_admin_sign_in_counts():
+    failing = _middleware(200)
+
+    assert failing(_post("/ops/staff/login/")).status_code == 200
+    assert cache.get(FAILURES) == 1

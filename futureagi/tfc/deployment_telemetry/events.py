@@ -35,6 +35,7 @@ from tfc.deployment_telemetry.event_buffer import (
 from tfc.deployment_telemetry.models import DeploymentTelemetryState
 from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 from tfc.deployment_telemetry.transport import TelemetryClient
+from tfc.utils.admin_mount import is_admin_path
 
 logger = structlog.get_logger(__name__)
 
@@ -303,8 +304,8 @@ def record_request_event(request, response, duration_ms: float) -> bool:
     if telemetry_is_disabled() or not is_self_hosted_deployment():
         return False
     path = getattr(request, "path", "") or ""
-    if path.startswith(
-        ("/telemetry/", "/health", "/ready", "/static/", "/admin/", "/favicon.ico")
+    if is_admin_path(getattr(request, "path_info", path)) or path.startswith(
+        ("/telemetry/", "/health", "/ready", "/static/", "/favicon.ico")
     ):
         return False
 

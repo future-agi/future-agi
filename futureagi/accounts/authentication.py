@@ -1035,7 +1035,11 @@ class AuthMonitoringMiddleware:
             return True
         # The Django admin's login form redirects when it succeeds and shows the
         # form again, with 200, when it fails.
-        return request.path.endswith("/admin/login/") and response.status_code == 200
+        return (
+            response.status_code == 200
+            and settings.DJANGO_ADMIN_ENABLED
+            and request.path_info == f"/{settings.DJANGO_ADMIN_PATH}login/"
+        )
 
     @staticmethod
     def _recent(key):

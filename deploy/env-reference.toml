@@ -2040,6 +2040,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Serves the API schema (`/swagger.json`, `/swagger.yaml`) and its browser view (`/docs/`) without signing in. `false` limits them to signed-in users and valid API keys."
 
     [[part.section.row]]
+    keys = ["DJANGO_ADMIN_ENABLED"]
+    default = "`true` on self-hosted installs; `false` when `CLOUD_DEPLOYMENT` is `US`, `EU`, or `DEV`"
+    setups = ["S", "D", "H"]
+    text = "Mounts Django admin, including its login and SOS views. Hosted deployments must explicitly set `true` to expose it. `false` removes the routes. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["DJANGO_ADMIN_PATH"]
+    default = "`admin/` on all deployment types (used only when admin is enabled)"
+    setups = ["S", "D", "H"]
+    text = "Use an unused relative URL path such as `staff/tools/`, with a trailing slash and no leading slash. Its first segment cannot be an application prefix such as `api`, `accounts`, `docs`, or `static`. Segments may contain letters, digits, hyphens, underscores, periods, and tildes, but not `.` or `..` alone. Invalid values prevent startup even if admin is disabled. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
     default = "empty"
     setups = ["S", "D", "H"]
