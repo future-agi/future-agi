@@ -555,14 +555,17 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
-        # Soft delete workspace
-        workspace.is_active = False
-        workspace.save()
+        # Both writes land together or not at all, so a failure part way
+        # never leaves active memberships in an inactive workspace.
+        with transaction.atomic():
+            # Soft delete workspace
+            workspace.is_active = False
+            workspace.save()
 
-        # Remove all workspace memberships
-        WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-            is_active=False
-        )
+            # Remove all workspace memberships
+            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
+                is_active=False
+            )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 

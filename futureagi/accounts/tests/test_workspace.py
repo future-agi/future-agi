@@ -6,6 +6,7 @@ Tests cover WorkspaceManagementView and WorkspaceMembershipView from workspace.p
 """
 
 import pytest
+from django.db.models.query import QuerySet
 from rest_framework import status
 
 from accounts.models.organization_membership import OrganizationMembership
@@ -548,6 +549,66 @@ class TestWorkspaceDeleteAPI:
         assert "workspace_id" in str(response.json()).lower()
         second_workspace.refresh_from_db()
         assert second_workspace.is_active is True
+
+    def test_delete_workspace_deactivates_workspace_and_all_memberships(
+        self, auth_client, second_workspace, member_user
+    ):
+        """A delete leaves the workspace and every one of its memberships inactive."""
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=second_workspace,
+            user=member_user,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+        )
+        memberships = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace
+        )
+        assert memberships.count() == 2
+        assert not memberships.filter(is_active=False).exists()
+
+        response = auth_client.delete(f"/accounts/workspaces/{second_workspace.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+        assert memberships.count() == 2
+        assert not memberships.filter(is_active=True).exists()
+
+    def test_delete_workspace_failure_after_workspace_save_rolls_back_both(
+        self, auth_client, second_workspace, member_user, mocker
+    ):
+        """A failed membership update after the workspace save keeps neither write."""
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=second_workspace,
+            user=member_user,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+        )
+        real_update = QuerySet.update
+        workspace_inactive_at_failure = []
+
+        def update_failing_for_memberships(queryset, **kwargs):
+            if queryset.model is WorkspaceMembership and kwargs == {"is_active": False}:
+                # The workspace write has already run when the second one fails.
+                workspace_inactive_at_failure.append(
+                    Workspace.no_workspace_objects.filter(
+                        id=second_workspace.id, is_active=False
+                    ).exists()
+                )
+                raise RuntimeError("membership update failed")
+            return real_update(queryset, **kwargs)
+
+        mocker.patch.object(QuerySet, "update", update_failing_for_memberships)
+
+        with pytest.raises(RuntimeError, match="membership update failed"):
+            auth_client.delete(f"/accounts/workspaces/{second_workspace.id}/")
+
+        assert workspace_inactive_at_failure == [True]
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
+        memberships = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace
+        )
+        assert memberships.count() == 2
+        assert not memberships.filter(is_active=False).exists()
 
 
 # =============================================================================
