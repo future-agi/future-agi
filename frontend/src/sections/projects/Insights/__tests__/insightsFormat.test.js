@@ -168,6 +168,19 @@ describe("insightsErrorMessage", () => {
     ).toBe("The report could not be started.");
   });
 
+  it("says a read was refused for having no workspace as the server does", () => {
+    // A Member or Viewer with no workspace, as the API refuses them.
+    const noWorkspace = {
+      type: "permission_error",
+      code: "no_workspace",
+      detail: "Ask an admin to add you to a workspace.",
+      statusCode: 403,
+    };
+    expect(
+      insightsErrorMessage(noWorkspace, "The reports could not be loaded."),
+    ).toBe("Ask an admin to add you to a workspace.");
+  });
+
   it("says a fault on the server's side is worth retrying, not the input's", () => {
     const retry = "Couldn't start right now. Try again in a moment.";
     for (const error of [

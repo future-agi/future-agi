@@ -808,6 +808,17 @@ def get_user_info(request):
             data["default_workspace_display_name"] = None
             data["default_workspace_role"] = None
 
+    # With no workspace for this request, offer only a workspace the user can
+    # use; otherwise every workspace field is null (the keys stay).
+    offered_id = data.get("default_workspace_id")
+    if offered_id and selected_workspace is None:
+        offered = Workspace.objects.filter(id=offered_id).first()
+        if offered is None or not user.can_access_workspace(offered):
+            data["default_workspace_id"] = None
+            data["default_workspace_name"] = None
+            data["default_workspace_display_name"] = None
+            data["default_workspace_role"] = None
+
     # Add integer RBAC levels alongside existing string roles
     try:
         from accounts.models.organization_membership import OrganizationMembership

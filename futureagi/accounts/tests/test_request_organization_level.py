@@ -56,7 +56,9 @@ def _clean_context():
 
 def test_a_scoped_member_with_no_workspace_reads_nothing(organization):
     user = _org_only_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
-    request = _scoped_read(organization)
+    # Elsewhere this member is refused (test_no_workspace_requests); the
+    # account paths still answer and read nothing scoped to a workspace.
+    request = _scoped_read(organization, path="/accounts/user-info/")
 
     APIKeyAuthentication()._set_workspace_context(request, user)
 

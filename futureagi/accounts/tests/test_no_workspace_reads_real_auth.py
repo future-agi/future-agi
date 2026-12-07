@@ -22,6 +22,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from accounts.tests.test_no_workspace_requests import _assert_refused_without_data
 from accounts.tests.test_rbac_regressions import _make_workspace_user
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import DataTypeChoices, SourceChoices
@@ -297,10 +298,10 @@ def test_below_admin_with_no_workspace_reads_nothing(
     caller = _caller(kind, organization, team)
     client = _client(caller, identity_provider)
 
-    for path, row in _list_reads(rows):
-        response = client.get(path)
-        assert response.status_code < 500, (path, response.content)
-        assert str(row.id) not in response.content.decode(), path
+    # Requests below organization Admin without a workspace are refused: the
+    # exact 403, its fixed message and code, and no row in the body.
+    for path, _row in _list_reads(rows):
+        _assert_refused_without_data(client.get(path), rows, path)
 
     scenario_id = rows["scenario"].id
     detail_paths = [
@@ -309,13 +310,13 @@ def test_below_admin_with_no_workspace_reads_nothing(
         f"/simulate/agent-definitions/{rows['agent'].id}/",
     ]
     for path in detail_paths:
-        assert client.get(path).status_code == 404, path
+        _assert_refused_without_data(client.get(path), rows, path)
 
     columns = client.get(
         "/simulate/scenarios/get-columns/",
         {"scenarios": json.dumps([str(scenario_id)])},
     )
-    assert str(scenario_id) not in columns.content.decode()
+    _assert_refused_without_data(columns, rows, "/simulate/scenarios/get-columns/")
 
     execution_id = rows["execution"].id
     call_id = rows["call"].id
@@ -328,7 +329,7 @@ def test_below_admin_with_no_workspace_reads_nothing(
         "/sdk/api/v1/simulation/runs/?run_test_name=Synthetic+run",
     ]
     for path in sdk_paths:
-        assert client.get(path).status_code == 404, path
+        _assert_refused_without_data(client.get(path), rows, path)
 
 
 @pytest.mark.parametrize("kind", ["admin_no_workspace", "member_with_workspace"])
@@ -376,7 +377,9 @@ def test_the_middleware_clears_the_request_scope_at_request_end(
     monkeypatch.setattr(request_scope, "close_request_scope", recording_close)
     caller = _caller(kind, organization, team)
 
-    response = _client(caller, identity_provider).get("/simulate/scenarios/")
+    # An account path: below Admin, a request without a workspace is refused
+    # anywhere else before the scope is bound.
+    response = _client(caller, identity_provider).get("/accounts/user-info/")
 
     assert response.status_code < 500, response.content
     assert response.wsgi_request._workspace_scope_tokens
@@ -394,7 +397,8 @@ def test_error_feed_projects_follow_the_same_rule(
     project_id = str(rows["project"].id)
 
     member = _caller("member_no_workspace", organization, team)
-    request = _authenticated_request(member, identity_provider)
+    # Refused on the feed itself; an account path still reads no project.
+    request = _authenticated_request(member, identity_provider, "/accounts/user-info/")
     assert request.workspace is None
     assert get_accessible_project_ids(request) == []
     clear_workspace_context()
@@ -440,7 +444,12 @@ def test_a_run_the_caller_may_not_read_refuses_the_trace_detail(
         },
     )
 
-    assert response.status_code == 404, response.content
+    if kind == "member_no_workspace":
+        # Below Admin without a workspace the request is refused outright.
+        _assert_refused_without_data(response, rows, "/tracer/trace/voice_call_detail/")
+    else:
+        # A member of another workspace: the view's own answer.
+        assert response.status_code == 404, response.content
     assert reads == []
 
 
@@ -453,7 +462,7 @@ def test_run_read_denied_tells_a_denied_run_from_a_readable_one(
     call_id = rows["call"].id
 
     member = _caller("member_no_workspace", organization, team)
-    request = _authenticated_request(member, identity_provider)
+    request = _authenticated_request(member, identity_provider, "/accounts/user-info/")
     assert run_read_denied(request, test_execution_id=execution_id)
     assert run_read_denied(request, call_execution_id=call_id)
     clear_workspace_context()
@@ -480,7 +489,7 @@ def test_the_run_policy_does_not_fall_back_to_the_default_workspace(
 
     response = _client(member, identity_provider).get("/simulate/api/run-policy/")
 
-    assert response.status_code == 404, response.content
+    _assert_refused_without_data(response, {}, "/simulate/api/run-policy/")
 
 
 def test_the_workspace_user_list_does_not_fall_back_to_the_default_workspace(
@@ -497,5 +506,5 @@ def test_the_workspace_user_list_does_not_fall_back_to_the_default_workspace(
 
     response = _client(member, identity_provider).get("/accounts/user/list/")
 
-    assert response.status_code in (400, 403), response.content
+    _assert_refused_without_data(response, {}, "/accounts/user/list/")
     assert member.email not in response.content.decode()

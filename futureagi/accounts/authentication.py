@@ -40,7 +40,10 @@ from accounts.saml_credential import SamlCredentialInvalid, validate_saml_creden
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
-from accounts.services.workspace_membership import create_workspace_membership
+from accounts.services.workspace_membership import (
+    create_workspace_membership,
+    has_removed_workspace_membership,
+)
 from tfc.constants.levels import Level
 from tfc.ee_gating import is_oss
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
@@ -170,6 +173,41 @@ NO_ORGANIZATION_WRITE_PATHS = (
     "/accounts/organizations/new/",
 )
 NO_ORGANIZATION_READ_PREFIX = "/accounts/"
+NO_WORKSPACE_DENIED = "Ask an admin to add you to a workspace."
+NO_WORKSPACE_CODE = "no_workspace"
+# Requests below organization Admin without a workspace are refused, except
+# these: the signed-in user and their first-run role and goals, the
+# organization and workspace lists and switches, sign-out, the second factor,
+# and public pages: the public config, and (read only) shared links and the
+# invitation check, which apply their own access rules.
+NO_WORKSPACE_PATHS = frozenset(
+    (
+        "/accounts/user-info/",
+        "/accounts/get-user-profile-details/",
+        "/accounts/onboarding/",
+        "/accounts/organizations/",
+        "/accounts/organizations/switch/",
+        "/accounts/workspace/list/",
+        "/accounts/workspace/switch/",
+        "/accounts/logout/",
+        "/accounts/config/",
+    )
+)
+NO_WORKSPACE_PREFIXES = ("/accounts/2fa/",)
+# Exact routes with path parameters (a parameter is one path segment, as the
+# str converter matches), compared with the whole path for GET and HEAD only.
+NO_WORKSPACE_READ_ROUTES = (
+    re.compile(r"/tracer/shared/[^/]+/"),
+    re.compile(r"/tracer/shared/[^/]+/sidebar/"),
+    re.compile(r"/tracer/shared/[^/]+/traces/[^/]+/"),
+    re.compile(r"/accounts/accept-invitation/[^/]+/[^/]+/"),
+)
+
+
+def _is_no_workspace_read_route(request, path) -> bool:
+    if (getattr(request, "method", "") or "").upper() not in ("GET", "HEAD"):
+        return False
+    return any(route.fullmatch(path) for route in NO_WORKSPACE_READ_ROUTES)
 
 
 def _is_workspace_write(request) -> bool:
@@ -567,6 +605,24 @@ class APIKeyAuthentication(BaseAuthentication):
         request.organization = organization
         request.organization_level = org_level
 
+        reads_closed = workspace_reads_closed(request)
+        path = getattr(request, "path", None) or ""
+        if (
+            reads_closed
+            and path not in NO_WORKSPACE_PATHS
+            and not path.startswith(NO_WORKSPACE_PREFIXES)
+            and not _is_no_workspace_read_route(request, path)
+        ):
+            logger.info(
+                "access_denied",
+                reason="no_workspace",
+                user_id=str(user.id),
+                organization_id=str(organization.id),
+                path=path,
+                method=getattr(request, "method", None),
+            )
+            raise PermissionDenied(NO_WORKSPACE_DENIED, code=NO_WORKSPACE_CODE)
+
         # Thread-local for model-layer code. The managers read the closed flag
         # rather than the live workspace, so code that drops the workspace for
         # a moment (an organization-wide key read) keeps working.
@@ -575,7 +631,7 @@ class APIKeyAuthentication(BaseAuthentication):
             organization=organization,
             user=user,
             organization_level=org_level,
-            reads_closed=workspace_reads_closed(request),
+            reads_closed=reads_closed,
         )
 
     def _resolve_organization(self, request, user):
@@ -858,14 +914,20 @@ class APIKeyAuthentication(BaseAuthentication):
         org_level = user.get_membership_level(organization)
         if org_level is None:
             return None
+        # Below organization Admin, a user removed from a workspace here is
+        # not given a seat again; an admin adds them back.
+        below_admin = not user.has_global_workspace_access(organization)
+        if below_admin and has_removed_workspace_membership(user.id, organization.id):
+            logger.info("default_workspace_autoseat_skipped")
+            return None
         try:
             # A concurrent first login may create it between our read and
             # insert; the helper then returns that workspace instead.
             default_workspace, _created = get_or_create_default_workspace(
                 organization, created_by=user
             )
-        except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
-            logger.error(f"Failed to create default workspace: {e}")
+        except Exception as e:  # noqa: BLE001 - no workspace; refused below Admin
+            logger.error("default_workspace_create_failed", error_type=type(e).__name__)
             return None
 
         # Ensure the user has a workspace membership so that subsequent

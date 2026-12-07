@@ -318,7 +318,9 @@ class SwitchOrganizationView(APIView):
         # login may create it first; the helper then returns that workspace.
         try:
             ws, created = get_or_create_default_workspace(organization, created_by=user)
-            if not created:
+            # Below organization Admin, a switch never adds a workspace
+            # membership; an admin adds members to workspaces.
+            if not created or not user.has_global_workspace_access(organization):
                 return ws
             # Ensure workspace membership
             org_role = user.get_organization_role(organization)
