@@ -76700,6 +76700,8 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummarySco
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemSubGoalResultsItemSubjectKindDefault = `task`;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemAttemptNumberDefault = 1;
+
 export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
   baseline_execution_id: zod.string().uuid(),
   runs: zod.array(
@@ -77993,6 +77995,11 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
               ]),
               source_scenario_key: zod.union([zod.string().min(1), zod.null()]),
               trial_index: zod.union([zod.number(), zod.null()]),
+              attempt_number: zod
+                .number()
+                .default(
+                  simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemAttemptNumberDefault,
+                ),
               outcome: zod.enum([
                 "queued",
                 "in_progress",
@@ -111382,6 +111389,8 @@ export const simulateV3TestExecutionCallsResponseSummaryScoringTimedOutMin = 0;
 
 export const simulateV3TestExecutionCallsResponseResultsItemSubGoalResultsItemSubjectKindDefault = `task`;
 
+export const simulateV3TestExecutionCallsResponseResultsItemAttemptNumberDefault = 1;
+
 export const SimulateV3TestExecutionCallsResponse = zod.object({
   execution: zod.object({
     id: zod.string().uuid(),
@@ -112403,6 +112412,11 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       harness_outcome_status: zod.string().min(1),
       source_scenario_key: zod.string().min(1),
       trial_index: zod.number(),
+      attempt_number: zod
+        .number()
+        .default(
+          simulateV3TestExecutionCallsResponseResultsItemAttemptNumberDefault,
+        ),
       outcome: zod.enum([
         "queued",
         "in_progress",

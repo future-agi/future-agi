@@ -35350,6 +35350,7 @@ export interface HarnessCompareCallApi {
   harness_outcome_status: string | null;
   source_scenario_key: string | null;
   trial_index: number | null;
+  attempt_number?: number;
   outcome: HarnessCompareCallApiOutcome;
   /** Names of the required evaluations this call failed; any one fails the call. */
   required_evals_failed: string[];
@@ -47390,6 +47391,7 @@ export interface RunCallApi {
   /** @minLength 1 */
   source_scenario_key: string;
   trial_index: number;
+  attempt_number?: number;
   outcome: RunCallApiOutcome;
   /** Names of the required evaluations this call failed; any one fails the call. */
   required_evals_failed: string[];

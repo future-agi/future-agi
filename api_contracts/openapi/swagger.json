@@ -212416,6 +212416,11 @@
                     "type": "integer",
                     "x-nullable": true
                 },
+                "attempt_number": {
+                    "title": "Attempt number",
+                    "type": "integer",
+                    "default": 1
+                },
                 "outcome": {
                     "title": "Outcome",
                     "type": "string",
@@ -240331,6 +240336,11 @@
                     "title": "Trial index",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "attempt_number": {
+                    "title": "Attempt number",
+                    "type": "integer",
+                    "default": 1
                 },
                 "outcome": {
                     "title": "Outcome",
