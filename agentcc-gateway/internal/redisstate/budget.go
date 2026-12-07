@@ -43,31 +43,48 @@ func NewBudgetStore(client *Client, prefix string) *BudgetStore {
 
 // budgetKey encodes the period start into the key so period resets happen
 // naturally when the date changes. Old keys auto-expire via TTL.
+//
+// Monthly and total keys end in the bare start date: once the name is
+// canonical, only monthly starts on an unsuffixed 1st of the month and only
+// total starts on 0001-01-01. Daily and weekly keys append the period name, so
+// they never share a counter with monthly on the 1st or with each other on a
+// Monday.
 func (s *BudgetStore) budgetKey(org, level, key, period string) string {
+	budgetpkg.NoteUnknownPeriod(period, level)
+	period = budgetpkg.CanonicalPeriod(period)
 	now := time.Now().UTC()
 	if !s.at.IsZero() {
 		now = s.at.UTC()
 	}
 	start := budgetpkg.PeriodStart(period, now)
 	startStr := start.Format("2006-01-02")
+	var k string
 	if key == "" {
-		return fmt.Sprintf("%s%s:%s:%s", s.prefix, org, level, startStr)
+		k = fmt.Sprintf("%s%s:%s:%s", s.prefix, org, level, startStr)
+	} else {
+		k = fmt.Sprintf("%s%s:%s:%s:%s", s.prefix, org, level, key, startStr)
 	}
-	return fmt.Sprintf("%s%s:%s:%s:%s", s.prefix, org, level, key, startStr)
+	if period == "daily" || period == "weekly" {
+		k += ":" + period
+	}
+	return k
 }
 
 // budgetTTL returns the TTL for a budget key, generously exceeding the period
-// so stale keys self-expire without a cron job.
+// so stale keys self-expire without a cron job. "" and unrecognised names get
+// the monthly TTL, matching the monthly key they are stored under.
 func budgetTTL(period string) time.Duration {
-	switch period {
+	switch budgetpkg.CanonicalPeriod(period) {
 	case "daily":
 		return 48 * time.Hour
 	case "weekly":
 		return 8 * 24 * time.Hour
 	case "monthly":
 		return 35 * 24 * time.Hour
-	default: // "total"
+	case "total":
 		return 0 // no expiry
+	default:
+		return 35 * 24 * time.Hour
 	}
 }
 
