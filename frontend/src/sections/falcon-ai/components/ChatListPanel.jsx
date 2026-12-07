@@ -243,9 +243,18 @@ export default function ChatListPanel() {
       useFalconStore.getState().setShowCustomize(false);
       if (isOnFalconPage)
         navigate(`/dashboard/falcon-ai/${id}`, { replace: true });
-      // The stream check runs alongside the history lookup so a slow or
-      // failed message fetch cannot hide a still-running reply (or its Stop).
-      const streamStatus = checkStreamStatus(id).catch(() => null);
+      // The stream check runs alongside the history lookup and is applied
+      // as soon as it resolves, so a slow or failed message fetch cannot
+      // hide a still-running reply (or its Stop). A late response for a
+      // chat the user has already left must not overwrite the selection.
+      checkStreamStatus(id)
+        .catch(() => null)
+        .then((s) => {
+          if (useFalconStore.getState().currentConversationId !== id) return;
+          // Only a reply that is still being generated locks the composer;
+          // "done", "error", "cancelled" and "none" mean the chat is idle.
+          setStreaming(s?.result?.stream_status === "running", null);
+        });
       try {
         const data = await getConversation(id);
         const conv = data.result || data;
@@ -256,19 +265,12 @@ export default function ChatListPanel() {
           completion_card: m.completion_card || null,
           created_at: m.created_at,
         }));
-        // A late response for a chat the user has already left must not
-        // overwrite the currently selected conversation.
         if (useFalconStore.getState().currentConversationId === id) {
           setMessages(msgs);
         }
       } catch {
         /* failed */
       }
-      const s = await streamStatus;
-      if (useFalconStore.getState().currentConversationId !== id) return;
-      // Only a reply that is still being generated locks the composer;
-      // "done", "error", "cancelled" and "none" mean the chat is idle.
-      setStreaming(s?.result?.stream_status === "running", null);
     },
     [
       setCurrentConversation,

@@ -89,6 +89,22 @@ describe("FalconAIHeader history picker", () => {
     expect(useFalconStore.getState().currentConversationId).toBe(CONV.id);
   });
 
+  it("shows the streaming state while the history lookup is still pending", async () => {
+    const lookup = deferred();
+    vi.mocked(getConversation).mockImplementation(() => lookup.promise);
+    await openHistoryAndSelect("running");
+    await waitFor(() =>
+      expect(useFalconStore.getState().isStreaming).toBe(true),
+    );
+    expect(useFalconStore.getState().messages).toHaveLength(0);
+    await act(async () => {
+      lookup.resolve({
+        status: true,
+        result: { id: CONV.id, messages: [] },
+      });
+    });
+  });
+
   it("leaves the chat idle when the stream already finished", async () => {
     useFalconStore.getState().setStreaming(true, "other-message");
     await openHistoryAndSelect("done");

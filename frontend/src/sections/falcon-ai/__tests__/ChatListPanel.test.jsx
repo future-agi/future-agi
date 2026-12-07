@@ -152,6 +152,28 @@ describe("ChatListPanel reopening a conversation", () => {
     expect(screen.getByTitle("Stop")).toBeInTheDocument();
   });
 
+  it("shows the streaming state while the history lookup is still pending", async () => {
+    const lookup = deferred();
+    vi.mocked(getConversation).mockImplementation(() => lookup.promise);
+    vi.mocked(checkStreamStatus).mockResolvedValue({
+      status: true,
+      result: { stream_status: "running" },
+    });
+    renderSidebarAndComposer();
+    fireEvent.click(await screen.findByText(CONV.title));
+    await waitFor(() =>
+      expect(useFalconStore.getState().isStreaming).toBe(true),
+    );
+    expect(useFalconStore.getState().messages).toHaveLength(0);
+    expect(screen.getByTitle("Stop")).toBeInTheDocument();
+    await act(async () => {
+      lookup.resolve({
+        status: true,
+        result: { id: CONV.id, messages: [] },
+      });
+    });
+  });
+
   it("ignores a late lookup and stream status after rapid switching", async () => {
     const convA = {
       id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
