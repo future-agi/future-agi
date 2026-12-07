@@ -9,7 +9,7 @@ import { KIND_LABEL } from "./askModel";
 */
 
 // The parts of a trial an input can read: every evidence kind but the recording,
-// the rule a typed question has, named as everywhere on the run's page. Each
+// the rule a typed question has, named as everywhere on the Evaluate tab. Each
 // value is exactly one kind: an evaluation's input reads one part, so it cannot
 // read the conversation and the tool calls together (a typed question can,
 // through askModel.READS).

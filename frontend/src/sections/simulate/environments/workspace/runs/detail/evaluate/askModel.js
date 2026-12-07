@@ -237,7 +237,7 @@ export const SCOPES = [
 ];
 
 // What a question or an evaluation can read of a call (the backend's evidence
-// kinds), by the one name the run's page gives each, and why a call's part was
+// kinds), by the one name the Evaluate tab gives each, and why a call's part was
 // not captured (its causes).
 export const KIND_LABEL = {
   transcript: "Conversation",

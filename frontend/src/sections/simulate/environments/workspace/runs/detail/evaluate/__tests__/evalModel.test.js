@@ -119,7 +119,7 @@ describe("EVAL_READS", () => {
   });
 
   // The mapping and the check's missing parts name a part the same way.
-  it("names each part as the rest of the run's page does", () => {
+  it("names each part as the rest of the Evaluate tab does", () => {
     for (const one of EVAL_READS) {
       expect(one.label).toBe(KIND_LABEL[one.value]);
       expect(one.label).toEqual(expect.any(String));
