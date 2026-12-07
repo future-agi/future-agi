@@ -2400,7 +2400,12 @@ def conversation_runs(
                 for run in page
             ]
         }
-    run = runs.filter(id=run_id).first()
+    try:
+        run_pk = uuid.UUID(str(run_id))
+    except ValueError:
+        run = None
+    else:
+        run = runs.filter(id=run_pk).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
