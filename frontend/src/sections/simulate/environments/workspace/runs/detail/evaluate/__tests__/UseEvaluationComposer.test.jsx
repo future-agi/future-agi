@@ -431,6 +431,60 @@ describe("UseEvaluationComposer", () => {
     expect(screen.queryByText("Scenario")).not.toBeInTheDocument();
   });
 
+  // The screen keys on the code, however it arrives: as the check's own
+  // refusal (200) or as a refused check.
+  it("offers Check again when billing didn't answer the check", async () => {
+    checkAsk.mockResolvedValueOnce({
+      ...CHECK,
+      refusal: {
+        code: "credit_check_unavailable",
+        message: "Couldn't check your credits. Please retry in a moment.",
+      },
+    });
+    const user = userEvent.setup();
+    renderComposer();
+
+    expect(
+      await screen.findByTestId("eval-refusal", {}, SLOW),
+    ).toHaveTextContent("retry in a moment");
+    expect(evaluateButton()).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers Check again when the run isn't finished yet", async () => {
+    checkAsk.mockRejectedValueOnce({
+      statusCode: 409,
+      code: "not_finished",
+      message: "This run is still finishing. Try again in a moment.",
+    });
+    const user = userEvent.setup();
+    renderComposer();
+
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      "Try again in a moment.",
+    );
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no Check again for a refusal in the check that stands", async () => {
+    checkAsk.mockResolvedValueOnce({
+      ...CHECK,
+      refusal: { code: "no_credits", message: "Not enough credits." },
+    });
+    renderComposer();
+
+    expect(
+      await screen.findByTestId("eval-refusal", {}, SLOW),
+    ).toHaveTextContent("Not enough credits.");
+    expect(
+      screen.queryByRole("button", { name: "Check again" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("calls Cancel without checking or launching anything more", async () => {
     const user = userEvent.setup();
     const { onCancel, onLaunched } = renderComposer();

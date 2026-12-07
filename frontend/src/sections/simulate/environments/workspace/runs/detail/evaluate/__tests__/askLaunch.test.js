@@ -1,12 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   forgetLaunchKey,
   isRetryable,
   launchKeyOf,
   mayHaveStarted,
+  isTransientCode,
   markAnswered,
   markUnanswered,
+  noteListed,
+  settleListed,
   unansweredOn,
 } from "../askLaunch";
 
@@ -38,6 +41,63 @@ describe("unansweredOn", () => {
   });
 });
 
+// The tab's session keeps both, so a reload (a fresh module) still holds them.
+describe("after a reload", () => {
+  it("keeps a run's launch key and its unanswered launch", async () => {
+    const key = launchKeyOf("reload-run-1", '{"q":1}');
+    markUnanswered("reload-run-1");
+
+    vi.resetModules();
+    const fresh = await import("../askLaunch");
+    expect(fresh.launchKeyOf("reload-run-1", '{"q":1}')).toBe(key);
+    expect(fresh.unansweredOn("reload-run-1")).toBe(true);
+
+    fresh.forgetLaunchKey("reload-run-1", '{"q":1}');
+    fresh.markAnswered("reload-run-1");
+    vi.resetModules();
+    const again = await import("../askLaunch");
+    expect(again.launchKeyOf("reload-run-1", '{"q":1}')).not.toBe(key);
+    expect(again.unansweredOn("reload-run-1")).toBe(false);
+  });
+});
+
+// A launch with no answer that did start shows in the run's list as an ask
+// that wasn't there when it was sent: then nothing is in doubt any more.
+describe("settleListed", () => {
+  it("drops the run's keys and its doubt once an ask not listed before appears", () => {
+    const key = launchKeyOf("listed-run-1", '{"q":1}');
+    markUnanswered("listed-run-1");
+    noteListed("listed-run-1", ["ask-a"]);
+
+    expect(settleListed("listed-run-1", ["ask-a"])).toBe(false);
+    expect(unansweredOn("listed-run-1")).toBe(true);
+    expect(launchKeyOf("listed-run-1", '{"q":1}')).toBe(key);
+
+    expect(settleListed("listed-run-1", ["ask-new", "ask-a"])).toBe(true);
+    expect(unansweredOn("listed-run-1")).toBe(false);
+    expect(launchKeyOf("listed-run-1", '{"q":1}')).not.toBe(key);
+  });
+
+  it("settles nothing for a run whose list was never noted", () => {
+    markUnanswered("listed-run-2");
+    expect(settleListed("listed-run-2", ["ask-new"])).toBe(false);
+    expect(unansweredOn("listed-run-2")).toBe(true);
+  });
+});
+
+describe("isTransientCode", () => {
+  it.each([
+    ["evidence_unavailable", true],
+    ["credit_check_unavailable", true],
+    ["not_finished", true],
+    ["AGENT_EVALUATOR_UNAVAILABLE", false],
+    ["too_long", false],
+    [undefined, false],
+  ])("%s", (code, expected) => {
+    expect(isTransientCode(code)).toBe(expected);
+  });
+});
+
 describe("mayHaveStarted", () => {
   it.each([
     ["no answer came back", { message: "Network Error" }, true],
@@ -58,6 +118,16 @@ describe("isRetryable", () => {
     [
       "parts not readable yet",
       { statusCode: 409, code: "evidence_unavailable" },
+      true,
+    ],
+    [
+      "billing didn't answer",
+      { statusCode: 409, code: "credit_check_unavailable" },
+      true,
+    ],
+    [
+      "the run isn't finished yet",
+      { statusCode: 409, code: "not_finished" },
       true,
     ],
     [

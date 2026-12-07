@@ -10,6 +10,7 @@ vi.mock("src/api/simulate-environments/runAsks", async (orig) => ({
 }));
 
 const { default: useAskCheck } = await import("../useAskCheck");
+const { noteListed, settleListed } = await import("../askLaunch");
 
 const CHECK = {
   requested: 2,
@@ -152,6 +153,20 @@ describe("useAskCheck", () => {
     );
     await act(() => third.result.current.launch());
     expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it("stops saying a launch may have started once its ask is listed", async () => {
+    launchAsk.mockRejectedValueOnce({ message: "Network Error" });
+    const { result } = renderCheck({ executionId: "hook-run-8" });
+    await waitFor(() => expect(result.current.canLaunch).toBe(true), SLOW);
+    await act(() => result.current.launch());
+    expect(result.current.unanswered).toBe(true);
+
+    noteListed("hook-run-8", []);
+    act(() => {
+      settleListed("hook-run-8", ["ask-started"]);
+    });
+    expect(result.current.unanswered).toBe(false);
   });
 
   it("keeps the key when a launch is refused as out of date, and checks again", async () => {
