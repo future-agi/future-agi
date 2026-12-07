@@ -27,8 +27,8 @@ import {
 // owns the project check that ObservePage does for the Observe pages, so a
 // bad or deleted project in a link never mounts a tab.
 //
-// ?state=loading|error previews those states. There is no "empty" preview
-// here: one project's hub has no empty state (the pick pages have one).
+// ?state=loading|error previews those states. ?state=empty reaches the tab,
+// which previews its own first-visit state.
 
 const Loader = () => (
   <LoadingScreen

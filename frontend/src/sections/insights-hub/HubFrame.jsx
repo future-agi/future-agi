@@ -59,9 +59,10 @@ const TAB_META = {
 const HUB_INFO =
   "Ask answers one question for every row. Reports find patterns in a sample.";
 
-// With Topics on, the ⓘ beside the title opens "How they fit together"
-// instead: the project's tabs in order, each a link to it, and the hand-offs
-// from Topics.
+// Each tab's question is its tooltip on the tab row. With Topics on, the ⓘ
+// beside the title opens "How they fit together" instead of HUB_INFO: the
+// project's tabs in order, each a link to it under its question, and the
+// hand-offs from Topics.
 const TAB_QUESTION = {
   [HUB_TABS.TOPICS]: "What's happening?",
   [HUB_TABS.ASK]: "Is this happening?",
@@ -516,6 +517,7 @@ export default function HubFrame({
               tabKey={key}
               label={TAB_META[key].label}
               icon={TAB_META[key].icon}
+              tooltip={TAB_QUESTION[key]}
               isActive={key === activeTab}
               locked={denied[TAB_META[key].feature]}
               onClick={handleTab}

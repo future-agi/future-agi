@@ -64,4 +64,52 @@ describe("FixedTab", () => {
     await userEvent.hover(screen.getByRole("button"));
     expect(screen.queryByText("Press 3")).not.toBeInTheDocument();
   });
+
+  describe("with a tooltip", () => {
+    const tipProps = {
+      ...defaultProps,
+      tabKey: "ask",
+      label: "Ask",
+      tooltip: "Is this happening?",
+    };
+
+    it("shows it on hover, then the shortcut, and keeps the tab's name", async () => {
+      render(<FixedTab {...tipProps} shortcut="2" />);
+      const tab = screen.getByRole("button", { name: "Ask" });
+      await userEvent.hover(tab);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Is this happening? · Press 2",
+      );
+      expect(tab).toHaveAccessibleName("Ask");
+      expect(tab).toHaveAccessibleDescription("Is this happening? · Press 2");
+    });
+
+    it("shows it alone with no shortcut", async () => {
+      render(<FixedTab {...tipProps} shortcut={undefined} />);
+      await userEvent.hover(screen.getByRole("button", { name: "Ask" }));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Is this happening\?$/,
+      );
+    });
+
+    it("still shows it on the open tab, without the shortcut", async () => {
+      render(<FixedTab {...tipProps} shortcut="2" isActive />);
+      await userEvent.hover(screen.getByRole("button", { name: "Ask" }));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Is this happening\?$/,
+      );
+    });
+
+    it("leads with the lock on a locked tab", async () => {
+      render(<FixedTab {...tipProps} shortcut="2" locked />);
+      const tab = screen.getByRole("button", {
+        name: "Ask, Enterprise feature",
+      });
+      await userEvent.hover(tab);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Enterprise feature · Is this happening? · Press 2",
+      );
+      expect(tab).toHaveAccessibleName("Ask, Enterprise feature");
+    });
+  });
 });

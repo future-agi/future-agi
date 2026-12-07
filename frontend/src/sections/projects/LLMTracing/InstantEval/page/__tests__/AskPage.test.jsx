@@ -211,6 +211,7 @@ vi.mock("../viz", async (importOriginal) => ({
 
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -258,10 +259,19 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-function renderAt(path) {
+function renderAt(path, { inHub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const page = inHub ? (
+    <InsightsHubContext.Provider
+      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+    >
+      <AskPage />
+    </InsightsHubContext.Provider>
+  ) : (
+    <AskPage />
+  );
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>{children}</ThemeProvider>
@@ -276,7 +286,7 @@ function renderAt(path) {
             path="/dashboard/observe/:observeId/ask"
             element={
               <>
-                <AskPage />
+                {page}
                 <Where />
               </>
             }
@@ -1590,6 +1600,39 @@ describe("a run whose project was deleted", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Ask Jev a question about each row")).toBeNull();
+  });
+});
+
+describe("?state=empty", () => {
+  beforeEach(() => {
+    fakes.runs = [historyItem("task-sessions", "sessions", QUESTION)];
+    fakes.askRuns["task-sessions"] = doneRun;
+    globalThis.localStorage.setItem("ask-rail-collapsed", "0");
+  });
+
+  it("previews the first visit in the Insights hub, over past questions", () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?state=empty`, { inHub: true });
+    expect(
+      screen.getByRole("heading", {
+        name: "Ask Jev a question about each row",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ask about recent sessions" }),
+    ).toBeInTheDocument();
+    const rail = screen.getByRole("navigation", { name: "Past questions" });
+    expect(within(rail).getByText("No questions yet")).toBeInTheDocument();
+    // The latest run is not opened.
+    expect(where().params).toEqual({ state: "empty" });
+  });
+
+  it("changes nothing on the Observe page", () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?state=empty`);
+    expect(where().params).toEqual({
+      run: "task-sessions",
+      unit: "sessions",
+      tab: "sessions",
+    });
   });
 });
 

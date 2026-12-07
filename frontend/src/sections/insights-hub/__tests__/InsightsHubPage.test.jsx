@@ -306,6 +306,15 @@ describe("InsightsHubPage", () => {
     expect(state.mounted).toEqual([]);
   });
 
+  it.each(["reports", "ask"])(
+    "leaves ?state=empty to the %s tab, which previews its own",
+    (tab) => {
+      renderHub(`/dashboard/insights/p1/${tab}?state=empty`);
+      expect(location()).toBe(`/dashboard/insights/p1/${tab}?state=empty`);
+      expect(state.mounted).toEqual([tab]);
+    },
+  );
+
   it("switches tabs by path and records the change once", () => {
     renderHub("/dashboard/insights/p1/reports?report=r1");
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
@@ -476,6 +485,29 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     renderHub("/dashboard/insights/p1/topics");
     expect(location()).toBe("/dashboard/insights/p1/ask");
   });
+
+  it("leaves ?state=empty to the Topics tab, which previews its own", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics?state=empty");
+    expect(location()).toBe("/dashboard/insights/p1/topics?state=empty");
+    expect(state.mounted).toEqual(["topics"]);
+  });
+
+  it.each([
+    ["Topics", "What's happening?"],
+    ["Ask", "Is this happening?"],
+    ["Reports", "Why is it happening?"],
+  ])(
+    "gives the %s tab its question as a tooltip, keeping its name",
+    async (name, question) => {
+      setTopicsTabOverride(true);
+      renderHub("/dashboard/insights/p1/ask");
+      const tab = within(tabRow()).getByRole("button", { name });
+      await userEvent.hover(tab);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(question);
+      expect(tab).toHaveAccessibleName(name);
+    },
+  );
 });
 
 // With Topics on, the ⓘ beside the title opens "How they fit together".

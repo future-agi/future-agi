@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
@@ -497,6 +498,7 @@ export default function ReportRail({
   onDeleted,
 }) {
   const queryClient = useQueryClient();
+  const { inHub } = useInsightsHub();
   const configs = configsQuery.data || [];
   // The page says the project is gone; the list adds no second error.
   const projectGone =
@@ -570,7 +572,8 @@ export default function ReportRail({
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            Insights
+            {/* The hub's tab is Reports; on Observe the page is Insights. */}
+            {inHub ? "Reports" : "Insights"}
           </Typography>
           <Button
             size="small"

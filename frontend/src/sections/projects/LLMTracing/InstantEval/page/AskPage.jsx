@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
 import { paths } from "src/routes/paths";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
 import {
@@ -62,6 +63,7 @@ import {
 //   ?new=1&seed=<key>&unit=<unit>   a new question about rows handed over
 //   ?run=<task id>                  a run, live or past
 //   (none)                          the latest run, or how to start one
+//   ?state=empty                    in the Insights hub, the first visit
 const RAIL_KEY = "ask-rail-collapsed";
 // Below this width the rail and the charts don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
@@ -202,6 +204,9 @@ export default function AskPage() {
   const isNew = searchParams.get(ASK_NEW_PARAM) === "1";
   const seedKey = searchParams.get(ASK_SEED_PARAM);
   const unitParam = searchParams.get(ASK_UNIT_PARAM);
+  // In the Insights hub, ?state=empty previews the first visit.
+  const { inHub } = useInsightsHub();
+  const previewEmpty = inHub && searchParams.get("state") === "empty";
   const handedOff = useMemo(() => readHandoff(seedKey), [seedKey]);
   const unit = UNITS[unitParam]
     ? unitParam
@@ -311,16 +316,16 @@ export default function AskPage() {
 
   // With nothing chosen, open the most recent run.
   const latest = useInstantEvalHistory(observeId, configsById, {
-    enabled: !runId && !isNew,
+    enabled: !runId && !isNew && !previewEmpty,
   });
   const latestId = latest.runs[0]?.taskId;
   useEffect(() => {
-    if (runId || isNew || !latestId) return;
+    if (runId || isNew || previewEmpty || !latestId) return;
     go(
       { [ASK_RUN_PARAM]: latestId, [ASK_UNIT_PARAM]: latest.runs[0].unit },
       { replace: true },
     );
-  }, [runId, isNew, latestId, latest.runs, go]);
+  }, [runId, isNew, previewEmpty, latestId, latest.runs, go]);
 
   // Keep `unit` and `tab` in the URL in step with the run's real unit, for
   // links that carry only ?run=.
@@ -612,6 +617,8 @@ export default function AskPage() {
     );
   } else if (isNew) {
     content = null;
+  } else if (previewEmpty) {
+    content = <Welcome onNew={startOver} />;
   } else if (runId) {
     content = (
       <RunPane
@@ -658,6 +665,7 @@ export default function AskPage() {
         openProgress={openProgress}
         collapsed={collapsed}
         onToggle={toggleRail}
+        empty={previewEmpty}
         onNew={() => startOver()}
         onRecreate={(runItem) => recreateQuestions(runItem.items, runItem.unit)}
         onOpen={(runItem) =>
