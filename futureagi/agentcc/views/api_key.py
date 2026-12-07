@@ -152,9 +152,9 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if gateway_failed:
                 data["warning"] = (
                     "Key revoked here, but the gateway could not be reached. "
-                    "The key is left out of the gateway's scheduled key "
-                    "pulls, where those are configured, and a sync asks the "
-                    "gateway to revoke it again."
+                    "Control-plane keys are excluded from successful scheduled key "
+                    "pulls, where configured, and Sync requests their revocation "
+                    "again. Keys from the gateway configuration must be removed there."
                 )
             return self._gm.success_response(data)
         except Exception as e:
