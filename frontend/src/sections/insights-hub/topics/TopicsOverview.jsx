@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -13,8 +13,11 @@ import {
   Stack,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
+import { useObserveProjectList } from "src/api/errorFeed/error-feed";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Section from "src/components/section";
@@ -27,13 +30,29 @@ import {
 import { ToneChip } from "src/sections/projects/Insights/parts";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
+import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
 import TopicTrend, { hasTrend } from "./TopicTrend";
 import { useTopicSources, useTopicsOverview } from "./topicsApi";
-import { TOPIC_LENSES, sampleText, topicLens } from "./topicsFromInsights";
+import { saveCsv, topicsCsv, topicsCsvName } from "./topicsCsv";
+import {
+  TOPIC_LENSES,
+  lensTopicCount,
+  sampleText,
+  topicLens,
+} from "./topicsFromInsights";
+import {
+  DEFAULT_SORT,
+  findTopics,
+  sessionsOf,
+  sortTopics,
+  topicQuery,
+  topicSort,
+} from "./topicsSort";
 
 // /dashboard/insights/:observeId/topics?lens=want|short|feel: a lens's
 // topics from its newest Insights report, labelled as a sample on every
 // state. With no ?lens it opens the first lens that has a finished report.
+// ?sort= orders the rows and ?q= finds topics by name, both client-side.
 // ?state=loading|error|empty previews those states.
 
 // Topic, sessions, bar and share; then the resolution rate when the lens
@@ -57,6 +76,8 @@ const row = (layout) => ({
   py: 1,
 });
 const NUMBER = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+// "1 topic", "3 topics".
+const counted = (n, word) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 
 /** A topic's name, with a New chip when it is new since the last report. */
 function TopicName({ topic }) {
@@ -172,10 +193,31 @@ NoTopics.propTypes = {
   source: PropTypes.object,
 };
 
+/** A lens's name and topic count; its button's tooltip describes it. */
+function LensLabel({ lens, count }) {
+  return (
+    <Stack component="span" direction="row" spacing={1}>
+      <span>{lens.name}</span>
+      {count != null && (
+        <Box component="span" sx={{ color: "text.secondary", ...NUMBER }}>
+          {formatCount(count)}
+        </Box>
+      )}
+    </Stack>
+  );
+}
+
+LensLabel.propTypes = {
+  lens: PropTypes.object.isRequired,
+  count: PropTypes.number,
+};
+
 export default function TopicsOverview() {
   const { observeId } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [finding, setFinding] = useState(false);
+  const projects = useObserveProjectList();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
   const lens =
@@ -192,6 +234,60 @@ export default function TopicsOverview() {
   const topicPath = (topic) =>
     paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
   const loading = preview === "loading" || (!preview && query.isLoading);
+
+  // An outcome order on a lens with no outcomes falls back to the default.
+  const chosenSort = topicSort(searchParams.get("sort"));
+  const sort =
+    chosenSort.needsOutcomes && !measured ? DEFAULT_SORT : chosenSort;
+  const q = searchParams.get("q") ?? "";
+  const searching = Boolean(topicQuery(q));
+  // The rows shown; the title, legend, bar scale and CSV keep every topic.
+  const shown = sortTopics(findTopics(topics, q), sort.id);
+
+  // Sets one URL param, keeping the others; an empty value removes it.
+  const setParam = (key, value, options) =>
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    }, options);
+  const setLens = (id) =>
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      // A lens switch leaves a state preview, as it always has.
+      next.delete("state");
+      next.set("lens", id);
+      return next;
+    });
+  const setSort = (id) => setParam("sort", id === DEFAULT_SORT.id ? "" : id);
+  // Typing replaces the history entry instead of adding one per key.
+  const setQuery = (value) => setParam("q", value, { replace: true });
+  // An emptied box stays open; only Escape or × closes it.
+  const typeQuery = (value) => {
+    setFinding(true);
+    setQuery(value);
+  };
+  const clearSearch = () => {
+    setFinding(false);
+    setQuery("");
+  };
+
+  // The open lens counts the topics it shows, as its title does.
+  const lensCount = (l) =>
+    l.id === lens.id && overview
+      ? topics.length
+      : lensTopicCount(sources[l.id]);
+
+  const exportCsv = () => {
+    const project = projects.data?.find((p) => p.value === observeId)?.label;
+    const fileName = topicsCsvName(project, observeId, lens.id);
+    saveCsv(topicsCsv(overview, sortTopics(topics, sort.id)), fileName);
+    enqueueSnackbar(
+      `Exported ${counted(topics.length, "topic")} to ${fileName}`,
+      { variant: "success" },
+    );
+  };
 
   let body;
   if (loading) {
@@ -212,22 +308,24 @@ export default function TopicsOverview() {
     body = (
       <Section
         variant="panel"
-        title={`${lens.name} · ${topics.length} topics`}
+        title={`${lens.name} · ${counted(topics.length, "topic")}`}
         actions={<OutcomeLegend topics={topics} />}
       >
-        <Box
-          sx={{ ...row(layout), color: "text.secondary", typography: "s1" }}
-        >
-          <span>Topic</span>
-          <Box sx={NUMBER}>Sessions</Box>
-          <span />
-          <Box sx={NUMBER}>Share</Box>
-          {measured && <Box sx={NUMBER}>Resolved</Box>}
-          {layout.trended && <span>Trend</span>}
-        </Box>
+        {shown.length > 0 && (
+          <Box
+            sx={{ ...row(layout), color: "text.secondary", typography: "s1" }}
+          >
+            <span>Topic</span>
+            <Box sx={NUMBER}>Sessions</Box>
+            <span />
+            <Box sx={NUMBER}>Share</Box>
+            {measured && <Box sx={NUMBER}>Resolved</Box>}
+            {layout.trended && <span>Trend</span>}
+          </Box>
+        )}
         {/* A row, or a segment of its bar, opens its topic page, which sends
             topics_topic_opened. */}
-        {topics.map((topic) => (
+        {shown.map((topic) => (
           <Box
             key={topic.id}
             component={RouterLink}
@@ -266,6 +364,33 @@ export default function TopicsOverview() {
             No topics in this report
           </Typography>
         )}
+        {/* Always mounted, so screen readers hear each search's result. */}
+        <Box role="status">
+          {searching && topics.length > 0 && !shown.length && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              sx={{ py: 1 }}
+            >
+              <Typography variant="m3" color="text.secondary">
+                {`No topic name contains “${q.trim()}”`}
+              </Typography>
+              <Button size="small" variant="text" onClick={clearSearch}>
+                Clear search
+              </Button>
+            </Stack>
+          )}
+          {searching && shown.length > 0 && (
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              sx={{ pt: 1, borderTop: "1px solid", borderColor: "divider" }}
+            >
+              {`${counted(sessionsOf(shown), "session")} · “${q.trim()}”`}
+            </Typography>
+          )}
+        </Box>
       </Section>
     );
   }
@@ -307,15 +432,31 @@ export default function TopicsOverview() {
           size="small"
           value={lens.id}
           aria-label="Lens"
-          onChange={(_, id) => id && setSearchParams({ lens: id })}
+          onChange={(_, id) => id && setLens(id)}
         >
           {TOPIC_LENSES.map((l) => (
-            <ToggleButton key={l.id} value={l.id}>
-              {l.name}
-            </ToggleButton>
+            // On the button, so keyboard focus shows the description too.
+            <Tooltip key={l.id} title={l.description} arrow describeChild>
+              <ToggleButton value={l.id}>
+                <LensLabel lens={l} count={lensCount(l)} />
+              </ToggleButton>
+            </Tooltip>
           ))}
         </ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
+        {overview && (
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <SortButton sort={sort} measured={measured} onSort={setSort} />
+            <FindTopic
+              open={finding || Boolean(q)}
+              query={q}
+              onOpen={() => setFinding(true)}
+              onQuery={typeQuery}
+              onClear={clearSearch}
+            />
+            <MoreMenu onExport={exportCsv} />
+          </Stack>
+        )}
         {label}
       </Stack>
       {body}

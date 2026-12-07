@@ -1,6 +1,12 @@
 import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -9,7 +15,12 @@ import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/co
 import runFixture from "src/sections/projects/Insights/__tests__/fixtures/run_sessions_failures_v2.json";
 import { sampleText, topicsOverview } from "../topicsFromInsights";
 
-const state = vi.hoisted(() => ({ query: null, lenses: [], sources: {} }));
+const state = vi.hoisted(() => ({
+  query: null,
+  lenses: [],
+  sources: {},
+  projects: { data: [] },
+}));
 vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: state.sources }),
   useTopicsOverview: (projectId, lens) => {
@@ -17,7 +28,20 @@ vi.mock("../topicsApi", () => ({
     return state.query;
   },
 }));
+vi.mock("src/api/errorFeed/error-feed", () => ({
+  useObserveProjectList: () => state.projects,
+}));
+vi.mock("../topicsCsv", async (importOriginal) => ({
+  ...(await importOriginal()),
+  saveCsv: vi.fn(),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 
+import { enqueueSnackbar } from "notistack";
+import { saveCsv } from "../topicsCsv";
 import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
 import { trendValues } from "../TopicTrend";
@@ -102,6 +126,9 @@ const withRun = (latest) =>
 beforeEach(() => {
   state.lenses = [];
   state.sources = {};
+  state.projects = { data: [] };
+  vi.mocked(saveCsv).mockReset();
+  vi.mocked(enqueueSnackbar).mockReset();
   state.query = query({
     source: { config, run },
     overview: topicsOverview("short", config, run),
@@ -449,5 +476,340 @@ describe("TopicsOverview", () => {
   ])("shows the sample label on %s", (_, search, label) => {
     renderAt(`?lens=short${search}`);
     expect(screen.getByText(label)).toBeVisible();
+  });
+});
+
+// The page's URL search, shown so a test can read what the page wrote.
+function UrlProbe() {
+  const { search } = useLocation();
+  return <output data-testid="url">{search}</output>;
+}
+
+const renderWithUrl = (search) =>
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
+        <Routes>
+          <Route
+            path={`${HUB}/:observeId/topics`}
+            element={
+              <>
+                <TopicsOverview />
+                <UrlProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+const urlParams = () =>
+  new URLSearchParams(screen.getByTestId("url").textContent);
+
+// Three topics with outcomes, most sessions first: Billing 10 (1
+// unresolved, 80% resolved), account access 6 (3, 33%), Refunds 4 (2, 25%).
+const toolbarOverview = topicsOverview("want", config, {
+  ...run,
+  result: {
+    totals: { count: 20 },
+    categories: [
+      {
+        id: "b",
+        name: "Billing",
+        level: 1,
+        stats: {
+          count: 10,
+          share: 0.5,
+          outcomes: { resolved: 8, unresolved: 1 },
+        },
+      },
+      {
+        id: "a",
+        name: "account access",
+        level: 1,
+        stats: {
+          count: 6,
+          share: 0.3,
+          outcomes: { resolved: 2, abandoned: 3 },
+        },
+      },
+      {
+        id: "r",
+        name: "Refunds",
+        level: 1,
+        stats: {
+          count: 4,
+          share: 0.2,
+          outcomes: { resolved: 1, unresolved: 2, escalated: 1 },
+        },
+      },
+    ],
+  },
+});
+
+// The topic ids of the rows, top to bottom.
+const rowIds = () =>
+  screen
+    .getAllByRole("link")
+    .map((a) => a.getAttribute("href"))
+    .filter((href) => href.startsWith(`${HUB}/p1/topics/want/`))
+    .map((href) => href.split("/").pop());
+
+const FIND = "Find a topic by name";
+
+describe("TopicsOverview toolbar", () => {
+  beforeEach(() => {
+    state.query = query({ source: { config, run }, overview: toolbarOverview });
+  });
+
+  it.each([
+    ["Most sessions", "", ["b", "a", "r"]],
+    ["Most unresolved", "&sort=unresolved", ["a", "r", "b"]],
+    ["Lowest resolution", "&sort=resolution", ["r", "a", "b"]],
+    ["Name A–Z", "&sort=name", ["a", "b", "r"]],
+  ])("orders the rows by %s", (label, search, order) => {
+    renderWithUrl(`?lens=want${search}`);
+    expect(rowIds()).toEqual(order);
+    expect(
+      screen.getByRole("button", { name: `Sort: ${label}` }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the sort in ?sort=, and leaves the default out", async () => {
+    renderWithUrl("?lens=want");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sort: Most sessions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Name A–Z" }));
+    expect(urlParams().get("sort")).toBe("name");
+    // Found once the menu has closed and the page is readable again.
+    const button = await screen.findByRole("button", {
+      name: "Sort: Name A–Z",
+    });
+    expect(rowIds()).toEqual(["a", "b", "r"]);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Most sessions" }));
+    expect(urlParams().has("sort")).toBe(false);
+    expect(urlParams().get("lens")).toBe("want");
+    await screen.findByRole("button", { name: "Sort: Most sessions" });
+    expect(rowIds()).toEqual(["b", "a", "r"]);
+  });
+
+  it("offers no outcome order on a lens with no outcomes", () => {
+    // Name order would put Account first; most sessions puts Shipping.
+    const overview = topicsOverview("want", config, {
+      ...run,
+      result: {
+        totals: { count: 10 },
+        categories: [
+          { id: "a", name: "Account", level: 1, stats: { count: 3 } },
+          { id: "s", name: "Shipping", level: 1, stats: { count: 7 } },
+        ],
+      },
+    });
+    state.query = query({ source: { config, run }, overview });
+    renderWithUrl("?lens=want&sort=unresolved");
+    expect(rowIds()).toEqual(["s", "a"]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sort: Most sessions" }),
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "Most unresolved" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: "Lowest resolution" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: "Name A–Z" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("finds topics by name as you type, with the matches' sessions", () => {
+    renderWithUrl("?lens=want");
+    fireEvent.click(screen.getByRole("button", { name: FIND }));
+    // Opened by a click, the box takes focus.
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveFocus();
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "AC" },
+    });
+    expect(rowIds()).toEqual(["a"]);
+    expect(urlParams().get("q")).toBe("AC");
+    expect(screen.getByText("6 sessions · “AC”")).toBeInTheDocument();
+    // The title still counts every topic of the lens.
+    expect(screen.getByText("What users want · 3 topics")).toBeInTheDocument();
+  });
+
+  it("clears the search on Escape", () => {
+    renderWithUrl("?lens=want&q=bill");
+    const box = screen.getByRole("textbox", { name: FIND });
+    expect(box).toHaveValue("bill");
+    // Opened from the URL, the box leaves focus where it was.
+    expect(box).not.toHaveFocus();
+    expect(rowIds()).toEqual(["b"]);
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(urlParams().has("q")).toBe(false);
+    expect(rowIds()).toEqual(["b", "a", "r"]);
+    expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+    // Focus goes back to the magnifier, not to the page.
+    expect(screen.getByRole("button", { name: FIND })).toHaveFocus();
+  });
+
+  it("keeps the box open when its text is deleted", () => {
+    renderWithUrl("?lens=want&q=b");
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "" },
+    });
+    expect(urlParams().has("q")).toBe(false);
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("");
+    expect(rowIds()).toEqual(["b", "a", "r"]);
+  });
+
+  it("clears the search with ×", () => {
+    renderWithUrl("?lens=want&q=bill");
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(urlParams().has("q")).toBe(false);
+    expect(rowIds()).toEqual(["b", "a", "r"]);
+    expect(screen.queryByText(/sessions? · “/)).toBeNull();
+    expect(screen.getByRole("button", { name: FIND })).toHaveFocus();
+  });
+
+  it("counts one matching session as 1 session", () => {
+    state.query = query({
+      source: { config, run },
+      overview: billing({ count: 1 }),
+    });
+    renderWithUrl("?lens=want&q=bill");
+    expect(screen.getByText("1 session · “bill”")).toBeInTheDocument();
+  });
+
+  it("says when no topic name matches, with Clear search", () => {
+    renderWithUrl("?lens=want&q=zzz");
+    expect(rowIds()).toEqual([]);
+    // Announced, with no empty column headers above it.
+    expect(
+      screen
+        .getByText("No topic name contains “zzz”")
+        .closest('[role="status"]'),
+    ).not.toBeNull();
+    expect(screen.queryByText("Topic")).toBeNull();
+    expect(screen.queryByText(/sessions · “/)).toBeNull();
+    // The × has no text; this is the link-style button by the message.
+    fireEvent.click(screen.getByText("Clear search"));
+    expect(urlParams().has("q")).toBe(false);
+    expect(rowIds()).toEqual(["b", "a", "r"]);
+    expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+  });
+
+  it("reads sort and search back from the URL and keeps them across lenses", () => {
+    renderWithUrl("?lens=want&sort=name&q=n");
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("n");
+    expect(
+      screen.getByRole("button", { name: "Sort: Name A–Z" }),
+    ).toBeInTheDocument();
+    expect(rowIds()).toEqual(["a", "b", "r"]);
+    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    expect(urlParams().get("lens")).toBe("feel");
+    expect(urlParams().get("sort")).toBe("name");
+    expect(urlParams().get("q")).toBe("n");
+  });
+
+  it("exports every topic in the chosen order as CSV, then says so", () => {
+    state.projects = { data: [{ value: "p1", label: "Alpha Project" }] };
+    renderWithUrl("?lens=want&sort=name&q=bill");
+    fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Export CSV" }));
+    expect(saveCsv).toHaveBeenCalledTimes(1);
+    const [csv, fileName] = vi.mocked(saveCsv).mock.calls[0];
+    expect(fileName).toBe("topics-alpha-project-want.csv");
+    const lines = csv.split("\n");
+    expect(lines[0]).toBe(
+      `"From report ${config.id}: sample of 108 sessions, as of ${run.finished_at}"`,
+    );
+    expect(lines.slice(2).map((line) => line.split(",")[0])).toEqual([
+      "account access",
+      "Billing",
+      "Refunds",
+    ]);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Exported 3 topics to topics-alpha-project-want.csv",
+      { variant: "success" },
+    );
+  });
+
+  it("names the CSV by project id until the project list has it", () => {
+    renderWithUrl("?lens=want");
+    fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Export CSV" }));
+    expect(vi.mocked(saveCsv).mock.calls[0][1]).toBe("topics-p1-want.csv");
+  });
+
+  it("counts each lens's topics and describes it in a tooltip", async () => {
+    const { distribution } = config.latest_run;
+    state.sources = {
+      want: { config, run },
+      short: {
+        config,
+        run: {
+          ...config.latest_run,
+          distribution: [
+            ...distribution.slice(0, 2),
+            { category_id: "o", name: "Other", count: 9, status: "active" },
+          ],
+        },
+      },
+      feel: null,
+    };
+    renderWithUrl("?lens=want");
+    // The open lens counts what it shows; Other is never a topic.
+    expect(
+      screen.getByRole("button", { name: /^What users want\s*3$/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Where it falls short\s*2$/ }),
+    ).toBeInTheDocument();
+    // No finished report, no count.
+    expect(
+      screen.getByRole("button", { name: "How it feels" }),
+    ).toBeInTheDocument();
+    fireEvent.mouseOver(screen.getByText("Where it falls short"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Groups sessions by the way the AI fell short",
+    );
+    // The tooltip is on the button itself, so focus reaches it too.
+    expect(
+      screen.getByRole("button", { name: /^Where it falls short/ }),
+    ).toHaveAccessibleDescription(
+      "Groups sessions by the way the AI fell short",
+    );
+  });
+
+  it("shows the tools only when a lens has topics to act on", () => {
+    state.query = query();
+    renderWithUrl("?lens=want");
+    expect(screen.queryByRole("button", { name: /^Sort:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: FIND })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "More topic actions" }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["the overview", "?lens=want", () => {}, 0],
+    ["a search with no match", "?lens=want&q=zzz", () => {}, 0],
+    [
+      "a lens with no report",
+      "?lens=want",
+      () => {
+        state.query = query();
+      },
+      1,
+    ],
+  ])("offers at most one primary action on %s", (_, search, setup, count) => {
+    setup();
+    const { container } = renderWithUrl(search);
+    expect(container.querySelectorAll(".MuiButton-contained")).toHaveLength(
+      count,
+    );
   });
 });
