@@ -23,7 +23,10 @@ from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from agent_playground.models import (
+    ExecutionData,
     GraphExecution,
     NodeExecution,
     Port,
@@ -79,6 +82,37 @@ def _child_executions_exist(graph_version):
     return GraphExecution.no_workspace_objects.filter(
         graph_version=graph_version
     ).exists()
+
+
+@sync_to_async
+def _output_payloads(graph_execution, node_name):
+    """Valid output payloads of one node in a run, keyed by routing key."""
+    execution_data = ExecutionData.no_workspace_objects.filter(
+        node_execution__graph_execution=graph_execution,
+        node_execution__node__name=node_name,
+        port__direction="output",
+    ).select_related("port")
+    return {ed.port.routing_key: ed.payload for ed in execution_data if ed.is_valid}
+
+
+@sync_to_async
+def _refresh(instance):
+    """Reload a model instance from the database."""
+    instance.refresh_from_db()
+    return instance
+
+
+@sync_to_async
+def _other_org_and_workspace(user):
+    """Create a second organization with one workspace."""
+    other_org = Organization.objects.create(name=f"Other Org {uuid.uuid4().hex[:8]}")
+    other_workspace = Workspace.objects.create(
+        name=f"Other Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_active=True,
+        created_by=user,
+    )
+    return other_org, other_workspace
 
 
 # =============================================================================
@@ -446,6 +480,79 @@ class TestModuleNodes:
 
         # Verify child graph execution was created
         assert await _child_executions_exist(child_version)
+
+    async def test_module_node_routes_child_output_to_parent(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """An allowed reference runs the child and routes its output back."""
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        child_builder = GraphBuilder(organization, workspace, user)
+        child_builder.set_name("Routed Child")
+        x = child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        y = child_builder.add_node("Y", inputs=["data"], outputs=["data_out"])
+        child_builder.add_edge(x, "output1", y, "data")
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Routed Parent")
+        a = parent_builder.add_node("A", inputs=["user_input"], outputs=["response"])
+        m = parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["data_out"],
+        )
+        b = parent_builder.add_node("B", inputs=["text"], outputs=["text_out"])
+        parent_builder.add_edge(a, "response", m, "input1")
+        parent_builder.add_edge(m, "data_out", b, "text")
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+
+        result, execution = await run_workflow(
+            workflow_environment, parent_version, {"user_input": "routed value"}
+        )
+
+        assert result.status == "SUCCESS"
+        assert await _output_payloads(execution, "Module_M") == {
+            "data_out": "routed value"
+        }
+        assert await _output_payloads(execution, "B") == {"text_out": "routed value"}
+
+    async def test_module_node_with_other_org_reference_never_dispatches(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """A reference outside the parent's scope fails the run before dispatch."""
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        other_org, other_workspace = await _other_org_and_workspace(user)
+        child_builder = GraphBuilder(other_org, other_workspace, user)
+        child_builder.set_name("Other Org Child")
+        child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Parent With Other Org Link")
+        parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["output1"],
+        )
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+
+        result, execution = await run_workflow(
+            workflow_environment, parent_version, {"input1": "hello"}
+        )
+
+        assert result.status == "FAILED"
+        assert result.error == "Referenced graph version not found"
+        assert not await _child_executions_exist(child_version)
+        assert await _get_node_executions(execution) == {}
+
+        execution = await _refresh(execution)
+        assert execution.status == GraphExecutionStatus.FAILED
+        assert execution.completed_at is not None
+        assert execution.error_message == "Referenced graph version not found"
 
 
 # =============================================================================

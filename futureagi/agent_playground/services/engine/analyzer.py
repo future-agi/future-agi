@@ -243,10 +243,14 @@ class GraphAnalyzer:
         Raises:
             GraphValidationError: If graph has no nodes, no start nodes, cycles,
                 or a module node references a graph version that is not
-                available to this graph
+                available to this graph (directly or through a nested link)
         """
         from agent_playground.models import Edge, GraphVersion, Node, Port
-        from agent_playground.utils.graph_validation import can_reference_graph
+        from agent_playground.utils.graph_validation import (
+            REFERENCE_NOT_FOUND_MESSAGE,
+            can_reference_graph,
+            nested_references_allowed,
+        )
 
         # Load GraphVersion
         versions = GraphVersion.no_workspace_objects.select_related("graph")
@@ -271,19 +275,28 @@ class GraphAnalyzer:
                 graph_version_id=graph_version_id,
             )
 
-        # Module nodes may only run graph versions available to this graph
+        # Module nodes may only run graph versions available to this graph,
+        # and every link nested inside those versions must be allowed for
+        # the graph that holds it.
+        ref_version_ids: set[UUID] = set()
         for node in nodes.values():
-            ref_version_id = node.ref_graph_version_id
-            if ref_version_id is None:
+            if node.ref_graph_version_id is None:
                 continue
             ref_version = node.ref_graph_version
             if ref_version is None or not can_reference_graph(
                 graph_version.graph, ref_version.graph
             ):
                 raise GraphValidationError(
-                    f"Referenced graph version '{ref_version_id}' not found",
+                    REFERENCE_NOT_FOUND_MESSAGE,
                     graph_version_id=graph_version_id,
                 )
+            ref_version_ids.add(ref_version.id)
+
+        if ref_version_ids and not nested_references_allowed(ref_version_ids):
+            raise GraphValidationError(
+                REFERENCE_NOT_FOUND_MESSAGE,
+                graph_version_id=graph_version_id,
+            )
 
         # Load ports and group by node/direction
         node_ids = list(nodes.keys())

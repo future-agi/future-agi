@@ -39,6 +39,10 @@ from tfc.temporal.agent_playground.types import (
 )
 from tfc.temporal.common.heartbeat import Heartbeater
 
+# Fixed error for a subgraph run whose graph version may not be used by the
+# graph that references it.
+MODULE_REFERENCE_UNAVAILABLE = "Referenced graph version not found"
+
 # =============================================================================
 # Synchronous Helper Functions (wrapped with otel_sync_to_async in activities)
 # =============================================================================
@@ -97,8 +101,49 @@ def _inject_inputs_sync(
     close_old_connections()
 
     try:
-        from agent_playground.models import GraphExecution
+        from agent_playground.models import GraphExecution, NodeExecution
+        from agent_playground.models.choices import (
+            GraphExecutionStatus,
+            NodeExecutionStatus,
+        )
         from agent_playground.services.engine import GraphTopology, inject_graph_inputs
+
+        # A child run re-checks the link from its parent before any input is
+        # stored, so runs set up earlier follow the current rule as well.
+        graph_execution = (
+            GraphExecution.no_workspace_objects.select_related(
+                "graph_version__graph",
+                "parent_node_execution__graph_execution__graph_version__graph",
+            )
+            .filter(id=UUID(graph_execution_id))
+            .first()
+        )
+        if graph_execution is not None and not _incoming_reference_allowed(
+            graph_execution
+        ):
+            now = timezone.now()
+            GraphExecution.no_workspace_objects.filter(id=graph_execution.id).update(
+                status=GraphExecutionStatus.FAILED,
+                completed_at=now,
+                error_message=MODULE_REFERENCE_UNAVAILABLE,
+            )
+            NodeExecution.no_workspace_objects.filter(
+                id=graph_execution.parent_node_execution_id
+            ).update(
+                status=NodeExecutionStatus.FAILED,
+                completed_at=now,
+                error_message=MODULE_REFERENCE_UNAVAILABLE,
+            )
+            activity.logger.warning(
+                f"Child run refused: graph_execution={graph_execution_id}"
+            )
+            return {
+                "graph_execution_id": graph_execution_id,
+                "all_valid": False,
+                "injected_count": 0,
+                "status": "FAILED",
+                "error": MODULE_REFERENCE_UNAVAILABLE,
+            }
 
         # Mark execution as started
         GraphExecution.no_workspace_objects.filter(id=UUID(graph_execution_id)).update(
@@ -631,6 +676,78 @@ async def finalize_graph_execution_activity(
 # =============================================================================
 
 
+def _module_reference_allowed(
+    parent_graph_execution_id: str,
+    parent_graph_version_id: str,
+    module_node,
+    child_graph_version_id: UUID,
+) -> bool:
+    """
+    Return whether a parent run may start ``child_graph_version_id``.
+
+    The parent graph is read from the parent execution, which must run the
+    version that holds ``module_node``. The child version must be the one
+    the module node references, and it must pass
+    ``can_reference_graph_version`` for the parent graph, including every
+    link nested inside it.
+    """
+    from agent_playground.models import GraphExecution
+    from agent_playground.utils.graph_validation import (
+        can_reference_graph_version,
+    )
+
+    parent_execution = (
+        GraphExecution.no_workspace_objects.select_related("graph_version__graph")
+        .filter(id=UUID(parent_graph_execution_id))
+        .first()
+    )
+    if parent_execution is None:
+        return False
+    parent_version = parent_execution.graph_version
+    if parent_version.id != UUID(str(parent_graph_version_id)):
+        return False
+    if module_node.graph_version_id != parent_version.id:
+        return False
+    if module_node.ref_graph_version_id != child_graph_version_id:
+        return False
+    return can_reference_graph_version(
+        parent_version.graph, module_node.ref_graph_version
+    )
+
+
+def _incoming_reference_allowed(graph_execution) -> bool:
+    """
+    Return whether a child run may start under its parent execution.
+
+    Top-level runs have no parent and are always allowed. A child run is
+    allowed when the graph of the parent execution may reference the
+    child's graph.
+    """
+    from agent_playground.utils.graph_validation import can_reference_graph
+
+    parent_node_execution = graph_execution.parent_node_execution
+    if parent_node_execution is None:
+        return True
+    parent_graph = parent_node_execution.graph_execution.graph_version.graph
+    return can_reference_graph(parent_graph, graph_execution.graph_version.graph)
+
+
+def _fail_node_execution(graph_execution_id: str, node_id: str, error: str) -> None:
+    """Record a node execution as FAILED with ``error`` and a completion time."""
+    from agent_playground.models import NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+
+    NodeExecution.no_workspace_objects.update_or_create(
+        graph_execution_id=UUID(graph_execution_id),
+        node_id=UUID(node_id),
+        defaults={
+            "status": NodeExecutionStatus.FAILED,
+            "completed_at": timezone.now(),
+            "error_message": error,
+        },
+    )
+
+
 def _setup_module_execution_sync(
     parent_graph_execution_id: str,
     parent_graph_version_id: str,
@@ -662,6 +779,30 @@ def _setup_module_execution_sync(
         child_graph_version_id = parent_topology.get_module_child_graph_version_id(
             UUID(module_node_id)
         )
+
+        # The child execution is only created for a parent/child version pair
+        # that the parent graph may run right now.
+        if not _module_reference_allowed(
+            parent_graph_execution_id,
+            parent_graph_version_id,
+            module_node,
+            child_graph_version_id,
+        ):
+            _fail_node_execution(
+                parent_graph_execution_id,
+                module_node_id,
+                MODULE_REFERENCE_UNAVAILABLE,
+            )
+            activity.logger.warning(
+                f"Module reference refused: module_node={module_node_id}"
+            )
+            return {
+                "child_graph_execution_id": "",
+                "child_graph_version_id": "",
+                "module_node_id": module_node_id,
+                "status": "FAILED",
+                "error": MODULE_REFERENCE_UNAVAILABLE,
+            }
 
         # Get or create parent node execution and mark as RUNNING
         parent_node_execution, _ = NodeExecution.no_workspace_objects.update_or_create(

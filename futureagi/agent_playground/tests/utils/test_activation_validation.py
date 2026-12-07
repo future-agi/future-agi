@@ -10,6 +10,8 @@ from agent_playground.models.choices import (
     NodeType,
     PortDirection,
 )
+from agent_playground.models.graph import Graph
+from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
 from agent_playground.utils.graph_validation import validate_version_for_activation
@@ -227,3 +229,140 @@ class TestValidateVersionForActivation:
             validate_version_for_activation(graph_version)
         messages = exc_info.value.messages
         assert any("not found" in str(m) for m in messages)
+
+    def test_two_versions_of_other_org_graph_report_only_not_found(
+        self, db, graph, graph_version, other_org_active_graph_version
+    ):
+        """Scope is checked before checks that would describe the other graph."""
+        from agent_playground.services.dataset_bridge import activate_version_and_sync
+
+        other_graph = other_org_active_graph_version.graph
+        second_other_version = GraphVersion.no_workspace_objects.create(
+            graph=other_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+            tags=[],
+        )
+        for name, ref_version in (
+            ("Other One", other_org_active_graph_version),
+            ("Other Two", second_other_version),
+        ):
+            _create_node_no_validation(
+                graph_version=graph_version,
+                ref_graph_version=ref_version,
+                type=NodeType.SUBGRAPH,
+                name=name,
+                config={},
+                position={"x": 0, "y": 0},
+            )
+
+        with pytest.raises(ValidationError) as exc_info:
+            activate_version_and_sync(graph, graph_version)
+
+        text = " ".join(str(m) for m in exc_info.value.messages)
+        assert other_graph.name not in text
+        assert "different version" not in text
+        assert text.count("Referenced graph version not found") == 2
+        graph_version.refresh_from_db()
+        assert graph_version.status == GraphVersionStatus.DRAFT
+
+    def test_template_holding_a_private_graph_cannot_be_activated(
+        self,
+        db,
+        graph,
+        graph_version,
+        active_template_graph_version,
+        active_referenced_graph_version,
+        node_template,
+    ):
+        """A link is refused when anything nested in its version is out of scope."""
+        from agent_playground.services.dataset_bridge import activate_version_and_sync
+
+        _create_node_no_validation(
+            graph_version=active_template_graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Template Step",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        _create_node_no_validation(
+            graph_version=active_template_graph_version,
+            ref_graph_version=active_referenced_graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Private Inside Template",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        _create_node_no_validation(
+            graph_version=graph_version,
+            ref_graph_version=active_template_graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Shared",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            activate_version_and_sync(graph, graph_version)
+
+        messages = exc_info.value.messages
+        assert messages == ["Node 'Shared': Referenced graph version not found"]
+        graph_version.refresh_from_db()
+        assert graph_version.status == GraphVersionStatus.DRAFT
+
+    def test_template_with_content_and_nested_template_can_be_activated(
+        self,
+        db,
+        graph_version,
+        active_template_graph_version,
+        node_template,
+    ):
+        """Positive control: a template that only nests templates is accepted."""
+        nested_graph = Graph.no_workspace_objects.create(
+            organization=None,
+            workspace=None,
+            name="Nested Template Graph",
+            is_template=True,
+            created_by=None,
+        )
+        nested_version = GraphVersion.no_workspace_objects.create(
+            graph=nested_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+            tags=[],
+        )
+        _create_node_no_validation(
+            graph_version=nested_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Nested Step",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        _create_node_no_validation(
+            graph_version=active_template_graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Template Step",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        _create_node_no_validation(
+            graph_version=active_template_graph_version,
+            ref_graph_version=nested_version,
+            type=NodeType.SUBGRAPH,
+            name="Nested Shared",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        _create_node_no_validation(
+            graph_version=graph_version,
+            ref_graph_version=active_template_graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Shared",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+
+        validate_version_for_activation(graph_version)

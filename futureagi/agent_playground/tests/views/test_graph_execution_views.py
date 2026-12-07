@@ -261,10 +261,27 @@ class TestGraphExecutionRetrieve:
             status=GraphExecutionStatus.SUCCESS,
         )
 
-        for name, ref_version in (
-            ("Own Subgraph", active_referenced_graph_version),
-            ("Other Subgraph", other_org_active_graph_version),
+        inner_ports = {}
+        module_ports = {}
+        for name, ref_version, port_name in (
+            ("Own Subgraph", active_referenced_graph_version, "own_answer"),
+            ("Other Subgraph", other_org_active_graph_version, "other_answer"),
         ):
+            inner_node = Node.no_workspace_objects.create(
+                graph_version=ref_version,
+                node_template=node_template,
+                type=NodeType.ATOMIC,
+                name=f"{name} Inner",
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            inner_ports[name] = Port.no_workspace_objects.create(
+                node=inner_node,
+                key="output1",
+                display_name="output1",
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string"},
+            )
             subgraph_node = Node.no_workspace_objects.create(
                 graph_version=active_graph_version,
                 ref_graph_version=ref_version,
@@ -272,6 +289,14 @@ class TestGraphExecutionRetrieve:
                 name=name,
                 config={},
                 position={"x": 0, "y": 0},
+            )
+            module_ports[name] = Port.no_workspace_objects.create(
+                node=subgraph_node,
+                key="custom",
+                display_name=port_name,
+                direction=PortDirection.OUTPUT,
+                data_schema={"type": "string", "title": port_name},
+                ref_port=inner_ports[name],
             )
             node_exec = NodeExecution.no_workspace_objects.create(
                 graph_execution=execution,
@@ -282,14 +307,6 @@ class TestGraphExecutionRetrieve:
                 graph_version=ref_version,
                 parent_node_execution=node_exec,
                 status=GraphExecutionStatus.SUCCESS,
-            )
-            inner_node = Node.no_workspace_objects.create(
-                graph_version=ref_version,
-                node_template=node_template,
-                type=NodeType.ATOMIC,
-                name=f"{name} Inner",
-                config={},
-                position={"x": 0, "y": 0},
             )
             NodeExecution.no_workspace_objects.create(
                 graph_execution=child_exec,
@@ -309,11 +326,33 @@ class TestGraphExecutionRetrieve:
         own = nodes["Own Subgraph"]
         assert own["sub_graph"] is not None
         assert own["ref_graph_name"] == active_referenced_graph_version.graph.name
+        assert str(own["ref_graph_version_id"]) == str(
+            active_referenced_graph_version.id
+        )
+        assert [p["display_name"] for p in own["ports"]] == ["own_answer"]
+        assert own["ports"][0]["data_schema"]["title"] == "own_answer"
+        assert str(own["ports"][0]["ref_port_id"]) == str(
+            inner_ports["Own Subgraph"].id
+        )
 
         other = nodes["Other Subgraph"]
         assert other["sub_graph"] is None
         assert other["ref_graph_name"] is None
         assert other["ref_graph_id"] is None
+        assert other["ref_graph_version_id"] is None
+        assert other["input_mappings"] is None
+        other_port = module_ports["Other Subgraph"]
+        assert len(other["ports"]) == 1
+        assert str(other["ports"][0]["id"]) == str(other_port.id)
+        assert other["ports"][0]["display_name"] == ""
+        assert other["ports"][0]["data_schema"] == {}
+        assert other["ports"][0]["default_value"] is None
+        assert other["ports"][0]["metadata"] == {}
+        assert other["ports"][0]["ref_port_id"] is None
+        other_text = str(other)
+        assert str(other_org_active_graph_version.id) not in other_text
+        assert str(inner_ports["Other Subgraph"].id) not in other_text
+        assert "other_answer" not in other_text
 
     def test_not_found_random_execution_id(self, authenticated_client, graph):
         """404 when execution_id doesn't exist."""

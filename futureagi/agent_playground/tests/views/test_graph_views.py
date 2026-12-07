@@ -1794,6 +1794,54 @@ class TestGraphReferenceableGraphs:
         names = {p["display_name"] for p in exposed_ports}
         assert names == {"input1", "output1"}
 
+    def test_org_scoped_request_lists_only_graphs_the_owner_may_use(
+        self,
+        api_client,
+        user,
+        organization,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        sibling_workspace_active_graph_version,
+        graph_without_workspace,
+    ):
+        """With no request workspace, candidates follow the owner graph's scope."""
+        GraphVersion.no_workspace_objects.create(
+            graph=graph_without_workspace,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+            tags=[],
+        )
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert graph_ids == {str(referenced_graph.id)}
+
+        # Every listed version is accepted by the write path for this graph.
+        for listed in response.data["result"]["graphs"]:
+            for version in listed["versions"]:
+                write_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+                write_response = api_client.post(
+                    write_url,
+                    {
+                        "nodes": [
+                            {
+                                "id": str(uuid.uuid4()),
+                                "type": NodeType.SUBGRAPH,
+                                "name": "Picked",
+                                "ref_graph_version_id": str(version["id"]),
+                            },
+                        ],
+                    },
+                    format="json",
+                )
+                assert write_response.status_code == status.HTTP_201_CREATED
+
 
 # ==================== Version Delete Tests ====================
 
@@ -2081,6 +2129,57 @@ class TestGraphActivateVersion:
         assert response.status_code == status.HTTP_200_OK
         assert "nodes" in response.data["result"]
         assert len(response.data["result"]["nodes"]) == 1
+
+    def test_activate_with_stored_other_org_links_names_no_other_graph(
+        self,
+        authenticated_client,
+        graph,
+        active_graph_version,
+        other_org_active_graph_version,
+    ):
+        """A refused activation answers only "not found" and changes nothing."""
+        other_graph = other_org_active_graph_version.graph
+        second_other_version = GraphVersion.no_workspace_objects.create(
+            graph=other_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+            tags=[],
+        )
+        inactive_version = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=3,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        for name, ref_version in (
+            ("Linked One", other_org_active_graph_version),
+            ("Linked Two", second_other_version),
+        ):
+            Node(
+                graph_version=inactive_version,
+                ref_graph_version=ref_version,
+                type=NodeType.SUBGRAPH,
+                name=name,
+                config={},
+                position={"x": 0, "y": 0},
+            ).save(skip_validation=True)
+
+        url = reverse(
+            "graph-version-activate",
+            kwargs={"pk": str(graph.id), "version_id": str(inactive_version.id)},
+        )
+        response = authenticated_client.post(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        text = str(response.data)
+        assert other_graph.name not in text
+        assert str(other_graph.id) not in text
+        assert "different version" not in text
+        assert "not found" in text
+
+        inactive_version.refresh_from_db()
+        active_graph_version.refresh_from_db()
+        assert inactive_version.status == GraphVersionStatus.INACTIVE
+        assert active_graph_version.status == GraphVersionStatus.ACTIVE
 
 
 # ==================== INACTIVE Version Update Tests ====================

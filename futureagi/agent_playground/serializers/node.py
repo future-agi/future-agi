@@ -11,8 +11,9 @@ from agent_playground.serializers.port import (
     PortCreateSerializer,
     PortReadSerializer,
     PortWriteSerializer,
+    redact_port_data,
 )
-from agent_playground.utils.graph_validation import can_reference_graph
+from agent_playground.utils.graph_validation import node_reference_unusable
 from tfc.utils.serializer_fields import StringOrObjectField
 
 
@@ -63,13 +64,15 @@ class NodeReadSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        ref_version = instance.ref_graph_version
-        if ref_version is not None and not can_reference_graph(
-            instance.graph_version.graph, ref_version.graph
-        ):
-            # Only describe referenced graphs this node's graph may use.
+        if node_reference_unusable(instance):
+            # Only describe referenced graphs this node's graph may use. The
+            # node keeps its own id, name and port ids so it can be repaired.
+            data["ref_graph_version_id"] = None
             data["ref_graph_name"] = None
             data["ref_graph_id"] = None
+            data["input_mappings"] = None
+            for port_data in data.get("ports") or []:
+                redact_port_data(port_data)
         return data
 
     def get_prompt_template(self, obj):

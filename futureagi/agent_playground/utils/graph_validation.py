@@ -1,8 +1,16 @@
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import Optional
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+
+# Deepest chain of nested subgraph links that is followed before a version
+# is treated as unusable.
+MAX_REFERENCE_DEPTH = 32
+
+# Fixed text used whenever a referenced graph version may not be used.
+REFERENCE_NOT_FOUND_MESSAGE = "Referenced graph version not found"
 
 
 def validate_version_for_activation(version) -> None:
@@ -46,21 +54,37 @@ def validate_version_for_activation(version) -> None:
         )
     )
 
+    # Check reference scope first. A node whose referenced version (or
+    # anything nested in it) may not be used gets one fixed error, and the
+    # node and its ports skip the checks that describe the referenced graph.
+    unusable_node_ids: set[UUID] = set()
+    chain_allowed: dict[UUID, bool] = {}
+    for node in nodes:
+        ref_version = node.ref_graph_version
+        if ref_version is None:
+            continue
+        if ref_version.id not in chain_allowed:
+            chain_allowed[ref_version.id] = can_reference_graph_version(
+                node.graph_version.graph, ref_version
+            )
+        if not chain_allowed[ref_version.id]:
+            unusable_node_ids.add(node.id)
+            errors.append(f"Node '{node.name}': {REFERENCE_NOT_FOUND_MESSAGE}")
+
     # Validate each node via clean()
     for node in nodes:
+        if node.id in unusable_node_ids:
+            continue
         try:
             node.clean()
         except ValidationError as e:
             for msg in e.messages:
                 errors.append(f"Node '{node.name}': {msg}")
-        ref_version = node.ref_graph_version
-        if ref_version is not None and not can_reference_graph(
-            node.graph_version.graph, ref_version.graph
-        ):
-            errors.append(f"Node '{node.name}': Referenced graph version not found")
 
     # Validate each port via clean()
     for port in ports:
+        if port.node_id in unusable_node_ids:
+            continue
         try:
             port.clean()
         except ValidationError as e:
@@ -99,6 +123,99 @@ def can_reference_graph(owner_graph, ref_graph) -> bool:
     if owner_graph.workspace_id is None:
         return True
     return bool(ref_graph.workspace_id == owner_graph.workspace_id)
+
+
+def nested_references_allowed(
+    version_ids: Iterable[UUID],
+    max_depth: int = MAX_REFERENCE_DEPTH,
+) -> bool:
+    """
+    Return whether every subgraph link reachable from ``version_ids`` is
+    allowed for the graph that holds it.
+
+    Each link is checked with ``can_reference_graph`` against its immediate
+    owner graph, so a chain is only as wide as its narrowest link. Versions
+    are visited once (cycle guard), and a chain with more than
+    ``max_depth`` levels of links is treated as not allowed.
+
+    Args:
+        version_ids: GraphVersion IDs whose nested links should be checked.
+        max_depth: Maximum number of link levels to follow.
+
+    Returns:
+        True if every reachable link is allowed, False otherwise.
+    """
+    from agent_playground.models.node import Node
+
+    visited: set[UUID] = set(version_ids)
+    frontier: list[UUID] = list(visited)
+    depth = 0
+    while frontier:
+        links = list(
+            Node.no_workspace_objects.filter(
+                graph_version_id__in=frontier,
+                ref_graph_version__isnull=False,
+            ).select_related("graph_version__graph", "ref_graph_version__graph")
+        )
+        if not links:
+            return True
+        depth += 1
+        if depth > max_depth:
+            return False
+        next_frontier: list[UUID] = []
+        for link in links:
+            child_version = link.ref_graph_version
+            if child_version is None or not can_reference_graph(
+                link.graph_version.graph, child_version.graph
+            ):
+                return False
+            if child_version.id not in visited:
+                visited.add(child_version.id)
+                next_frontier.append(child_version.id)
+        frontier = next_frontier
+    return True
+
+
+def can_reference_graph_version(
+    owner_graph,
+    ref_version,
+    max_depth: int = MAX_REFERENCE_DEPTH,
+) -> bool:
+    """
+    Return whether ``owner_graph`` may run ``ref_version`` as a subgraph.
+
+    The direct link must pass ``can_reference_graph`` and so must every
+    link nested inside ``ref_version`` (see ``nested_references_allowed``).
+
+    Args:
+        owner_graph: The Graph whose version contains the subgraph node.
+        ref_version: The referenced GraphVersion (with ``graph`` loaded).
+        max_depth: Maximum number of nested link levels to follow.
+
+    Returns:
+        True if the referenced version and its nested links may be used.
+    """
+    if ref_version is None:
+        return False
+    if not can_reference_graph(owner_graph, ref_version.graph):
+        return False
+    return nested_references_allowed([ref_version.id], max_depth=max_depth)
+
+
+def node_reference_unusable(node) -> bool:
+    """
+    Return whether ``node`` links to a graph version its own graph may not
+    use directly.
+
+    Used by responses to decide whether details derived from the
+    referenced graph may be shown. Nodes without a reference return False.
+    """
+    if node is None or node.ref_graph_version_id is None:
+        return False
+    ref_version = node.ref_graph_version
+    if ref_version is None:
+        return True
+    return not can_reference_graph(node.graph_version.graph, ref_version.graph)
 
 
 def would_create_graph_reference_cycle(
