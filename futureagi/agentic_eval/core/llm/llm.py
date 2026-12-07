@@ -534,7 +534,7 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
-        last_error: Optional[Exception] = None
+        last_error: Exception | None = None
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             gateway_client = self._gateway_client
             if deadline_monotonic is not None:
@@ -598,8 +598,8 @@ class LLM:
     def _try_managed_ai_completion(
         self,
         payload: dict,
-        tools: Optional[list] = None,
-        deadline_monotonic: Optional[float] = None,
+        tools: list | None = None,
+        deadline_monotonic: float | None = None,
     ) -> Any:
         from ee.licensing.managed_ai import chat_completion
 

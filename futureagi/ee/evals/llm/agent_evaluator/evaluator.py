@@ -53,11 +53,12 @@ DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
 
 def _protect_timeout_seconds() -> float:
     """The configured Protect budget, or the default for an unusable value."""
-    try:
-        from django.conf import settings
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
 
+    try:
         raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
-    except Exception:
+    except ImproperlyConfigured:
         raw = None
     try:
         value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
