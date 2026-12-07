@@ -24,6 +24,7 @@ from simulate.services import run_results_v3_scan as scan_module
 from simulate.services.harness_scenarios import AuthoredPick
 from simulate.services.run_results_v3_page import (
     CALL_VALUE_FIELDS,
+    SCENARIO_ORDERINGS,
     SQL_ORDERED_FIELDS,
     _call_values,
     _score_expressions,
@@ -1143,7 +1144,7 @@ def test_scan_rejects_an_unknown_ordering(run):
 
 def test_every_accepted_ordering_is_scanned_or_left_to_sql():
     assert {choice.lstrip("-") for choice in ORDERING_CHOICES} == (
-        SQL_ORDERED_FIELDS | {"started_at"}
+        SQL_ORDERED_FIELDS | {"started_at"} | SCENARIO_ORDERINGS
     )
 
 

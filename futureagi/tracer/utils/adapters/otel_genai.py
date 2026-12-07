@@ -12,6 +12,7 @@ Detection: any gen_ai.* attribute present AND no traceloop.* attribute.
 (Spans with traceloop.* go through the OpenLLMetry adapter instead.)
 """
 
+import json
 import re
 from typing import Any
 
@@ -25,6 +26,8 @@ from tracer.utils.adapters.base import (
     register_adapter,
     set_io_value,
 )
+from tracer.utils.content_attributes import has_io_alias
+from tracer.utils.normalization import uses_content_presence
 from tracer.utils.otel import SpanAttributes
 from tracer.utils.semantic_conventions import AttributeRegistry
 
@@ -57,6 +60,10 @@ _SYSTEM_PROVIDER_MAP = {
 # Regex for indexed prompt/completion attributes
 _PROMPT_RE = re.compile(r"^gen_ai\.prompt\.(\d+)\.(.+)$")
 _COMPLETION_RE = re.compile(r"^gen_ai\.completion\.(\d+)\.(.+)$")
+
+# Tool span input/output sources, first present key first
+_TOOL_INPUT_KEYS = ("gen_ai.tool.call.arguments",)
+_TOOL_OUTPUT_KEYS = ("gen_ai.tool.call.result", "anthropic.tool_result.content")
 
 
 def _extract_indexed_messages(
@@ -92,6 +99,113 @@ def _extract_indexed_messages(
             }
         )
     return result
+
+
+def _content_part(part: Any) -> Any:
+    """A text part's ``content`` is also given as ``text``; other parts are kept."""
+    if (
+        isinstance(part, dict)
+        and part.get("type") == "text"
+        and "content" in part
+        and "text" not in part
+    ):
+        return {**part, "text": part["content"]}
+    return part
+
+
+def _native_messages(value: Any) -> list[Any] | None:
+    """Modern ``gen_ai.*.messages`` as adapter messages, or None if not a list.
+
+    Each message's ``parts`` become its ``content``; non-text parts are kept as
+    sent.
+    """
+    parsed = parse_json_attr(value)
+    if not isinstance(parsed, list):
+        return None
+    messages = []
+    for message in parsed:
+        if isinstance(message, dict) and "parts" in message:
+            message = dict(message)
+            parts = message.pop("parts")
+            if isinstance(parts, list):
+                parts = [_content_part(part) for part in parts]
+            message["content"] = parts
+        messages.append(message)
+    return messages
+
+
+def _system_message(value: Any) -> dict[str, Any] | None:
+    """``gen_ai.system_instructions`` (a part list) as a system message."""
+    parsed = parse_json_attr(value)
+    if not isinstance(parsed, list) or not parsed:
+        return None
+    return {"role": "system", "content": [_content_part(part) for part in parsed]}
+
+
+def _set_tool_io(attributes: dict[str, Any], key: str, value: Any) -> None:
+    """Tool arguments or result as ``{key}.value``. Non-strings, such as
+    ``false`` or ``0``, are JSON-encoded so they decode to the same value."""
+    if value is None:
+        return
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    is_json = isinstance(parse_json_attr(text), dict | list)
+    attributes[f"{key}.value"] = text
+    attributes[f"{key}.mime_type"] = "application/json" if is_json else "text/plain"
+
+
+def _native_content(
+    attributes: dict[str, Any],
+    span_kind: str,
+    input_messages: list[dict[str, Any]],
+    output_messages: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Input and output messages from modern ``gen_ai.*.messages``, system
+    instructions and tool IO, for a span that uses content presence.
+
+    An explicit input/output alias wins, even when empty, so no indexed or
+    modern messages are applied to that side. A present modern message value
+    replaces indexed messages; when it is redacted or broken that side stays
+    empty and nothing falls back to other content.
+    """
+    has_input = has_io_alias(attributes, "input")
+    has_output = has_io_alias(attributes, "output")
+    if has_input:
+        input_messages = []
+    if has_output:
+        output_messages = []
+    native_input = "gen_ai.input.messages" in attributes
+    native_output = "gen_ai.output.messages" in attributes
+    add_system = not has_input and not input_messages
+    if native_input:
+        native = (
+            None if has_input else _native_messages(attributes["gen_ai.input.messages"])
+        )
+        input_messages = native or []
+        add_system = native is not None
+    if native_output:
+        native = (
+            None
+            if has_output
+            else _native_messages(attributes["gen_ai.output.messages"])
+        )
+        output_messages = native or []
+    system_message = _system_message(attributes.get("gen_ai.system_instructions"))
+    if span_kind == "LLM" and add_system and system_message:
+        input_messages = [system_message, *input_messages]
+
+    if span_kind == "TOOL" and not has_input and not native_input:
+        for key in _TOOL_INPUT_KEYS:
+            if key in attributes:
+                _set_tool_io(attributes, "input", attributes[key])
+                break
+    if span_kind == "TOOL" and not has_output and not native_output:
+        # The first present key wins: an explicit null result is not replaced
+        # by the vendor key.
+        for key in _TOOL_OUTPUT_KEYS:
+            if key in attributes:
+                _set_tool_io(attributes, "output", attributes[key])
+                break
+    return input_messages, output_messages
 
 
 class OtelGenAIAdapter(BaseTraceAdapter):
@@ -166,6 +280,12 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         if span_kind:
             attributes[SpanAttributes.SPAN_KIND] = span_kind
         is_llm = span_kind == "LLM"
+
+        # --- Native content, for profiles that opt in to content presence ---
+        if uses_content_presence(attributes):
+            input_messages, output_messages = _native_content(
+                attributes, span_kind, input_messages, output_messages
+            )
 
         # --- input.value / output.value ---
         if is_llm and input_messages:

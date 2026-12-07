@@ -17,7 +17,7 @@ from pathlib import Path
 
 import structlog
 import yaml
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 logger = structlog.get_logger(__name__)
@@ -45,7 +45,9 @@ logger = structlog.get_logger(__name__)
 # installs at 33, 34 or 37 re-seed and pick up every change).
 # 39: BLEU and CodeBLEU score short answers over the available n-gram orders.
 # 40: restore add-one smoothing for answers of four or more tokens.
-SYSTEM_EVALS_VERSION = 40
+# 41: CodeBLEU scores on BLEU alone when the reference has no code keywords;
+#     GLEU pools n-gram matches across orders instead of a geometric mean.
+SYSTEM_EVALS_VERSION = 41
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
@@ -87,6 +89,7 @@ def seed_evals(dry_run=False, force=False, verbose=False):
     from django.core.cache import cache
     from django.db import connection
 
+    from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
 
     with transaction.atomic():
@@ -95,27 +98,36 @@ def seed_evals(dry_run=False, force=False, verbose=False):
         with connection.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(%s)", [_SEED_EVALS_LOCK_KEY])
 
-        # Re-check version cache INSIDE the lock — another pod may have
-        # finished seeding while we were waiting for the lock.
-        if not force:
-            cached_version = cache.get("system_evals_version", 0)
-            if cached_version >= SYSTEM_EVALS_VERSION:
-                if verbose:
-                    logger.info("system_evals_up_to_date", version=SYSTEM_EVALS_VERSION)
-                return 0, 0, 0
-
         yaml_evals = load_yaml_evals()
         if not yaml_evals:
             logger.warning("no_yaml_evals_found", dir=str(SYSTEM_EVALS_DIR))
             return 0, 0, 0
 
-        # Build lookup of existing templates by eval_id
-        existing_by_eval_id = {
-            t.eval_id: t
-            for t in EvalTemplate.no_workspace_objects.filter(
-                eval_id__in=[e["eval_id"] for e in yaml_evals]
-            )
-        }
+        eval_ids = {e["eval_id"] for e in yaml_evals}
+        templates = EvalTemplate.no_workspace_objects.using(connection.alias)
+        system_templates = templates.filter(
+            eval_id__in=eval_ids,
+            owner=OwnerChoices.SYSTEM.value,
+            organization__isnull=True,
+            workspace__isnull=True,
+        )
+
+        # The cache can outlive a database restore. Check IDs on the locked
+        # database before skipping; a partial restore can also contain old configs.
+        cached_version = 0 if force else cache.get("system_evals_version", 0)
+        if cached_version >= SYSTEM_EVALS_VERSION:
+            existing_ids = set(system_templates.values_list("eval_id", flat=True))
+            if existing_ids == eval_ids:
+                if verbose:
+                    logger.info("system_evals_up_to_date", version=SYSTEM_EVALS_VERSION)
+                return 0, 0, 0
+            if cached_version > SYSTEM_EVALS_VERSION:
+                raise CommandError(
+                    f"System eval templates are missing at version {cached_version}. "
+                    f"Run the matching seeder (local version: {SYSTEM_EVALS_VERSION})."
+                )
+
+        existing_by_eval_id = {t.eval_id: t for t in system_templates}
 
         created_count = 0
         updated_count = 0
@@ -166,9 +178,7 @@ def seed_evals(dry_run=False, force=False, verbose=False):
             return created_count, updated_count, skipped_count
 
         if to_create:
-            EvalTemplate.no_workspace_objects.bulk_create(
-                to_create, ignore_conflicts=True
-            )
+            templates.bulk_create(to_create, ignore_conflicts=True)
         if to_update:
             update_fields = [
                 "name",
@@ -188,7 +198,7 @@ def seed_evals(dry_run=False, force=False, verbose=False):
                 "allow_copy",
                 "updated_at",
             ]
-            EvalTemplate.no_workspace_objects.bulk_update(to_update, update_fields)
+            system_templates.bulk_update(to_update, update_fields)
 
         # Update version cache
         try:

@@ -132,6 +132,12 @@ export default function useDraftSaveFlow(env, { reviewEnabled = true } = {}) {
 
   const failedScenarios =
     validationState === "failed" ? validation.affectedScenarios : [];
+  const droppedScenarios =
+    validationState === "ready" ? (validation.droppedScenarios ?? []) : [];
+  const keptAsWrittenScenarios =
+    validationState === "ready"
+      ? (validation.keptAsWrittenScenarios ?? [])
+      : [];
   let validationNote = null;
   if (needsValidate && !validationState && !error)
     validationNote = COPY.errors.validation_required;
@@ -158,6 +164,8 @@ export default function useDraftSaveFlow(env, { reviewEnabled = true } = {}) {
     discardPending: discard.isPending,
     stale: drafts.stale ? staleText(drafts) : null,
     error,
+    droppedScenarios,
+    keptAsWrittenScenarios,
     validationNote,
     failedScenarios,
     onValidate: () => {

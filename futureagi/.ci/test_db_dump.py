@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -556,7 +557,8 @@ class SetupTest(Workspace):
         script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
         for name, contents in {
             "uv": 'exit "$SYNC_STATUS"',
-            "docker": 'echo "$*" >> "$RUNNER_TEMP/services"; exit "$HEALTH_STATUS"',
+            # A pull succeeds: the service-health status belongs to `up` alone.
+            "docker": 'echo "$*" >> "$RUNNER_TEMP/services"; case " $* " in *" pull "*) exit 0 ;; esac; exit "$HEALTH_STATUS"',
         }.items():
             tool = self.dir / name
             tool.write_text("#!/bin/sh\n" + contents + "\n")
@@ -580,8 +582,67 @@ class SetupTest(Workspace):
                 self.assertIn(
                     f"dependency sync={sync} service health={health}", result.stderr
                 )
-                self.assertEqual(len(calls.read_text().splitlines()), 1)
-                self.assertIn("up -d --wait --wait-timeout 180", calls.read_text())
+                ups = [c for c in calls.read_text().splitlines() if " up " in c]
+                self.assertEqual(len(ups), 1)
+                # `up` never pulls, so the retried pull is the only one.
+                self.assertIn("up -d --pull never --wait --wait-timeout 180", ups[0])
+
+    def run_setup(self, profile, status=None, delay=0):
+        """Run setup.sh with a started prefetch whose status file is `status`."""
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        for name, contents in {
+            "uv": "exit 0",
+            # Each call records whether the prefetch had finished when it ran.
+            "docker": 'echo "$* $(test -s "$RUNNER_TEMP/service-pull.status" && echo finished)" >> "$RUNNER_TEMP/services"',
+        }.items():
+            tool = self.dir / name
+            tool.write_text("#!/bin/sh\n" + contents + "\n")
+            tool.chmod(0o755)
+        (self.dir / "services").unlink(missing_ok=True)
+        (self.dir / "service-pull.status").unlink(missing_ok=True)
+        (self.dir / "service-pull.log").write_text("Service image prefetch: log\n")
+        if status is not None:
+            threading.Timer(
+                delay, (self.dir / "service-pull.status").write_text, [f"{status}\n"]
+            ).start()
+        env = dict(
+            os.environ,
+            RUNNER_TEMP=str(self.dir),
+            PROFILE=profile,
+            PATH=f"{self.dir}:{os.environ['PATH']}",
+        )
+        result = subprocess.run(
+            ["bash", str(script)], env=env, capture_output=True, text=True
+        )
+        calls = self.dir / "services"
+        return result, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_a_failed_prefetch_stops_before_up_with_a_clear_error(self):
+        for profile in ("baseline", "overlap", "tuned"):
+            with self.subTest(profile=profile):
+                result, calls = self.run_setup(profile, status=18)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "The service image prefetch failed (exit 18); the test services are not started.",
+                    result.stdout,
+                )
+                self.assertIn("Service image prefetch: log", result.stdout)
+                self.assertEqual([c for c in calls if " up " in c], [])
+
+    def test_up_waits_for_the_prefetch_and_never_pulls(self):
+        for profile in ("baseline", "overlap"):
+            with self.subTest(profile=profile):
+                # The prefetch ends 1 s after setup.sh starts; `up` must come after.
+                result, calls = self.run_setup(profile, status=0, delay=1)
+                # setup.sh goes on to the Python import check, which this
+                # fixture has no venv for; the health gate's own line is the proof.
+                self.assertRegex(
+                    result.stdout, r"Service startup and health: \d+s \(exit 0\)"
+                )
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn("up -d --pull never --wait --wait-timeout 180", calls[0])
+                self.assertTrue(calls[0].endswith("finished"), calls[0])
+                self.assertIn("Service image prefetch: log", result.stdout)
 
 
 class ProducerTest(Workspace):
@@ -785,6 +846,94 @@ def e2e_fetches_of_another_workflow(text):
     ]
 
 
+class SeedTest(Workspace):
+    """The plan job's own dump on a miss: public, complete, or no outputs."""
+
+    def setUp(self):
+        super().setUp()
+        source = ROOT / ".github/actions/backend-test-packages/database"
+        scripts = self.dir / "database"
+        scripts.mkdir()
+        for name in ("seed.sh", "verify-record.sh"):
+            shutil.copy(source / name, scripts)
+        # key.sh reads the running services; its own test is KeyTest.
+        (scripts / "key.sh").write_text("echo migrated-db-v3-inputs-runtime\n")
+        self.seed = scripts / "seed.sh"
+        self.work = self.dir / "futureagi"
+        self.work.mkdir()
+        self.stage = self.dir / "migrated-db"
+        self.output = self.dir / "output"
+        self.calls = self.dir / "calls"
+        tools = self.dir / "bin"
+        tools.mkdir()
+        # uv stands in for pytest's migrate, as in ProducerTest.
+        (tools / "uv").write_text(
+            "#!/bin/sh\n"
+            'echo "$*" >> "$CALLS"\n'
+            '[ "${MIGRATE_STATUS:-0}" = 0 ] || exit "$MIGRATE_STATUS"\n'
+            f'echo {"a" * 64} > "$CI_PRESEED_DIGEST"\n'
+            'echo public > "$CI_PRESEED_DUMP"\n'
+        )
+        (tools / "uv").chmod(0o755)
+        self.env = dict(
+            os.environ,
+            PATH=f"{tools}:{os.environ['PATH']}",
+            RUNNER_TEMP=str(self.dir),
+            GITHUB_OUTPUT=str(self.output),
+            GITHUB_RUN_ID="100",
+            GITHUB_RUN_ATTEMPT="2",
+            CALLS=str(self.calls),
+        )
+
+    def run_seed(self, **env):
+        self.output.write_text("")
+        return subprocess.run(
+            ["bash", str(self.seed)],
+            cwd=self.work,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_a_miss_stages_a_complete_record_under_this_runs_name(self):
+        # A partial record the fetch left behind is not part of it.
+        self.stage.mkdir()
+        (self.stage / "dump.sql.gz").write_text("stale\n")
+        (self.stage / "extra").write_text("x\n")
+        result = self.run_seed()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.output.read_text(),
+            "artifact=backend-db-100-2\nrecipe=migrated-db-v3-inputs-runtime\n",
+        )
+        self.assertEqual(
+            sorted(p.name for p in self.stage.iterdir()),
+            ["checksums", "dump.sql.gz", "preseed", "recipe"],
+        )
+        self.assertEqual((self.stage / "dump.sql.gz").read_text(), "public\n")
+        # One migrate from zero, the same pytest call a leg makes.
+        self.assertEqual(
+            self.calls.read_text(), "run pytest .ci/migrated_db.py --create-db -q\n"
+        )
+
+    def test_the_private_package_or_a_failed_migrate_hands_out_nothing(self):
+        (self.work / "ee/cloud").mkdir(parents=True)
+        result = self.run_seed()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("private package", result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.output.read_text(), "")
+        (self.work / "ee/cloud").rmdir()
+        result = self.run_seed(MIGRATE_STATUS="3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.output.read_text(), "")
+
+
+HANDOFF = (
+    "name: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}"
+)
+
+
 class BackendWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
@@ -804,7 +953,10 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets:", queue)
         self.assertNotIn("secrets.", queue)
         self.assertIn("name: Backend Tests Pass", queue)
-        self.assertIn("needs: backend", queue)
+        self.assertIn("needs: backend\n", queue)
+        # The queue-pool answer comes from the called workflow, not a second check.
+        self.assertNotIn("  queue-pool:", queue)
+        self.assertIn("value: ${{ jobs.queue-pool.outputs.pool }}", self.workflow)
         self.assertIn("actions: read", queue)
         self.assertIn("\n    name: backend\n", queue)
         self.assertIn("VERDICT: ${{ needs.backend.outputs.verdict }}", queue)
@@ -869,11 +1021,14 @@ class BackendWorkflowTest(unittest.TestCase):
             self.workflow,
         )
 
-    def test_shards_restore_only_this_runs_copy_of_a_dev_push_dump(self):
+    def test_shards_restore_only_this_runs_copy_of_its_dump(self):
         plan = self.workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
-        # shard-runner only picks the runner pool (hosted unless opted in).
-        self.assertIn("needs: [changes, plan, shard-runner]", self.shard)
-        # One store: a dev-push artifact the plan job reads once per run.
+        # shard-runner and queue-pool only pick the runner pool (hosted unless opted in).
+        # gce is the GCE watchdog; the shards also wait for it.
+        self.assertIn(
+            "needs: [changes, plan, shard-runner, queue-pool, gce]", self.shard
+        )
+        # One store: a saved artifact the plan job reads once per run.
         # actions/cache is not readable from queue refs and evicts at 10 GB.
         for text in (self.shard, self.control, plan):
             self.assertNotIn("migrated-db-pytest", text)
@@ -881,7 +1036,7 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertIn("python3 -I futureagi/.ci/fetch_migrated_db.py", plan)
         self.assertIn("actions: read", plan)
         self.assertNotIn("secrets.", plan)
-        self.assertIn("name: ${{ steps.saved-db.outputs.artifact }}", plan)
+        self.assertIn(HANDOFF, plan)
         self.assertIn(
             "needs.plan.outputs.db_recipe == steps.db-key.outputs.key", self.shard
         )
@@ -895,14 +1050,26 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertIn("if: steps.saved-db.outcome != 'success'", self.shard)
         self.assertNotIn("backend_cold_fanout", self.workflow)
 
-    def test_only_a_dev_push_saves_a_dump_and_it_is_named_by_its_inputs(self):
+    def test_dev_pushes_and_same_repo_misses_save_a_dump_named_by_its_inputs(self):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(
             "\n  agentic-eval:"
         )[0]
+        # Never a merge group (it can hold a fork's pull request) nor a fork's
+        # pull request (internal is false); a pull request saves only the
+        # dump its own plan migrated, not a copy of one it reused.
         self.assertIn(
-            "save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+            "save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev')"
+            " || (github.event_name == 'pull_request'"
+            " && needs.changes.outputs.internal == 'true'"
+            " && needs.plan.outputs.db_reused != 'true') }}",
             control_job,
         )
+        self.assertIn(
+            'pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO'
+            ' && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;',
+            self.workflow,
+        )
+        self.assertNotIn("merge_group) ", self.workflow.split("id: overlay", 1)[1])
         self.assertIn("artifact: ${{ needs.plan.outputs.db_artifact }}", control_job)
         self.assertIn("recipe: ${{ needs.plan.outputs.db_recipe }}", control_job)
         self.assertIn('echo "name=${key%-*}"', self.control)
@@ -916,8 +1083,55 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertIn('verify-record.sh" "$stage" "$SAVED"', self.producer)
         # Same-run copies live as long as a re-run of failed jobs can need them.
         plan = self.workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
-        handoff = plan.split("name: ${{ steps.saved-db.outputs.artifact }}", 1)[1]
+        handoff = plan.split(HANDOFF, 1)[1]
         self.assertNotIn("retention-days", handoff.split("\n      - ", 1)[0])
+
+    def test_a_miss_migrates_once_in_the_plan_and_falls_back_on_failure(self):
+        plan = self.workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
+        outputs = plan.split("    outputs:\n", 1)[1].split("    env:", 1)[0]
+        for name in ("artifact", "recipe"):
+            self.assertIn(
+                f"db_{name}: ${{{{ steps.saved-db.outputs.{name}"
+                f" || steps.seeded-db.outputs.{name} }}}}",
+                outputs,
+            )
+        self.assertIn(
+            "db_reused: ${{ steps.saved-db.outputs.artifact != '' }}", outputs
+        )
+        steps = plan.split("\n      - ")
+        env = next(step for step in steps if "id: seed-env" in step)
+        seed = next(step for step in steps if "id: seeded-db" in step)
+        # Only on a miss; a failed or slow seed never fails the plan job.
+        self.assertIn("if: steps.saved-db.outputs.artifact == ''", env)
+        self.assertIn("if: steps.seed-env.outcome == 'success'", seed)
+        for step in (env, seed):
+            self.assertIn("continue-on-error: true", step)
+        caps = [
+            int(re.search(r"timeout-minutes: (\d+)", step)[1])
+            for step in steps
+            if "timeout-minutes:" in step
+        ]
+        # The job's own cap (first) leaves the uncapped steps a few minutes.
+        job_cap = int(re.search(r"\n    timeout-minutes: (\d+)", plan)[1])
+        self.assertEqual(caps[0], job_cap)
+        self.assertGreaterEqual(job_cap - sum(caps[1:]), 5)
+        self.assertIn("uses: ./.github/actions/backend-test-packages/environment", env)
+        # On the paid queue pool, the shards' off-pool caches: no uv cache, and
+        # an apt key no hosted run asks for.
+        for setting in (
+            "uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith'"
+            " && 'false' || 'true' }}",
+            "apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith'"
+            " && 'mq-bs-' || '' }}",
+        ):
+            self.assertIn(setting, env)
+        self.assertIn("database/seed.sh", seed)
+        # Public by construction: the plan job never checks out the private
+        # package, and seed.sh refuses to run beside it.
+        self.assertNotIn("checkout-ee", plan)
+        self.assertIn("ee/cloud", (self.jobs / "database/seed.sh").read_text())
+        # Before the hand-off, which carries either dump under one name.
+        self.assertLess(plan.index("id: seeded-db"), plan.index(HANDOFF))
 
     def test_the_from_zero_job_creates_its_database_as_a_shard_does(self):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(

@@ -141,3 +141,27 @@ class SamlResponseCandidate(models.Model):
             models.Index(fields=["attempt", "expires_at"]),
             models.Index(fields=["expires_at"]),
         ]
+
+
+class MicrosoftIdentityLink(models.Model):
+    """A Microsoft account, named by its directory (tid) and object id (oid),
+    that signs in as one user. The profile email is never the identity."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="microsoft_identity_links",
+    )
+    tenant_id = models.CharField(max_length=64)
+    object_id = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "microsoft_identity_link"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant_id", "object_id"],
+                name="microsoft_identity_link_tid_oid_uniq",
+            )
+        ]

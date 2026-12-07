@@ -180,6 +180,11 @@ type RequestContext struct {
 	// CallerExtrasDropped counts fields left out — non-scalars and
 	// credential-shaped key names.
 	CallerExtrasDropped int
+
+	// logSecrets are the provider credentials this request may be served
+	// with, removed from any error text the gateway records for it. Written
+	// through AddLogSecrets, read through LoggedError and RedactForLog.
+	logSecrets []string
 }
 
 type RequestFlags struct {
@@ -286,6 +291,9 @@ func (rc *RequestContext) Release() {
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
+	// Clear before truncating, so a pooled context holds no credential.
+	clear(rc.logSecrets)
+	rc.logSecrets = rc.logSecrets[:0]
 
 	// Reuse maps by clearing them (keeps allocated memory).
 	for k := range rc.Metadata {
@@ -358,6 +366,52 @@ func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
 	rc.Metadata[key] = value
 	rc.mu.Unlock()
+}
+
+// AddLogSecrets records provider credentials this request may be served with,
+// so that LoggedError and RedactForLog remove them from what is recorded.
+// Values too short to match safely, and repeats, are skipped. Handlers call it
+// when they resolve the org's provider config, before the pipeline runs.
+func (rc *RequestContext) AddLogSecrets(secrets ...string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	for _, secret := range secrets {
+		if len(secret) < minSecretLen {
+			continue
+		}
+		known := false
+		for _, s := range rc.logSecrets {
+			if s == secret {
+				known = true
+				break
+			}
+		}
+		if !known {
+			rc.logSecrets = append(rc.logSecrets, secret)
+		}
+	}
+}
+
+// LoggedError is models.LoggedError for this request: its endpoint type
+// decides the form, and the credentials recorded with AddLogSecrets are
+// removed along with anything shaped like a provider key.
+func (rc *RequestContext) LoggedError(err error) string {
+	return LoggedError(rc.EndpointType, err, rc.secretsForLog()...)
+}
+
+// RedactForLog is RedactSecrets with this request's provider credentials, for
+// error text the gateway records that is not an error value.
+func (rc *RequestContext) RedactForLog(message string) string {
+	return RedactSecrets(message, rc.secretsForLog()...)
+}
+
+func (rc *RequestContext) secretsForLog() []string {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.logSecrets) == 0 {
+		return nil
+	}
+	return append([]string(nil), rc.logSecrets...)
 }
 
 // Context key types for storing request-scoped values.

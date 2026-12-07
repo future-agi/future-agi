@@ -310,7 +310,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 // status, as in the request log: a vendor's error text can quote the
 // decision's content back.
 func spanError(rc *models.RequestContext) string {
-	return models.LoggedError(rc.EndpointType, rc.Errors[0])
+	return rc.LoggedError(rc.Errors[0])
 }
 
 // endpointKinds maps the gateway's endpoint types onto the platform's span
