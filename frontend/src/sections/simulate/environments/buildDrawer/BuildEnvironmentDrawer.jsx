@@ -25,7 +25,11 @@ import SideDrawer from "../components/SideDrawer";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
-import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
+import {
+  CATALOG_ITEMS,
+  connectItemsFor,
+  connectNoteFor,
+} from "./buildDrawerCatalog";
 import useConnectWays, { requiresReading } from "./useConnectWays";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
@@ -441,6 +445,7 @@ export default function BuildEnvironmentDrawer({
           <ConnectSection
             items={connectItemsFor(layer.modality, availableItems)}
             availabilityNote={availabilityNote}
+            channelNote={connectNoteFor(layer.modality, availableItems)}
             head={false}
             onPick={pickToConnect(layer)}
             uploadSlot={(slot) => (

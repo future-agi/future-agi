@@ -217,6 +217,9 @@ describe("agent reading availability", () => {
     ).toBeVisible();
     expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect Vapi" })).toBeNull();
+    expect(
+      screen.getByText("Vapi chat agents can't be connected yet."),
+    ).toBeVisible();
     // Modal accessibility hides the background from interaction, but its
     // pixels must remain visible under the incoming slide.
     expect(worldTab).toBeVisible();

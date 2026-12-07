@@ -8,7 +8,8 @@
 
   `channels` says which agents a way can bring ("voice", "chat"), so connecting
   an agent for a voice or chat world lists only the ways that fit. Code ways
-  are untagged: the code says what it is.
+  are untagged: the code says what it is. `notFor` gives, per channel, the one
+  line saying why a way is missing there.
 */
 
 import { SHOW_UI_ONLY_FLOWS } from "../uiOnlyFeatures";
@@ -211,15 +212,19 @@ const ALL_CATALOG_ITEMS = [
     keywords: "upload folder files local code",
     setup: { panel: "upload", title: "Upload a folder", flush: true },
   },
-  hosted(
-    "vapi",
-    "Vapi",
-    ["voice"],
-    { logo: "vapi" },
-    "Add your Vapi API key, then pick the assistant · Voice",
-    "voice phone assistant",
-    { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
-  ),
+  // The hosted build has no Vapi chat connector, so Vapi brings voice agents only.
+  {
+    ...hosted(
+      "vapi",
+      "Vapi",
+      ["voice"],
+      { logo: "vapi" },
+      "Add your Vapi API key, then pick the assistant · Voice",
+      "voice phone assistant",
+      { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
+    ),
+    notFor: { chat: "Vapi chat agents can't be connected yet." },
+  },
   hosted(
     "retell",
     "Retell AI",
@@ -392,4 +397,12 @@ export function connectItemsFor(modality, items = CATALOG_ITEMS) {
       (!it.channels || it.channels.includes(channel)) &&
       it.setup?.preset?.[channel] !== null,
   );
+}
+
+/** Why ways are missing for an agent of `modality`, as one line; null for none. */
+export function connectNoteFor(modality, items = CATALOG_ITEMS) {
+  if (!modality) return null;
+  const channel = modality === "voice" ? "voice" : "chat";
+  const notes = items.map((it) => it.notFor?.[channel]).filter(Boolean);
+  return notes.length ? notes.join(" ") : null;
 }

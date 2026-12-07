@@ -246,8 +246,9 @@ SearchBox.propTypes = {
 /**
  * Connect your agent: search, the design's three tabs and every way in them.
  * `items` narrows the ways (to those for one type of agent); a tab left empty
- * isn't shown. `head` is off where the drawer's header already says what this
- * is, and the MCP link shows only with `onPickMcp`. `aside` sits at the right
+ * isn't shown, and `channelNote` says why a way is missing. `head` is off
+ * where the drawer's header already says what this is, and the MCP link shows
+ * only with `onPickMcp`. `aside` sits at the right
  * end of the tabs. `uploadSlot` fills "Without a repository", shown only with one (a node, or
  * `({ item, onPick }) => node`), and `sdkSlot` the rows under "Through our
  * SDK". `selectedId` marks the way whose form is open. This file imports nothing from the Agents page, which uses it.
@@ -256,6 +257,7 @@ export default function ConnectSection({
   onPick,
   items: allItems = CATALOG_ITEMS,
   availabilityNote,
+  channelNote = null,
   head = true,
   onPickMcp,
   aside = null,
@@ -374,6 +376,11 @@ export default function ConnectSection({
             {availabilityNote}
           </Typography>
         )}
+        {channelNote && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {channelNote}
+          </Typography>
+        )}
         {body}
       </Stack>
       {SHOW_UI_ONLY_FLOWS && onPickMcp && (
@@ -397,6 +404,7 @@ export default function ConnectSection({
 }
 ConnectSection.propTypes = {
   availabilityNote: PropTypes.string,
+  channelNote: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   items: PropTypes.array,
   head: PropTypes.bool,

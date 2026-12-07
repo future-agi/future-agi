@@ -43,7 +43,10 @@ import { useInView } from "src/hooks/use-in-view";
 import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
-import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
+import {
+  connectItemsFor,
+  connectNoteFor,
+} from "../../buildDrawer/buildDrawerCatalog";
 import useConnectWays from "../../buildDrawer/useConnectWays";
 import {
   ConnectModeContext,
@@ -981,6 +984,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                   />
                 )}
                 availabilityNote={ways.note}
+                channelNote={connectNoteFor(modality)}
                 head={false}
                 selectedId={pickedWay}
                 onPick={(item) => setConnecting((c) => ({ ...c, item }))}
