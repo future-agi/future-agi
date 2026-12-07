@@ -5,6 +5,7 @@ import statistics
 
 import pandas as pd
 import structlog
+from django.db import transaction
 from django.db.models import (
     Avg,
     Case,
@@ -35,7 +36,7 @@ from model_hub.models.score import Score
 from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
-from tfc.routers import uses_db
+from tfc.routers import primary_required, uses_db
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -102,18 +103,45 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return Q(**{workspace_field: workspace})
 
 
+@primary_required
 def _soft_delete_project_version_tree(project_versions):
-    now = timezone.now()
-    deleted_ids = []
-    for project_version in project_versions:
-        project_version.traces.update(deleted=True, deleted_at=now)
-        project_version.winner_version.update(deleted=True, deleted_at=now)
-        project_version.observation_spans.update(deleted=True, deleted_at=now)
+    from tracer.views.trace import _soft_delete_trace_tree
 
-        project_version.deleted = True
-        project_version.deleted_at = now
-        project_version.save(update_fields=["deleted", "deleted_at", "updated_at"])
-        deleted_ids.append(str(project_version.id))
+    project_versions = list(project_versions)
+    if not project_versions:
+        return []
+
+    with transaction.atomic(using="default"):
+        # Bulk requests must acquire every project fence before any child lock.
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in={version.project_id for version in project_versions})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        traces = list(
+            Trace.no_workspace_objects.using("default")
+            .filter(project_version_id__in=[version.id for version in project_versions])
+            .only("id", "project_id", "session_id")
+            .order_by()
+        )
+        # Reuse retirement-before-eval-sweep ordering and the same transaction;
+        # capture trace/session lineage before the source rows are tombstoned.
+        _soft_delete_trace_tree(traces)
+
+        now = timezone.now()
+        deleted_ids = []
+        for project_version in project_versions:
+            project_version.winner_version.update(deleted=True, deleted_at=now)
+            # Span and trace version FKs are independently nullable. Preserve
+            # the direct version cascade even for spans outside its trace set.
+            project_version.observation_spans.update(deleted=True, deleted_at=now)
+
+            project_version.deleted = True
+            project_version.deleted_at = now
+            project_version.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            deleted_ids.append(str(project_version.id))
 
     return deleted_ids
 
