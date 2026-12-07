@@ -186704,22 +186704,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    _EnvironmentRelease: {
-      required: ["name", "digest"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        digest: {
-          title: "Digest",
-          type: "string",
-          minLength: 1,
-        },
-      },
-    },
     SimulateRunV3Trial: {
       description: "Every trial, in trial order.",
       required: ["trial_index", "outcome", "call_execution_id"],
@@ -186742,6 +186726,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call execution id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    _EnvironmentRelease: {
+      required: ["name", "digest"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
         },
       },
     },
