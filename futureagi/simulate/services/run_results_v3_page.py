@@ -28,6 +28,7 @@ from simulate.services.run_results_v3 import (
     CALL_ROW_SCENARIO_FIELDS,
     OUTCOME_LABELS,
 )
+from simulate.services.run_results_v3_expressions import _json_text
 from simulate.services.run_results_v3_queries import (
     EVALUATED_OUTCOMES,
     GROUP_FIELDS,
@@ -65,6 +66,7 @@ CALL_VALUE_FIELDS = (
     "ai_interruption_count",
     "result_goal",
     *dict.fromkeys(GROUP_FIELDS.values()),
+    "result_failure_domain",
     "result_environment_error",
     "result_persona_name",
     "result_scenario_name",
@@ -84,6 +86,7 @@ CONFIG_KEY_FIELDS = ("id", "updated_at", "config", "eval_template__updated_at")
 # CSAT and other per-call metrics can still land after the run completes
 # without moving anything in the cache key, so a cached pass stays short-lived.
 CACHE_TIMEOUT = 5 * 60
+CALL_ROWS_SHAPE = "calls:v8"  # Includes the failure domain for compare verdicts.
 # Compare's facts derive from a run's whole-run rows and hold the stamp those
 # rows were cached with; rows cached again under a new stamp drop them.
 COMPARE_FACTS_SHAPE = "compare-facts:v8"
@@ -118,7 +121,11 @@ def _call_values(
     fields = [field for field in CALL_VALUE_FIELDS if field != "id"]
     for values in scoring_values(
         queryset.annotate(
-            result_environment_error=F("result_environment_error"), **scores
+            result_failure_domain=_json_text(
+                "call_metadata", "hosted_harness_receipt", "failure", "domain"
+            ),
+            result_environment_error=F("result_environment_error"),
+            **scores,
         ),
         *fields,
         *scores,
@@ -141,7 +148,7 @@ def _cache_key(
     *,
     configs: list[tuple[Any, ...]] | None = None,
     calls: int | None = None,
-    shape: str = "calls:v7",
+    shape: str = CALL_ROWS_SHAPE,
 ) -> str | None:
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
@@ -306,7 +313,7 @@ def cached_execution_rows(
             )
             for execution in missed
         },
-        shape="calls:v7",
+        shape=CALL_ROWS_SHAPE,
         columns_by_run=columns_by_run,
         key_inputs=key_inputs,
         stamps={} if stamps is None else stamps,
