@@ -188,6 +188,10 @@ def async_log_llm_usage(func):
     return wrapper
 
 
+# Separate from the import block above so this change does not overlap edits to it.
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI  # noqa: E402
+
+
 class LLM:
     """
     A class representing a Language Model instance with support for multiple providers.
@@ -1348,7 +1352,7 @@ class LLM:
         payload.pop("thinking", None)
         original_max_tokens = payload.get("max_tokens")
 
-        vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+        vertex_cfg = PLATFORM_GEMINI.standard
         openai_cfg = ModelConfigs.OPENAI_GPT_5_1
 
         base_messages = payload.get("messages", messages)
@@ -1817,7 +1821,7 @@ class LLM:
         payload.pop("thinking", None)
         original_max_tokens = payload.get("max_tokens")
 
-        vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+        vertex_cfg = PLATFORM_GEMINI.standard
         openai_cfg = ModelConfigs.OPENAI_GPT_5_1
 
         base_messages = payload.get("messages", messages)

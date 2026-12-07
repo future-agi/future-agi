@@ -71,7 +71,7 @@ RUN mkdir -p /etc/futureagi \
 # config and GCP key (docker-compose.yml). Bind mounts keep the host's file
 # mode, so the directory is what keeps eval code out.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends nginx-light redis-server \
+    && apt-get install -y --no-install-recommends nginx-light redis-server jq \
     && rm -rf /var/lib/apt/lists/* /var/log/nginx/* /etc/nginx/sites-enabled/default \
     && pip install --no-cache-dir supervisor==4.3.0 falcon==4.3.1 gunicorn==23.0.0 \
     && (python -c "import channels_redis" 2>/dev/null \

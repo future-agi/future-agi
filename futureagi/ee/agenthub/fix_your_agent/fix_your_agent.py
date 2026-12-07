@@ -47,6 +47,7 @@ from model_hub.views.utils.evals import run_eval_func
 
 
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI  # noqa: E402
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.scoring import score_eval_output
 from simulate.models import SimulateEvalConfig
@@ -93,8 +94,8 @@ class SimulationEvaluator(Evaluator):
         user_eval_configs: Optional[List[Any]] = None,
         issues: Optional[List[Dict[str, Any]]] = None,
         use_synthetic: bool = True,
-        simulator_model: str = "gemini-3.7-flash",
-        customer_model: str = "gemini-3.7-flash",
+        simulator_model: str = PLATFORM_GEMINI.standard.bare_model_name,
+        customer_model: str = PLATFORM_GEMINI.standard.bare_model_name,
         max_parallel_evals: int = 5,
         use_issues: bool = True,
         use_evals: bool = True,
@@ -912,7 +913,7 @@ class SimulationEvaluator(Evaluator):
             return 0.5
 
         llm = LLM(
-            model_name="gemini-3.7-flash",
+            model_name=PLATFORM_GEMINI.standard.bare_model_name,
             max_tokens=100,
             provider="vertex_ai",
             temperature=0.4,
@@ -1105,7 +1106,7 @@ class FixYourAgent:
         optimizer_type: str = "random_search",
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_synthetic: bool = True,
-        optimization_model: str = "vertex_ai/gemini-3.7-flash",
+        optimization_model: str = PLATFORM_GEMINI.standard.model_name,
         api_key: str | dict | None = None,
         use_issues: bool = True,
         use_evals: bool = True,
@@ -1541,7 +1542,7 @@ class FixYourAgent:
         self,
         execution_data: Dict[str, Any],
         optimizer_type: str = "random_search",
-        optimization_model: str = "vertex_ai/gemini-3.7-flash",
+        optimization_model: str = PLATFORM_GEMINI.standard.model_name,
         use_synthetic: bool = True,
         use_issues: bool = True,
         use_evals: bool = True,

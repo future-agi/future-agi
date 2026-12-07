@@ -9,7 +9,7 @@ from ee.agenthub.rag_rank_eval_agent.rag_rank_evaluation_agent_v2 import (
     RagRankEval,
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI, ModelConfigs
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -64,8 +64,8 @@ class EvalTextLLM:
                 provider=provider,
             )
         # Add audio model
-        self.audio_provider = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider
-        self.audio_model = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+        self.audio_provider = PLATFORM_GEMINI.standard.provider
+        self.audio_model = PLATFORM_GEMINI.standard.model_name
         self.fewshots = fewshots
         self.check_internet = False
         self.is_audio = is_audio

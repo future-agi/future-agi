@@ -15,7 +15,11 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
+from agentic_eval.core.utils.model_config import (
+    PLATFORM_GEMINI,
+    ModelConfig,
+    ModelConfigs,
+)
 from ee.agenthub.deterministic_agent.deterministic_agent import (
     DeterministicAgent,
 )
@@ -132,7 +136,7 @@ class TestDeterministicAgentInit:
         """Default initialization uses the direct multimodal model."""
         agent = DeterministicAgent()
         assert agent.llm is not None
-        assert agent.llm.model_name == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+        assert agent.llm.model_name == PLATFORM_GEMINI.standard.model_name
         assert agent.supports_audio == True
         assert agent.supports_pdf == True
 

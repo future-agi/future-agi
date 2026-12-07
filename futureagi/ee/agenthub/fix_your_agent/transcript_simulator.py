@@ -4,6 +4,7 @@ from typing import Dict, Any, List, Tuple, Optional
 
 from agentic_eval.core.data_generation.chat_simulator import ChatSimulator
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 
 import structlog
 
@@ -100,8 +101,8 @@ class TranscriptSimulator:
 
     def __init__(
         self,
-        agent_model: str = "vertex_ai/gemini-3.7-flash",
-        customer_model: str = "vertex_ai/gemini-3.7-flash",
+        agent_model: str = PLATFORM_GEMINI.standard.model_name,
+        customer_model: str = PLATFORM_GEMINI.standard.model_name,
         single_llm: bool = True,  # Default to fast single-LLM mode
         inbound: bool = True,  # Default to Inbound (Customer calls Agent)
     ):

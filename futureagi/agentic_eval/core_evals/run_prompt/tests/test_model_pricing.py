@@ -125,11 +125,18 @@ class TestTokenBasedPricing:
         assert result["pricing_source"] == "available_models"
 
     @pytest.mark.requires_ee
-    def test_calculate_cost_prices_cached_vertex_gemini_37_flash_input_separately(self):
-        # The Vertex name carries the same cache-read rate as the Gemini API name,
-        # so cached input is not charged at the full input rate.
+    @pytest.mark.parametrize(
+        "model", ["vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash"]
+    )
+    def test_calculate_cost_prices_cached_vertex_flash_input_separately(self, model):
+        # A fuzzy match against the Gemini API would give the same rates but
+        # would hide a missing Vertex catalog entry.
+        info = get_model_info(model)
+        assert info is not None
+        assert info["model_name"] == model
+        assert info["providers"] == "vertex_ai"
         result = calculate_total_cost(
-            "vertex_ai/gemini-3.7-flash",
+            model,
             {
                 "prompt_tokens": 1000,
                 "cached_input_tokens": 800,

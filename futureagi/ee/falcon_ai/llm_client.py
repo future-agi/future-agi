@@ -8,6 +8,7 @@ from contextlib import aclosing
 import httpx
 import structlog
 
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from ee.licensing.activation_client import (
     MAX_RETRY_AFTER_SECONDS,
     ManagedServiceError,
@@ -108,7 +109,7 @@ class FalconLLMClient:
             "anthropic": "claude-sonnet-4-6",
             "bedrock": "us.anthropic.claude-sonnet-4-6",
             "openai": "gpt-4o-mini",
-            "vertex_ai": "vertex_ai/gemini-3.7-flash",
+            "vertex_ai": PLATFORM_GEMINI.standard.model_name,
         }
         if self.use_managed_gateway:
             self.model = model or "falcon_ai"

@@ -1174,7 +1174,7 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
     talk to Bedrock directly here.
     """
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
+    from agentic_eval.core.utils.model_config import PLATFORM_GEMINI, ModelConfigs
     from tracer.services.clickhouse.read_budget import (
         ReadDeadline,
         ReadDeadlineExceeded,
@@ -1188,7 +1188,7 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         except ReadDeadlineExceeded as exc:
             raise _grounding_unavailable() from exc
 
-    cfg = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+    cfg = PLATFORM_GEMINI.lite_for(ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE)
     llm = LLM(
         provider=cfg.provider,
         model_name=cfg.model_name,
@@ -1885,9 +1885,12 @@ class AIFilterView(APIView):
             # Route through the in-house LLM wrapper (Agentcc gateway with
             # litellm fallback).
             from agentic_eval.core.llm.llm import LLM
-            from agentic_eval.core.utils.model_config import ModelConfigs
+            from agentic_eval.core.utils.model_config import (
+                PLATFORM_GEMINI,
+                ModelConfigs,
+            )
 
-            cfg = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+            cfg = PLATFORM_GEMINI.lite_for(ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE)
             llm = LLM(
                 provider=cfg.provider,
                 model_name=cfg.model_name,

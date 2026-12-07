@@ -256,7 +256,11 @@ export function HostedAgentDialog({ release, open, onClose }) {
   const [suiteId, setSuiteId] = useState(suites[0]?.id || "");
   const [name, setName] = useState(`${release?.name || "Agent"} (our agent)`);
   const [instructions, setInstructions] = useState("");
-  const [model, setModel] = useState(HOSTED_AGENT_MODELS[0].value);
+  const [model, setModel] = useState(
+    () =>
+      window.__FUTURE_AGI_CONFIG__?.PLATFORM_GEMINI_STANDARD ??
+      import.meta.env.PLATFORM_GEMINI_STANDARD,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);

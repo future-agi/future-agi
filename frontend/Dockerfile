@@ -81,7 +81,11 @@ CMD ["yarn", "dev", "--host", "--port", "3000"]
 # Stage 2: Serve the React app with Nginx
 FROM ${NGINX_IMAGE}
 
+# Project only the validated standard model into public config.js at startup.
+RUN apk add --no-cache jq
+
 COPY --from=build /app/dist /usr/share/nginx/html
+COPY platform-gemini.json /usr/share/nginx/html/platform-gemini.json
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Also included by futureagi/standalone's nginx.conf, which copies it from here.

@@ -272,7 +272,7 @@ stack forwards them):
 
 ```dotenv
 ALK_HARNESS=claude
-ALK_HARNESS_MODEL=vertex_ai/gemini-3.7-flash
+# Optional: set ALK_HARNESS_MODEL to pin authoring instead of the platform default.
 AGENTCC_BASE_URL=https://gateway.futureagi.com
 AGENTCC_HARNESS_API_KEY=<production-virtual-key>
 ```

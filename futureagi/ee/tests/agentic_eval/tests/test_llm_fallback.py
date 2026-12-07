@@ -29,7 +29,7 @@ from agentic_eval.core.utils.llm_payloads import (
     build_pdf_content,
     build_text_content,
 )
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI, ModelConfigs
 
 # Reuse the same static URLs as agentic_eval/tests/test_deterministic_evaluator.py
 TEST_IMAGE_URL = "https://fi-content-dev.s3.ap-south-1.amazonaws.com/images/dcc00d97-fde8-4721-bd3b-de75e2898f63/2ec84fac-886d-4fd8-be4f-e061ab070104"
@@ -128,16 +128,13 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_update_cost", lambda self, response: None)
 
-    calls = {"n": 0}
+    models = []
 
     def _fake_completion(**kwargs):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            assert (
-                kwargs.get("model") == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
-            )
+        models.append(kwargs["model"])
+        if len(models) == 1:
             content = kwargs.get("messages", [{}])[0].get("content", [])
             assert any(block.get("type") == "text" for block in content)
             if modality == "image":
@@ -169,6 +166,10 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
 
     out = llm._handle_final_fallback(messages=messages, payload={"messages": messages})
     assert out == "fallback ok"
+    assert models == [
+        PLATFORM_GEMINI.standard.model_name,
+        ModelConfigs.OPENAI_GPT_5_1.model_name,
+    ]
 
 
 @pytest.mark.parametrize("format_name", ["sonnet", "vertex"])
@@ -189,16 +190,13 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_update_cost", lambda self, response: None)
 
-    calls = {"n": 0}
+    models = []
 
     async def _fake_acompletion(**kwargs):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            assert (
-                kwargs.get("model") == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
-            )
+        models.append(kwargs["model"])
+        if len(models) == 1:
             raise RuntimeError("vertex failed")
 
         assert kwargs.get("model") == ModelConfigs.OPENAI_GPT_5_1.model_name
@@ -221,6 +219,10 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
         )
     )
     assert out == "fallback ok"
+    assert models == [
+        PLATFORM_GEMINI.standard.model_name,
+        ModelConfigs.OPENAI_GPT_5_1.model_name,
+    ]
 
 
 @pytest.mark.network

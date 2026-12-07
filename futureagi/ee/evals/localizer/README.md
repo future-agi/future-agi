@@ -14,9 +14,10 @@ dependencies (Pillow, pydub, ffmpeg, and storage configuration). Python 3.13+
 also needs `audioop-lts`. These are declared in the backend dependencies.
 
 The Claude-shaped CLI model is `claude-sonnet-4-6`; **every upstream request is
-rewritten to `vertex_ai/gemini-3.7-flash` before reaching AgentCC**. The alias
-does not select an Anthropic model and does not depend on a global gateway
-alias configuration. Direct Vertex/Bedrock/Foundry SDK transports are disabled.
+rewritten to the platform standard Gemini model before reaching AgentCC**
+(`vertex_ai/gemini-3.7-flash` by default). To override it, set the `standard` key in
+`FI_PLATFORM_GEMINI_DEFAULTS`. The alias does not select an Anthropic model and
+does not depend on a global gateway alias configuration. Direct Vertex/Bedrock/Foundry SDK transports are disabled.
 
 | Setting | Resolution / default |
 | --- | --- |

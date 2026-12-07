@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 import structlog
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     _EvalConversation,
@@ -411,10 +411,10 @@ class ErrorLocalizer:
     @cached_property
     def _llm(self) -> LLM:
         return LLM(
-            model_name=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name,
-            temperature=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.temperature,
-            max_tokens=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens,
-            provider=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
+            model_name=PLATFORM_GEMINI.standard.model_name,
+            temperature=PLATFORM_GEMINI.standard.temperature,
+            max_tokens=PLATFORM_GEMINI.standard.max_tokens,
+            provider=PLATFORM_GEMINI.standard.provider,
         )
 
     def _accumulate_cost(self, *, stage: str, source: str, contribution: float) -> None:

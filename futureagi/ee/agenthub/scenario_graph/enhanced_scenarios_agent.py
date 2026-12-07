@@ -37,6 +37,7 @@ from ee.agenthub.scenario_graph.persona_configurator import (
     PersonaConfigurator,
 )
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 
 try:
     from ee.usage.models.usage import APICallTypeChoices
@@ -140,7 +141,7 @@ class EnhancedScenariosAgent:
         self.configuration_snapshot: Optional[Dict] = None
         # Store LLM config for creating thread-local instances
         self._llm_config = {
-            "model_name": "vertex_ai/gemini-3.7-flash",
+            "model_name": PLATFORM_GEMINI.standard.model_name,
             "temperature": 0.3,
             "max_tokens": 400,
             "provider": "vertex_ai",

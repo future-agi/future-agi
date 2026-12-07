@@ -21,7 +21,7 @@ from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 # from ee.agenthub.feedback_agent_updated.utils import RAG
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 
 
 class TaskCategories(str, Enum):
@@ -62,10 +62,10 @@ class KBSeedInstructionAgent:
         self,
         table_name: str,
         doc_ids: list[str],
-        model_name: str = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name,
-        temperature: float = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.temperature,
-        max_tokens: int = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens,
-        provider: str = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
+        model_name: str = PLATFORM_GEMINI.standard.model_name,
+        temperature: float = PLATFORM_GEMINI.standard.temperature,
+        max_tokens: int = PLATFORM_GEMINI.standard.max_tokens,
+        provider: str = PLATFORM_GEMINI.standard.provider,
         llm: LLM | None = None,
     ):
         """Initialize the agent.
@@ -292,7 +292,7 @@ class KBSeedInstructionAgent:
                 # Combine instruction with seed data chunk for relevance matching
                 queries.append(seed_data)
             queries.append(instruction_text)
-            _cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+            _cfg = PLATFORM_GEMINI.standard
             llm_q = LLM(
                 model_name=_cfg.model_name,
                 temperature=_cfg.temperature,

@@ -24,6 +24,7 @@ import httpx
 import structlog
 from django.core.cache import cache
 
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from simulate.models import (
     AgentVersion,
     HarnessSuiteRelease,
@@ -223,7 +224,7 @@ def _ask_model(task: str, material: dict[str, Any]) -> dict[str, Any]:
     model = (
         os.environ.get("ALK_HARNESS_MODEL")
         or os.environ.get("ALK_HOSTED_AGENTCC_MODEL")
-        or "vertex_ai/gemini-3.7-flash"
+        or PLATFORM_GEMINI.standard.model_name
     )
     body = {
         "model": model,

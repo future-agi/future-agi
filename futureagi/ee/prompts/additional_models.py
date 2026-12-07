@@ -360,6 +360,21 @@ EE_ONLY_AVAILABLE_MODELS = [
         "notes": "Served from the global endpoint.",
     },
     {
+        "model_name": "vertex_ai/gemini-3.8-flash",
+        "providers": "vertex_ai",
+        "api_key_name": "VERTEX_AI_API_KEY",
+        "mode": "chat",
+        "best_for": ["agentic workflows", "coding", "multi-step reasoning"],
+        "use_case": ["tool-using agents", "code generation", "document analysis"],
+        "cutoff": "06-2026",
+        "pricing": {
+            "input_per_1M_tokens": 0.75,
+            "cached_input_per_1M_tokens": 0.075,
+            "output_per_1M_tokens": 3.75,
+        },
+        "notes": "Served from the global endpoint.",
+    },
+    {
         "model_name": "vertex_ai/gemini-3.1-pro-preview",
         "providers": "vertex_ai",
         "api_key_name": "VERTEX_AI_API_KEY",

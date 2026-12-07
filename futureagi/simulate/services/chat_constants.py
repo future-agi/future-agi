@@ -6,7 +6,7 @@ These constants control chat provider behavior, default models, and LLM paramete
 
 import os
 
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 
 # =============================================================================
 # Chat Provider Configuration
@@ -21,7 +21,7 @@ CHAT_SIMULATION_PROVIDER = os.getenv("CHAT_SIMULATION_PROVIDER", "futureagi")
 # Future AGI Chat Configuration
 # =============================================================================
 
-CHAT_SIM_MODEL_CONFIG = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+CHAT_SIM_MODEL_CONFIG = PLATFORM_GEMINI.standard
 
 FUTUREAGI_CHAT_MODEL = CHAT_SIM_MODEL_CONFIG.model_name
 FUTUREAGI_CHAT_TEMPERATURE = CHAT_SIM_MODEL_CONFIG.temperature

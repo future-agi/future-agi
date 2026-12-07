@@ -1188,6 +1188,13 @@ jobs:
           uv run --no-sync python -m pytest \
             -c agentic_eval/pytest.ini --confcutdir=agentic_eval agentic_eval \
             -q -ra --color=no --junitxml=agentic-eval-junit.xml
+      - name: Import the standalone evaluator policy from the installed wheel
+        run: |
+          cd "$(mktemp -d)"
+          python -m pip wheel --no-deps --wheel-dir . "$GITHUB_WORKSPACE/futureagi/agentic_eval"
+          python -m venv venv
+          venv/bin/pip install --no-deps ./agenthub-*.whl
+          venv/bin/python -I -c 'from core.utils.model_config import PLATFORM_GEMINI'
       - name: Retain evaluator results
         if: ${{ !cancelled() && steps.evaluator-suite.conclusion != 'skipped' }}
         uses: actions/upload-artifact@v4

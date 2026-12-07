@@ -72,12 +72,32 @@ write_config_entry() {
   printf '  %s: "%s",\n' "$config_name" "$config_value"
 }
 
+# With no override the bundle already contains the packaged standard default.
+# Never copy the raw setting (or any other environment keys) into config.js.
+gemini_standard=
+if [ -n "${FI_PLATFORM_GEMINI_DEFAULTS:-}" ]; then
+  policy=/usr/share/nginx/html/platform-gemini.json
+  if [ "${FRONTEND_CONFIG_ONLY:-false}" = true ]; then
+    # Standalone serves the same web assets from its own document root.
+    policy="$(dirname "$CONFIG_PATH")/platform-gemini.json"
+  fi
+  gemini_standard=$(printf '%s' "$FI_PLATFORM_GEMINI_DEFAULTS" |
+    jq -ers --slurpfile policy "$policy" '
+      select(length == 1) | .[0] | select(type == "object") |
+      select(all(to_entries[]; . as $e | any($policy[0][$e.key].allowed[]?; . == $e.value))) |
+      .standard // ""
+    ' 2>/dev/null) || { echo '[entrypoint] invalid FI_PLATFORM_GEMINI_DEFAULTS' >&2; exit 1; }
+fi
+
 # A read-only root filesystem needs CONFIG_PATH on a writable mount
 # (deploy/README.md, "Read-only root filesystem"). Without one the container
 # still starts, as it always has, and serves the image's placeholder config.
 if (: > "$CONFIG_PATH") 2>/dev/null; then
   {
     printf '%s\n' 'window.__FUTURE_AGI_CONFIG__ = {'
+    if [ -n "$gemini_standard" ]; then
+      printf '  PLATFORM_GEMINI_STANDARD: "%s",\n' "$gemini_standard"
+    fi
     for config_name in $CONFIG_NAMES; do
       write_config_entry "$config_name"
     done
@@ -85,6 +105,10 @@ if (: > "$CONFIG_PATH") 2>/dev/null; then
   } > "$CONFIG_PATH"
   echo "[entrypoint] wrote ${CONFIG_PATH}"
 else
+  if [ -n "$gemini_standard" ]; then
+    echo '[entrypoint] a platform model override needs a writable config.js' >&2
+    exit 1
+  fi
   echo "[entrypoint] warning: cannot write ${CONFIG_PATH}; serving the image's placeholder config (mount it writable on a read-only root filesystem)" >&2
 fi
 

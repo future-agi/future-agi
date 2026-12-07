@@ -4,6 +4,7 @@ import fs from "fs";
 import { createRequire } from "module";
 import path from "path";
 import { defineConfig } from "vite";
+import geminiPolicy from "./platform-gemini.json";
 import react from "@vitejs/plugin-react-swc";
 import checker from "vite-plugin-checker";
 
@@ -90,8 +91,35 @@ export const vendorChunkFor = (id) => {
   return VENDOR_CHUNK_BY_PACKAGE[match[1].replaceAll("\\", "/")];
 };
 
+// Vite serves public/config.js unchanged in development. Project only
+// the standard ID into the bundle, never the raw deployment environment.
+function buildGeminiStandard() {
+  let overrides;
+  try {
+    overrides = JSON.parse(process.env.FI_PLATFORM_GEMINI_DEFAULTS || "{}");
+  } catch {
+    throw new Error("FI_PLATFORM_GEMINI_DEFAULTS must be valid JSON");
+  }
+  if (
+    !overrides ||
+    typeof overrides !== "object" ||
+    Array.isArray(overrides) ||
+    Object.entries(overrides).some(
+      ([tier, model]) => !geminiPolicy[tier]?.allowed?.includes(model),
+    )
+  ) {
+    throw new Error("Invalid FI_PLATFORM_GEMINI_DEFAULTS");
+  }
+  return overrides.standard ?? geminiPolicy.standard.default;
+}
+
 export default defineConfig({
   base: "/",
+  define: {
+    "import.meta.env.PLATFORM_GEMINI_STANDARD": JSON.stringify(
+      buildGeminiStandard(),
+    ),
+  },
   plugins: [
     react(),
     checker({

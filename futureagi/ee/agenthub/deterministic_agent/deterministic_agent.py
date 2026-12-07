@@ -17,7 +17,7 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI, ModelConfigs
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from lxml import etree
 from tfc.utils.storage import get_file_from_s3
@@ -142,7 +142,7 @@ class DeterministicAgent:
             model_name = llm.model_name
         if model_name is None:
             # Use a safe default when the caller does not pass model/model_type.
-            model_name = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+            model_name = PLATFORM_GEMINI.standard.model_name
 
         self.model_type = model_type
 
@@ -175,7 +175,7 @@ class DeterministicAgent:
 
         if not self.is_turing_model and selected_config is None:
             # Ensure non-turing flows always have a usable config.
-            selected_config = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+            selected_config = PLATFORM_GEMINI.standard
 
         self.model_config = selected_config
 

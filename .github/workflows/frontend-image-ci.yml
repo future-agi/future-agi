@@ -15,6 +15,9 @@ on:
     branches: [dev, main]
     paths:
       - "frontend/docker-entrypoint.sh"
+      - "frontend/platform-gemini.json"
+      - "futureagi/agentic_eval/core/utils/platform-gemini.json"
+      - "deploy/tests/test_platform_gemini_bootstrap.py"
       - "frontend/Dockerfile"
       - "frontend/frontend-healthcheck.sh"
       - "frontend/nginx*.conf*"
@@ -25,6 +28,9 @@ on:
     branches: [dev, main]
     paths:
       - "frontend/docker-entrypoint.sh"
+      - "frontend/platform-gemini.json"
+      - "futureagi/agentic_eval/core/utils/platform-gemini.json"
+      - "deploy/tests/test_platform_gemini_bootstrap.py"
       - "frontend/Dockerfile"
       - "frontend/frontend-healthcheck.sh"
       - "frontend/nginx*.conf*"
@@ -54,6 +60,12 @@ jobs:
           python-version: "3.11"
       - name: Build the frontend image
         run: docker build --progress=plain -t futureagi/frontend:ci frontend
+      - name: Check the packaged Gemini policy and its runtime projection
+        env:
+          FRONTEND_IMAGE: futureagi/frontend:ci
+        run: |
+          python -m pip install pytest==9.0.2
+          python -m pytest -q deploy/tests/test_platform_gemini_bootstrap.py
       - name: Entrypoint tests in the real image
         env:
           FRONTEND_IMAGE: futureagi/frontend:ci

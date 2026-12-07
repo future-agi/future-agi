@@ -102,7 +102,8 @@ x-backend-env: &backend-env
   ALK_HARNESS: ${ALK_HARNESS:-}
   ALK_HARNESS_MODEL: ${ALK_HARNESS_MODEL:-}
   ALK_HOSTED_AGENTCC_BASE_URL: ${ALK_HOSTED_AGENTCC_BASE_URL:-}
-  ALK_HOSTED_AGENTCC_MODEL: ${ALK_HOSTED_AGENTCC_MODEL:-vertex_ai/gemini-3.7-flash}
+  FI_PLATFORM_GEMINI_DEFAULTS: ${FI_PLATFORM_GEMINI_DEFAULTS:-}
+  ALK_HOSTED_AGENTCC_MODEL: ${ALK_HOSTED_AGENTCC_MODEL:-}
   SIMULATOR_LLM_PROVIDER: ${SIMULATOR_LLM_PROVIDER:-vertex}
   SIMULATOR_LLM_MODEL: ${SIMULATOR_LLM_MODEL:-gemini-3.8-flash}
   HARNESS_CALLER_BARGE_IN_RATE: ${HARNESS_CALLER_BARGE_IN_RATE:-0.4}
@@ -347,6 +348,7 @@ services:
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
+      FI_PLATFORM_GEMINI_DEFAULTS: ${FI_PLATFORM_GEMINI_DEFAULTS:-}
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.

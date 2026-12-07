@@ -67,8 +67,10 @@ class EvaluatorConfig:
     eval_configs: List[SerializedEvalConfig] = field(default_factory=list)
     issues: List[Dict[str, Any]] = field(default_factory=list)
     use_synthetic: bool = True
-    simulator_model: str = "gemini-3.7-flash"
-    customer_model: str = "gemini-3.7-flash"
+    # Workflows only pass these through. Resolve omissions in the activity,
+    # never from the worker environment during workflow replay.
+    simulator_model: str | None = None
+    customer_model: str | None = None
     max_parallel_evals: int = 5
     use_issues: bool = True
     use_evals: bool = True

@@ -6,6 +6,8 @@
 {{- if $apiUrl }}{{ $_ := set $env "VITE_HOST_API" $apiUrl }}{{ end -}}
 {{- with $f.helpLink }}{{ $_ := set $env "VITE_HELP_LINK" . }}{{ end -}}
 {{- $env = mergeOverwrite $env (include "futureagi.env.platform" (dict "root" . "kind" "frontend") | fromYaml) ($f.extraEnv | default dict) -}}
+{{- /* Share only the model policy with the web image, never the entire backend environment. */ -}}
+{{- with index .Values.config.extraEnv "FI_PLATFORM_GEMINI_DEFAULTS" }}{{ $_ := set $env "FI_PLATFORM_GEMINI_DEFAULTS" . }}{{ end -}}
 {{- if $f.tls.enabled -}}
 {{- $_ := set $env "FRONTEND_HTTP_ENABLED" (toString $f.tls.httpEnabled) -}}
 {{- $_ := set $env "FRONTEND_HTTP_PORT" "8080" -}}
