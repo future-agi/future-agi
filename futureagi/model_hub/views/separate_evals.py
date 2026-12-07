@@ -4271,6 +4271,10 @@ class SetDefaultVersionView(APIView):
                     )
                 except CompositeVersionNotRestorable as exc:
                     return self._gm.bad_request(str(exc))
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
             else:
                 # Unset all defaults, then set this one
                 with transaction.atomic():
@@ -4359,6 +4363,10 @@ class RestoreVersionView(APIView):
                     )
                 except CompositeVersionNotRestorable as exc:
                     return self._gm.bad_request(str(exc))
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
