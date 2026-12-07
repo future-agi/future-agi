@@ -24357,6 +24357,25 @@ export interface SDKEvaluationFailedResponseApi {
   failed_index?: number;
 }
 
+export type SDKEvaluationServerErrorResponseApiErrors = {
+  [key: string]: string[];
+};
+
+export type SDKEvaluationServerErrorResponseApiCompletedResultsItem = {
+  [key: string]: unknown;
+};
+
+export interface SDKEvaluationServerErrorResponseApi {
+  status: boolean;
+  result?: string;
+  message?: string;
+  errors?: SDKEvaluationServerErrorResponseApiErrors;
+  code?: string;
+  completed_results?: SDKEvaluationServerErrorResponseApiCompletedResultsItem[];
+  /** @minimum 0 */
+  failed_index?: number;
+}
+
 export type SDKSimulationAnalyticsResultApiEvalResultsItem = {
   [key: string]: unknown;
 };
