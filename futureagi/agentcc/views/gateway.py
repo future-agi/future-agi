@@ -1,7 +1,10 @@
+import copy
 import datetime
 import os
 import re
 import uuid
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 import structlog
@@ -58,6 +61,13 @@ from agentcc.serializers.contracts import (
     GatewayProvidersResponseSerializer,
     GatewayProviderUpdateRequestSerializer,
     GatewayToggleGuardrailRequestSerializer,
+)
+from agentcc.serializers.org_config import (
+    MissingEvalId,
+    futureagi_check_config,
+    futureagi_checks,
+    prepare_guardrail_eval_ids,
+    prepare_inline_policy_eval_ids,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -242,6 +252,49 @@ def _remove_budget_level_config(budgets, level):
     updated.pop(level, None)
     updated.pop(normalized_level, None)
     return updated
+
+
+def _validate_guardrail_edit(
+    updater: Callable[[AgentccOrgConfig], None],
+) -> Callable[[AgentccOrgConfig], None]:
+    def checked(cfg: AgentccOrgConfig) -> None:
+        # The updater runs under the active version's lock and edits in place.
+        previous = copy.deepcopy(cfg.guardrails)
+        updater(cfg)
+        prepare_guardrail_eval_ids(
+            futureagi_checks(previous), futureagi_checks(cfg.guardrails)
+        )
+        prepare_inline_policy_eval_ids(previous, cfg.guardrails)
+
+    return checked
+
+
+def _guardrail_rule_slot(
+    guardrails: dict[str, Any], name: str, changes: dict[str, Any]
+) -> tuple[str, list[dict[str, Any]], int]:
+    checks = guardrails.get("checks")
+    rules = guardrails.get("rules", [])
+    field, rows = "rules", rules
+    if isinstance(checks, list) and checks:
+        field, rows = "checks", checks
+    # Both list projections keep the last matching name, regardless of provider.
+    for i in reversed(range(len(rows))):
+        old = rows[i]
+        if isinstance(old, dict) and old.get("name") == name:
+            if futureagi_check_config(name, old, rule=True) is not None:
+                return field, rows, i
+            # Checks merge; a rules update replaces, and a toggle keeps the row.
+            changes = {**old, **changes} if field == "checks" else changes or old
+            break
+    else:
+        i = len(rows)
+    if futureagi_check_config(name, changes, rule=True) is not None:
+        return field, rows, i
+    # Preserve the existing write path for other providers.
+    index = next(
+        (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
+    )
+    return "rules", rules, index
 
 
 def _guardrail_checks_map(guardrails):
@@ -708,7 +761,8 @@ class AgentccGatewayViewSet(ViewSet):
                         result[k] = v
                 return result
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # One deadline for every lookup this update makes, and the
                 # lookup slots of this organization and the user who saves.
                 lookups = Lookups(org, request.user)
@@ -754,6 +808,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("update_config_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -1200,7 +1256,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not guardrail_name or enabled is None:
                 return self._gm.bad_request("name and enabled are required")
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # The deadline starts once the row lock is held.
                 lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
@@ -1219,21 +1276,16 @@ class AgentccGatewayViewSet(ViewSet):
                     cfg.guardrails = guardrails
                     return
 
-                rules = guardrails.get("rules", [])
-
-                # Find existing rule or create one with defaults
-                found = False
-                for i, rule in enumerate(rules):
-                    if rule.get("name") == guardrail_name:
-                        rule["enabled"] = enabled
-                        _require_runnable_check(
-                            rule, f"guardrails.rules[{i}]", guardrail_name, lookups
-                        )
-                        found = True
-                        break
-
-                if not found:
-                    # Upsert: create the rule with sensible defaults
+                field, rules, index = _guardrail_rule_slot(
+                    guardrails, guardrail_name, {}
+                )
+                if index < len(rules):
+                    rule = rules[index]
+                    rule["enabled"] = enabled
+                    _require_runnable_check(
+                        rule, f"guardrails.{field}[{index}]", guardrail_name, lookups
+                    )
+                else:
                     rules.append(
                         {
                             "name": guardrail_name,
@@ -1246,19 +1298,8 @@ class AgentccGatewayViewSet(ViewSet):
                         }
                     )
 
-                # Also update checks dict if it exists
-                checks = guardrails.get("checks", {})
-                if guardrail_name in checks:
-                    checks[guardrail_name]["enabled"] = enabled
-                    _require_runnable_check(
-                        checks[guardrail_name],
-                        f"guardrails.checks.{guardrail_name}",
-                        guardrail_name,
-                        lookups,
-                    )
-
-                guardrails["rules"] = rules
-                guardrails["checks"] = checks
+                guardrails[field] = rules
+                guardrails.setdefault("checks", {})
                 cfg.guardrails = guardrails
 
             new_config, synced = self._update_org_config(
@@ -1276,6 +1317,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("toggle_guardrail_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -1355,7 +1398,8 @@ class AgentccGatewayViewSet(ViewSet):
             if reason:
                 return self._gm.bad_request(reason)
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # The merged entry's deadline starts once the row lock is
                 # held, so a wait for the lock does not use it up. Hosts the
                 # payload named keep their answers.
@@ -1378,16 +1422,28 @@ class AgentccGatewayViewSet(ViewSet):
                     cfg.guardrails = guardrails
                     return
 
-                rules = guardrails.get("rules", [])
-                found = False
-                for i, rule in enumerate(rules):
-                    if rule.get("name") == guardrail_name:
-                        rules[i] = {**guardrail_config, "name": guardrail_name}
-                        found = True
-                        break
-                if not found:
-                    rules.append({**guardrail_config, "name": guardrail_name})
-                guardrails["rules"] = rules
+                field, rules, index = _guardrail_rule_slot(
+                    guardrails, guardrail_name, guardrail_config
+                )
+                updated = {**guardrail_config, "name": guardrail_name}
+                if field == "checks":
+                    # Retain omitted fields and policy-owned metadata.
+                    existing = rules[index] if index < len(rules) else {}
+                    updated = {
+                        **existing,
+                        **{k: v for k, v in updated.items() if not k.startswith("_")},
+                    }
+                    _require_runnable_check(
+                        updated,
+                        f"guardrails.checks[{index}]",
+                        guardrail_name,
+                        merged_lookups,
+                    )
+                if index < len(rules):
+                    rules[index] = updated
+                else:
+                    rules.append(updated)
+                guardrails[field] = rules
                 cfg.guardrails = guardrails
 
             new_config, synced = self._update_org_config(
@@ -1405,6 +1461,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("update_guardrail_error", error=str(e))
             return self._gm.bad_request(str(e))

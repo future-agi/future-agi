@@ -12,12 +12,12 @@ const RULES_ROUTE = '/dashboard/gateway/guardrails/configuration';
 const CONFIGS = '/agentcc/org-configs/';
 // docker-compose.distributed.yml default admin token, as in GW-E2E-002.
 const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
-// A Future AGI check with no keys and no evaluation id fails before it calls
-// anything (agentcc-gateway guardrails/futureagi/futureagi.go Check), so the
-// gateway reports it unavailable with no outbound address saved. Its name is not
-// futureagi-eval, so the platform's own keys are never added to it
-// (config_push._inject_fi_credentials).
-const UNAVAILABLE_CHECK_CONFIG = { provider: 'futureagi' };
+// A Future AGI check with a template but no keys fails before it calls anything
+// (agentcc-gateway guardrails/futureagi/futureagi.go Check), so the gateway
+// reports it unavailable with no outbound address saved. Saving one without a
+// template is refused. Its name is not futureagi-eval, so the platform's own
+// keys are never added to it (config_push._inject_fi_credentials).
+const UNAVAILABLE_CHECK_CONFIG = { provider: 'futureagi', eval_ids: ['76'] };
 // The local mock's plain-http address, which a guardrail check may not name
 // (agentcc/services/outbound_settings.py url_error).
 const HTTP_GUARDRAIL_URL = 'http://mock-llm:8080/unavailable-guardrail';
