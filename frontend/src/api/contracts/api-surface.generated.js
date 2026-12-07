@@ -1263,6 +1263,18 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+        "get",
+      ],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/imported/": [
+        "get",
+      ],
       "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
@@ -3084,6 +3096,17 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/imported/": ["get"],
   "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],

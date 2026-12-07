@@ -518,6 +518,9 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.agent_version_workflow import (
             AgentVersionWorkflow,
         )
+        from simulate.temporal.workflows.evidence_reproduce_workflow import (
+            EvidenceReproduceWorkflow,
+        )
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
             HostedHarnessGatewayWorkflow,
         )
@@ -534,6 +537,7 @@ def _ensure_workflows_registered() -> None:
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
                 AgentVersionWorkflow,
+                EvidenceReproduceWorkflow,
             ],
         )
     except ImportError as e:
@@ -853,6 +857,9 @@ def _ensure_activities_registered() -> None:
             snapshot_agent_version,
             supersede_agent_versions,
         )
+        from simulate.temporal.activities.evidence_reproduce import (
+            advance_evidence_reproduce,
+        )
         from simulate.temporal.activities.hosted_harness_gateway import (
             cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
@@ -889,6 +896,7 @@ def _ensure_activities_registered() -> None:
                 read_agent_version,
                 check_agent_version,
                 fail_agent_version,
+                advance_evidence_reproduce,
             ],
         )
         log.info("registered_hosted_runner_activities", count=19)
