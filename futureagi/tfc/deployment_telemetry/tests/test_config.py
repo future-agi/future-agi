@@ -7,9 +7,9 @@ import pytest
 from tfc.deployment_telemetry import config as config_module
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
+    get_event_flush_seconds,
     get_telemetry_interval_hours,
     get_telemetry_jitter_seconds,
-    get_event_flush_seconds,
     get_version,
     is_self_hosted_deployment,
     telemetry_is_disabled,

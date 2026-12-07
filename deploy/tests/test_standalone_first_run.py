@@ -134,7 +134,13 @@ class BootSummaryTest(RunDir):
         self.assertIn("https://api.example.com", text)
 
     def test_an_unset_version_says_so(self):
-        self.assertIn("version not pinned", self.summary(FUTURE_AGI_VERSION="unknown"))
+        # As in the image: no repository checkout around the backend, so
+        # telemetry has no source-build version to fall back on.
+        config = bootstrap.telemetry_config()
+        with mock.patch.object(config, "_SOURCE_CHECKOUT_ROOT", None):
+            self.assertIn(
+                "version not pinned", self.summary(FUTURE_AGI_VERSION="unknown")
+            )
 
     def test_the_version_is_the_one_telemetry_reports(self):
         # FUTURE_AGI_VERSION=unknown (the compose default) and the image's own.
