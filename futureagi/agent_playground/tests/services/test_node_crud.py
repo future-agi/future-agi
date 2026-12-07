@@ -2402,6 +2402,37 @@ class TestCreateSubgraphNodeWithoutRef:
         assert ports.count() == 0
 
 
+# ── create_node: subgraph reference follows the owner graph's workspace ──
+
+
+@pytest.mark.unit
+class TestCreateSubgraphNodeRefScope:
+    def test_sibling_workspace_ref_refused_without_request_workspace(
+        self,
+        db,
+        graph_version,
+        user,
+        organization,
+        sibling_workspace_active_graph_version,
+    ):
+        """The owner graph's workspace applies even when none is selected."""
+        from agent_playground.models.graph_version import GraphVersion
+
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.SUBGRAPH,
+            "name": "Sibling Subgraph",
+            "ref_graph_version_id": sibling_workspace_active_graph_version.id,
+        }
+
+        with pytest.raises(GraphVersion.DoesNotExist):
+            create_node(graph_version, data, user, organization, None)
+
+        assert not Node.no_workspace_objects.filter(
+            graph_version=graph_version
+        ).exists()
+
+
 # ── create_node: subgraph with FE ports ────────────────────────────────
 
 

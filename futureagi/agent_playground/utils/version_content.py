@@ -27,6 +27,7 @@ from agent_playground.services.node_crud import (
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
 )
+from agent_playground.utils.graph_validation import can_reference_graph
 
 logger = structlog.get_logger(__name__)
 
@@ -318,16 +319,27 @@ def _resolve_node_template(node_template_id: str | None) -> NodeTemplate | None:
         raise ValidationError(f"Node template '{node_template_id}' not found")
 
 
-def _resolve_ref_graph_version(ref_graph_version_id: str | None) -> GraphVersion | None:
-    """Fetch a GraphVersion by ID, raising ValidationError if not found."""
+def _resolve_ref_graph_version(
+    ref_graph_version_id: str | None, owner_graph: Any
+) -> GraphVersion | None:
+    """
+    Fetch a GraphVersion that ``owner_graph`` may reference.
+
+    Raises the same ValidationError whether the version does not exist or
+    belongs to a graph outside the owner's organization or workspace.
+    """
     if not ref_graph_version_id:
         return None
-    try:
-        return GraphVersion.no_workspace_objects.get(id=ref_graph_version_id)
-    except GraphVersion.DoesNotExist:
+    ref_version = (
+        GraphVersion.no_workspace_objects.select_related("graph")
+        .filter(id=ref_graph_version_id)
+        .first()
+    )
+    if ref_version is None or not can_reference_graph(owner_graph, ref_version.graph):
         raise ValidationError(
             f"Referenced graph version '{ref_graph_version_id}' not found"
         )
+    return ref_version
 
 
 def create_node(
@@ -346,11 +358,12 @@ def create_node(
         The created Node instance.
 
     Raises:
-        ValidationError: If referenced node_template or graph_version not found.
+        ValidationError: If referenced node_template or graph_version not found,
+            or the graph_version is not available to this version's graph.
     """
     node_template = _resolve_node_template(node_data.get("node_template_id"))
     ref_graph_version = _resolve_ref_graph_version(
-        node_data.get("ref_graph_version_id")
+        node_data.get("ref_graph_version_id"), version.graph
     )
 
     node = Node(

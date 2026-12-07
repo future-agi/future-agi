@@ -1291,6 +1291,48 @@ class TestGraphCreateVersion:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["version_number"] == 1
 
+    def test_create_version_subgraph_ref_outside_scope_answers_like_missing(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        other_org_active_graph_version,
+    ):
+        """A version of another organization's graph is reported as not found."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+
+        def post_subgraph(ref_graph_version_id):
+            return authenticated_client.post(
+                url,
+                {
+                    "nodes": [
+                        {
+                            "id": str(uuid.uuid4()),
+                            "type": NodeType.SUBGRAPH,
+                            "name": "Subgraph Node",
+                            "ref_graph_version_id": str(ref_graph_version_id),
+                        },
+                    ],
+                },
+                format="json",
+            )
+
+        other_id = other_org_active_graph_version.id
+        missing_id = uuid.uuid4()
+        other_response = post_subgraph(other_id)
+        missing_response = post_subgraph(missing_id)
+
+        assert other_response.status_code == status.HTTP_400_BAD_REQUEST
+        assert missing_response.status_code == status.HTTP_400_BAD_REQUEST
+        other_text = str(other_response.data).replace(str(other_id), "<id>")
+        missing_text = str(missing_response.data).replace(str(missing_id), "<id>")
+        assert other_text == missing_text
+        assert "Second Org Graph" not in other_text
+        assert GraphVersion.no_workspace_objects.filter(graph=graph).count() == 1
+        assert not Node.no_workspace_objects.filter(
+            ref_graph_version=other_org_active_graph_version
+        ).exists()
+
 
 # ==================== Version Update Tests ====================
 

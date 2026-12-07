@@ -128,6 +128,77 @@ class TestCreateNode:
         assert node.node_template is None
 
 
+def _subgraph_node_data(ref_graph_version_id, name="Subgraph Node"):
+    return {
+        "id": str(uuid.uuid4()),
+        "type": NodeType.SUBGRAPH,
+        "name": name,
+        "ref_graph_version_id": str(ref_graph_version_id),
+    }
+
+
+class TestRefGraphVersionScope:
+    """Subgraph nodes only accept versions of graphs the owner graph may use."""
+
+    def test_create_node_other_org_version_answers_like_missing(
+        self, graph_version, other_org_active_graph_version
+    ):
+        other_id = other_org_active_graph_version.id
+        missing_id = uuid.uuid4()
+
+        with pytest.raises(ValidationError) as other_exc:
+            create_node(graph_version, _subgraph_node_data(other_id))
+        with pytest.raises(ValidationError) as missing_exc:
+            create_node(graph_version, _subgraph_node_data(missing_id))
+
+        other_message = str(other_exc.value).replace(str(other_id), "<id>")
+        missing_message = str(missing_exc.value).replace(str(missing_id), "<id>")
+        assert other_message == missing_message
+        assert "not found" in other_message
+        assert not Node.no_workspace_objects.filter(
+            graph_version=graph_version
+        ).exists()
+
+    def test_draft_content_accepts_own_and_template_rejects_sibling_workspace(
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        active_template_graph_version,
+        sibling_workspace_active_graph_version,
+    ):
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=[
+                _subgraph_node_data(active_referenced_graph_version.id, "Own"),
+                _subgraph_node_data(active_template_graph_version.id, "Shared"),
+            ],
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+        )
+        nodes = Node.no_workspace_objects.filter(graph_version=graph_version)
+        ref_ids = {node.ref_graph_version_id for node in nodes}
+        assert ref_ids == {
+            active_referenced_graph_version.id,
+            active_template_graph_version.id,
+        }
+
+        sibling_id = sibling_workspace_active_graph_version.id
+        with pytest.raises(ValidationError, match="not found"):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=[_subgraph_node_data(sibling_id, "Sibling")],
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+            )
+        assert not Node.no_workspace_objects.filter(
+            graph_version=graph_version,
+            ref_graph_version_id=sibling_id,
+        ).exists()
+
+
 class TestCreatePort:
     """Tests for create_port function."""
 

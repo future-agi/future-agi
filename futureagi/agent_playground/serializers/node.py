@@ -12,6 +12,7 @@ from agent_playground.serializers.port import (
     PortReadSerializer,
     PortWriteSerializer,
 )
+from agent_playground.utils.graph_validation import can_reference_graph
 from tfc.utils.serializer_fields import StringOrObjectField
 
 
@@ -59,6 +60,17 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "ports",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        ref_version = instance.ref_graph_version
+        if ref_version is not None and not can_reference_graph(
+            instance.graph_version.graph, ref_version.graph
+        ):
+            # Only describe referenced graphs this node's graph may use.
+            data["ref_graph_name"] = None
+            data["ref_graph_id"] = None
+        return data
 
     def get_prompt_template(self, obj):
         """Read from obj.prompt_template_node → PTV.prompt_config_snapshot."""

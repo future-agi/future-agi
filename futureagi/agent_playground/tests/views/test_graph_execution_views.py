@@ -246,6 +246,75 @@ class TestGraphExecutionRetrieve:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["nodes"][0]["sub_graph"] is None
 
+    def test_sub_graph_only_for_graphs_in_scope(
+        self,
+        authenticated_client,
+        graph,
+        active_graph_version,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+        node_template,
+    ):
+        """Stored references outside the graph's scope expose no child detail."""
+        execution = GraphExecution.no_workspace_objects.create(
+            graph_version=active_graph_version,
+            status=GraphExecutionStatus.SUCCESS,
+        )
+
+        for name, ref_version in (
+            ("Own Subgraph", active_referenced_graph_version),
+            ("Other Subgraph", other_org_active_graph_version),
+        ):
+            subgraph_node = Node.no_workspace_objects.create(
+                graph_version=active_graph_version,
+                ref_graph_version=ref_version,
+                type=NodeType.SUBGRAPH,
+                name=name,
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            node_exec = NodeExecution.no_workspace_objects.create(
+                graph_execution=execution,
+                node=subgraph_node,
+                status=NodeExecutionStatus.SUCCESS,
+            )
+            child_exec = GraphExecution.no_workspace_objects.create(
+                graph_version=ref_version,
+                parent_node_execution=node_exec,
+                status=GraphExecutionStatus.SUCCESS,
+            )
+            inner_node = Node.no_workspace_objects.create(
+                graph_version=ref_version,
+                node_template=node_template,
+                type=NodeType.ATOMIC,
+                name=f"{name} Inner",
+                config={},
+                position={"x": 0, "y": 0},
+            )
+            NodeExecution.no_workspace_objects.create(
+                graph_execution=child_exec,
+                node=inner_node,
+                status=NodeExecutionStatus.SUCCESS,
+            )
+
+        url = reverse(
+            "graph-execution-detail",
+            kwargs={"graph_id": graph.id, "execution_id": execution.id},
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        nodes = {n["name"]: n for n in response.data["result"]["nodes"]}
+
+        own = nodes["Own Subgraph"]
+        assert own["sub_graph"] is not None
+        assert own["ref_graph_name"] == active_referenced_graph_version.graph.name
+
+        other = nodes["Other Subgraph"]
+        assert other["sub_graph"] is None
+        assert other["ref_graph_name"] is None
+        assert other["ref_graph_id"] is None
+
     def test_not_found_random_execution_id(self, authenticated_client, graph):
         """404 when execution_id doesn't exist."""
         url = reverse(

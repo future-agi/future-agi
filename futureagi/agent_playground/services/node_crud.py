@@ -28,7 +28,10 @@ from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
-from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.graph_validation import (
+    can_reference_graph,
+    would_create_graph_reference_cycle,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 logger = structlog.get_logger(__name__)
@@ -436,6 +439,8 @@ def _resolve_ref_graph_version(
 
     ref_version = queryset.get()
     ref_graph = ref_version.graph
+    if not can_reference_graph(owner_version.graph, ref_graph):
+        raise GraphVersion.DoesNotExist
 
     if ref_version.status not in (
         GraphVersionStatus.ACTIVE,

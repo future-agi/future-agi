@@ -20,6 +20,7 @@ from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
     prefetch_version_detail,
 )
+from agent_playground.utils.graph_validation import can_reference_graph
 from common.utils.pagination import paginate_queryset
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -153,6 +154,11 @@ class GraphExecutionViewSet(GenericViewSet):
             # For subgraph nodes, recursively attach inner graph
             if node_data["type"] == NodeType.SUBGRAPH and node_exec:
                 child_exec = node_exec.child_graph_executions.first()
+                if child_exec and not can_reference_graph(
+                    graph_execution.graph_version.graph,
+                    child_exec.graph_version.graph,
+                ):
+                    child_exec = None
                 node_data["sub_graph"] = (
                     self._build_execution_detail(child_exec) if child_exec else None
                 )

@@ -210,3 +210,20 @@ class TestValidateVersionForActivation:
             validate_version_for_activation(graph_version)
         messages = exc_info.value.messages
         assert any("empty config" in str(m) for m in messages)
+
+    def test_subgraph_node_referencing_other_org_version(
+        self, db, graph_version, other_org_active_graph_version
+    ):
+        """A stored reference to another organization's graph is caught."""
+        _create_node_no_validation(
+            graph_version=graph_version,
+            ref_graph_version=other_org_active_graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Other Org Subgraph",
+            config={},
+            position={"x": 0, "y": 0},
+        )
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+        messages = exc_info.value.messages
+        assert any("not found" in str(m) for m in messages)

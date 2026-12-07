@@ -53,6 +53,11 @@ def validate_version_for_activation(version) -> None:
         except ValidationError as e:
             for msg in e.messages:
                 errors.append(f"Node '{node.name}': {msg}")
+        ref_version = node.ref_graph_version
+        if ref_version is not None and not can_reference_graph(
+            node.graph_version.graph, ref_version.graph
+        ):
+            errors.append(f"Node '{node.name}': Referenced graph version not found")
 
     # Validate each port via clean()
     for port in ports:
@@ -66,6 +71,34 @@ def validate_version_for_activation(version) -> None:
 
     if errors:
         raise ValidationError(errors)
+
+
+def can_reference_graph(owner_graph, ref_graph) -> bool:
+    """
+    Return whether a subgraph node in ``owner_graph`` may use ``ref_graph``.
+
+    Template graphs are shared and may always be referenced. Any other
+    graph must belong to the owner's organization and, when the owner has
+    a workspace, to that same workspace.
+
+    Args:
+        owner_graph: The Graph whose version contains the subgraph node.
+        ref_graph: The Graph of the referenced GraphVersion.
+
+    Returns:
+        True if the reference is allowed, False otherwise.
+    """
+    if owner_graph is None or ref_graph is None:
+        return False
+    if ref_graph.is_template:
+        return True
+    if owner_graph.organization_id is None:
+        return False
+    if ref_graph.organization_id != owner_graph.organization_id:
+        return False
+    if owner_graph.workspace_id is None:
+        return True
+    return bool(ref_graph.workspace_id == owner_graph.workspace_id)
 
 
 def would_create_graph_reference_cycle(
