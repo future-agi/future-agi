@@ -1,7 +1,7 @@
 """Per-call credentials for the voice agent worker.
 
-A token names one call execution and its organization and carries its own
-expiry. It is signed with ``VOICE_CALL_TOKEN_KEY`` when that is set (keys in
+A token names one call execution, its organization and the workflow the call
+was dispatched for, and carries its own expiry. It is signed with ``VOICE_CALL_TOKEN_KEY`` when that is set (keys in
 ``VOICE_CALL_TOKEN_KEY_FALLBACKS`` still verify), and otherwise with a key
 derived from ``SECRET_KEY`` under a fixed salt.
 """
@@ -9,13 +9,13 @@ derived from ``SECRET_KEY`` under a fixed salt.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.conf import settings
 from django.core import signing
 
 CALL_TOKEN_PREFIX = "vct1."
-# Minted tokens are about 200 characters; longer input is refused unread.
+# Minted tokens are about 300 characters; longer input is refused unread.
 MAX_CALL_TOKEN_LENGTH = 1024
 _SALT = "voice-call-token"
 # A token lives for the call's maximum length (capped at the longest call the
@@ -28,6 +28,15 @@ _BUFFER_SECONDS = 30 * 60
 
 class CallTokenError(Exception):
     """The token is malformed, wrongly signed or expired."""
+
+
+class CallToken(NamedTuple):
+    """What a verified token names."""
+
+    call_id: str
+    organization_id: str
+    # The workflow the call was dispatched for; "" when it had none.
+    workflow_id: str = ""
 
 
 def _dedicated_key() -> str:
@@ -60,8 +69,10 @@ def call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
     return min(seconds, _MAX_CALL_SECONDS) + _BUFFER_SECONDS
 
 
-def mint_call_token(call_execution_id, organization_id, ttl_seconds: int) -> str:
-    """Return a token for one call, valid for ``ttl_seconds``."""
+def mint_call_token(
+    call_execution_id, organization_id, ttl_seconds: int, workflow_id: str = ""
+) -> str:
+    """Return a token for one dispatch of a call, valid for ``ttl_seconds``."""
     ttl = int(ttl_seconds)
     if ttl <= 0:
         raise ValueError("ttl_seconds must be positive")
@@ -70,13 +81,14 @@ def mint_call_token(call_execution_id, organization_id, ttl_seconds: int) -> str
     payload = {
         "c": str(call_execution_id),
         "o": str(organization_id),
+        "w": str(workflow_id or ""),
         "exp": _now() + ttl,
     }
     return CALL_TOKEN_PREFIX + signing.dumps(payload, key=_key(), salt=_SALT)
 
 
-def verify_call_token(token: object) -> tuple[str, str]:
-    """Return ``(call_id, organization_id)`` for a valid token.
+def verify_call_token(token: object) -> CallToken:
+    """Return what a valid token names.
 
     Raises ``CallTokenError`` for anything else. The signature check is the
     constant-time comparison in ``django.core.signing``.
@@ -102,13 +114,16 @@ def verify_call_token(token: object) -> tuple[str, str]:
         raise CallTokenError("malformed")
     call_id = payload.get("c")
     org_id = payload.get("o")
+    workflow_id = payload.get("w", "")
     expires = payload.get("exp")
     if not (isinstance(call_id, str) and call_id):
         raise CallTokenError("malformed")
     if not (isinstance(org_id, str) and org_id):
         raise CallTokenError("malformed")
+    if not isinstance(workflow_id, str):
+        raise CallTokenError("malformed")
     if isinstance(expires, bool) or not isinstance(expires, int):
         raise CallTokenError("malformed")
     if expires <= _now():
         raise CallTokenError("expired")
-    return call_id, org_id
+    return CallToken(call_id, org_id, workflow_id)

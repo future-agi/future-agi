@@ -46,6 +46,7 @@ from simulate.services.agent_definition import (
 )
 from simulate.services.voice_call_tokens import (
     CALL_TOKEN_PREFIX,
+    CallToken,
     CallTokenError,
     call_token_ttl,
     mint_call_token,
@@ -238,9 +239,9 @@ class InternalAPIView(AsyncAPIView):
     accepts_phone_resolution_secret = False
     # The setting that says whether this route still accepts the shared secret.
     legacy_secret_setting = "VOICE_INTERNAL_LEGACY_SECRET"
-    # Per request (DRF builds a view instance per request): the verified
-    # token's (call_id, organization_id), and what is stored on that call.
-    voice_call: tuple[str, str] | None = None
+    # Per request (DRF builds a view instance per request): what the verified
+    # token names, and what is stored on that call.
+    voice_call: CallToken | None = None
     voice_call_binding: CallBinding | None = None
 
     def get_authenticate_header(self, request: Request) -> str:
@@ -272,7 +273,8 @@ class InternalAPIView(AsyncAPIView):
             )
             return
 
-        if not getattr(settings, self.legacy_secret_setting, True):
+        # No default: a setting name that does not exist fails loudly.
+        if not getattr(settings, self.legacy_secret_setting):
             raise _forbidden("Invalid token")
 
         secret = settings.INTERNAL_API_SECRET
@@ -285,20 +287,26 @@ class InternalAPIView(AsyncAPIView):
         logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
 
     async def initial_async(self, request: Request, *args, **kwargs) -> None:
-        """Bind a call token to its call and that call's organization: on "url"
-        routes the call must be the one in the path; "workflow" routes check
-        the workflow in their handler."""
+        """Bind a call token to its call, that call's organization and the
+        call's current dispatch: on "url" routes the call must be the one in
+        the path; "workflow" routes check the signalled workflow in their
+        handler. A token from an earlier dispatch of the call (a rerun stores a
+        new workflow) is refused."""
         if self.voice_call is None:
             return
-        call_id, org_id = self.voice_call
+        call_id = self.voice_call.call_id
         if self.call_token_scope == "url":
             if not _same_id(kwargs.get("call_id"), call_id):
                 raise _denied(_CALL_TOKEN_REFUSED)
         elif self.call_token_scope != "workflow":
             raise _denied(_CALL_TOKEN_NOT_ACCEPTED)
         binding = await CallExecutionRepository.get_call_binding(call_id)
-        if binding is None or not _same_id(binding.organization_id, org_id):
+        if binding is None or not _same_id(
+            binding.organization_id, self.voice_call.organization_id
+        ):
             raise _denied(_CALL_TOKEN_REFUSED)
+        if binding.workflow_id != self.voice_call.workflow_id:
+            raise _denied("The token is from an earlier dispatch of this call")
         self.voice_call_binding = binding
 
 
@@ -473,8 +481,8 @@ class PhoneResolutionView(InternalAPIView):
 
 async def _resolved_call_token(config: dict[str, Any]) -> str | None:
     """A token for the one call a phone number resolved to, minted as at
-    dispatch: the call's organization, and a lifetime from its voice settings.
-    None when the call cannot be found."""
+    dispatch: the call's organization, its stored workflow, and a lifetime
+    from its voice settings. None when the call cannot be found."""
     call_id = config.get("call_id")
     if not call_id:
         return None
@@ -488,7 +496,10 @@ async def _resolved_call_token(config: dict[str, Any]) -> str | None:
     if not isinstance(voice_settings, dict):
         voice_settings = None
     return mint_call_token(
-        call_id, binding.organization_id, call_token_ttl(voice_settings)
+        call_id,
+        binding.organization_id,
+        call_token_ttl(voice_settings),
+        workflow_id=binding.workflow_id,
     )
 
 
@@ -549,8 +560,10 @@ _CALL_TOKEN_FIELDS = frozenset(
         "completed_at",
     }
 )
-# The longest call a token covers: its longest call plus the closing buffer.
-_CALL_TOKEN_MAX_DURATION_SECONDS = 4 * 60 * 60 + 30 * 60
+# The longest call duration the worker may report: the longest call the
+# workflow monitors plus the closing buffer (a token's longest lifetime).
+_MAX_CALL_DURATION_SECONDS = 4 * 60 * 60 + 30 * 60
+_DURATION_TOO_LONG = f"duration_seconds is at most {_MAX_CALL_DURATION_SECONDS}"
 
 
 def _is_int(value: object) -> bool:
@@ -565,12 +578,32 @@ def _is_dict(value: object) -> bool:
     return isinstance(value, dict)
 
 
+# Usage quantities feed integer cost fields; no real quantity comes near this.
+_USAGE_MAX_NUMBER = 1_000_000_000
+
+
+def _numbers_bounded(value: object) -> bool:
+    """Every number at any depth is finite and at most 1e9 in size."""
+    if isinstance(value, dict):
+        return all(_numbers_bounded(item) for item in value.values())
+    if isinstance(value, list):
+        return all(_numbers_bounded(item) for item in value)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        # NaN and infinities fail this comparison too.
+        return abs(value) <= _USAGE_MAX_NUMBER
+    return True
+
+
+def _is_usage(value: object) -> bool:
+    return isinstance(value, dict) and _numbers_bounded(value)
+
+
 # LiveKit keys the worker reports freely, each with the type it sends.
 _CALL_TOKEN_LIVEKIT_KEYS = {
     "recording_offset_ms": _is_int,
     "egress_started_at": _is_number,
     "simulator_metrics": _is_dict,
-    "usage": _is_dict,
+    "usage": _is_usage,
 }
 
 
@@ -592,18 +625,18 @@ async def _check_call_token_update(
     The lifecycle fields and the free LiveKit keys must have the worker's
     types (400 otherwise). workflow_id, backend_url and every other stored
     LiveKit key keep their value, and no other key or bucket may be added.
-    egress_id and service_provider_call_id may each be set once while unset.
-    room_name, once the dispatch room or unset, may become only the dispatch
+    egress_id and service_provider_call_id may each be set once while unset
+    (service_provider_call_id also while it is the dispatch room). Numbers in
+    usage are bounded. room_name, once the dispatch room or unset, may become
+    only the dispatch
     room or the SIP room a caller entered by dialling this call's number (the
     room LiveKit's SIP dispatch rule made); after that it stays.
     """
     if binding is None or set(fields) - _CALL_TOKEN_FIELDS:
         raise _denied(_CALL_TOKEN_REFUSED)
     duration = fields.get("duration_seconds")
-    if duration is not None and duration > _CALL_TOKEN_MAX_DURATION_SECONDS:
-        raise _invalid(
-            f"duration_seconds is at most {_CALL_TOKEN_MAX_DURATION_SECONDS}"
-        )
+    if duration is not None and duration > _MAX_CALL_DURATION_SECONDS:
+        raise _invalid(_DURATION_TOO_LONG)
     stored = binding.provider_call_data
     stored_livekit = stored.get(ProviderChoices.LIVEKIT)
     if not isinstance(stored_livekit, dict):
@@ -651,8 +684,9 @@ async def _check_call_token_update(
     old_id = binding.service_provider_call_id
     if new_id is not None and new_id != old_id:
         # Set once, and only to the call's own room name, which the room
-        # webhooks use to find the call.
-        if old_id or new_id != room_name:
+        # webhooks use to find the call. The dispatch room counts as unset: an
+        # earlier run finishing late writes it after a rerun cleared the field.
+        if (old_id and old_id != dispatch_room) or new_id != room_name:
             raise _denied(_CALL_TOKEN_REFUSED)
 
 
@@ -805,6 +839,10 @@ class TemporalSignalView(InternalAPIView):
         signal_status = data.get("status", "completed")
         duration_seconds = data.get("duration_seconds", 0)
         end_reason = data.get("end_reason", "agent_session_closed")
+        # The reported duration becomes the call's billed length, so it is
+        # bounded on every credential. The worker caps its calls at an hour.
+        if duration_seconds > _MAX_CALL_DURATION_SECONDS:
+            return _gm.bad_request(_DURATION_TOO_LONG)
 
         if not workflow_id:
             # Construct from call_id as fallback
@@ -921,22 +959,23 @@ class LiveCallListenerTokenView(APIView):
         _lk_api = load_extra("livekit.api", "voice")
         AccessToken, VideoGrants = _lk_api.AccessToken, _lk_api.VideoGrants
 
+        from accounts.utils import get_request_organization
         from simulate.models.test_execution import CallExecution
+        from simulate.views.scoping import run_test_workspace_filter
 
-        try:
-            call = CallExecution.objects.select_related(
-                "test_execution__run_test__agent_definition"
-            ).get(id=call_id)
-        except CallExecution.DoesNotExist:
+        # Only a call of a run in the request's organization and workspace;
+        # any other call answers exactly as a call that does not exist.
+        user_organization = get_request_organization(request)
+        call: CallExecution | None = None
+        if user_organization:
+            call = CallExecution.objects.filter(
+                run_test_workspace_filter(request, "test_execution__run_test"),
+                id=call_id,
+                test_execution__run_test__organization=user_organization,
+                test_execution__run_test__deleted=False,
+            ).first()
+        if call is None:
             return self.gm.not_found("Call not found")
-
-        # Verify the requesting user belongs to the same organization
-        user_organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
-        call_organization = call.test_execution.run_test.agent_definition.organization
-        if not user_organization or user_organization != call_organization:
-            return self.gm.not_found("Not found")
 
         # Check call is ongoing
         if call.status != CallExecution.CallStatus.ONGOING:

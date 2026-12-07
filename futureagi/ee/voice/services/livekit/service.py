@@ -74,13 +74,15 @@ async def _call_organization_id(call_id: str) -> str:
 
 
 async def _dispatch_call_token(
-    call_id: str, voice_settings: dict[str, Any] | None
+    call_id: str, voice_settings: dict[str, Any] | None, workflow_id: str
 ) -> str:
-    """Mint the agent worker's credential for this call."""
+    """Mint the agent worker's credential for this dispatch of the call."""
     from simulate.services.voice_call_tokens import call_token_ttl, mint_call_token
 
     org_id = await _call_organization_id(call_id)
-    return mint_call_token(call_id, org_id, call_token_ttl(voice_settings))
+    return mint_call_token(
+        call_id, org_id, call_token_ttl(voice_settings), workflow_id=workflow_id
+    )
 
 
 def _run_async(coro):
@@ -168,6 +170,8 @@ class LivekitService(VoiceServiceBlueprint):
             # this same value, so a call stored without one has none to signal.
             # A rerun reuses the call: an earlier run's egress and provider
             # call id are cleared so this run's worker records and binds its own.
+            # The stored workflow is this dispatch's, which the worker's call
+            # token names, so a token from an earlier dispatch stops working.
             from simulate.models.test_execution import CallExecution
 
             workflow_id = (input.metadata or {}).get("workflow_id", "")
@@ -178,6 +182,8 @@ class LivekitService(VoiceServiceBlueprint):
             lk.pop("egress_id", None)
             if workflow_id:
                 lk["workflow_id"] = workflow_id
+            else:
+                lk.pop("workflow_id", None)
             ce.provider_call_data = pd
             ce.service_provider_call_id = None
             await ce.asave(
@@ -190,7 +196,9 @@ class LivekitService(VoiceServiceBlueprint):
 
             # 2. Dispatch agent with persona metadata. The call token goes in
             #    the dispatch metadata, which only the dispatched agent gets.
-            call_token = await _dispatch_call_token(input.call_id, input.voice_settings)
+            call_token = await _dispatch_call_token(
+                input.call_id, input.voice_settings, workflow_id
+            )
             metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
@@ -317,6 +325,8 @@ class LivekitService(VoiceServiceBlueprint):
             # 3. Store workflow_id and outbound flag in DB. A rerun reuses the
             #    call: an earlier run's egress and provider call id (its SIP
             #    room) are cleared so this run's worker records and binds its own.
+            #    The stored workflow is this dispatch's, which the worker's call
+            #    token names, so a token from an earlier dispatch stops working.
             workflow_id = (input.metadata or {}).get("workflow_id", "")
             call_execution = await CallExecution.objects.aget(
                 id=input.call_execution_id
@@ -329,6 +339,8 @@ class LivekitService(VoiceServiceBlueprint):
             lk_meta.pop("egress_id", None)
             if workflow_id:
                 lk_meta["workflow_id"] = workflow_id
+            else:
+                lk_meta.pop("workflow_id", None)
             call_execution.provider_call_data = provider_data
             call_execution.service_provider_call_id = None
             await call_execution.asave(
@@ -337,7 +349,7 @@ class LivekitService(VoiceServiceBlueprint):
 
             # 4. Dispatch agent with full config (same as inbound)
             call_token = await _dispatch_call_token(
-                input.call_execution_id, input.voice_settings
+                input.call_execution_id, input.voice_settings, workflow_id
             )
             dispatch_metadata = json.dumps(
                 {

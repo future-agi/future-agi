@@ -9,6 +9,8 @@ from asgiref.sync import async_to_sync
 from django.test import override_settings
 from model_hub.models.choices import StatusType
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition, RunTest, Scenarios
 from simulate.models.simulation_phone_number import SimulationPhoneNumber
 from simulate.models.test_execution import (
@@ -74,6 +76,7 @@ def test_execution(db, run_test, agent_definition):
     )
 
 
+MISSING_CALL_ID = "00000000-0000-4000-8000-0000deadbeef"
 SEEDED_CALL_ID = uuid.UUID("00000000-0000-4000-8000-00000000c0de")
 SEEDED_ROOM = f"call_{SEEDED_CALL_ID}"
 
@@ -213,6 +216,49 @@ class TestListenerTokenHappyPath:
         assert body["status"] is False
         assert "not found" in body["message"].lower()
 
+    def _hidden(self, auth_client, call_id):
+        """The answer for a call, and for one that does not exist."""
+        access_token_cls = MagicMock()
+        with patch("livekit.api.AccessToken", access_token_cls):
+            response = auth_client.get(self.URL_TEMPLATE.format(call_id))
+            missing = auth_client.get(self.URL_TEMPLATE.format(MISSING_CALL_ID))
+        access_token_cls.assert_not_called()
+        return response, missing
+
+    @override_settings(
+        LIVEKIT_API_KEY="test-livekit-key",
+        LIVEKIT_API_SECRET="test-livekit-secret",
+        LIVEKIT_URL="wss://test-livekit.example.com",
+    )
+    def test_listener_token_hides_a_call_in_another_workspace(
+        self, auth_client, user, organization, ongoing_call
+    ):
+        other = Workspace.objects.create(
+            name="Other", organization=organization, created_by=user
+        )
+        auth_client.set_workspace(other)
+
+        response, missing = self._hidden(auth_client, ongoing_call.id)
+
+        assert response.status_code == 404
+        assert response.json() == missing.json()
+
+    @override_settings(
+        LIVEKIT_API_KEY="test-livekit-key",
+        LIVEKIT_API_SECRET="test-livekit-secret",
+        LIVEKIT_URL="wss://test-livekit.example.com",
+    )
+    def test_listener_token_hides_a_call_of_another_organization(
+        self, auth_client, run_test, ongoing_call
+    ):
+        run_test.organization = Organization.objects.create(name="Other Org")
+        run_test.save(update_fields=["organization"])
+
+        response, missing = self._hidden(auth_client, ongoing_call.id)
+
+        assert response.status_code == 404
+        assert response.json() == missing.json()
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
@@ -332,9 +378,11 @@ class TestPhoneResolutionAgainstTheDatabase:
         assert response.status_code == 200
         body = response.json()
         assert body["call_id"] == str(ongoing_call.id)
+        # The seeded call stores no workflow, so the token names none.
         assert verify_call_token(body["call_token"]) == (
             str(ongoing_call.id),
             str(organization.id),
+            "",
         )
 
     def test_a_number_not_in_use_answers_404_without_a_token(

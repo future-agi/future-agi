@@ -71,8 +71,8 @@ def worker_settings():
 # ============================================================================
 
 
-def _token(call_id=CALL_A, org_id=ORG, ttl=600):
-    return mint_call_token(call_id, org_id, ttl)
+def _token(call_id=CALL_A, org_id=ORG, ttl=600, workflow_id=WORKFLOW):
+    return mint_call_token(call_id, org_id, ttl, workflow_id=workflow_id)
 
 
 def _now_at(seconds):
@@ -158,11 +158,19 @@ def _temporal_client():
 # ============================================================================
 
 
-def test_a_minted_token_verifies_to_its_call_and_organization():
+def test_a_minted_token_verifies_to_its_call_organization_and_workflow():
     token = _token()
 
     assert token.startswith(CALL_TOKEN_PREFIX)
-    assert verify_call_token(token) == (CALL_A, ORG)
+    assert verify_call_token(token) == (CALL_A, ORG, WORKFLOW)
+    assert verify_call_token(_token(workflow_id="")).workflow_id == ""
+
+
+def test_a_token_naming_no_workflow_names_the_empty_workflow():
+    payload = {"c": CALL_A, "o": ORG, "exp": 4_000_000_000}
+    token = CALL_TOKEN_PREFIX + signing.dumps(payload, key=TOKEN_KEY, salt=SALT)
+
+    assert verify_call_token(token) == (CALL_A, ORG, "")
 
 
 def test_a_token_is_valid_until_its_expiry():
@@ -170,7 +178,7 @@ def test_a_token_is_valid_until_its_expiry():
         token = _token(ttl=60)
 
     with _now_at(1_000_059):
-        assert verify_call_token(token) == (CALL_A, ORG)
+        assert verify_call_token(token)[:2] == (CALL_A, ORG)
     with _now_at(1_000_060), pytest.raises(CallTokenError):
         verify_call_token(token)
 
@@ -573,6 +581,18 @@ def _livekit_write(**keys):
         ),
         pytest.param(_livekit_write(simulator_metrics=[1]), id="metrics-as-list"),
         pytest.param(_livekit_write(usage="all"), id="usage-as-text"),
+        pytest.param(
+            _livekit_write(usage={"llm": {"prompt_tokens": 1e300}}),
+            id="usage-number-too-large",
+        ),
+        pytest.param(
+            _livekit_write(usage={"tts": [{"characters": 10**10}]}),
+            id="usage-nested-number-too-large",
+        ),
+        pytest.param(
+            _livekit_write(usage={"stt": {"seconds": -2_000_000_000}}),
+            id="usage-number-too-small",
+        ),
     ],
 )
 def test_a_token_write_of_the_wrong_type_is_refused_as_invalid(body):
@@ -580,6 +600,116 @@ def test_a_token_write_of_the_wrong_type_is_refused_as_invalid(body):
 
     assert response.status_code == 400
     repo.update_lifecycle.assert_not_awaited()
+
+
+def test_a_token_writes_usage_up_to_the_bound():
+    usage = {
+        "llm": {"model": "gpt-4o-mini", "prompt_tokens": 1_000_000_000},
+        "tts": [{"characters": 12.5, "cached": True}],
+    }
+
+    response, repo = _patch_call(_livekit_write(usage=usage))
+
+    assert response.status_code == 200
+    repo.update_lifecycle.assert_awaited_once()
+
+
+# ============================================================================
+# A token is bound to its dispatch
+# ============================================================================
+
+FIRST_RUN_WORKFLOW = "wf-call-a-first-run"
+
+
+@pytest.mark.parametrize(
+    ("view_class", "method", "path", "body", "url_kwargs"), CALL_ROUTES
+)
+def test_a_token_from_an_earlier_dispatch_is_refused(
+    view_class, method, path, body, url_kwargs
+):
+    # A rerun stored WORKFLOW; the token is the first run's.
+    token = _token(workflow_id=FIRST_RUN_WORKFLOW)
+
+    with (
+        patch(REPO, _repo()) as repo,
+        patch(TRANSCRIPTS) as transcripts,
+        patch(GET_CLIENT, new_callable=AsyncMock) as get_client,
+    ):
+        response = _send(
+            view_class,
+            _request(method, path, token, body),
+            **url_kwargs,
+        )
+
+    assert response.status_code == 403
+    repo.get_call_config.assert_not_awaited()
+    repo.update_lifecycle.assert_not_awaited()
+    assert not transcripts.method_calls
+    get_client.assert_not_awaited()
+
+
+def test_a_token_from_an_earlier_dispatch_cannot_claim_the_reruns_egress():
+    body = _livekit_write(egress_id="EG_first_run")
+
+    response, repo = _patch_call(body, bearer=_token(workflow_id=FIRST_RUN_WORKFLOW))
+
+    assert response.status_code == 403
+    repo.update_lifecycle.assert_not_awaited()
+
+
+def test_a_late_first_run_finish_leaves_the_rerun_free_to_bind_its_sip_room():
+    # The first run's workflow, finishing after the rerun's dispatch cleared
+    # the provider call id, stored the dispatch room there.
+    binding = _stored(service_provider_call_id=ROOM_A)
+    body = {
+        "provider_call_data": {
+            **STORED,
+            "livekit": {**STORED_LIVEKIT, "room_name": SIP_ROOM_A},
+        },
+        "service_provider_call_id": SIP_ROOM_A,
+    }
+
+    response, repo = _patch_call(body, binding)
+
+    assert response.status_code == 200
+    repo.update_lifecycle.assert_awaited_once()
+
+
+# ============================================================================
+# The signalled duration
+# ============================================================================
+
+
+@pytest.mark.parametrize("credential", ["call-token", "shared-secret"])
+def test_a_signalled_duration_past_the_longest_call_is_refused(credential):
+    bearer = _token() if credential == "call-token" else SECRET
+    body = {"workflow_id": WORKFLOW, "duration_seconds": 4 * 3600 + 30 * 60 + 1}
+
+    with (
+        patch(REPO, _repo()),
+        patch(GET_CLIENT, new_callable=AsyncMock) as get_client,
+    ):
+        response = _send(TemporalSignalView, _request("post", SIGNAL_PATH, bearer, body))
+
+    assert response.status_code == 400
+    get_client.assert_not_awaited()
+
+
+def test_a_signalled_duration_at_the_longest_call_is_sent():
+    client = _temporal_client()
+    body = {"workflow_id": WORKFLOW, "duration_seconds": 4 * 3600 + 30 * 60}
+
+    with (
+        patch(REPO, _repo()),
+        patch(GET_CLIENT, new_callable=AsyncMock, return_value=client),
+    ):
+        response = _send(
+            TemporalSignalView, _request("post", SIGNAL_PATH, _token(), body)
+        )
+
+    assert response.status_code == 200
+    handle = client.get_workflow_handle.return_value
+    assert handle.signal.await_args.kwargs["args"][1] == 4 * 3600 + 30 * 60
 
 
 def _fake_livekit(items, error):
@@ -803,7 +933,7 @@ def test_phone_resolution_answers_with_a_token_for_the_resolved_call():
     with _now_at(1_000_000):
         response = _resolve(dict(config))
         token = response.data["call_token"]
-        assert verify_call_token(token) == (CALL_A, ORG)
+        assert verify_call_token(token)[:2] == (CALL_A, ORG)
         # The worker then uses it for that call's own routes.
         with patch(REPO, _repo()):
             follow_up = _send(
@@ -915,7 +1045,7 @@ def test_phone_resolution_takes_the_shared_secret_when_the_setting_is_off():
         )
 
     assert response.status_code == 200
-    assert verify_call_token(response.data["call_token"]) == (CALL_A, ORG)
+    assert verify_call_token(response.data["call_token"]) == (CALL_A, ORG, WORKFLOW)
 
 
 def test_a_call_token_works_when_the_legacy_setting_is_off():
@@ -982,14 +1112,43 @@ def _sent_metadata(lkapi):
     return json.loads(dispatch), room
 
 
+def _call_from_an_earlier_run():
+    """A call row as a first run left it, before a rerun dispatches it."""
+    call = MagicMock()
+    call.provider_call_data = {
+        "livekit": {
+            "workflow_id": FIRST_RUN_WORKFLOW,
+            "room_name": SIP_ROOM_A,
+            "egress_id": "EG_first_run",
+            "usage": {"llm": {"prompt_tokens": 10}},
+        },
+        "analysis_data": {"score": 1},
+    }
+    call.service_provider_call_id = SIP_ROOM_A
+    call.asave = AsyncMock(return_value=None)
+    return call
+
+
+def _assert_the_earlier_run_is_cleared(call):
+    stored = call.provider_call_data["livekit"]
+    assert stored["workflow_id"] == WORKFLOW
+    assert stored["room_name"] == ROOM_A
+    assert "egress_id" not in stored
+    assert call.service_provider_call_id is None
+    # Everything else the earlier run left stays.
+    assert stored["usage"] == {"llm": {"prompt_tokens": 10}}
+    assert call.provider_call_data["analysis_data"] == {"score": 1}
+    call.asave.assert_awaited_once_with(
+        update_fields=["provider_call_data", "service_provider_call_id"]
+    )
+
+
 def test_the_dispatch_carries_the_call_token_and_the_room_does_not():
     from ee.voice.services.types.voice import InboundCallInput
 
     service = _livekit_service()
     lkapi = _lkapi()
-    call = MagicMock()
-    call.provider_call_data = {}
-    call.asave = AsyncMock(return_value=None)
+    call = _call_from_an_earlier_run()
 
     with (
         patch.object(service, "_create_api", return_value=lkapi),
@@ -1004,14 +1163,18 @@ def test_the_dispatch_carries_the_call_token_and_the_room_does_not():
                 user_phone_number=PHONE,
                 system_prompt="Test.",
                 voice_settings={"max_call_duration_in_minutes": 10},
-                metadata={"call_token": f"{CALL_TOKEN_PREFIX}from-metadata"},
+                metadata={
+                    "call_token": f"{CALL_TOKEN_PREFIX}from-metadata",
+                    "workflow_id": WORKFLOW,
+                },
             )
         )
 
     dispatch, room = _sent_metadata(lkapi)
     token = dispatch["call_token"]
     with _now_at(1_000_000):
-        assert verify_call_token(token) == (CALL_A, ORG)
+        assert verify_call_token(token) == (CALL_A, ORG, WORKFLOW)
+    _assert_the_earlier_run_is_cleared(call)
     payload = signing.loads(
         token[len(CALL_TOKEN_PREFIX) :],
         key=TOKEN_KEY,
@@ -1031,9 +1194,7 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
 
     service = _livekit_service()
     lkapi = _lkapi()
-    call = MagicMock()
-    call.provider_call_data = {}
-    call.asave = AsyncMock(return_value=None)
+    call = _call_from_an_earlier_run()
 
     with (
         patch.object(service, "_create_api", return_value=lkapi),
@@ -1053,7 +1214,8 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
 
     dispatch, room = _sent_metadata(lkapi)
     token = dispatch["call_token"]
-    assert verify_call_token(token) == (CALL_A, ORG)
+    assert verify_call_token(token) == (CALL_A, ORG, WORKFLOW)
+    _assert_the_earlier_run_is_cleared(call)
     assert "call_token" not in json.loads(room)
     assert token not in room
     assert token not in json.dumps(call.provider_call_data)
@@ -1099,7 +1261,7 @@ def test_a_token_signed_with_a_listed_earlier_key_still_verifies():
         VOICE_CALL_TOKEN_KEY="current-key",
         VOICE_CALL_TOKEN_KEY_FALLBACKS=["earlier-key"],
     ):
-        assert verify_call_token(token) == (CALL_A, ORG)
+        assert verify_call_token(token)[:2] == (CALL_A, ORG)
     with (
         override_settings(
             VOICE_CALL_TOKEN_KEY="current-key",
@@ -1118,7 +1280,7 @@ def test_a_token_from_the_derived_key_verifies_after_moving_to_a_dedicated_key()
         VOICE_CALL_TOKEN_KEY="dedicated-key",
         VOICE_CALL_TOKEN_KEY_FALLBACKS=[settings.SECRET_KEY],
     ):
-        assert verify_call_token(token) == (CALL_A, ORG)
+        assert verify_call_token(token)[:2] == (CALL_A, ORG)
     with (
         override_settings(
             VOICE_CALL_TOKEN_KEY="dedicated-key",
@@ -1179,7 +1341,7 @@ def test_the_phone_resolution_secret_opens_phone_resolution_alone():
         )
 
     assert response.status_code == 200
-    assert verify_call_token(response.data["call_token"]) == (CALL_A, ORG)
+    assert verify_call_token(response.data["call_token"]) == (CALL_A, ORG, WORKFLOW)
     [entry] = [
         one
         for one in logs
@@ -1358,11 +1520,34 @@ def test_a_legacy_switch_refuses_to_start_on_anything_else(name, raw):
         _voice_switch(name, raw)
 
 
-def test_the_phone_resolution_secret_must_not_be_the_shared_secret():
-    from tfc.settings.settings import _phone_resolution_secret
+@pytest.mark.parametrize(
+    "name",
+    [
+        "VOICE_PHONE_RESOLUTION_SECRET",
+        "VOICE_CALL_TOKEN_KEY",
+        "VOICE_CALL_TOKEN_KEY_FALLBACKS",
+    ],
+)
+def test_a_voice_secret_or_key_must_not_be_the_shared_secret(name):
+    from tfc.settings.settings import _not_the_shared_secret
 
-    assert _phone_resolution_secret("narrow", "shared") == "narrow"
-    assert _phone_resolution_secret("", "shared") == ""
-    assert _phone_resolution_secret("", "") == ""
-    with pytest.raises(ImproperlyConfigured, match="must differ"):
-        _phone_resolution_secret("shared", "shared")
+    assert _not_the_shared_secret(name, "narrow", "shared") == "narrow"
+    assert _not_the_shared_secret(name, "", "shared") == ""
+    assert _not_the_shared_secret(name, "", "") == ""
+    with pytest.raises(ImproperlyConfigured, match=f"{name} must differ"):
+        _not_the_shared_secret(name, "shared", "shared")
+
+
+class _MisnamedSwitchView(CallConfigView):
+    legacy_secret_setting = "VOICE_INTERNAL_LEGACY_SECERT"
+
+
+def test_a_route_naming_a_missing_switch_fails_instead_of_defaulting_on():
+    with patch(REPO, _repo()) as repo, pytest.raises(AttributeError):
+        _send(
+            _MisnamedSwitchView,
+            _config_request(CALL_A, SECRET),
+            call_id=uuid.UUID(CALL_A),
+        )
+
+    repo.get_call_config.assert_not_awaited()

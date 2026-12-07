@@ -1012,10 +1012,6 @@ VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
-# Signing key for per-call voice worker tokens; empty derives one from SECRET_KEY.
-VOICE_CALL_TOKEN_KEY = os.getenv("VOICE_CALL_TOKEN_KEY", "")
-# Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
-VOICE_CALL_TOKEN_KEY_FALLBACKS = _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
 
 
 def _voice_switch(name: str, raw: str) -> bool:
@@ -1032,21 +1028,32 @@ def _voice_switch(name: str, raw: str) -> bool:
     raise ImproperlyConfigured(f"{name} must be true or false")
 
 
-def _phone_resolution_secret(narrow: str, shared: str) -> str:
-    """The phone-resolution secret, which must not be the shared secret."""
+def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
+    """A voice worker secret or key, which must not be the shared secret."""
 
     from django.core.exceptions import ImproperlyConfigured
 
-    if narrow and narrow == shared:
-        raise ImproperlyConfigured(
-            "VOICE_PHONE_RESOLUTION_SECRET must differ from INTERNAL_API_SECRET"
-        )
-    return narrow
+    if value and value == shared:
+        raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
+    return value
 
 
+# Signing key for per-call voice worker tokens; empty derives one from SECRET_KEY.
+VOICE_CALL_TOKEN_KEY = _not_the_shared_secret(
+    "VOICE_CALL_TOKEN_KEY",
+    os.getenv("VOICE_CALL_TOKEN_KEY", ""),
+    INTERNAL_API_SECRET,
+)
+# Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
+VOICE_CALL_TOKEN_KEY_FALLBACKS = [
+    _not_the_shared_secret("VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET)
+    for key in _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
+]
 # Accepted by the LiveKit phone-resolution route only; empty disables it.
-VOICE_PHONE_RESOLUTION_SECRET = _phone_resolution_secret(
-    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""), INTERNAL_API_SECRET
+VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
+    "VOICE_PHONE_RESOLUTION_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""),
+    INTERNAL_API_SECRET,
 )
 # Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
 VOICE_INTERNAL_LEGACY_SECRET = _voice_switch(
