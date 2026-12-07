@@ -184,9 +184,9 @@ def test_the_routes_cover_every_view_and_method():
     # Estimate, start, summary, rows (GET/POST), export (GET/POST), control, runs.
     assert len(instant) == 9
     # Config list, config get/patch/delete, draft, preview, estimate, run
-    # create, run detail, run stop, run units, run slice, a unit's cited image,
-    # ask.
-    assert len(insights) == 14
+    # create, run detail, run stop, run units, run slice, run evals, a unit's
+    # cited image, ask.
+    assert len(insights) == 15
     for _, _, view in instant:
         assert issubclass(view, InstantEvalLicenseRequired), view.__name__
     for _, _, view in insights:

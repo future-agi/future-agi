@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   KEEP_HANDOFFS,
   askLink,
+  handoffBack,
   insightsReportLink,
   readHandoff,
   stashHandoff,
@@ -76,5 +77,51 @@ describe("hand-off links into the Insights hub", () => {
     expect(insightsReportLink("p1", {})).toMatch(
       /^\/dashboard\/observe\/p1\/insights\?new=1&seed=/,
     );
+  });
+});
+
+describe("a seed's way back", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const BACK = {
+    label: "Back to topic",
+    href: "/dashboard/insights/p1/topics/short/t1",
+    from: "From topic: Refunds",
+  };
+
+  it("rides with the seed through the stash, to Ask and to Reports", () => {
+    vi.stubGlobal("sessionStorage", boundedStorage());
+    const ask = { unit: "sessions", back: BACK };
+    const askUrl = new URL(askLink("p1", ask, { target: "hub" }), "http://x");
+    expect(readHandoff(askUrl.searchParams.get("seed")).back).toEqual(BACK);
+    const report = new URL(
+      insightsReportLink("p1", { question: "Why?", back: BACK }, {
+        target: "hub",
+      }),
+      "http://x",
+    );
+    const seed = readHandoff(report.searchParams.get("seed"));
+    expect(seed.back).toEqual(BACK);
+    expect(handoffBack(seed)).toEqual(BACK);
+  });
+
+  it("is null without one, and keeps only an in-app path", () => {
+    expect(handoffBack(null)).toBeNull();
+    expect(handoffBack({ source: "Topics" })).toBeNull();
+    expect(handoffBack({ back: { ...BACK, label: "" } })).toBeNull();
+    [
+      "javascript:alert(1)",
+      "https://example.com/x",
+      "//example.com/x",
+      "dashboard/x",
+      42,
+    ].forEach((href) =>
+      expect(handoffBack({ back: { ...BACK, href } })).toBeNull(),
+    );
+    expect(handoffBack({ back: { label: "Back", href: "/x" } })).toEqual({
+      label: "Back",
+      href: "/x",
+      from: "",
+    });
   });
 });

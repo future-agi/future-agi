@@ -1484,6 +1484,8 @@ export const endpoints = {
       apiPath("/tracer/insights/runs/{run_id}/units/", { run_id: runId }),
     insightsRunSlice: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/slice/", { run_id: runId }),
+    insightsRunEvals: (runId) =>
+      apiPath("/tracer/insights/runs/{run_id}/evals/", { run_id: runId }),
     insightsRunMedia: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/media/", { run_id: runId }),
     insightsRunAsk: (runId) =>

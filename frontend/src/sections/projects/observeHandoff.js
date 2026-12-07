@@ -69,6 +69,26 @@ export function readHandoff(key) {
 }
 
 /**
+ * A seed's way back to where it started, `{label, href, from}`, or null.
+ * `label` is the link's words ("Back to topic"), `href` an in-app path and
+ * `from` the line that says where the seed came from ("From topic: Refunds").
+ * Only an in-app path is kept.
+ */
+export function handoffBack(seed) {
+  const back = seed?.back;
+  if (!back || typeof back.label !== "string" || !back.label.trim())
+    return null;
+  const { href } = back;
+  if (typeof href !== "string" || !href.startsWith("/") || href.startsWith("//"))
+    return null;
+  return {
+    label: back.label,
+    href,
+    from: typeof back.from === "string" ? back.from : "",
+  };
+}
+
+/**
  * Open the "New report" flow in the Insights tab.
  *
  * seed: {
@@ -80,6 +100,7 @@ export function readHandoff(key) {
  *   population?: [{id, time, user_id}]  // exact rows, e.g. every "No" answer
  *   question?: string                    // a starting question for the report
  *   source?: string                      // "Instant eval: <question>"
+ *   back?: {label, href, from}           // the way back (see handoffBack)
  * }
  * `{ target: "hub" }` opens the Insights hub's Reports tab instead.
  */
@@ -116,6 +137,7 @@ export const UNIT_TAB = {
  *   ids?: string[],                       // only these rows
  *   source?: string,                      // where the scope came from, when not a view
  *   questions?: [{question, answerType: "yes_no" | "category", categories?, definitions?}],
+ *   back?: {label, href, from},           // the way back (see handoffBack)
  * }
  * `{ target: "hub" }` opens the Insights hub's Ask tab instead.
  */

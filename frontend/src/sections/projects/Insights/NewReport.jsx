@@ -18,7 +18,10 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { handoffBack } from "src/sections/projects/observeHandoff";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import {
@@ -292,6 +295,10 @@ export default function NewReport({
 }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
+  // In the Insights hub a seed can say where it came from, with a way back
+  // (a topic, say); elsewhere the banner names its source only.
+  const { inHub } = useInsightsHub();
+  const back = inHub ? handoffBack(seed) : null;
   const draftCredits = useActionCredits(projectId, "draft");
   const previewCredits = useActionCredits(projectId, "preview");
   const fixedPopulation = useMemo(
@@ -601,14 +608,33 @@ export default function NewReport({
         sx={{ mb: 0 }}
       />
 
-      {seed?.source && (
+      {back ? (
         <Alert
           severity="info"
           icon={<Iconify icon="solar:link-linear" width={20} />}
+          action={
+            <Button
+              component={RouterLink}
+              to={back.href}
+              size="small"
+              color="inherit"
+            >
+              {back.label}
+            </Button>
+          }
         >
-          From {seed.source}
-          {seed.label ? ` · ${seed.label}` : ""}
+          {back.from || (seed.source ? `From ${seed.source}` : null)}
         </Alert>
+      ) : (
+        seed?.source && (
+          <Alert
+            severity="info"
+            icon={<Iconify icon="solar:link-linear" width={20} />}
+          >
+            From {seed.source}
+            {seed.label ? ` · ${seed.label}` : ""}
+          </Alert>
+        )
       )}
 
       <Step number={1} title="What do you want to learn?">

@@ -99,6 +99,7 @@ vi.mock("src/sections/projects/observePopulation", async (importOriginal) => ({
 }));
 
 import InsightsView from "../InsightsView";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -138,37 +139,46 @@ function UserPageProbe() {
   );
 }
 
-function renderAt(search) {
+// `{ hub: true }` mounts the view as the Insights hub's Reports tab does.
+function renderAt(search, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const theme = createTheme({ palette: palette("light"), typography });
+  const routes = (
+    <MemoryRouter
+      initialEntries={[`/dashboard/observe/${PROJECT}/insights${search}`]}
+    >
+      <Routes>
+        <Route
+          path="/dashboard/observe/:observeId/insights"
+          element={
+            <>
+              <InsightsView />
+              <LocationProbe />
+            </>
+          }
+        />
+        <Route
+          path="/dashboard/settings/ee-licenses"
+          element={<div>License page</div>}
+        />
+        <Route path="/dashboard/users/:userId" element={<UserPageProbe />} />
+      </Routes>
+    </MemoryRouter>
+  );
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
-        <MemoryRouter
-          initialEntries={[`/dashboard/observe/${PROJECT}/insights${search}`]}
-        >
-          <Routes>
-            <Route
-              path="/dashboard/observe/:observeId/insights"
-              element={
-                <>
-                  <InsightsView />
-                  <LocationProbe />
-                </>
-              }
-            />
-            <Route
-              path="/dashboard/settings/ee-licenses"
-              element={<div>License page</div>}
-            />
-            <Route
-              path="/dashboard/users/:userId"
-              element={<UserPageProbe />}
-            />
-          </Routes>
-        </MemoryRouter>
+        {hub ? (
+          <InsightsHubContext.Provider
+            value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+          >
+            {routes}
+          </InsightsHubContext.Provider>
+        ) : (
+          routes
+        )}
       </ThemeProvider>
     </QueryClientProvider>,
   );
@@ -1867,6 +1877,56 @@ describe("InsightsView", () => {
     expect(mocks.collect).not.toHaveBeenCalledWith(
       expect.objectContaining({ limit: 2000 }),
     );
+  });
+
+  describe("a topic's hand-over", () => {
+    const BACK = {
+      label: "Back to topic",
+      href: "/dashboard/insights/p1/topics/short/t1",
+      from: "From Topics: Where it falls short · Refunds",
+    };
+    const stash = (key, seed) =>
+      sessionStorage.setItem(`observe-handoff:${key}`, JSON.stringify(seed));
+    const topicSeed = {
+      unit: "sessions",
+      population: population.slice(0, 12),
+      question: "Why do sessions end up in “Refunds”?",
+      label: "Refunds",
+      source: "Topics: Refunds",
+      back: BACK,
+    };
+
+    it("names the lens and topic in the hub, with the way back", async () => {
+      stash("seedtopic1", topicSeed);
+      renderAt("?new=1&seed=seedtopic1", { hub: true });
+      expect(
+        await screen.findByText("From Topics: Where it falls short · Refunds"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Back to topic" }),
+      ).toHaveAttribute("href", BACK.href);
+      expect(screen.queryByText("From Topics: Refunds · Refunds")).toBeNull();
+    });
+
+    it("keeps today's banner outside the hub", async () => {
+      stash("seedtopic2", topicSeed);
+      renderAt("?new=1&seed=seedtopic2");
+      expect(
+        await screen.findByText("From Topics: Refunds · Refunds"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
+
+    it("keeps today's banner in the hub for a seed with no way back", async () => {
+      const { back, ...noBack } = topicSeed;
+      expect(back).toBe(BACK);
+      stash("seedtopic3", noBack);
+      renderAt("?new=1&seed=seedtopic3", { hub: true });
+      expect(
+        await screen.findByText("From Topics: Refunds · Refunds"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
   });
 
   it("opens a Users hand-over on the view's date, filters and search", async () => {

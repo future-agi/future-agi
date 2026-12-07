@@ -246,25 +246,76 @@ describe("TopicPage", () => {
     });
   });
 
-  it("checks every session in the hub's Ask with a yes/no question", () => {
+  it("checks the topic's sessions in the hub's Ask with a yes/no question", async () => {
     renderAt();
     fireEvent.click(
       screen.getByRole("button", { name: "Check every session" }),
     );
-    const url = landed();
-    expect(url.pathname).toBe("/dashboard/insights/p1/ask");
-    expect(readHandoff(url.searchParams.get("seed"))).toMatchObject({
+    await waitFor(() =>
+      expect(landed().pathname).toBe("/dashboard/insights/p1/ask"),
+    );
+    expect(collectRunUnits).toHaveBeenCalledWith(
+      run.id,
+      { category_id: TOPIC },
+      expect.anything(),
+    );
+    const seed = readHandoff(landed().searchParams.get("seed"));
+    expect(seed).toMatchObject({
       unit: "sessions",
       source: "Topics",
+      label: `Topic is ${NAME} · 2 sessions`,
+      // No root cause in this report: the question names the topic.
       questions: [
         { question: `Is this session about “${NAME}”?`, answerType: "yes_no" },
       ],
+    });
+    // The topic's sampled sessions, capped, not the report's whole scope.
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
+    expect(seed).not.toHaveProperty("filters");
+    // The hub's Ask says where it came from and leads back to the topic.
+    expect(seed.back).toEqual({
+      label: "Back to topic",
+      href: `/dashboard/insights/p1/topics/short/${TOPIC}`,
+      from: `From topic: ${NAME}`,
     });
     expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
       project_id: "p1",
       lens: "short",
       to: "ask",
     });
+  });
+
+  it("writes the Check question from the topic's root cause", async () => {
+    const cause = "The agent cites a policy the knowledge base does not have.";
+    const withCause = {
+      ...run,
+      result: {
+        ...run.result,
+        categories: run.result.categories.map((c) =>
+          c.id === TOPIC ? { ...c, insight: { root_cause: cause } } : c,
+        ),
+      },
+    };
+    state.query = {
+      ...state.query,
+      source: { config, run: withCause },
+      run: withCause,
+    };
+    renderAt();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check every session" }),
+    );
+    await waitFor(() =>
+      expect(landed().pathname).toBe("/dashboard/insights/p1/ask"),
+    );
+    expect(
+      readHandoff(landed().searchParams.get("seed")).questions,
+    ).toEqual([
+      {
+        question: `Does this session show the cause found for “${NAME}”? ${cause}`,
+        answerType: "yes_no",
+      },
+    ]);
   });
 
   it("marks Check every session when Instant eval is denied", () => {
@@ -295,6 +346,11 @@ describe("TopicPage", () => {
     const seed = readHandoff(landed().searchParams.get("seed"));
     expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
     expect(seed).toMatchObject({ source: `Topics: ${NAME}`, unit: "sessions" });
+    expect(seed.back).toEqual({
+      label: "Back to topic",
+      href: `/dashboard/insights/p1/topics/short/${TOPIC}`,
+      from: `From Topics: Where it falls short · ${NAME}`,
+    });
     expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
       project_id: "p1",
       lens: "short",

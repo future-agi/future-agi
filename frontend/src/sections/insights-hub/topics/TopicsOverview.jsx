@@ -7,6 +7,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   Skeleton,
@@ -21,6 +22,7 @@ import { useObserveProjectList } from "src/api/errorFeed/error-feed";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Section from "src/components/section";
+import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { isRunActive } from "src/sections/projects/Insights/insightsLenses";
 import {
@@ -30,8 +32,10 @@ import {
 import { ToneChip } from "src/sections/projects/Insights/parts";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
+import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
 import TopicTrend, { hasTrend } from "./TopicTrend";
+import { useTopicHandoffs } from "./topicHandoffs";
 import { useTopicSources, useTopicsOverview } from "./topicsApi";
 import { saveCsv, topicsCsv, topicsCsvName } from "./topicsCsv";
 import {
@@ -75,6 +79,10 @@ const row = (layout) => ({
   columnGap: 2,
   py: 1,
 });
+// The width of a row's ⋯ menu, right of its link; the header keeps it free.
+const MENU_WIDTH = "32px";
+// A row's ⋯ shows while the row is hovered or holds keyboard focus.
+const SHOW_MENU = `&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`;
 const NUMBER = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
 // "1 topic", "3 topics".
 const counted = (n, word) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -226,6 +234,15 @@ export default function TopicsOverview() {
     TOPIC_LENSES[0];
   const query = useTopicsOverview(observeId, lens.id);
   const overview = preview ? null : query.overview;
+  // A row's ⋯ hand-offs, over the run the overview shows.
+  const handoffs = useTopicHandoffs({
+    observeId,
+    lens,
+    run: preview ? null : query.run,
+    from: "overview",
+  });
+  // Instant eval is Enterprise: Check every session is marked without it.
+  const askDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const topics = overview?.topics ?? [];
   const max = Math.max(1, ...topics.map((t) => t.sessions));
   // A lens with no outcomes has no resolution rate to show.
@@ -313,7 +330,12 @@ export default function TopicsOverview() {
       >
         {shown.length > 0 && (
           <Box
-            sx={{ ...row(layout), color: "text.secondary", typography: "s1" }}
+            sx={{
+              ...row(layout),
+              pr: MENU_WIDTH,
+              color: "text.secondary",
+              typography: "s1",
+            }}
           >
             <span>Topic</span>
             <Box sx={NUMBER}>Sessions</Box>
@@ -324,39 +346,61 @@ export default function TopicsOverview() {
           </Box>
         )}
         {/* A row, or a segment of its bar, opens its topic page, which sends
-            topics_topic_opened. */}
+            topics_topic_opened. Its ⋯ menu sits beside the link. */}
         {shown.map((topic) => (
           <Box
             key={topic.id}
-            component={RouterLink}
-            to={topicPath(topic)}
             sx={{
-              ...row(layout),
+              display: "flex",
+              alignItems: "center",
               borderTop: "1px solid",
               borderColor: "divider",
-              color: "text.primary",
-              textDecoration: "none",
               "&:hover": { bgcolor: "action.hover" },
+              [SHOW_MENU]: { opacity: 1 },
             }}
           >
-            <TopicName topic={topic} />
-            <Typography variant="m3" sx={NUMBER}>
-              {formatCount(topic.sessions)}
-            </Typography>
-            <OutcomeBar
-              topic={topic}
-              max={max}
-              onOpen={(t) => navigate(topicPath(t))}
-            />
-            <Typography variant="m3" sx={NUMBER}>
-              {formatPercent(topic.share)}
-            </Typography>
-            {measured && (
+            <Box
+              component={RouterLink}
+              to={topicPath(topic)}
+              sx={{
+                ...row(layout),
+                flex: 1,
+                minWidth: 0,
+                color: "text.primary",
+                textDecoration: "none",
+              }}
+            >
+              <TopicName topic={topic} />
               <Typography variant="m3" sx={NUMBER}>
-                {formatPercent(topic.measure.value)}
+                {formatCount(topic.sessions)}
               </Typography>
-            )}
-            {layout.trended && <TopicTrend sparkline={topic.sparkline} />}
+              <OutcomeBar
+                topic={topic}
+                max={max}
+                onOpen={(t) => navigate(topicPath(t))}
+              />
+              <Typography variant="m3" sx={NUMBER}>
+                {formatPercent(topic.share)}
+              </Typography>
+              {measured && (
+                <Typography variant="m3" sx={NUMBER}>
+                  {formatPercent(topic.measure.value)}
+                </Typography>
+              )}
+              {layout.trended && <TopicTrend sparkline={topic.sparkline} />}
+            </Box>
+            <Box
+              sx={{ width: MENU_WIDTH, flexShrink: 0, textAlign: "right" }}
+            >
+              <TopicRowMenu
+                topic={topic}
+                busy={handoffs.busy}
+                askDenied={askDenied}
+                onOpen={(t) => navigate(topicPath(t))}
+                onExplain={handoffs.explain}
+                onCheck={handoffs.check}
+              />
+            </Box>
           </Box>
         ))}
         {!topics.length && (
@@ -459,6 +503,11 @@ export default function TopicsOverview() {
         )}
         {label}
       </Stack>
+      {handoffs.error && (
+        <Alert severity="error" onClose={handoffs.reset} sx={{ mb: 2 }}>
+          {handoffs.error}
+        </Alert>
+      )}
       {body}
     </Box>
   );

@@ -51,7 +51,7 @@ from tracer.views.insights import (
     InsightRunStopView,
     InsightRunUnitsView,
 )
-from tracer.views.insights_bridge import InsightRunSliceView
+from tracer.views.insights_bridge import InsightRunEvalsView, InsightRunSliceView
 from tracer.views.insights_evidence import InsightEvidenceView
 from tracer.views.instant_eval import InstantEvalRunsView
 from tracer.views.instant_eval_scale import (
@@ -308,6 +308,11 @@ urlpatterns = [
         "insights/runs/<uuid:run_id>/slice/",
         InsightRunSliceView.as_view(),
         name="insight-run-slice",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/evals/",
+        InsightRunEvalsView.as_view(),
+        name="insight-run-evals",
     ),
     path(
         "insights/runs/<uuid:run_id>/media/",

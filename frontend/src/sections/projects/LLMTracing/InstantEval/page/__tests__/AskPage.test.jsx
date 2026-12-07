@@ -209,6 +209,7 @@ vi.mock("../viz", async (importOriginal) => ({
   AskHeatmap: () => null,
 }));
 
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
 import {
@@ -285,6 +286,36 @@ function renderAt(path) {
         </Routes>
       </MemoryRouter>
     </Shell>,
+  );
+}
+
+// The page as the Insights hub mounts it, on the hub's Ask tab.
+const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
+function renderInHub(path) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={theme}>
+        <InsightsHubContext.Provider value={HUB}>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route
+                path="/dashboard/insights/:observeId/ask"
+                element={
+                  <>
+                    <AskPage />
+                    <Where />
+                  </>
+                }
+              />
+              <Route path="*" element={<Where />} />
+            </Routes>
+          </MemoryRouter>
+        </InsightsHubContext.Provider>
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -959,6 +990,99 @@ describe("the Ask page", () => {
     expect(fakes.startAskRun).toHaveBeenCalledWith(
       expect.objectContaining({ ids: ["s1", "s2", "s3"], sampleSize: null }),
     );
+  });
+
+  describe("a hand-over's way back", () => {
+    const BACK = {
+      label: "Back to topic",
+      href: "/dashboard/insights/p1/topics/short/t1",
+      from: "From topic: Refunds",
+    };
+    const topicSeed = {
+      unit: "sessions",
+      label: "Topic is Refunds · 3 sessions",
+      population: POPULATION,
+      source: "Topics",
+      back: BACK,
+    };
+
+    it("says in the hub which topic a question came from, and the run leads back", async () => {
+      fakes.estimate.mockResolvedValue(smallEstimate(3));
+      fakes.startAskRun.mockResolvedValue({
+        taskId: "task-topic",
+        questions: QUESTIONS,
+      });
+      renderInHub(askLink(PROJECT, topicSeed, { target: "hub" }));
+      expect(await screen.findByText(/From topic: Refunds/)).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Back to topic" }),
+      ).toHaveAttribute("href", BACK.href);
+      // In place of the scope's caption.
+      expect(screen.queryByText("Exactly the rows handed over.")).toBeNull();
+      fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+        target: { value: QUESTION },
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Ask Jev about 3 sessions" }),
+        );
+      });
+      await waitFor(() => expect(where().params.run).toBe("task-topic"));
+      // The run's back arrow names the way back, not the Sessions view.
+      expect(
+        screen.getByRole("link", { name: "Back to topic" }),
+      ).toHaveAttribute("href", BACK.href);
+      expect(screen.queryByRole("link", { name: "Sessions" })).toBeNull();
+    });
+
+    it("keeps today's caption and back link outside the hub", async () => {
+      fakes.estimate.mockResolvedValue(smallEstimate(3));
+      fakes.startAskRun.mockResolvedValue({
+        taskId: "task-topic",
+        questions: QUESTIONS,
+      });
+      renderAt(askLink(PROJECT, topicSeed));
+      expect(
+        await screen.findByText("Exactly the rows handed over."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/From topic: Refunds/)).toBeNull();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+      fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+        target: { value: QUESTION },
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Ask Jev about 3 sessions" }),
+        );
+      });
+      await waitFor(() => expect(where().params.run).toBe("task-topic"));
+      expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+        "href",
+        "/dashboard/observe/p1/sessions?tab=sessions",
+      );
+    });
+
+    it("falls back to today's link in the hub for a seed with no way back", async () => {
+      fakes.estimate.mockResolvedValue(smallEstimate(3));
+      const { back, ...noBack } = topicSeed;
+      expect(back).toBe(BACK);
+      renderInHub(askLink(PROJECT, noBack, { target: "hub" }));
+      expect(
+        await screen.findByText("Exactly the rows handed over."),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
+
+    it("leads a run opened by its link back to its rows' view", () => {
+      fakes.askRuns["task-sessions"] = runOf();
+      renderInHub(
+        `/dashboard/insights/${PROJECT}/ask?run=task-sessions&unit=sessions`,
+      );
+      expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+        "href",
+        "/dashboard/observe/p1/sessions?tab=sessions",
+      );
+    });
   });
 
   it("names the runs in flight when the organization is at its limit", async () => {
