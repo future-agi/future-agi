@@ -1,0 +1,229 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
+import { paths } from "src/routes/paths";
+import { questionOf, snapshotNotes, windowText } from "./whyApi";
+import {
+  runBadge,
+  truthNote,
+  useWhyExplanations,
+  useWhyInHub,
+} from "./whyList";
+
+// Where Reports leads to change explanations, in the Insights hub with the
+// whyExplainer flag on: the "Why did a number change?" template in the rail
+// and in New report, and the rail's CHANGE EXPLANATIONS section. Outside
+// the hub, or with the flag off, each renders nothing and reads nothing.
+
+export const WHY_TEMPLATE_TITLE = "Why did a number change?";
+const WHY_TEMPLATE_ICON = "solar:chart-2-linear";
+// The rail shows the newest few; the list page has the rest.
+export const RAIL_LIMIT = 5;
+
+/** The template row in the rail's "Start from a template", as a link. */
+export function WhyTemplateRow({ sx }) {
+  const { on, projectId } = useWhyInHub();
+  if (!on) return null;
+  return (
+    <Stack
+      direction="row"
+      spacing={1.25}
+      alignItems="center"
+      component={RouterLink}
+      to={paths.dashboard.insightsHub.whyList(projectId)}
+      data-testid="why-template"
+      sx={{ ...sx, textDecoration: "none" }}
+    >
+      <Iconify
+        icon={WHY_TEMPLATE_ICON}
+        width={16}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      <Typography variant="s1">{WHY_TEMPLATE_TITLE}</Typography>
+    </Stack>
+  );
+}
+
+WhyTemplateRow.propTypes = { sx: PropTypes.object };
+
+/**
+ * The same template in New report, beside the lenses: it is not a lens,
+ * so it opens the list of change explanations instead of a report. Like
+ * the form around it, it is disabled while a report is starting.
+ */
+export function WhyTemplateOption({ disabled = false }) {
+  const { on, projectId } = useWhyInHub();
+  if (!on) return null;
+  return (
+    <Button
+      component={RouterLink}
+      to={paths.dashboard.insightsHub.whyList(projectId)}
+      variant="text"
+      color="inherit"
+      size="small"
+      disabled={disabled}
+      startIcon={<Iconify icon={WHY_TEMPLATE_ICON} width={16} />}
+      data-testid="why-template"
+      sx={{ alignSelf: "flex-start" }}
+    >
+      {WHY_TEMPLATE_TITLE}
+    </Button>
+  );
+}
+
+WhyTemplateOption.propTypes = { disabled: PropTypes.bool };
+
+// The rail's caption: the date alone, with "Numbers as of …" (and whether
+// the change has held) in its tooltip.
+function railCaption(asOf, truth) {
+  return {
+    text: asOf.text.replace(/^Numbers as of /, ""),
+    tip: truth ? `${truth.text} · ${asOf.text}` : asOf.text,
+  };
+}
+
+function RailRow({ row, projectId }) {
+  const badge = runBadge(row);
+  const asOf = snapshotNotes(row).find((note) => note.key === "snapshot");
+  const truth = truthNote(row);
+  const caption = asOf ? railCaption(asOf, truth) : null;
+  const span = windowText(row.window);
+  return (
+    <Box
+      component={RouterLink}
+      to={paths.dashboard.insightsHub.why(projectId, String(row.id))}
+      data-testid="why-rail-row"
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.25,
+        px: 1,
+        py: 0.75,
+        mx: -1,
+        borderRadius: 1,
+        color: "text.primary",
+        textDecoration: "none",
+        "&:hover": { bgcolor: "action.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+        },
+      }}
+    >
+      <Typography variant="s1" noWrap>
+        {questionOf(row)}
+      </Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={0.75}
+        sx={{ minWidth: 0 }}
+      >
+        {span && (
+          <Typography
+            variant="s3"
+            noWrap
+            data-testid="why-rail-window"
+            sx={{ color: "text.tertiary", fontVariantNumeric: "tabular-nums" }}
+          >
+            {span}
+          </Typography>
+        )}
+        {badge && (
+          <StatusBadge
+            status={badge.status}
+            label={badge.label}
+            variant="dot"
+          />
+        )}
+        {/* A status only when it is news: "Recovered on Dec 3". */}
+        {!badge && truth?.key === "recovered" && (
+          <StatusBadge
+            status="resolved"
+            label={truth.text}
+            size="sm"
+            data-testid="why-rail-recovered"
+          />
+        )}
+        {/* describeChild keeps the date as the text the link is named by. */}
+        {!badge && caption && (
+          <Tooltip title={caption.tip} describeChild>
+            <Typography
+              variant="s3"
+              noWrap
+              data-testid="why-rail-as-of"
+              sx={{
+                color: "text.tertiary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {caption.text}
+            </Typography>
+          </Tooltip>
+        )}
+      </Stack>
+    </Box>
+  );
+}
+
+RailRow.propTypes = {
+  row: PropTypes.object.isRequired,
+  projectId: PropTypes.string,
+};
+
+/**
+ * The rail's CHANGE EXPLANATIONS: the project's newest saved explanations
+ * and a link to all of them. Nothing while they load, when there are none,
+ * or when the read fails; the list page says which.
+ */
+export function WhyRailSection() {
+  const { on, projectId } = useWhyInHub();
+  const query = useWhyExplanations(projectId, { enabled: on });
+  if (!on) return null;
+  const rows = (Array.isArray(query.data) ? query.data : []).filter(
+    (row) => row && row.id !== undefined && row.id !== null && row.id !== "",
+  );
+  if (rows.length === 0) return null;
+  return (
+    <Box
+      component="section"
+      aria-labelledby="why-rail-title"
+      data-testid="why-rail-section"
+    >
+      <Stack
+        direction="row"
+        alignItems="baseline"
+        justifyContent="space-between"
+        sx={{ mb: 0.5 }}
+      >
+        <Typography
+          id="why-rail-title"
+          variant="s3"
+          component="h2"
+          sx={{ display: "block", fontWeight: 500, color: "text.secondary" }}
+        >
+          Change explanations
+        </Typography>
+        <Button
+          component={RouterLink}
+          to={paths.dashboard.insightsHub.whyList(projectId)}
+          variant="text"
+          color="inherit"
+          size="small"
+          aria-label="See all change explanations"
+          sx={{ minWidth: 0, px: 0.5 }}
+        >
+          See all
+        </Button>
+      </Stack>
+      <Stack spacing={0.25}>
+        {rows.slice(0, RAIL_LIMIT).map((row) => (
+          <RailRow key={String(row.id)} row={row} projectId={projectId} />
+        ))}
+      </Stack>
+    </Box>
+  );
+}

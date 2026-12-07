@@ -68,6 +68,7 @@ export default function HubFrame({
   activeTab,
   tabs,
   trackView = true,
+  subPage = false,
   children,
 }) {
   const navigate = useNavigate();
@@ -102,8 +103,13 @@ export default function HubFrame({
 
   const handleTab = useCallback(
     (key) => {
-      // Re-clicking the open tab would reset its URL (report, run, question).
-      if (key === activeTab) return;
+      if (key === activeTab) {
+        // On the tab's own URL a click does nothing (it would reset the
+        // tab's report, run or question); on a page below the tab, the tab
+        // leads back to it.
+        if (subPage) navigate(hubPath(projectId, key));
+        return;
+      }
       trackEvent(Events.insightsHubTabChanged, {
         project_id: projectId ?? null,
         from_tab: activeTab,
@@ -111,7 +117,7 @@ export default function HubFrame({
       });
       navigate(hubPath(projectId, key));
     },
-    [navigate, projectId, activeTab],
+    [navigate, projectId, activeTab, subPage],
   );
 
   const context = useMemo(
@@ -187,5 +193,7 @@ HubFrame.propTypes = {
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
     .isRequired,
   trackView: PropTypes.bool,
+  /** A page below the active tab is open (its tab then links back). */
+  subPage: PropTypes.bool,
   children: PropTypes.node,
 };

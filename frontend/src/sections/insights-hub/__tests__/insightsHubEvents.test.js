@@ -12,6 +12,8 @@ describe("Insights hub events", () => {
   it.each([
     ["insightsHubViewed", "insights_hub_viewed"],
     ["insightsHubTabChanged", "insights_hub_tab_changed"],
+    ["whyExplainerViewed", "why_explainer_viewed"],
+    ["whyChipOpened", "why_chip_opened"],
   ])("defines %s as %s, used by no other event", (key, name) => {
     expect(Events[key]).toBe(name);
     expect(allNames(Events).filter((value) => value === name)).toHaveLength(1);
@@ -24,5 +26,23 @@ describe("Insights hub events", () => {
     expect(scrubAnalyticsProperties(viewed)).toEqual(viewed);
     expect(scrubAnalyticsProperties(pick)).toEqual(pick);
     expect(scrubAnalyticsProperties(changed)).toEqual(changed);
+  });
+
+  it("sends the explainer's properties through the scrubber unchanged", () => {
+    const viewed = {
+      project_id: "p1",
+      explanation_id: "e1",
+      verdict_kind: "cause",
+      family: "agent",
+      confidence: "likely",
+    };
+    const chip = {
+      project_id: "p1",
+      explanation_id: "e1",
+      source: "prompt",
+      state: "not_connected",
+    };
+    expect(scrubAnalyticsProperties(viewed)).toEqual(viewed);
+    expect(scrubAnalyticsProperties(chip)).toEqual(chip);
   });
 });
