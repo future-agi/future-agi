@@ -15,7 +15,7 @@ from simulate.models.test_execution import (
     TestExecution as SimulationTestExecution,
 )
 from simulate.models.simulation_phone_number import SimulationPhoneNumber
-from simulate.repositories import CallExecutionRepository
+from simulate.repositories import CallExecutionRepository, PhoneNumberRepository
 from simulate.services.voice_call_tokens import mint_call_token, verify_call_token
 from tracer.models.observability_provider import ProviderChoices
 
@@ -173,6 +173,35 @@ class TestListenerTokenHappyPath:
         LIVEKIT_API_SECRET="test-livekit-secret",
         LIVEKIT_URL="wss://test-livekit.example.com",
     )
+    def test_listener_token_follows_the_sip_room_the_call_is_bound_to(
+        self, auth_client, ongoing_call
+    ):
+        sip_room = "sip__+15550009999_a1b2"
+        ongoing_call.provider_call_data = {
+            ProviderChoices.LIVEKIT: {"room_name": sip_room},
+        }
+        ongoing_call.service_provider_call_id = sip_room
+        ongoing_call.save(
+            update_fields=["provider_call_data", "service_provider_call_id"]
+        )
+        access_token_cls = MagicMock()
+        access_token_cls.return_value.to_jwt.return_value = "signed-listener-jwt"
+        video_grants_cls = MagicMock()
+
+        with (
+            patch("livekit.api.AccessToken", access_token_cls),
+            patch("livekit.api.VideoGrants", video_grants_cls),
+        ):
+            response = auth_client.get(self.URL_TEMPLATE.format(ongoing_call.id))
+
+        assert response.status_code == 200
+        assert video_grants_cls.call_args.kwargs["room"] == sip_room
+
+    @override_settings(
+        LIVEKIT_API_KEY="test-livekit-key",
+        LIVEKIT_API_SECRET="test-livekit-secret",
+        LIVEKIT_URL="wss://test-livekit.example.com",
+    )
     def test_listener_token_missing_call_returns_404(self, auth_client):
         """Unknown call_id returns 404 with the platform error envelope."""
         unknown_call_id = "00000000-0000-4000-8000-0000deadbeef"
@@ -317,6 +346,20 @@ class TestPhoneResolutionAgainstTheDatabase:
 
         assert response.status_code == 404
         assert "call_token" not in response.json()
+
+    def test_the_numbers_a_call_holds_are_its_in_use_numbers(self, ongoing_call):
+        self._number(SimulationPhoneNumber.PhoneStatus.IN_USE, ongoing_call)
+        SimulationPhoneNumber.objects.create(
+            phone_number="+15550002222",
+            provider_phone_id="phone-resolution-idle",
+            status=SimulationPhoneNumber.PhoneStatus.IDLE,
+            current_call_execution=ongoing_call,
+        )
+        numbers_in_use_by = async_to_sync(PhoneNumberRepository.numbers_in_use_by)
+
+        assert numbers_in_use_by(str(ongoing_call.id)) == [self.NUMBER]
+        assert numbers_in_use_by(str(uuid.uuid4())) == []
+        assert numbers_in_use_by("not-a-uuid") == []
 
     def test_an_in_use_number_without_a_call_answers_404_without_a_token(self, client):
         self._number(SimulationPhoneNumber.PhoneStatus.IN_USE)

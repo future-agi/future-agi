@@ -314,7 +314,10 @@ def test_an_expired_token_is_refused_before_any_lookup():
 # ============================================================================
 
 ROOM_A = f"call_{CALL_A}"
+# A room LiveKit's SIP dispatch rule made for a caller who dialled call A's number.
+SIP_ROOM_A = "sip__+15550001111_a1b2"
 EGRESS_ROOM = "simulate.views.livekit_api._egress_room"
+OWN_SIP_ROOM = "simulate.views.livekit_api._is_own_sip_room"
 STORED_LIVEKIT = {
     "workflow_id": WORKFLOW,
     "backend_url": "https://backend.example",
@@ -329,11 +332,16 @@ def _stored(livekit=None, service_provider_call_id=""):
     return CallBinding(ORG, WORKFLOW, data, service_provider_call_id)
 
 
+def _own_sip_room(call_id, room):
+    return room == SIP_ROOM_A
+
+
 def _patch_call(body, binding=None, egress_room=ROOM_A, bearer=None):
     path = f"/simulate/api/livekit/call-execution/{CALL_A}/"
     with (
         patch(REPO, _repo(binding=binding or _stored())) as repo,
         patch(EGRESS_ROOM, new_callable=AsyncMock, return_value=egress_room),
+        patch(OWN_SIP_ROOM, new_callable=AsyncMock, side_effect=_own_sip_room),
     ):
         response = _send(
             CallExecutionUpdateView,
@@ -380,11 +388,19 @@ def _without_room():
         ),
         pytest.param(
             {
-                "provider_call_data": {"livekit": {"room_name": "sip_room_1"}},
-                "service_provider_call_id": "sip_room_1",
+                "provider_call_data": {
+                    **STORED,
+                    "livekit": {**STORED_LIVEKIT, "room_name": SIP_ROOM_A},
+                },
+                "service_provider_call_id": SIP_ROOM_A,
             },
+            None,
+            id="sip-room-write-back",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"room_name": ROOM_A}}},
             _stored(livekit=_without_room()),
-            id="room-set-once",
+            id="dispatch-room-set",
         ),
     ],
 )
@@ -437,6 +453,24 @@ def test_a_token_makes_the_writes_the_worker_makes(body, binding):
             None,
             ROOM_A,
             id="room-changed",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"room_name": "sip__+15559_x"}}},
+            None,
+            ROOM_A,
+            id="another-calls-sip-room",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"room_name": "sip__+15559_x"}}},
+            _stored(livekit=_without_room()),
+            ROOM_A,
+            id="another-calls-sip-room-from-unset",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"room_name": ROOM_A}}},
+            _stored(livekit={**STORED_LIVEKIT, "room_name": SIP_ROOM_A}),
+            ROOM_A,
+            id="room-after-sip-room",
         ),
         pytest.param(
             {"provider_call_data": {"livekit": {"backend_url": "https://x.example"}}},
@@ -531,6 +565,78 @@ def test_the_egress_room_is_read_from_livekit(items, error, room):
     request = lkapi.egress.list_egress.call_args[0][0]
     assert request is module.ListEgressRequest.return_value
     module.ListEgressRequest.assert_called_once_with(egress_id="EG_a")
+    lkapi.aclose.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("room", "numbers", "dialled", "own"),
+    [
+        (SIP_ROOM_A, ["+15550001111"], {"+15550001111"}, True),
+        (SIP_ROOM_A, ["+15550001111"], {"+15559999999"}, False),
+        (SIP_ROOM_A, [], {"+15550001111"}, False),
+        ("call_other", ["+15550001111"], {"+15550001111"}, False),
+        (None, ["+15550001111"], {"+15550001111"}, False),
+    ],
+)
+def test_a_sip_room_is_the_calls_own_when_its_caller_dialled_the_calls_number(
+    room, numbers, dialled, own
+):
+    from simulate.views.livekit_api import _is_own_sip_room
+
+    with (
+        patch(PHONES) as phones,
+        patch(
+            "simulate.views.livekit_api._sip_numbers_dialled_in",
+            new_callable=AsyncMock,
+            return_value=dialled,
+        ),
+    ):
+        phones.numbers_in_use_by = AsyncMock(return_value=numbers)
+        assert asyncio.run(_is_own_sip_room(uuid.UUID(CALL_A), room)) is own
+
+
+def _participant(**attributes):
+    return MagicMock(attributes=attributes)
+
+
+@pytest.mark.parametrize(
+    ("participants", "error", "numbers"),
+    [
+        (
+            [
+                _participant(**{"sip.trunkPhoneNumber": "+15550001111"}),
+                _participant(**{"sip.callTo": "sip:15550002222@trunk.example"}),
+                _participant(),
+            ],
+            None,
+            {"+15550001111", "+15550002222"},
+        ),
+        ([], RuntimeError("unreachable"), set()),
+    ],
+)
+def test_the_numbers_dialled_into_a_room_are_read_from_livekit(
+    participants, error, numbers
+):
+    from simulate.views.livekit_api import _sip_numbers_dialled_in
+
+    lkapi = MagicMock()
+    lkapi.room.list_participants = AsyncMock(
+        return_value=MagicMock(participants=participants), side_effect=error
+    )
+    lkapi.aclose = AsyncMock()
+    module = MagicMock()
+    module.LiveKitAPI.return_value = lkapi
+    with (
+        override_settings(
+            LIVEKIT_URL="wss://livekit.example",
+            LIVEKIT_API_KEY="test-key",
+            LIVEKIT_API_SECRET="test-secret",
+        ),
+        patch("tfc.utils.lazy_extras.load_extra", return_value=module),
+    ):
+        assert asyncio.run(_sip_numbers_dialled_in(SIP_ROOM_A)) == numbers
+
+    module.ListParticipantsRequest.assert_called_once_with(room=SIP_ROOM_A)
     lkapi.aclose.assert_awaited_once()
 
 
@@ -815,12 +921,17 @@ def test_the_dispatch_carries_the_call_token_and_the_room_does_not():
 
     service = _livekit_service()
     lkapi = _lkapi()
+    call = MagicMock()
+    call.provider_call_data = {}
+    call.asave = AsyncMock(return_value=None)
 
     with (
         patch.object(service, "_create_api", return_value=lkapi),
         patch(ORG_LOOKUP, new_callable=AsyncMock, return_value=ORG),
+        patch("simulate.models.test_execution.CallExecution.objects") as objects,
         _now_at(1_000_000),
     ):
+        objects.aget = AsyncMock(return_value=call)
         service.initiate_inbound_call(
             InboundCallInput(
                 call_id=CALL_A,
@@ -844,6 +955,9 @@ def test_the_dispatch_carries_the_call_token_and_the_room_does_not():
     assert payload["exp"] == 1_000_000 + 10 * 60 + 30 * 60
     assert "call_token" not in json.loads(room)
     assert token not in room
+    # The call's room is stored at dispatch, and the token is not.
+    assert call.provider_call_data["livekit"]["room_name"] == f"call_{CALL_A}"
+    assert token not in json.dumps(call.provider_call_data)
 
 
 def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():

@@ -556,8 +556,10 @@ async def _check_call_token_update(
     """Refuse, under a call token, any write the agent worker does not make.
 
     workflow_id, backend_url and every other stored LiveKit key keep their
-    value; room_name, egress_id and service_provider_call_id may each be set
-    once while unset.
+    value. egress_id and service_provider_call_id may each be set once while
+    unset. room_name, once the dispatch room or unset, may become only the
+    dispatch room or the SIP room a caller entered by dialling this call's
+    number (the room LiveKit's SIP dispatch rule made); after that it stays.
     """
     if binding is None or set(fields) - _CALL_TOKEN_FIELDS:
         raise _denied(_CALL_TOKEN_REFUSED)
@@ -573,18 +575,23 @@ async def _check_call_token_update(
     if not isinstance(livekit, dict):
         raise _denied(_CALL_TOKEN_REFUSED)
 
+    dispatch_room = f"call_{call_id}"
     room_name = stored_livekit.get("room_name")
     for key, value in livekit.items():
         current = stored_livekit.get(key)
         if key in _CALL_TOKEN_LIVEKIT_KEYS or value == current:
             continue
-        if not _unset(current) or key not in ("room_name", "egress_id"):
-            raise _denied(_CALL_TOKEN_REFUSED)
         if key == "room_name":
+            if not (_unset(current) or current == dispatch_room):
+                raise _denied(_CALL_TOKEN_REFUSED)
+            if value != dispatch_room and not await _is_own_sip_room(call_id, value):
+                raise _denied("The room is not this call's room")
             room_name = value
+        elif key != "egress_id" or not _unset(current):
+            raise _denied(_CALL_TOKEN_REFUSED)
 
     # The call's room: the one stored or set now, else the dispatch room.
-    room_name = room_name or f"call_{call_id}"
+    room_name = room_name or dispatch_room
     egress_id = livekit.get("egress_id")
     if egress_id is not None and egress_id != stored_livekit.get("egress_id"):
         if not isinstance(egress_id, str) or not egress_id:
@@ -601,20 +608,24 @@ async def _check_call_token_update(
             raise _denied(_CALL_TOKEN_REFUSED)
 
 
+def _livekit_client(lk_api: Any) -> Any:
+    http_url = settings.LIVEKIT_URL.replace("wss://", "https://").replace(
+        "ws://", "http://"
+    )
+    return lk_api.LiveKitAPI(
+        url=http_url,
+        api_key=settings.LIVEKIT_API_KEY,
+        api_secret=settings.LIVEKIT_API_SECRET,
+    )
+
+
 async def _egress_room(egress_id: str) -> str | None:
     """The room a LiveKit egress records, or None when that cannot be read."""
     from tfc.utils.lazy_extras import load_extra
 
     lk_api = load_extra("livekit.api", "voice")
-    http_url = settings.LIVEKIT_URL.replace("wss://", "https://").replace(
-        "ws://", "http://"
-    )
     try:
-        lkapi = lk_api.LiveKitAPI(
-            url=http_url,
-            api_key=settings.LIVEKIT_API_KEY,
-            api_secret=settings.LIVEKIT_API_SECRET,
-        )
+        lkapi = _livekit_client(lk_api)
         try:
             response = await lkapi.egress.list_egress(
                 lk_api.ListEgressRequest(egress_id=egress_id)
@@ -629,6 +640,59 @@ async def _egress_room(egress_id: str) -> str | None:
         if item.egress_id == egress_id:
             return str(item.room_name)
     return None
+
+
+# Rooms LiveKit's SIP dispatch rule creates for incoming calls.
+_SIP_ROOM_PREFIX = "sip_"
+
+
+async def _is_own_sip_room(call_id: object, room: object) -> bool:
+    """Whether a room is a SIP room a caller entered by dialling a number this
+    call holds, as LiveKit reports it."""
+    if not isinstance(room, str) or not room.startswith(_SIP_ROOM_PREFIX):
+        return False
+    numbers = await PhoneNumberRepository.numbers_in_use_by(str(call_id))
+    if not numbers:
+        return False
+    return bool(await _sip_numbers_dialled_in(room) & set(numbers))
+
+
+async def _sip_numbers_dialled_in(room: str) -> set[str]:
+    """The numbers the SIP participants in a LiveKit room dialled, in E.164;
+    empty when that cannot be read."""
+    from tfc.utils.lazy_extras import load_extra
+
+    lk_api = load_extra("livekit.api", "voice")
+    try:
+        lkapi = _livekit_client(lk_api)
+        try:
+            response = await lkapi.room.list_participants(
+                lk_api.ListParticipantsRequest(room=room)
+            )
+        finally:
+            await lkapi.aclose()
+    except Exception:
+        logger.warning("livekit_api_room_lookup_failed", room=room)
+        return set()
+    numbers: set[str] = set()
+    for participant in response.participants:
+        attributes = participant.attributes
+        dialled = attributes.get("sip.trunkPhoneNumber") or ""
+        number = _e164(str(dialled or attributes.get("sip.callTo", "")))
+        if number:
+            numbers.add(number)
+    return numbers
+
+
+def _e164(raw: str) -> str:
+    """A SIP number (``sip:+1555...@host`` or bare digits) as E.164."""
+    number = raw.strip()
+    if number.startswith("sip:"):
+        number = number[4:]
+    number = number.split("@")[0].strip()
+    if number and not number.startswith("+"):
+        number = f"+{number}"
+    return number
 
 
 # ---------------------------------------------------------------------------
@@ -826,12 +890,20 @@ class LiveCallListenerTokenView(APIView):
         if call.status != CallExecution.CallStatus.ONGOING:
             return self.gm.bad_request(f"Call is not ongoing (status: {call.status})")
 
-        # The call's own room; a different stored room is not listened to.
+        # The call's own room: its dispatch room, or the SIP room the call was
+        # bound to (stored as both its room and its provider call id). Any
+        # other stored room is not listened to.
         room_name = f"call_{call.id}"
         provider_data = call.provider_call_data or {}
         lk_data = provider_data.get(ProviderChoices.LIVEKIT, {})
         stored_room = lk_data.get("room_name") if isinstance(lk_data, dict) else None
-        if stored_room and stored_room != room_name:
+        if (
+            isinstance(stored_room, str)
+            and stored_room.startswith(_SIP_ROOM_PREFIX)
+            and stored_room == call.service_provider_call_id
+        ):
+            room_name = stored_room
+        elif stored_room and stored_room != room_name:
             return self.gm.bad_request("Live listening is not available for this call")
 
         # Generate listener token (subscribe only, no publish)

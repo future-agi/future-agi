@@ -118,6 +118,35 @@ class TestRoomNaming:
 
 
 class TestInitiateInboundCall:
+    @pytest.fixture(autouse=True)
+    def stored_call(self):
+        """The call row dispatch writes the room to, without a database."""
+        call = MagicMock()
+        call.provider_call_data = {}
+        call.asave = AsyncMock(return_value=None)
+        with patch("simulate.models.test_execution.CallExecution.objects") as objects:
+            objects.aget = AsyncMock(return_value=call)
+            yield call
+
+    @pytest.mark.unit
+    def test_stores_the_room_and_workflow(
+        self, livekit_service, mock_lkapi, stored_call
+    ):
+        with patch.object(livekit_service, "_create_api", return_value=mock_lkapi):
+            livekit_service.initiate_inbound_call(
+                InboundCallInput(
+                    call_id="exec-room",
+                    user_phone_number="+15551234567",
+                    system_prompt="Test.",
+                    metadata={"workflow_id": "call-exec-room"},
+                )
+            )
+
+        stored = stored_call.provider_call_data[PROVIDER_KEY]
+        assert stored["room_name"] == "call_exec-room"
+        assert stored["workflow_id"] == "call-exec-room"
+        stored_call.asave.assert_awaited_once_with(update_fields=["provider_call_data"])
+
     @pytest.mark.unit
     def test_success(self, livekit_service, mock_lkapi):
         with patch.object(livekit_service, "_create_api", return_value=mock_lkapi):

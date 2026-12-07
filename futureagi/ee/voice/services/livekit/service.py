@@ -159,22 +159,24 @@ class LivekitService(VoiceServiceBlueprint):
             )
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
-            # Persist workflow_id so the room_finished webhook can signal
-            # the correct Temporal workflow (normal vs rerun have different
-            # workflow IDs).  Must happen before SIP dial — the call could
-            # complete very quickly (busy signal) and the webhook must find it.
+            # Persist the room and workflow_id so the room_finished webhook can
+            # signal the correct Temporal workflow (normal vs rerun have
+            # different workflow IDs).  Must happen before SIP dial — the call
+            # could complete very quickly (busy signal) and the webhook must
+            # find it. The stored room is the call's room from dispatch on.
             # The worker signals only the workflow its dispatch metadata names,
             # this same value, so a call stored without one has none to signal.
-            workflow_id = (input.metadata or {}).get("workflow_id", "")
-            if workflow_id:
-                from simulate.models.test_execution import CallExecution
+            from simulate.models.test_execution import CallExecution
 
-                ce = await CallExecution.objects.aget(id=input.call_id)
-                pd = ce.provider_call_data or {}
-                lk = pd.setdefault(PROVIDER_KEY, {})
+            workflow_id = (input.metadata or {}).get("workflow_id", "")
+            ce = await CallExecution.objects.aget(id=input.call_id)
+            pd = ce.provider_call_data or {}
+            lk = pd.setdefault(PROVIDER_KEY, {})
+            lk["room_name"] = room_name
+            if workflow_id:
                 lk["workflow_id"] = workflow_id
-                ce.provider_call_data = pd
-                await ce.asave(update_fields=["provider_call_data"])
+            ce.provider_call_data = pd
+            await ce.asave(update_fields=["provider_call_data"])
 
             # Egress (recording) is started by the agent worker, not here.
             # The agent worker starts egress in its entrypoint so recording
