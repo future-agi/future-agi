@@ -35,35 +35,62 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     """
     from datetime import timedelta
 
+    from django.db import transaction
+    from django.db.models import Exists, OuterRef, Q
+    from django.db.models.functions import Greatest
     from django.utils import timezone
 
-    if session_id:
-        try:
-            session = MCPSession.objects.get(id=session_id, connection=connection)
+    sessions = MCPSession.objects.filter(connection=connection, transport=transport)
+    session = sessions.filter(pk=session_id).first() if session_id else None
+    if transport != "streamable_http":
+        if session:
             if session.status == "disconnected":
                 session.status = "active"
                 session.save(update_fields=["status", "last_activity_at"])
             return session
-        except MCPSession.DoesNotExist:
-            pass
+        return _create_session(connection, transport)
 
-    if transport == "streamable_http":
-        # Stateless HTTP has no caller-provided session identifier, so reuse
-        # the recent logical session instead of creating one for every POST.
-        cutoff = timezone.now() - timedelta(minutes=30)
-        recent = (
-            MCPSession.objects.filter(
-                connection=connection,
-                transport=transport,
-                status="active",
-                last_activity_at__gte=cutoff,
+    if session and session.status not in ("active", "disconnected"):
+        return session
+
+    now = timezone.now()
+    cutoff = now - timedelta(minutes=30)
+    active = sessions.filter(status="active")
+    reusable = active.filter(last_activity_at__gte=cutoff)
+    with transaction.atomic():
+        if session:
+            replacement = active.exclude(pk=session.pk).filter(
+                started_at__gte=session.started_at
             )
-            .order_by("-last_activity_at")
-            .first()
-        )
-        if recent:
-            return recent
+            sessions.filter(
+                ~Exists(replacement), pk=session.pk, status=session.status
+            ).update(
+                status="active",
+                ended_at=None,
+                last_activity_at=Greatest("last_activity_at", now),
+            )
 
+        # Close idle sessions and any duplicates left alongside the newest
+        # reusable session. Break start-time ties consistently across callers.
+        newer = reusable.filter(
+            Q(started_at__gt=OuterRef("started_at"))
+            | Q(started_at=OuterRef("started_at"), pk__gt=OuterRef("pk"))
+        )
+        active.filter(Q(last_activity_at__lt=cutoff) | Exists(newer)).update(
+            status="disconnected", ended_at=now
+        )
+        # A competing admission may have replaced an idle session while the
+        # update waited for its row lock.
+        recent = reusable.order_by("-started_at", "-pk").first()
+        if recent and active.filter(pk=recent.pk).update(
+            last_activity_at=Greatest("last_activity_at", now)
+        ):
+            recent.last_activity_at = max(recent.last_activity_at, now)
+            return recent
+        return _create_session(connection, transport)
+
+
+def _create_session(connection, transport):
     return MCPSession.objects.create(
         connection=connection,
         user=connection.user,
@@ -131,35 +158,61 @@ class _UUIDEncoder(json.JSONEncoder):
             return str(obj)
 
 
-def _sanitize_params(params):
-    """Serialize audit parameters without persisting provider credentials."""
-    if params is None:
-        return {}
+REDACTED = "[Filtered]"
+
+
+def _param_name(key: object) -> str:
+    return str(key).lower().replace("-", "_")
+
+
+def _secret_param(key: object) -> bool:
     from tfc.logging.sentry import SENSITIVE_KEY_SUBSTRINGS
 
-    def redact(value):
-        if isinstance(value, dict):
-            return {
-                key: (
-                    "[Filtered]"
-                    if any(
-                        part in key.lower().replace("-", "_")
-                        for part in (
-                            *SENSITIVE_KEY_SUBSTRINGS,
-                            "credential",
-                            "headers",
-                            "config_json",
-                        )
-                    )
-                    else redact(item)
-                )
-                for key, item in value.items()
-            }
-        if isinstance(value, list):
-            return [redact(item) for item in value]
-        return value
+    name = _param_name(key)
+    return any(
+        part in name
+        for part in (*SENSITIVE_KEY_SUBSTRINGS, "credential", "headers", "config_json")
+    )
 
-    return redact(json.loads(json.dumps(params, cls=_UUIDEncoder)))
+
+def _value_map_param(key: object) -> bool:
+    # One rule for usage records and Sentry, so neither keeps what the other drops.
+    from tfc.logging.sentry import is_value_map_key
+
+    return is_value_map_key(key)
+
+
+def is_redacted_param(key: object) -> bool:
+    """Whether a parameter's value is kept out of audit records and error text."""
+    return _value_map_param(key) or _secret_param(key)
+
+
+def redact_params(value: object) -> object:
+    """Filter credentials whole, and every value of an env or values map, at any depth."""
+    if isinstance(value, dict):
+        redacted: dict[object, object] = {}
+        for key, item in value.items():
+            if _value_map_param(key):
+                redacted[key] = (
+                    dict.fromkeys(item, REDACTED)
+                    if isinstance(item, dict)
+                    else REDACTED
+                )
+            elif _secret_param(key):
+                redacted[key] = REDACTED
+            else:
+                redacted[key] = redact_params(item)
+        return redacted
+    if isinstance(value, list):
+        return [redact_params(item) for item in value]
+    return value
+
+
+def _sanitize_params(params):
+    """Serialize audit parameters without persisting credentials or env values."""
+    if params is None:
+        return {}
+    return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
 
 
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):

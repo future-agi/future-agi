@@ -14,6 +14,7 @@ import pytest
 from django.db import OperationalError
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -358,6 +359,43 @@ class TestCallExecutionRerunView:
         # Re-scoring the same attempt: its trial, world actions and receipt stay on the call.
         for key, value in _attempt_keys().items():
             assert call_execution.call_metadata[key] == value
+
+    @pytest.mark.parametrize("chosen", ["select_all", "one_row"])
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_keeps_the_harness_sub_goal_results(
+        self, mock_rerun, chosen, auth_client, test_execution, call_execution
+    ):
+        # The harness's own sub-goal verdicts share `eval_outputs` with the platform evals; only the
+        # platform evals are re-run, so only theirs may be cleared.
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {
+            "name": "refund_outcome_communicated",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
+        call_execution.save(update_fields=["eval_outputs"])
+
+        # The whole run, or one row picked in the chats table: the same view, the same rule.
+        picked = (
+            {"select_all": True}
+            if chosen == "select_all"
+            else {"call_execution_ids": [str(call_execution.id)]}
+        )
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "eval_only", **picked},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs["h1"] == harness
+        assert "p1" not in call_execution.eval_outputs
 
     @patch(
         "simulate.temporal.client.rerun_call_executions",
@@ -837,6 +875,17 @@ class TestTestExecutionRerunView:
     ):
         """Test eval_only rerun with select_all=True across multiple test executions."""
         mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {
+            "name": "order_inspected",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
+        call_execution.save(update_fields=["eval_outputs"])
         url = self.URL_TEMPLATE.format(run_test.id)
         response = auth_client.post(
             url,
@@ -851,6 +900,9 @@ class TestTestExecutionRerunView:
         assert data["overall_success_count"] == 3  # 2 from te1 + 1 from te2
         assert data["overall_failure_count"] == 0
         assert len(data["results"]) == 2
+        # Only the platform evals are re-run: the harness's own sub-goal result stays.
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs == {"h1": harness}
 
         # Verify rerun_call_executions was called for each test execution
         assert mock_rerun.call_count == 2
@@ -1752,7 +1804,7 @@ class TestTestExecutionRuntimeContracts:
         "simulate.views.run_test.run_eval_summary_task.apply_async",
         side_effect=TimeoutError("temporal dispatch timed out"),
     )
-    def test_eval_summary_refresh_tolerates_dispatch_failure(
+    def test_eval_summary_refresh_that_cannot_queue_says_so(
         self, mock_apply_async, auth_client, test_execution
     ):
         url = (
@@ -1762,10 +1814,12 @@ class TestTestExecutionRuntimeContracts:
 
         response = auth_client.post(url, {}, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["status"] is True
-        assert "marked pending" in response.data["result"]["message"]
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
         test_execution.refresh_from_db()
         assert (
             test_execution.eval_explanation_summary_status
@@ -3068,11 +3122,11 @@ class TestEvalExplanationSummaryRefreshView:
         "simulate.views.run_test.run_eval_summary_task.apply_async",
         side_effect=TimeoutError("temporal dispatch timed out"),
     )
-    def test_eval_explanation_refresh_marks_failed_when_dispatch_fails(
+    def test_eval_explanation_refresh_that_cannot_queue_keeps_the_summary_it_had(
         self, mock_apply_async, auth_client, test_execution
     ):
-        # Seed a terminal state so we can prove the view moved it off COMPLETED
-        # and did not leave it stuck mid-refresh when dispatch blew up.
+        # A current summary stays current when the refresh could not be
+        # queued; it is never left running with no job behind it.
         test_execution.eval_explanation_summary_status = (
             EvalExplanationSummaryStatus.COMPLETED
         )
@@ -3081,22 +3135,18 @@ class TestEvalExplanationSummaryRefreshView:
         url = self.URL_TEMPLATE.format(test_execution.id)
         response = auth_client.post(url, {}, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["status"] is True
-        assert "marked pending" in response.data["result"]["message"]
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
 
         test_execution.refresh_from_db()
-        # Should be PENDING or FAILED; must not be stuck in a live state like
-        # RUNNING or lie about COMPLETED.
-        assert test_execution.eval_explanation_summary_status in {
-            EvalExplanationSummaryStatus.PENDING,
-            EvalExplanationSummaryStatus.FAILED,
-        }
-        assert test_execution.eval_explanation_summary_status not in {
-            EvalExplanationSummaryStatus.RUNNING,
-            EvalExplanationSummaryStatus.COMPLETED,
-        }
+        assert (
+            test_execution.eval_explanation_summary_status
+            == EvalExplanationSummaryStatus.COMPLETED
+        )
 
 
 @pytest.mark.integration

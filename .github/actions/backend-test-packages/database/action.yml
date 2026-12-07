@@ -1,17 +1,17 @@
 name: Fresh backend database control
-description: Migrate from zero, check the saved dump this run's shards restored, and save a public dump on dev pushes.
+description: Migrate from zero, check the dump this run's shards restored, and save a public dump for later runs.
 inputs:
   profile:
     description: Backend setup profile
     default: baseline
   artifact:
-    description: The plan job's same-run copy of the saved dump, empty when it found none
+    description: The plan job's same-run dump (saved by an earlier run, or migrated by the plan), empty when it has none
     default: ""
   recipe:
     description: The recipe of that saved dump
     default: ""
   save:
-    description: Publish a qualified public dump for later runs (dev pushes only)
+    description: Publish a qualified public dump for later runs (dev pushes, and pull requests from this repository that found none)
     default: "false"
 runs:
   using: composite
@@ -49,6 +49,8 @@ runs:
       run: if [[ -f $RUNNER_TEMP/migrated-db/recipe ]]; then echo "saved=true" >> "$GITHUB_OUTPUT"; fi
     # Every successful dev push carries a record, a reused one included, so
     # the newest dev push always has one while the migrate inputs are unchanged.
+    # This job's success, not the whole run's, makes the record eligible
+    # (futureagi/.ci/fetch_migrated_db.py): keep the check above the upload.
     - if: steps.record.outputs.saved == 'true'
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:

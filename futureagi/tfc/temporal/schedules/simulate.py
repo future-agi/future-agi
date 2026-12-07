@@ -35,7 +35,7 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         activity_name="monitor_chat_timeout_call_executions",
         interval_seconds=2700,  # Every 45 minutes
         queue="tasks_s",
-        description="Monitor all active chat call executions that have been in ONGOING status for >30 minutes and update their status",
+        description="Fail native chats idle for 30 minutes and close never-started native chats whose run has been idle for 2 hours",
     ),
     ScheduleConfig(
         schedule_id="sweep-stuck-scoring",
@@ -71,6 +71,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=300,
         queue="default",
         description="End Fix my agent runs whose workflow is gone or that outlived their deadline",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-rl-sessions",
+        activity_name="sweep_rl_sessions",
+        interval_seconds=60,
+        queue="default",
+        description="Expire idle outside-trainer sessions and delete the sandboxes of ended ones",
     ),
     ScheduleConfig(
         schedule_id="sweep-stale-design-readings",

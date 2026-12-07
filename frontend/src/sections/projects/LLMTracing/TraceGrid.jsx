@@ -7,6 +7,7 @@ import PropTypes from "prop-types";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -104,6 +105,10 @@ const PHONE_COLUMN_SIZES = new Map([
   ["latency", { minWidth: 72, maxWidth: 88, flex: 1 }],
 ]);
 const EMPTY_EXTRA_FILTERS = [];
+// Creation order of trace-list datasources, so a replaced one can be told
+// apart from its replacement (see liveDataSourceRef).
+const DATA_SOURCE_SEQUENCE = new WeakMap();
+let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
 const loadTraceObservePage = (params, signal) =>
   readQuery(endpoints.project.getTracesForObserveProject(), {
@@ -425,11 +430,14 @@ const TraceGrid = React.forwardRef(
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
     }, [enabled, hasHeldRequests, page, refreshGrid]);
 
@@ -511,6 +519,15 @@ const TraceGrid = React.forwardRef(
       );
     }, [gridRef, needsSkillHydration, traceSkills.status, traceSkills.byTrace]);
 
+    // The datasource this view last committed. A replaced datasource can still
+    // be asked for rows (a retry queued against the old cache, or a load AG Grid
+    // scheduled before it saw the replacement). Its getRows closes over the
+    // previous filters but reads the new cursor generation and in-flight key,
+    // so it would publish the previous query's rows and the current
+    // datasource's first page would join that load instead of sending its own.
+    // Only an older datasource is refused: AG Grid may call a newer one before
+    // this view's layout effect has recorded it.
+    const liveDataSourceRef = useRef(null);
     const dataSource = useMemo(
       () => {
         inFlightPageLoads.current.clear();
@@ -518,8 +535,36 @@ const TraceGrid = React.forwardRef(
         // Reads held for the previous datasource are stale: drop them.
         releaseHeldRequests();
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
-        return {
+        dataSourceSequence += 1;
+        const sequence = dataSourceSequence;
+        const source = {
           getRows: async (params) => {
+            const liveSource = liveDataSourceRef.current;
+            if (
+              liveSource &&
+              (DATA_SOURCE_SEQUENCE.get(liveSource) ?? 0) > sequence
+            ) {
+              withLiveGridApi(params.api, (api) => {
+                params.fail?.();
+                // If AG Grid still holds this replaced datasource, give it the
+                // current one so the current query is actually requested.
+                window.setTimeout(() => {
+                  withLiveGridApi(api, (liveApi) => {
+                    if (
+                      liveApi.getGridOption?.("serverSideDatasource") !==
+                      source
+                    ) {
+                      return;
+                    }
+                    liveApi.setGridOption(
+                      "serverSideDatasource",
+                      liveDataSourceRef.current,
+                    );
+                  });
+                }, 0);
+              });
+              return;
+            }
             if (!enabled) {
               // Disabled/unresolved is not an exact empty response. Reporting
               // success here makes AG Grid publish "No traces" without ever
@@ -837,6 +882,8 @@ const TraceGrid = React.forwardRef(
             }
           },
         };
+        DATA_SOURCE_SEQUENCE.set(source, sequence);
+        return source;
       },
       // Using columnsRef for comparison to avoid adding columns to deps
       // which would cause dataSource recreation on visibility changes
@@ -858,6 +905,9 @@ const TraceGrid = React.forwardRef(
         setLoading,
       ],
     );
+    useLayoutEffect(() => {
+      liveDataSourceRef.current = dataSource;
+    }, [dataSource]);
 
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {

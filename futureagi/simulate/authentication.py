@@ -10,7 +10,14 @@ from uuid import UUID
 from django.conf import settings
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.exceptions import (
+    APIException,
+    AuthenticationFailed,
+    NotFound,
+    PermissionDenied,
+)
+
+from accounts.authentication import APIKeyAuthentication
 
 if TYPE_CHECKING:
     from accounts.models import OrgApiKey
@@ -178,6 +185,30 @@ class AgentFixEngineAuthentication(BaseAuthentication):
         return AgentFixEngineUser(fix_run), fix_run
 
 
+class TrainerApiKeyAuthentication(APIKeyAuthentication):
+    """An outside trainer's Open Reward Standard client, which sends one ``X-API-Key``.
+
+    Its value is the organization key pair as ``<api key>:<secret key>``, or the API key alone
+    with ``X-Secret-Key`` beside it. Either way it is the same key, with every refusal an API
+    key gets; a browser session's bearer token is never accepted here. An ``rl_trainer`` key
+    is accepted here and nowhere else; a person's key is accepted too.
+    """
+
+    accepts_rl_trainer_keys = True
+
+    def authenticate(self, request):
+        supplied = request.headers.get("X-API-Key")
+        if not supplied:
+            return None
+        api_key, _, secret_key = supplied.partition(":")
+        secret_key = secret_key or request.headers.get("X-Secret-Key", "")
+        if not api_key or not secret_key:
+            raise AuthenticationFailed(
+                "X-API-Key must be <api key>:<secret key>", code="api_key_malformed"
+            )
+        return self._authenticate_key_pair(request, api_key, secret_key)
+
+
 class HarnessConversationUser:
     is_authenticated = True
     is_harness_conversation = True
@@ -291,6 +322,7 @@ CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:harness-environment-versions", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-create-agent-version", "POST"): _ENVIRONMENT,
     ("simulate:harness-environment-suite-members", "GET"): _ENVIRONMENT,
+    ("simulate:harness-environment-suite-member-page", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-run-plan", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-run", "POST"): _ENVIRONMENT,
     ("simulate:harness-environment-verify", "POST"): _ENVIRONMENT,

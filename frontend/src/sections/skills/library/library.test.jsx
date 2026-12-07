@@ -11,7 +11,7 @@ import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 
 const api = vi.hoisted(() => ({
   isViewer: false, canAdmin: true, restoreReady: false, canArchive: true, list: vi.fn(), templates: vi.fn(), create: vi.fn(), archive: vi.fn(),
-  assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(),
+  assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(), limits: vi.fn(),
 }));
 vi.mock("src/api/skills/runtime", () => ({ useLibraryRuntime: () => ({ data: { rows: [] }, isPending: false, isError: false, fetchStatus: 'idle' }) }));
 vi.mock("src/api/skills", () => ({
@@ -24,6 +24,7 @@ vi.mock("src/api/skills", () => ({
   useArchiveSkill: () => ({ mutateAsync: api.archive, isPending: false }),
   useImportPreview: () => ({ mutateAsync: api.preview, isPending: false }),
   useImportSkills: () => ({ mutateAsync: api.importSkills, isPending: false }),
+  useSkillsLimits: api.limits,
   downloadSkillsZip: api.download,
   getSkillErrorCode: (error) => error.code,
 }));
@@ -78,6 +79,7 @@ beforeEach(() => {
   api.archive.mockResolvedValue(undefined);
   api.preview.mockResolvedValue({ bundles: [bundle("valid-skill")], rejected: [], skipped: [] });
   api.importSkills.mockResolvedValue({ created: [{ name: "valid-skill" }], updated: [], unchanged: [], failed: [] });
+  api.limits.mockReturnValue({ data: undefined });
 });
 
 function renderLibrary(search = "") {
@@ -519,6 +521,36 @@ describe("Import skills", () => {
   });
 });
 
+describe("Import limits", () => {
+  const MIB = 1024 * 1024;
+  const dropzoneInput = () => document.querySelector('input[type="file"]:not([webkitdirectory])');
+  const sized = (name, size) => {
+    const file = new File(["x"], name, { type: "application/zip" });
+    Object.defineProperty(file, "size", { value: size });
+    return file;
+  };
+
+  it("enforces and states the bounds the server reports", async () => {
+    api.limits.mockReturnValue({ data: { MAX_ZIP_BYTES: 2 * MIB, MAX_FILE_BYTES: 64 * 1024, MAX_LOOSE_FILES: 20 } });
+    renderWithRouter(<ImportSkillsDialog open onClose={vi.fn()} />);
+    expect(screen.getByText("ZIPs up to 2 MiB, or up to 20 loose text files. Include a SKILL.md in each skill folder.")).toBeInTheDocument();
+    // 3 MiB is within the 10 MiB default, so only the reported bound rejects it.
+    fireEvent.change(dropzoneInput(), { target: { files: [sized("skills.zip", 3 * MIB)] } });
+    expect(await screen.findByText("Some files couldn't be selected. Each ZIP must be 2 MiB or smaller; each text file must be 64 KiB or smaller.")).toBeInTheDocument();
+    expect(screen.getByText("Folder paths are preserved.")).toBeInTheDocument();
+  });
+
+  it("keeps the default for a bound the server omits", async () => {
+    api.limits.mockReturnValue({ data: { MAX_LOOSE_FILES: 20 } });
+    renderWithRouter(<ImportSkillsDialog open onClose={vi.fn()} />);
+    expect(screen.getByText("ZIPs up to 10 MiB, or up to 20 loose text files. Include a SKILL.md in each skill folder.")).toBeInTheDocument();
+    fireEvent.change(dropzoneInput(), { target: { files: [sized("skills.zip", 3 * MIB)] } });
+    expect(await screen.findByText("1 file selected")).toBeInTheDocument();
+    fireEvent.change(dropzoneInput(), { target: { files: [sized("large.zip", 11 * MIB)] } });
+    expect(await screen.findByText("Some files couldn't be selected. Each ZIP must be 10 MiB or smaller; each text file must be 512 KiB or smaller.")).toBeInTheDocument();
+  });
+});
+
 vi.mock("src/sections/skills/sources/GitHubImportPanel", () => ({ default: () => <div>GitHub draft import</div> }));
 
 it('exposes Draft with AI only after creation succeeds', async () => {
@@ -833,7 +865,7 @@ describe("Archived skills (UX iteration 5, LIB1)", () => {
     expect(screen.getByText("Skills you archive appear here. Restoring brings back their versions, labels and history.")).toBeVisible();
     empty.unmount();
     show({ query: { scopeKey, error: { response: { status: 403 } } } });
-    expect(screen.getByText("Only workspace admins can see archived skills.")).toBeVisible();
+    expect(screen.getByText("Only workspace or organization admins can see archived skills.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Restore/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to skills" }));
   });

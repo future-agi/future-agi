@@ -891,3 +891,43 @@ class TestCatalogueInterest:
             format="json",
         )
         assert cross_org.status_code == status.HTTP_404_NOT_FOUND
+
+
+class TestCatalogueQueryMatching:
+    """Verify `_matches_query` searches user-visible fields without matching internal keys."""
+
+    def test_ignores_internal_entry_key_and_digest_release_version(self):
+        private_release = {
+            "entry_key": "release:sha256:deadbeefcafebabe0123456789abcdef",
+            "name": "Clinic Front Desk",
+            "tagline": "Appointment scheduling",
+            "description": "Books visits and checks insurance.",
+            "source_host": "Future AGI",
+            "source_label": "Future AGI",
+            "category_label": "Healthcare",
+            "task_type_label": "Scheduling",
+            "agent_type_label": "Voice",
+            "release_version": "deadbeefcafe",
+        }
+        external_entry = {
+            "entry_key": "ext:github/acme/my-sim",
+            "name": "My Sim",
+            "tagline": "",
+            "description": "",
+            "source_host": "GitHub",
+            "source_label": "Open environments",
+            "category_label": None,
+            "task_type_label": None,
+            "agent_type_label": None,
+            "release_version": None,
+        }
+
+        assert harness_catalogue._matches_query(private_release, "clinic") is True
+        assert harness_catalogue._matches_query(private_release, "healthcare") is True
+        assert harness_catalogue._matches_query(private_release, "release") is False
+        assert harness_catalogue._matches_query(private_release, "sha256") is False
+        assert harness_catalogue._matches_query(private_release, "deadbeef") is False
+
+        assert harness_catalogue._matches_query(external_entry, "my sim") is True
+        assert harness_catalogue._matches_query(external_entry, "github") is True
+        assert harness_catalogue._matches_query(external_entry, "ext") is False

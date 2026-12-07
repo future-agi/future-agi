@@ -1,3 +1,4 @@
+import datetime
 import uuid
 from functools import partial
 
@@ -43,12 +44,39 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
         return self.create_user(email, password, **extra_fields)
 
 
+# ``User.deactivation_source`` for an account turned off through staff tooling:
+# unticking "active" in the Django admin records it (CustomUserAdmin).
+DEACTIVATION_SOURCE_STAFF = "staff"
+
+# When ``User.activated_at`` was added. An accepted invite that does not record
+# who accepted it (``OrganizationInvite.accepted_by``) is matched by address
+# only, and it outlives a deleted account with that address, so it counts as
+# history only for an account created before this. A refresh token, an
+# organization without an inviter and an invite this account accepted belong
+# to the row itself, so they count for any account.
+ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC)
+
+
 class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     email = models.EmailField(unique=True)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
+    # When the account was first active. Set by save() and never cleared, so an
+    # inactive account with this set was deactivated. One without it is an
+    # invitee or signup that has not been activated yet, or an account last
+    # active before this field existed; ``ever_activated`` tells them apart.
+    activated_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # Who turned the whole account off: the organization's id, or
+    # DEACTIVATION_SOURCE_STAFF. Null for an account turned off any other way
+    # (or never turned off). Only that organization may turn it back on, and
+    # save() clears it once the account is active again. With
+    # ACCOUNT_REACTIVATE_UNSOURCED on, an account with none may be turned back
+    # on by the organization holding its only membership; never a staff one.
+    deactivation_source = models.CharField(
+        max_length=64, null=True, blank=True, editable=False
+    )
     is_staff = models.BooleanField(default=False)
     invited_by = models.ForeignKey(
         "self", on_delete=models.CASCADE, null=True, default=None
@@ -119,7 +147,152 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     @pg_response_save
     def save(self, *args, **kwargs):
+        if self.is_active:
+            # Stamp the first activation, and forget who turned the account off
+            # once it is active again. A partial save does this only when it
+            # writes ``is_active``, and then writes these fields too.
+            changes: dict[str, datetime.datetime | None] = {}
+            if self.activated_at is None:
+                changes["activated_at"] = timezone.now()
+            if self.deactivation_source is not None:
+                changes["deactivation_source"] = None
+            if changes:
+                update_fields = kwargs.get(
+                    "update_fields", args[3] if len(args) > 3 else None
+                )
+                if update_fields is None:
+                    for name, value in changes.items():
+                        setattr(self, name, value)
+                else:
+                    # Django accepts any iterable, including a single-use
+                    # generator.
+                    update_fields = frozenset(update_fields)
+                    if "is_active" in update_fields:
+                        for name, value in changes.items():
+                            setattr(self, name, value)
+                        update_fields |= frozenset(changes)
+                    if "update_fields" in kwargs:
+                        kwargs["update_fields"] = update_fields
+                    else:
+                        args = (*args[:3], update_fields, *args[4:])
         return super().save(*args, **kwargs)
+
+    @property
+    def ever_activated(self):
+        """Whether the account has been active at some point.
+
+        ``activated_at`` records that. An account last active before that field
+        existed may have none, so its history stands in: a refresh token (it
+        signed in), an organization without an inviter (a signup that was
+        activated; a signup still waiting for its activation has no
+        organization yet), or an accepted invite.
+
+        Every accept records the accepting account in ``accepted_by``, and only
+        an active account accepts, so an invite this account accepted counts
+        for any account, at any address. An invite that another account
+        accepted never counts, even at this account's address: that address
+        may have been reused. An accepted invite without ``accepted_by`` was
+        accepted before that field existed (or by an account since deleted).
+        It names only an address, so it counts only for accounts created
+        before ACTIVATED_AT_INTRODUCED; a later account is stamped when it is
+        first active, and every invite it accepts records it.
+
+        Such an older invite cannot tell an account created before
+        ACTIVATED_AT_INTRODUCED and last active then from one that never was
+        active, at an address a since-deleted account accepted an invite with
+        before ``accepted_by`` existed. Both count as once active, so a
+        deactivated account is never taken for an invitee; the cost is that
+        the other one's invite link is refused too.
+        ``ever_activated_q`` is the same check as a filter.
+        """
+        if self.activated_at is not None:
+            return True
+        if self.invited_by_id is None and self.organization_id is not None:
+            return True
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        if AuthToken._base_manager.filter(
+            user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
+        ).exists():
+            return True
+        accepted_invites = OrganizationInvite._base_manager.filter(
+            status=InviteStatus.ACCEPTED
+        )
+        if accepted_invites.filter(accepted_by_id=self.pk).exists():
+            return True
+        if self.created_at is None or self.created_at >= ACTIVATED_AT_INTRODUCED:
+            return False
+        return accepted_invites.filter(
+            target_email__iexact=self.email, accepted_by__isnull=True
+        ).exists()
+
+    @classmethod
+    def ever_activated_q(cls):
+        """``ever_activated`` as a filter on User rows."""
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        refresh_tokens = AuthToken._base_manager.filter(
+            user_id=models.OuterRef("pk"), auth_type=AuthTokenType.REFRESH.value
+        )
+        accepted_invites = OrganizationInvite._base_manager.filter(
+            status=InviteStatus.ACCEPTED
+        )
+        own_accepted_invites = accepted_invites.filter(
+            accepted_by_id=models.OuterRef("pk")
+        ).values("pk")
+        unrecorded_accepted_invites = accepted_invites.filter(
+            target_email__iexact=models.OuterRef("email"),
+            accepted_by__isnull=True,
+        ).values("pk")
+        return (
+            models.Q(activated_at__isnull=False)
+            | models.Q(invited_by__isnull=True, organization__isnull=False)
+            | models.Q(models.Exists(refresh_tokens))
+            | models.Q(models.Exists(own_accepted_invites))
+            | (
+                models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
+                & models.Q(models.Exists(unrecorded_accepted_invites))
+            )
+        )
+
+    @property
+    def is_deactivated(self):
+        """Inactive after having been active: turned off, not awaiting a first
+        activation. Invite and activation links never turn it back on."""
+        return not self.is_active and self.ever_activated
+
+    def lock_row(self):
+        """Lock this account's row until the surrounding transaction ends.
+
+        A path that changes the account and its memberships together takes
+        the account row first and the membership rows after it, so two such
+        paths never wait on each other.
+        """
+        type(self).objects.select_for_update(no_key=True).filter(pk=self.pk).first()
+
+    def deactivate_account(self, source):
+        """Turn the whole account off on behalf of ``source``: an organization
+        id, or DEACTIVATION_SOURCE_STAFF.
+
+        Only an active account takes the source. One that is already off keeps
+        the source it has, so a later caller cannot claim it and turn it back
+        on. Returns whether this call turned the account off.
+        """
+        with transaction.atomic():
+            locked = (
+                type(self)
+                .objects.select_for_update(no_key=True)
+                .filter(pk=self.pk, is_active=True)
+                .first()
+            )
+            if locked is not None:
+                locked.is_active = False
+                locked.deactivation_source = str(source)
+                locked.save(update_fields=["is_active", "deactivation_source"])
+        self.refresh_from_db(fields=["is_active", "deactivation_source"])
+        return locked is not None
 
     def update_config(self, **changes) -> None:
         """Set these top-level ``config`` keys, merged into the stored row in
@@ -175,7 +348,11 @@ class User(AbstractBaseUser, PermissionsMixin):
             if not has_any_membership:
                 from tfc.constants.levels import Level
 
-                return Level.STRING_TO_LEVEL.get(self.organization_role, Level.VIEWER)
+                # Organization scope: a workspace role string here reads as
+                # Member at most, never as organization Admin.
+                return Level.ORG_STRING_TO_LEVEL.get(
+                    self.organization_role, Level.VIEWER
+                )
         return None
 
     # --- Organization access ---
@@ -225,7 +402,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level >= Level.ADMIN
+            # level_or_legacy, not the raw level, so the level 8 the old data
+            # migration stored on "workspace_admin" rows does not grant access
+            # to every workspace.
+            return membership.level_or_legacy >= Level.ADMIN
 
         # Without a numeric level, only an organization-wide role grants access.
         role = membership.role if membership else self.get_organization_role(target_org)
@@ -351,6 +531,7 @@ class OrgApiKey(BaseModel):
             ("ingest", "Ingest"),
             ("coding_agent", "Coding agent"),
             ("platform_emit", "Platform emit"),
+            ("rl_trainer", "RL trainer"),
         ],
     )
     enabled = models.BooleanField(default=True)
@@ -378,8 +559,8 @@ class OrgApiKey(BaseModel):
     # The one simulation environment a ``coding_agent`` key may act on; plain for
     # the same reason.
     simulation_environment_id = models.UUIDField(null=True, blank=True)
-    # Who made a ``coding_agent`` key, which acts as them. Its ``user`` stays null,
-    # so a build that predates these keys cannot authenticate one as a person.
+    # Who made a ``coding_agent`` or ``rl_trainer`` key, which acts as them. Its ``user``
+    # stays null, so a build that predates these keys cannot authenticate one as a person.
     minted_by = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -402,6 +583,12 @@ class OrgApiKey(BaseModel):
                     "A coding agent key must name its environment and its minter,"
                     " and no user."
                 ),
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(type="rl_trainer")
+                | models.Q(user__isnull=True, minted_by__isnull=False),
+                name="rl_trainer_api_key_names_its_minter",
+                violation_error_message="An RL trainer key must name its minter, and no user.",
             ),
             models.UniqueConstraint(
                 fields=["organization", "type"],

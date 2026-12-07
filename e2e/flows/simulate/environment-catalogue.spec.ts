@@ -84,11 +84,11 @@ interface ErrorEnvelope {
 }
 
 test(
-  'SIM-E2E-057: Browse the unified Environment Catalogue, filter via URL chips, add an Open Environment link, and record demand',
+  'SIM-E2E-091: Browse the unified Environment Catalogue, filter via URL chips, add an Open Environment link, and record demand',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-057',
+      id: 'SIM-E2E-091',
       area: 'simulate',
       userGoal:
         'A developer opens the unified Environment Catalogue inside the right-hand Build environment SideDrawer over EnvironmentsHome, refuses an unsupported URL, adds a GitHub environment link that renders honestly as Discovered · Unsupported, filters with removable URL-synced chips, records demand that persists across reload, and navigates back/closes cleanly',

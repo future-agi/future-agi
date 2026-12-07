@@ -73,18 +73,25 @@ export const runHarnessEnvironment = async (
   picks,
   seed,
   split,
+  excludeIds = null,
+  maxCredits = null,
 ) =>
   (
     await axios.post(
       environmentRunPath(id),
       {
-        // None for a run of them all: the server runs the whole suite, or the split.
+        // None for a run of them all: the server runs the whole suite (less excludeIds), or the split.
         ...(scenarioIds ? { scenario_ids: scenarioIds } : {}),
+        ...(!scenarioIds && excludeIds?.length
+          ? { exclude_scenario_ids: excludeIds }
+          : {}),
         trials,
         ...(split ? { split } : {}),
         ...versionPickFields(picks),
         // Omitted so the run keeps the environment's seed.
         ...(seed != null ? { seed } : {}),
+        // Omitted so the server applies the workspace policy ceiling if configured.
+        ...(maxCredits != null ? { max_credits: maxCredits } : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )
@@ -173,9 +180,17 @@ const runEvaluationsAgainPath = (id, executionId) =>
 // without rerunning the calls. The 202 body is `{ call_execution_count }`.
 // A refusal carries its sentence under `detail`; a 503 means the grading job
 // could not be queued and every score is as it was.
-export const runEvaluationsAgain = async (id, executionId, evalConfigIds) =>
+export const runEvaluationsAgain = async (
+  id,
+  executionId,
+  evalConfigIds,
+  options,
+) =>
   (
     await axios.post(runEvaluationsAgainPath(id, executionId), {
       eval_config_ids: evalConfigIds,
+      ...(options?.enableToolEvaluation !== undefined && {
+        enable_tool_evaluation: options.enableToolEvaluation,
+      }),
     })
   ).data;

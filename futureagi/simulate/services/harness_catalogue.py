@@ -744,8 +744,6 @@ def _matches_query(entry: dict[str, Any], query: str) -> bool:
         entry["category_label"] or "",
         entry["task_type_label"] or "",
         entry["agent_type_label"] or "",
-        entry["entry_key"],
-        entry["release_version"] or "",
     )
     return any(needle in value.lower() for value in haystacks if value)
 

@@ -269,7 +269,12 @@ class HarnessCatalogueExternalEntry(BaseModel):
 
 
 class HarnessCatalogueInterest(BaseModel):
-    """Per-user demand signal for a catalogue environment (e.g. requesting adapter support)."""
+    """Per-user demand signal for a catalogue environment (e.g. requesting adapter support).
+
+    Intentionally scoped to ``(organization, user, entry_key)`` rather than workspace so
+    organization-wide demand for an environment is aggregated across workspaces and each
+    member is counted once per environment.
+    """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(

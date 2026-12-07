@@ -185,6 +185,36 @@ class TerminalTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.check_terminals(expected, rows)
 
+    def test_a_retry_replaces_only_a_failed_row_once(self):
+        expected = [["a", "test_a", "pass"], ["b", "test_b", "pass"]]
+        passed = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        failed = [["setup", "passed"], ["call", "failed"], ["teardown", "passed"]]
+        rows = [["a", "test_a", failed], ["b", "test_b", passed]]
+        retry = ["a", "test_a", passed]
+        checker.check_terminals(expected, checker.apply_retries(rows, [retry]))
+        # Without its retry, or failing again, the failed row stays and fails.
+        for retries in ([], [["a", "test_a", failed]]):
+            with self.assertRaises(ValueError):
+                checker.check_terminals(expected, checker.apply_retries(rows, retries))
+        # A run-time skip alone passes check_terminals, so a failed test that
+        # skips on its retry must be refused before it.
+        skipped = [
+            ["setup", "passed"],
+            ["call", "runtime-skip", "no key"],
+            ["teardown", "passed"],
+        ]
+        checker.check_terminals(expected, [["a", "test_a", skipped], rows[1]])
+        # A retry of a test that passed, of an unknown test, a second retry, or
+        # a retry that skipped at run time.
+        for retries in (
+            [["b", "test_b", passed]],
+            [["c", "test_c", passed]],
+            [retry, retry],
+            [["a", "test_a", skipped]],
+        ):
+            with self.assertRaises(ValueError):
+                checker.apply_retries(rows, retries)
+
     def test_runtime_skip_reporting_never_waives_parity(self):
         expected = [["a", "test_a", "pass"]]
         row = [
@@ -368,9 +398,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
-        # platform and ALK source lifecycle suites measured on 1 Dec, each under an
-        # exact, ticketed, owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 284)
+        # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
+        # change-discovery tests added later, each under an exact, ticketed,
+        # owned and expiring rule.
+        self.assertEqual(self.MEASURED["total"], 286)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -445,7 +476,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 )
         # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
         # installed and its suites run.
-        self.assertEqual(sum(rules[0]["files"].values()), 251)
+        self.assertEqual(sum(rules[0]["files"].values()), 253)
         self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
@@ -888,6 +919,90 @@ class JobPrefixTest(unittest.TestCase):
             with self.subTest(prefix=bad), self.assertRaises(ValueError):
                 checker.job_prefix({**env, "BACKEND_JOB_PREFIX": bad})
 
+    def test_gce_shards_keep_the_hosted_merge_group_names(self):
+        queue = {"GITHUB_EVENT_NAME": "merge_group"}
+        # Unset, empty and hosted: today's names, unchanged.
+        for value in (None, "", "hosted"):
+            env = dict(queue)
+            if value is not None:
+                env["BACKEND_SHARD_RUNNER"] = value
+            with self.subTest(runner=value):
+                self.assertEqual(checker.shard_prefix(env), "backend / ")
+        # The GCE shard run's job "backend" calls the trusted workflow: the
+        # same "backend / <suite> shard <n>" names as hosted in a merge group.
+        self.assertEqual(
+            checker.shard_prefix({**queue, "BACKEND_SHARD_RUNNER": "gce"}),
+            "backend / ",
+        )
+        self.assertEqual(
+            checker.shard_prefix(
+                {"GITHUB_EVENT_NAME": "pull_request", "BACKEND_SHARD_RUNNER": "hosted"}
+            ),
+            "",
+        )
+        # Only the enumerated values; a caller cannot choose a free-form name.
+        for bad in ("GCE", "gce / ", "self-hosted", "a / b", "gce\n"):
+            with self.subTest(runner=bad), self.assertRaises(ValueError):
+                checker.shard_prefix({**queue, "BACKEND_SHARD_RUNNER": bad})
+        # GCE shards serve upstream merge groups only: never a pull request,
+        # a push, or a caller with its own prefix (Retarget proof).
+        for env in (
+            {"GITHUB_EVENT_NAME": "pull_request"},
+            {"GITHUB_EVENT_NAME": "push"},
+            {**queue, "BACKEND_JOB_PREFIX": "retarget-backend / "},
+        ):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                checker.shard_prefix({**env, "BACKEND_SHARD_RUNNER": "gce"})
+
+    def test_gce_receipts_come_from_the_named_gce_run(self):
+        own = {
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_RUN_ATTEMPT": "2",
+        }
+        # Hosted: this run and attempt, as before.
+        self.assertEqual(checker.shard_run(own), ("100", 2))
+        hosted = {**own, "BACKEND_SHARD_RUNNER": "hosted"}
+        self.assertEqual(checker.shard_run(hosted), ("100", 2))
+        gce = {**own, "BACKEND_SHARD_RUNNER": "gce"}
+
+        def named(run_id, attempt):
+            return checker.shard_run(
+                {
+                    **gce,
+                    "BACKEND_SHARD_RUN_ID": run_id,
+                    "BACKEND_SHARD_RUN_ATTEMPT": attempt,
+                }
+            )
+
+        self.assertEqual(named("200", "1"), ("200", 1))
+        for run_id, attempt in (
+            ("", "1"),
+            ("200", ""),
+            ("0", "1"),
+            ("2x", "1"),
+            ("200", "0"),
+            ("100", "1"),
+        ):
+            with (
+                self.subTest(run_id=run_id, attempt=attempt),
+                self.assertRaises(ValueError),
+            ):
+                named(run_id, attempt)
+
+    def test_the_workflow_names_the_gce_run_only_for_the_gce_leg(self):
+        parity = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)[1]
+        for line in (
+            "BACKEND_SHARD_RUNNER: ${{ needs.gce.outputs.leg == 'gce' && 'gce' || 'hosted' }}",
+            "BACKEND_SHARD_RUN_ID: ${{ needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_id || '' }}",
+            "BACKEND_SHARD_RUN_ATTEMPT: ${{ needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_attempt || '' }}",
+        ):
+            self.assertIn(line, parity)
+        gce = (ROOT / ".github/workflows/backend-queue-gce.yml").read_text()
+        self.assertIn('\n  backend:\n    # Named "backend"', gce)
+        self.assertIn("    name: backend\n", gce.split("\n  backend:\n", 1)[1])
+        self.assertEqual(checker.GCE_SHARD_PREFIX, "backend / ")
+
 
 class ProducerIdentityTest(unittest.TestCase):
     def test_partial_rerun_needs_the_latest_success_for_each_leg(self):
@@ -1070,6 +1185,302 @@ class ProducerIdentityTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.verify_run()
 
+    def test_gce_leg_reads_the_gce_run_and_requires_its_receipts(self):
+        # Constructed payloads (no GCE run exists yet): merge group run 100,
+        # attempt 3; its GCE shard run 200, attempt 1, with the hosted names.
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": n} for n in (1, 2)
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "c" * 40,
+            "SHARDS": matrix,
+            "BACKEND_SHARD_RUNNER": "gce",
+            "BACKEND_SHARD_RUN_ID": "200",
+            "BACKEND_SHARD_RUN_ATTEMPT": "1",
+        }
+        jobs = [
+            {
+                "name": f"backend / pytest shard {n}",
+                "run_attempt": 1,
+                "conclusion": "success",
+                "started_at": f"2026-11-22T10:0{n}:00Z",
+                "completed_at": f"2026-11-22T10:1{n}:00Z",
+            }
+            for n in (1, 2)
+        ]
+        artifacts = [
+            {"name": f"collected-ids-main-{n}", "id": n, "digest": "sha256:fixture"}
+            for n in (1, 2)
+        ]
+        receipts = [
+            {
+                "sha": env["GITHUB_SHA"],
+                "run": "200",
+                "attempt": 1,
+                "suite": "main",
+                "group": n,
+                "ee": "oss",
+                "db": "schema",
+                "durations": "0" * 64,
+                "temporal": "1" * 64,
+                "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+            }
+            for n in (1, 2)
+        ]
+        rows = [
+            [
+                str(n),
+                f"test_{n}",
+                [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]],
+            ]
+            for n in (1, 2)
+        ]
+        endpoints = []
+
+        def pages(endpoint, field):
+            endpoints.append(endpoint)
+            return jobs if field == "jobs" else artifacts
+
+        def artifact(a, repo):
+            n = a["id"]
+            return (
+                receipts[n - 1],
+                [rows[n - 1]],
+                "same-order",
+                [r[:2] + ["pass"] for r in rows] if n == 1 else None,
+            )
+
+        superseded = "absent or superseded producer"
+        with (
+            patch.dict(os.environ, env),
+            patch.object(checker, "pages", side_effect=pages),
+            patch.object(checker, "verify_artifact", side_effect=artifact),
+            patch.object(
+                checker, "run_date", return_value=datetime.date(2026, 11, 22)
+            ) as dated,
+            patch.object(checker.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.verify_run()
+            # Listings come from the GCE run; the rule date from this run.
+            self.assertTrue(endpoints)
+            gce_root = "repos/fixture/repo/actions/runs/200/"
+            self.assertTrue(all(e.startswith(gce_root) for e in endpoints))
+            dated.assert_called_with("repos/fixture/repo/actions/runs/100")
+            # A receipt of this run (or any other) is not the GCE producer's.
+            for run in ("100", "201"):
+                with self.subTest(run=run), patch.dict(receipts[1], run=run):
+                    with self.assertRaisesRegex(ValueError, superseded):
+                        checker.verify_run()
+            # The jobs of the GCE run carry no extra name segment.
+            for job in jobs:
+                job["name"] = job["name"].replace("backend / ", "backend / gce / ")
+            with self.assertRaises(ValueError):
+                checker.verify_run()
+
+    def test_a_preempted_gce_shard_is_read_from_its_hosted_rerun(self):
+        # Constructed payloads: merge group run 100, attempt 3; its GCE shard
+        # run 200, attempt 1. Shard 2's GCE runner was lost (spot preemption):
+        # it ran again in run 100 as "backend / pytest shard 2 (hosted rerun)".
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": n} for n in (1, 2)
+                ]
+            }
+        )
+        rerun = json.dumps(
+            {"include": [{"suite": "main", "name": "pytest", "group": 2}]}
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "c" * 40,
+            "SHARDS": matrix,
+            "BACKEND_SHARD_RUNNER": "gce",
+            "BACKEND_SHARD_RUN_ID": "200",
+            "BACKEND_SHARD_RUN_ATTEMPT": "1",
+            "BACKEND_SHARD_RERUN": rerun,
+        }
+
+        def job(name, attempt, conclusion="success"):
+            return {
+                "name": name,
+                "run_attempt": attempt,
+                "conclusion": conclusion,
+                "started_at": "2026-11-22T10:01:00Z",
+                "completed_at": "2026-11-22T10:11:00Z",
+            }
+
+        gce_jobs = [
+            job("backend / pytest shard 1", 1),
+            job("backend / pytest shard 2", 1, "failure"),
+        ]
+        own_jobs = [job("backend / pytest shard 2 (hosted rerun)", 3)]
+        gce_artifacts = [
+            {"name": "collected-ids-main-1", "id": 1, "digest": "sha256:fixture"}
+        ]
+        own_artifacts = [
+            {"name": "collected-ids-main-2", "id": 2, "digest": "sha256:fixture"}
+        ]
+        common = {
+            "sha": env["GITHUB_SHA"],
+            "suite": "main",
+            "ee": "oss",
+            "db": "schema",
+            "durations": "0" * 64,
+            "temporal": "1" * 64,
+            "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+        }
+        receipts = {
+            1: dict(common, run="200", attempt=1, group=1),
+            2: dict(common, run="100", attempt=3, group=2),
+        }
+        rows = [
+            [
+                str(n),
+                f"test_{n}",
+                [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]],
+            ]
+            for n in (1, 2)
+        ]
+        endpoints = []
+        own_listing = {"jobs": own_jobs, "artifacts": own_artifacts}
+        own_reads = []
+
+        def pages(endpoint, field):
+            # The GCE run's listings: read with retries, as for a hosted run.
+            endpoints.append(endpoint)
+            return gce_jobs if field == "jobs" else gce_artifacts
+
+        def own_api(args, **kwargs):
+            # This run's listings after the rerun: CappedPages, one page each.
+            own_reads.append((args[0], kwargs))
+            field = "jobs" if "/jobs?" in args[0] else "artifacts"
+            rows_listed = own_listing[field]
+            return {"total_count": len(rows_listed), field: rows_listed}
+
+        def artifact(a, repo):
+            n = a["id"]
+            return (
+                receipts[n],
+                [rows[n - 1]],
+                "same-order",
+                [r[:2] + ["pass"] for r in rows] if n == 1 else None,
+            )
+
+        own_root = "repos/fixture/repo/actions/runs/100"
+        superseded = "absent or superseded producer"
+        with (
+            patch.dict(os.environ, env),
+            patch.object(checker, "pages", side_effect=pages),
+            patch.object(checker, "gh_api", side_effect=own_api),
+            patch.object(checker, "verify_artifact", side_effect=artifact),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker.time, "sleep") as slept,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.verify_run()
+            # Shard 1 from the GCE run, shard 2 from this run's rerun job.
+            gce_root = "repos/fixture/repo/actions/runs/200/"
+            self.assertTrue(endpoints)
+            self.assertTrue(all(e.startswith(gce_root) for e in endpoints))
+            # This run's listings are read once after a rerun, no settle
+            # rounds (each is REST calls only a routed group spends), after
+            # a fixed wait that costs no call: one try per page, never retried.
+            self.assertEqual(
+                own_reads,
+                [
+                    (f"{own_root}/jobs?filter=all&per_page=30&page=1", {"once": True}),
+                    (f"{own_root}/artifacts?per_page=100&page=1", {"once": True}),
+                ],
+            )
+            self.assertEqual(checker.RERUN_SETTLE_PAUSES, ())
+            self.assertEqual(checker.RERUN_PAGE_CAP, 4)
+            waits = [c.args[0] for c in slept.call_args_list if c.args]
+            self.assertEqual(waits, [checker.RERUN_LISTING_WAIT])
+            # The rerun's receipt must be this run's, at this attempt.
+            for field, value in (("run", "200"), ("attempt", 1)):
+                with self.subTest(field=field), patch.dict(receipts[2], {field: value}):
+                    with self.assertRaisesRegex(ValueError, superseded):
+                        checker.verify_run()
+            # The lost GCE shard never qualifies in place of a missing rerun,
+            # and the read is not repeated.
+            own_reads.clear()
+            with (
+                patch.dict(own_listing, jobs=[], artifacts=[]),
+                self.assertRaisesRegex(ValueError, "shard 2 \\(hosted rerun\\)"),
+            ):
+                checker.verify_run()
+            self.assertEqual(len(own_reads), 2)
+            # A listing that needs more pages than the cap allows (a later
+            # attempt lists every attempt's jobs) is refused after one page.
+            own_reads.clear()
+            with (
+                patch.dict(own_listing, jobs=own_jobs * 124),
+                self.assertRaisesRegex(ValueError, "past the 4-page read budget"),
+            ):
+                checker.verify_run()
+            self.assertEqual(len(own_reads), 1)
+            # A failed rerun is an unsuccessful producer.
+            with (
+                patch.dict(own_jobs[0], conclusion="failure"),
+                self.assertRaisesRegex(ValueError, "unsuccessful producer for main/2"),
+            ):
+                checker.verify_run()
+            # A rerun only follows the GCE leg, and only of planned shards.
+            three = {"include": [{"suite": "main", "name": "pytest", "group": 3}]}
+            invalid = "invalid hosted rerun plan"
+            for changes, message in (
+                ({"BACKEND_SHARD_RUNNER": "hosted"}, "follows the GCE leg only"),
+                ({"BACKEND_SHARD_RERUN": json.dumps(three)}, invalid),
+                ({"BACKEND_SHARD_RERUN": json.dumps({"include": []})}, invalid),
+            ):
+                with self.subTest(changes=changes), patch.dict(os.environ, changes):
+                    with self.assertRaisesRegex(ValueError, message):
+                        checker.verify_run()
+        # A 403 or 429 on this run's listing stops the read at once: one try,
+        # no pause, and the verdict fails.
+        for stderr in (b"gh: HTTP 429: rate limit exceeded", b"gh: HTTP 403"):
+            tries = []
+
+            def refused(cmd, stderr=stderr, tries=tries, **_):
+                tries.append(cmd)
+                return subprocess.CompletedProcess(cmd, 1, b"", stderr)
+
+            with (
+                self.subTest(stderr=stderr),
+                patch.dict(os.environ, env),
+                patch.object(checker, "pages", side_effect=pages),
+                patch.object(checker.subprocess, "run", side_effect=refused),
+                patch.object(
+                    checker, "run_date", return_value=datetime.date(2026, 11, 22)
+                ),
+                patch.object(checker.time, "sleep") as slept,
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaises(checker.GhApiError),
+            ):
+                checker.verify_run()
+            self.assertEqual(len(tries), 1)
+            waits = [c.args[0] for c in slept.call_args_list if c.args]
+            self.assertEqual(waits, [checker.RERUN_LISTING_WAIT])
+
     def test_a_rerun_of_failed_jobs_qualifies_on_carried_over_receipts(self):
         # Attempt 2 re-ran shard 2 only. Shard 1 appears again as a copy (same
         # start and end, the new attempt number) and keeps its attempt 1 receipt.
@@ -1157,13 +1568,20 @@ class ProducerIdentityTest(unittest.TestCase):
     def test_raw_archive_digest_is_mandatory(self):
         wrong = subprocess.CompletedProcess([], 0, stdout=b"wrong bytes", stderr=b"")
         with (
-            patch.object(checker.subprocess, "run", return_value=wrong),
+            patch.object(checker.subprocess, "run", return_value=wrong) as ran,
             patch.object(checker.time, "sleep") as slept,
-            self.assertRaisesRegex(ValueError, "digest mismatch .* after 4 downloads"),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(
+                ValueError, "digest mismatch for artifact 1, after 14 tries in 300 s"
+            ),
         ):
             checker.verify_artifact({"id": 1, "digest": "sha256:other"}, "fixture/repo")
-        # A wrong digest is fetched again from scratch before failing closed.
-        self.assertEqual([c.args[0] for c in slept.call_args_list], [2, 4, 8])
+        # A wrong digest is fetched again from scratch, in the one retry budget
+        # (a sleep that does not sleep still ends it), before failing closed.
+        self.assertEqual(
+            [c.args[0] for c in slept.call_args_list], [2, 4, 8, 16] + [30] * 9
+        )
+        self.assertEqual(ran.call_count, 14)
 
     def test_a_full_rerun_reads_each_shard_s_artifact_from_its_attempt(self):
         """Run 45532046719, attempt 2 (a full re-run), listed
@@ -1383,6 +1801,24 @@ class ListingSettleTest(unittest.TestCase):
             )
         return jobs, artifacts, missing, pauses, reads, out.getvalue()
 
+    def test_the_jobs_listing_is_read_thirty_to_a_page(self):
+        # GitHub answered per_page=100 with HTTP 502 on large runs while
+        # per_page=30 returned every job, so every round asks for 30.
+        endpoints = []
+
+        def pages(endpoint, field):
+            endpoints.append(endpoint)
+            return []
+
+        with (
+            patch.object(checker, "pages", pages),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.listings("runs/1", self.LEGS, self.PREFIX, 1, pause=[].append)
+        self.assertEqual(checker.JOBS_PAGE_SIZE, 30)
+        jobs = {endpoint for endpoint in endpoints if "/jobs?" in endpoint}
+        self.assertEqual(jobs, {"runs/1/jobs?filter=all&per_page=30"})
+
     def test_a_run_listed_in_full_is_read_once_and_waits_for_nothing(self):
         full = ([self.job(3), self.job(4)], [self.artifact(3), self.artifact(4)])
         _, artifacts, missing, pauses, reads, out = self.settle(full)
@@ -1488,78 +1924,232 @@ class ListingSettleTest(unittest.TestCase):
         self.assertIsNone(checker.run_attempt({"GITHUB_RUN_ATTEMPT": "x"}))
 
 
+class FakeClock:
+    """time.monotonic for gh_api: it moves only when paused or when a try runs."""
+
+    def __init__(self, now=0.0):
+        self.now = now
+        self.pauses = []
+
+    def __call__(self):
+        return self.now
+
+    def pause(self, seconds):
+        self.pauses.append(seconds)
+        self.now += seconds
+
+
 class GhApiRetryTest(unittest.TestCase):
-    """Transient GitHub API failures, as in run 45334240608, are read again."""
+    """Transient GitHub API failures, as in run 45334240608 and the 4 Dec 2026
+    merge queue (HTTP 502 for minutes), are read again within a time budget."""
 
     CUT = b"unexpected end of JSON input"
+    BAD_GATEWAY = (1, b"", b"gh: HTTP 502: Bad Gateway")
+    HANG = "hang"
+    # Every pause of one read whose tries all fail at once: 300 s in all.
+    FULL = [2, 4, 8, 16] + [30] * 9
 
-    def runner(self, *results):
+    def runner(self, *results, clock=None, took=0):
+        """subprocess.run over these (code, stdout, stderr) results; HANG times
+        out. Each try moves the clock by took seconds (by the timeout on HANG).
+        A try past the results raises IndexError: the retries must have ended."""
         calls = []
         queue = list(results)
 
-        def run(cmd, capture_output):
+        def run(cmd, capture_output, timeout):
             calls.append(cmd)
-            code, out, err = queue.pop(0)
+            self.assertEqual((capture_output, timeout), (True, 60))
+            result = queue.pop(0)
+            if result == self.HANG:
+                if clock:
+                    clock.now += timeout
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            if clock:
+                clock.now += took
+            code, out, err = result
             return subprocess.CompletedProcess(cmd, code, stdout=out, stderr=err)
 
         return run, calls
 
+    def gh(self, run, clock, args=("x",)):
+        """gh_api(args) under the fake clock: (its result, what it printed)."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            value = checker.gh_api(list(args), run=run, pause=clock.pause, clock=clock)
+        return value, out.getvalue()
+
     def test_a_transient_failure_is_read_again_from_scratch(self):
+        clock = FakeClock()
         run, calls = self.runner((1, b"", self.CUT), (0, b'[{"jobs": [1, 2]}]', b""))
-        pauses = []
-        self.assertEqual(
-            checker.gh_api(
-                ["--paginate", "--slurp", "x"], run=run, pause=pauses.append
-            ),
-            [{"jobs": [1, 2]}],
-        )
+        value, out = self.gh(run, clock, ["--paginate", "--slurp", "x"])
+        self.assertEqual(value, [{"jobs": [1, 2]}])
         self.assertEqual(calls, [["gh", "api", "--paginate", "--slurp", "x"]] * 2)
-        self.assertEqual(pauses, [2])
+        self.assertEqual(clock.pauses, [2])
+        # Each retry is announced, naming the read, the error and the pause.
+        self.assertEqual(
+            out,
+            "::warning title=GitHub API read retried::gh api --paginate --slurp x:"
+            " unexpected end of JSON input; try 2 in 2 s\n",
+        )
 
     def test_an_http2_stream_reset_is_read_again(self):
         reset = (
             b"gh api --paginate --slurp repos/o/r/actions/runs/1/jobs failed: "
             b"stream error: stream ID 1; CANCEL; received from peer"
         )
+        clock = FakeClock()
         run, calls = self.runner((1, b"", reset), (0, b'[{"jobs": [1]}]', b""))
-        pauses = []
-        self.assertEqual(
-            checker.gh_api(["x"], run=run, pause=pauses.append), [{"jobs": [1]}]
-        )
+        self.assertEqual(self.gh(run, clock)[0], [{"jobs": [1]}])
         self.assertEqual(len(calls), 2)
-        self.assertEqual(pauses, [2])
+        self.assertEqual(clock.pauses, [2])
+
+    def test_gh_s_deadline_and_connection_errors_are_read_again(self):
+        for error in (
+            b'Get "https://api.github.com/x": context deadline exceeded',
+            b"stream error: stream ID 5; INTERNAL_ERROR; received from peer",
+            b"error connecting to api.github.com",
+        ):
+            with self.subTest(error=error):
+                clock = FakeClock()
+                run, calls = self.runner((1, b"", error), (0, b"[]", b""))
+                self.assertEqual(self.gh(run, clock)[0], [])
+                self.assertEqual((len(calls), clock.pauses), (2, [2]))
 
     def test_a_cut_short_body_is_never_used(self):
+        clock = FakeClock()
         run, _ = self.runner((0, b'[{"jobs": [1,', b""), (0, b'[{"jobs": [1]}]', b""))
-        self.assertEqual(
-            checker.gh_api(["x"], run=run, pause=lambda s: None), [{"jobs": [1]}]
-        )
+        self.assertEqual(self.gh(run, clock)[0], [{"jobs": [1]}])
+        self.assertEqual(clock.pauses, [2])
 
     def test_other_failures_fail_at_once_with_gh_s_error(self):
-        run, calls = self.runner((1, b"", b"gh: Not Found (HTTP 404)"))
-        with self.assertRaisesRegex(
-            subprocess.CalledProcessError, r"after 1 tries: gh: Not Found"
+        for error in (
+            b"gh: Not Found (HTTP 404)",
+            b"gh: Bad credentials (HTTP 401)",
+            b"gh: Resource not accessible by integration (HTTP 403)",
         ):
-            checker.gh_api(["x"], run=run, pause=lambda s: None)
-        self.assertEqual(len(calls), 1)
+            with self.subTest(error=error):
+                clock = FakeClock()
+                run, calls = self.runner((1, b"", error))
+                with self.assertRaisesRegex(
+                    subprocess.CalledProcessError, r"after 1 tries in 0 s: gh: "
+                ):
+                    self.gh(run, clock)
+                self.assertEqual((len(calls), clock.pauses), (1, []))
 
-    def test_retries_are_bounded_and_fail_closed(self):
+    def test_a_5xx_streak_shorter_than_the_budget_succeeds(self):
+        # The jobs listing answered HTTP 502 for minutes on 4 Dec 2026; four
+        # tries (14 s) ejected the merge group. A 300 s streak is now read out.
+        clock = FakeClock()
+        run, calls = self.runner(*[self.BAD_GATEWAY] * 13, (0, b"[{}]", b""))
+        value, out = self.gh(run, clock)
+        self.assertEqual(value, [{}])
+        self.assertEqual(len(calls), 14)
+        self.assertEqual(clock.pauses, self.FULL)
+        self.assertEqual(out.count("::warning title=GitHub API read retried::"), 13)
+        self.assertIn("HTTP 502: Bad Gateway; try 14 in 30 s\n", out)
+
+    def test_a_streak_longer_than_the_budget_fails_closed(self):
         for bad in (
             (1, b"", self.CUT),
-            (1, b"", b"HTTP 502: Bad Gateway"),
+            self.BAD_GATEWAY,
             (1, b"", b"stream error: stream ID 3; REFUSED_STREAM; received from peer"),
             (0, b"[{", b""),
         ):
             with self.subTest(bad=bad):
-                run, calls = self.runner(*[bad] * checker.API_TRIES)
-                pauses = []
+                clock = FakeClock()
+                run, calls = self.runner(*[bad] * 14)
                 with self.assertRaisesRegex(
                     (subprocess.CalledProcessError, ValueError),
-                    f"after {checker.API_TRIES} tries",
+                    r"after 14 tries in 300 s",
                 ):
-                    checker.gh_api(["x"], run=run, pause=pauses.append)
-                self.assertEqual(len(calls), checker.API_TRIES)
-                self.assertEqual(pauses, [2, 4, 8])
+                    self.gh(run, clock)
+                self.assertEqual(len(calls), 14)
+                self.assertEqual(clock.pauses, self.FULL)
+
+    def test_the_backoff_doubles_up_to_its_cap(self):
+        self.assertEqual(
+            [checker.api_backoff(n) for n in range(1, 10)],
+            [2, 4, 8, 16, 30, 30, 30, 30, 30],
+        )
+        self.assertEqual(checker.API_BACKOFF_CAP_SECONDS, 30)
+        self.assertEqual(sum(self.FULL), checker.API_RETRY_BUDGET_SECONDS)
+
+    def test_slow_tries_count_against_the_budget(self):
+        clock = FakeClock()
+        bad = (1, b"", b"gh: HTTP 503: Service Unavailable")
+        run, calls = self.runner(*[bad] * 5, clock=clock, took=50)
+        with self.assertRaisesRegex(checker.GhApiError, "after 5 tries in 280 s"):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [2, 4, 8, 16])
+
+    def test_a_hung_try_is_killed_and_read_again(self):
+        clock = FakeClock()
+        run, calls = self.runner(self.HANG, (0, b"[]", b""), clock=clock)
+        self.assertEqual(self.gh(run, clock)[0], [])
+        self.assertEqual(clock.pauses, [2])
+        # Hung every time: it fails closed as a failed gh (exit 124, as
+        # timeout(1) exits), which the verdict's handlers catch like any other.
+        clock = FakeClock()
+        run, calls = self.runner(*[self.HANG] * 5, clock=clock)
+        with self.assertRaisesRegex(
+            subprocess.CalledProcessError,
+            r"after 5 tries in 330 s: no answer within 60 s",
+        ) as caught:
+            self.gh(run, clock)
+        self.assertEqual(caught.exception.returncode, 124)
+        self.assertEqual(clock.pauses, [2, 4, 8, 16])
+
+    def test_the_verdict_s_cutoff_ends_every_read_s_retries(self):
+        # Only the --terminal entry point sets the cutoff, from its own start.
+        self.assertIsNone(checker.retry_deadline)
+        source = (CI / "check_collected_ids.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "        retry_deadline = time.monotonic() + API_RETRY_CUTOFF_SECONDS\n"
+            "        verify_run()\n",
+            source.split('if __name__ == "__main__":\n', 1)[1],
+        )
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        clock = FakeClock()
+        run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
+        with (
+            patch.object(checker, "retry_deadline", 20),
+            self.assertRaisesRegex(checker.GhApiError, "after 4 tries in 14 s"),
+        ):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [2, 4, 8])
+        # Past the cutoff, a transient failure fails at once.
+        clock = FakeClock(now=25)
+        run, calls = self.runner(self.BAD_GATEWAY)
+        with (
+            patch.object(checker, "retry_deadline", 20),
+            self.assertRaisesRegex(checker.GhApiError, "after 1 tries in 0 s"),
+        ):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [])
+
+    def test_the_qualification_job_outlasts_the_retry_cutoff(self):
+        match = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)
+        job = match.group(1)
+        # 15 minutes, as before the GCE route, unless the shards ran on the
+        # GCE pool; only that leg can add the read after a hosted rerun.
+        found = re.search(
+            r"(?m)^    timeout-minutes: \$\{\{ needs\.gce\.outputs\.leg == 'gce'"
+            r" && (\d+) \|\| (\d+) \}\}$",
+            job,
+        )
+        gce_minutes, minutes = int(found.group(1)), int(found.group(2))
+        self.assertEqual((gce_minutes, minutes), (17, 15))
+        # The last pause ends by the cutoff, one try may then run its 60 s and
+        # the downloads and checks after recovery take about 60 s. After a
+        # hosted rerun, this run's listings are read once more: the wait before
+        # that read, then one try per page, each up to its 60 s, never retried.
+        # The job's other steps take about 60 s.
+        attempt = checker.API_ATTEMPT_TIMEOUT_SECONDS
+        recovered = checker.API_RETRY_CUTOFF_SECONDS + attempt + 60
+        self.assertLessEqual(recovered + 60, minutes * 60)
+        rerun = checker.RERUN_LISTING_WAIT + checker.RERUN_PAGE_CAP * attempt
+        worst = recovered + rerun + 60
+        self.assertEqual(checker.RERUN_SETTLE_PAUSES, ())
+        self.assertLessEqual(worst, gce_minutes * 60)
 
     def test_the_verdict_s_reads_go_through_the_retry(self):
         run, calls = self.runner(
@@ -1570,6 +2160,7 @@ class GhApiRetryTest(unittest.TestCase):
         with (
             patch.object(checker.subprocess, "run", run),
             patch.object(checker.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(
                 [job["name"] for job in checker.pages("runs/1/jobs", "jobs")],
@@ -1578,16 +2169,34 @@ class GhApiRetryTest(unittest.TestCase):
             self.assertEqual(checker.run_date("runs/1"), datetime.date(2026, 11, 24))
         self.assertEqual(len(calls), 3)
 
-    def test_a_download_cut_short_is_fetched_again(self):
+    def test_a_download_cut_short_is_fetched_again_in_the_same_budget(self):
         good = b"whole archive"
         artifact = {"id": 7, "digest": "sha256:" + hashlib.sha256(good).hexdigest()}
-        fetched = iter([b"whole arch", good])
+        short = (0, b"whole arch", b"")
+        clock = FakeClock()
+        run, calls = self.runner(short, self.BAD_GATEWAY, (0, good, b""))
+        with contextlib.redirect_stdout(io.StringIO()):
+            raw = checker.download_artifact(
+                artifact, "repo", run=run, pause=clock.pause, clock=clock
+            )
+        self.assertEqual(raw, good)
         self.assertEqual(
-            checker.download_artifact(
-                artifact, "repo", fetch=lambda: next(fetched), pause=lambda s: None
-            ),
-            good,
+            calls, [["gh", "api", "repos/repo/actions/artifacts/7/zip"]] * 3
         )
+        self.assertEqual(clock.pauses, [2, 4])
+        # One budget for mismatches and failures alike, never a loop in a loop.
+        clock = FakeClock()
+        run, calls = self.runner(*[short, self.BAD_GATEWAY] * 7)
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(
+                subprocess.CalledProcessError, "after 14 tries in 300 s"
+            ),
+        ):
+            checker.download_artifact(
+                artifact, "repo", run=run, pause=clock.pause, clock=clock
+            )
+        self.assertEqual((len(calls), clock.pauses), (14, self.FULL))
 
 
 class TimeoutOverridesFileTest(unittest.TestCase):
@@ -1630,6 +2239,100 @@ class PluginProtocolTest(unittest.TestCase):
             text=True,
             timeout=timeout,
         )
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_marker_only_selects_tests_in_its_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            for path in (suite / "test_inside.py", root / "test_outside.py"):
+                path.write_text("def test_example(): pass")
+            for marker, selected in (
+                ("agentic_eval", "agentic_eval/test_inside.py"),
+                ("not metrics and not agentic_eval", "test_outside.py"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "::test_example" in line
+                ]
+                self.assertEqual(nodes, [f"{selected}::test_example"])
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_live_tests_are_marked_live_llm(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            (suite / "test_probe.py").write_text(
+                "def test_example(): pass\n\ndef test_live_provider_call(): pass\n"
+            )
+            for marker, selected in (
+                ("(not live_llm) and agentic_eval", "test_example"),
+                ("live_llm", "test_live_provider_call"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "test_probe.py::" in line
+                ]
+                self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
+
+    def test_failed_ids_are_full_and_written_only_when_the_session_ends(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            long = "x" * (plugin.SHOWN_ID_LENGTH + 50)
+            (root / "test_mixed.py").write_text(
+                "import pytest\n\n"
+                f"@pytest.mark.parametrize('v', ['ok', 'a b', {long!r}])\n"
+                "def test_value(v):\n    assert v == 'ok'\n\n"
+                "@pytest.fixture\ndef broken():\n    yield\n    raise RuntimeError\n\n"
+                "def test_teardown(broken): pass\n"
+            )
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root, f"--ci-failed-ids={failed}", "test_mixed.py", check=False
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(
+                failed.read_text().splitlines(),
+                [
+                    "test_mixed.py::test_value[a b]",
+                    f"test_mixed.py::test_value[{long}]",
+                    "test_mixed.py::test_teardown",
+                ],
+            )
+            # The retry reads the same file as its arguments (pytest's @file).
+            retry = self.pytest_run(root, f"@{failed}", check=False)
+            # Exactly those three: the teardown error counts its passed call too.
+            self.assertIn("2 failed, 1 passed, 1 error", retry.stdout)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            failed.unlink()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-failed-ids={failed}",
+                "test_hang.py",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(failed.exists())
 
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1929,6 +2632,11 @@ class PluginProtocolTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_agentic_eval_is_a_disjoint_suite(self):
+        self.assertIn("not metrics and not agentic_eval", WORKFLOW)
+        self.assertIn('legs agentic_eval "agentic eval" agentic_eval', WORKFLOW)
+        self.assertIn("AGENTIC_EVAL_SPLITS", WORKFLOW)
+
     def test_every_shard_records_its_collection(self):
         shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
             "  saml-multiworker:\n", 1
@@ -1961,13 +2669,117 @@ class WorkflowTest(unittest.TestCase):
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
             shard,
         )
+        # Failed tests are re-run once, with a receipt of their own.
+        self.assertIn('--ci-failed-ids="$retry/failed-ids.txt"', shard)
+        self.assertIn('"@$retry/failed-ids.txt"', shard)
+        self.assertIn("retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl", shard)
+        self.assertIn(
+            "            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json\n",
+            shard,
+        )
+
+    @staticmethod
+    def evaluate(expression, event, test="success", leg=""):
+        """A GitHub `if:` or strategy expression over the contexts these use."""
+        values = {
+            "github.event_name": event,
+            "needs.test.result": test,
+            "needs.gce.outputs.leg": leg,
+        }
+        # An unknown context raises KeyError, so a new term fails the test.
+        python = re.sub(
+            r"\b[a-z_]+(?:\.[a-z_-]+)+", lambda m: repr(values[m.group(0)]), expression
+        )
+        python = python.replace("!cancelled()", "True")
+        python = python.replace("&&", " and ").replace("||", " or ")
+        return eval(re.sub(r"!(?!=)", " not ", python))  # noqa: S307
+
+    def test_a_merge_group_stops_at_its_first_red_shard(self):
+        # Both matrices run the shard steps (backend_shard_steps), whose Run
+        # shard exits red only after the failed tests' one retry. Pull requests
+        # and pushes run every shard, for the full list of failures.
+        jobs = {
+            "test": WORKFLOW.split("\n  test:\n", 1)[1].split(
+                "\n  saml-multiworker:\n"
+            )[0],
+            "gce-rerun": WORKFLOW.split("\n  gce-rerun:\n", 1)[1].split(
+                "\n  gce-records:\n"
+            )[0],
+        }
+        self.assertEqual(WORKFLOW.count("fail-fast:"), len(jobs))
+        for name, job in jobs.items():
+            with self.subTest(name):
+                self.assertIn("    steps: ", job)
+                found = re.search(r"^      fail-fast: \$\{\{ (.*) \}\}$", job, re.M)
+                self.assertIsNotNone(found)
+                for event, stops in (
+                    ("merge_group", True),
+                    ("pull_request", False),
+                    ("push", False),
+                    ("workflow_dispatch", False),
+                ):
+                    self.assertIs(self.evaluate(found.group(1), event), stops, event)
+
+    def test_the_comparison_is_skipped_only_for_a_red_merge_group(self):
+        # Collection and terminal parity run whenever the shards ran, except in
+        # a merge group whose hosted shards failed or were cancelled: fail-fast
+        # left records missing, and the gate is red without them (it needs
+        # both to succeed). The GCE leg (hosted test skipped) always runs them.
+        cases = [
+            (event, test, leg, ran)
+            for event in ("pull_request", "push", "merge_group")
+            for test, leg, ran in (
+                ("success", "", True),
+                ("failure", "", event != "merge_group"),
+                ("cancelled", "", event != "merge_group"),
+                ("skipped", "gce", True),
+                ("skipped", "", False),
+            )
+        ]
+        for name in ("collection", "terminal-parity"):
+            job = WORKFLOW.split(f"\n  {name}:\n", 1)[1]
+            found = re.search(r"^    if: \$\{\{ (.*) \}\}$", job, re.M)
+            for event, test, leg, ran in cases:
+                with self.subTest(name, event=event, test=test, leg=leg):
+                    self.assertIs(self.evaluate(found.group(1), event, test, leg), ran)
 
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
-        self.assertIn("    needs: [changes, test]\n", job)
-        # Never skipped while the shards ran: the gate passes a skipped job.
+        # queue-pool only picks the runner pool (hosted unless opted in). The
+        # shards ran as the hosted test job, or on the GCE pool (gce leg, read
+        # to the end by gce-result before the records are compared), with any
+        # shard whose GCE runner was lost re-run hosted (gce-rerun). The GCE
+        # run's records reach it through gce-records (a copy into this run).
+        collection = job.split("  terminal-parity:\n", 1)[0]
         self.assertIn(
-            "    if: ${{ !cancelled() && needs.test.result != 'skipped' }}\n", job
+            "    needs: [changes, test, queue-pool, gce, gce-records, gce-result,"
+            " gce-rerun]\n",
+            collection,
+        )
+        # No permissions block of its own (the workflow's contents: read):
+        # every download reads this run's own artifacts.
+        self.assertNotIn("\n    permissions:", collection)
+        self.assertNotIn("run-id:", collection)
+        self.assertNotIn("github-token:", collection)
+        # When it runs: test_the_comparison_is_skipped_only_for_a_red_merge_group.
+        # The GCE leg's records come from the GCE shard run, and only then.
+        self.assertIn("        if: needs.gce.outputs.leg != 'gce'\n", collection)
+        self.assertIn("        if: needs.gce.outputs.leg == 'gce'\n", collection)
+        self.assertIn(
+            "          name: gce-shard-records-${{ needs.gce.outputs.run_id }}\n",
+            collection,
+        )
+        # The reruns' records replace the lost GCE shards' records.
+        self.assertIn("          path: ${{ runner.temp }}/rerun-collected\n", job)
+        after_rerun = (
+            "        if: needs.gce.outputs.leg == 'gce'"
+            " && needs.gce-rerun.result != 'skipped'\n"
+        )
+        self.assertEqual(job.count(after_rerun), 2)
+        strict_job = job.split("  terminal-parity:\n", 1)[1]
+        self.assertIn(
+            "    needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]\n",
+            strict_job,
         )
         self.assertIn('"$RUNNER_TEMP"/collected/*/collected-ids.txt', job)
         strict = job.split("  terminal-parity:\n", 1)[1]
@@ -1999,6 +2811,9 @@ class WorkflowTest(unittest.TestCase):
             "agentic-eval",
             "slim-smoke",
         )
+        legs = [{"suite": "main", "name": "pytest", "group": n} for n in (1, 2)] + [
+            {"suite": "metrics", "name": "metrics", "group": 1}
+        ]
         for selected, internal in itertools.product((True, False), repeat=2):
             value = str(selected).lower()
             wanted = "success" if selected else "skipped"
@@ -2013,11 +2828,17 @@ class WorkflowTest(unittest.TestCase):
                             "internal": str(internal).lower(),
                             "executor_base": "false",
                             "update_safety": "true",
+                            "shards": json.dumps({"include": legs if selected else []}),
                         },
                     },
                     "policy-self-test": {"result": "success"},
                     "update-safety": {"result": "success"},
                     "code-executor-base-pin": {"result": "skipped"},
+                    # Routing off: the GCE watchdog, its result reader and the
+                    # hosted rerun of preempted GCE shards skipped.
+                    "gce": {"result": "skipped", "outputs": {}},
+                    "gce-result": {"result": "skipped", "outputs": {}},
+                    "gce-rerun": {"result": "skipped"},
                 }
             )
 
@@ -2032,6 +2853,13 @@ class WorkflowTest(unittest.TestCase):
                 )
 
             self.assertTrue(passed())
+            if selected:
+                # A red merge group skips both comparisons: still red.
+                red = json.loads(json.dumps(needs))
+                red["test"]["result"] = "failure"
+                red["collection"]["result"] = "skipped"
+                red["terminal-parity"]["result"] = "skipped"
+                self.assertFalse(passed(red))
             for job in list(needs):
                 previous = needs[job]["result"]
                 for wrong in {"skipped", "cancelled", "success", "failure"} - {
@@ -2045,6 +2873,125 @@ class WorkflowTest(unittest.TestCase):
                 needs["changes"]["outputs"][flag] = ""
                 self.assertFalse(passed(), flag)
                 needs["changes"]["outputs"][flag] = previous
+            if not selected:
+                continue
+            for case, expected in self.shard_leg_cases(needs, legs):
+                with self.subTest(case=case, internal=internal):
+                    self.assertEqual(passed(case), expected, case)
+
+    @staticmethod
+    def shard_leg_cases(hosted, legs):
+        """(needs, passes) for the GCE routing truth table: every planned shard
+        needs exactly one leg that ran and succeeded."""
+        keys = [f"{leg['suite']}/{leg['group']}" for leg in legs]
+
+        def variant(test, gce, result, shards=None, rerun=None, again="skipped"):
+            needs = json.loads(json.dumps(hosted))
+            needs["test"] = {"result": test}
+            needs["gce"] = gce
+            needs["gce-result"] = (
+                {"result": result, "outputs": {"shards": json.dumps(shards)}}
+                if shards is not None
+                else {"result": result, "outputs": {}}
+            )
+            if rerun is not None:
+                rerun_legs = [
+                    leg for leg in legs if f"{leg['suite']}/{leg['group']}" in rerun
+                ]
+                outputs = needs["gce-result"]["outputs"]
+                outputs["rerun"] = json.dumps({"include": rerun_legs})
+            needs["gce-rerun"] = {"result": again}
+            return needs
+
+        def watchdog(result, **outputs):
+            return {"result": result, "outputs": outputs}
+
+        def watched(leg, run="200"):
+            attempt = "1" if run else ""
+            return watchdog("success", leg=leg, run_id=run, run_attempt=attempt)
+
+        every = dict.fromkeys(keys, "success")
+        none = dict.fromkeys(keys, "none")
+        one = {**none, keys[0]: "success"}
+        pool, fallback = watched("gce"), watched("hosted")
+        unfound = watched("hosted", run="")
+        off = watchdog("skipped")
+        cases = [
+            # The pool ran every shard, and nothing ran hosted.
+            (variant("skipped", pool, "success", every), True),
+            # Fallback to hosted after the pool picked up nothing.
+            (variant("success", fallback, "success", none), True),
+            # Fallback with no GCE run at all (never dispatched or found).
+            (variant("success", unfound, "skipped"), True),
+            # Routing off: the hosted leg alone.
+            (variant("success", off, "skipped"), True),
+        ]
+        # A GCE shard that ran (any verdict, or still running) after a
+        # fallback: both legs ran it. Never a pass.
+        for outcome in ("success", "failure", "running"):
+            ran = {**none, keys[1]: outcome}
+            cases.append((variant("success", fallback, "success", ran), False))
+        # On the pool leg, any shard without a successful GCE verdict.
+        for outcome in ("failure", "running", "none"):
+            short = {**every, keys[2]: outcome}
+            cases.append((variant("skipped", pool, "success", short), False))
+        undecided = watchdog("success", leg="", run_id="")
+        both = watchdog("success", leg="both", run_id="")
+        missing = {k: every[k] for k in keys[:-1]}
+        extra = {**every, "other/9": "success"}
+        misread = {**every, keys[0]: "passed"}
+        cases += [
+            # A skipped GCE leg standing alone, and both legs skipped.
+            (variant("skipped", off, "skipped"), False),
+            (variant("skipped", fallback, "success", none), False),
+            (variant("skipped", pool, "skipped"), False),
+            # Both legs ran every shard.
+            (variant("success", pool, "success", every), False),
+            (variant("success", fallback, "success", one), False),
+            # The hosted leg failed or was cancelled after a fallback.
+            (variant("failure", fallback, "success", none), False),
+            (variant("cancelled", fallback, "success", none), False),
+            # A failed, cancelled or undecided watchdog.
+            (variant("success", watchdog("failure"), "skipped"), False),
+            (variant("success", watchdog("cancelled"), "skipped"), False),
+            (variant("success", undecided, "skipped"), False),
+            (variant("success", both, "skipped"), False),
+            # The pool leg without a run, or with its run unread or misread.
+            (variant("skipped", watched("gce", run=""), "skipped"), False),
+            (variant("skipped", pool, "failure", every), False),
+            (variant("skipped", pool, "cancelled"), False),
+            (variant("skipped", pool, "success"), False),
+            (variant("skipped", pool, "success", "not an object"), False),
+            (variant("skipped", pool, "success", missing), False),
+            (variant("skipped", pool, "success", extra), False),
+            (variant("skipped", pool, "success", misread), False),
+            # A found GCE run must be read to the end, even after a fallback.
+            (variant("success", fallback, "skipped"), False),
+            # Reading a run that was never found.
+            (variant("success", unfound, "success", none), False),
+        ]
+        # Spot preemption: a shard whose GCE runner was proven lost passes
+        # only through its hosted rerun, which lists exactly the preempted
+        # shards and runs only when there is one.
+        lost = {**every, keys[1]: "preempted"}
+        failed = {**every, keys[1]: "failure"}
+        preempted_after_fallback = {**none, keys[1]: "preempted"}
+        cases += [
+            (variant("skipped", pool, "success", lost, [keys[1]], "success"), True),
+            (variant("skipped", pool, "success", lost, [keys[1]], "failure"), False),
+            (variant("skipped", pool, "success", lost, [keys[1]], "cancelled"), False),
+            (variant("skipped", pool, "success", lost, [keys[1]], "skipped"), False),
+            (variant("skipped", pool, "success", lost, None, "skipped"), False),
+            (variant("skipped", pool, "success", lost, [keys[0]], "success"), False),
+            (variant("skipped", pool, "success", lost, keys[:2], "success"), False),
+            # A rerun without a preempted shard, and a real GCE failure.
+            (variant("skipped", pool, "success", every, [], "success"), False),
+            (variant("skipped", pool, "success", failed, None, "skipped"), False),
+            (variant("skipped", pool, "success", failed, [keys[1]], "success"), False),
+            # Preempted after a fallback: the hosted leg ran it too.
+            (variant("success", fallback, "success", preempted_after_fallback), False),
+        ]
+        return cases
 
 
 if __name__ == "__main__":

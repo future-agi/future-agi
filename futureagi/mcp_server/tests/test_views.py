@@ -1,7 +1,15 @@
+import json
+import uuid
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
 from rest_framework.test import APIClient
 
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
+from mcp_server.session_manager import STALE_SESSION_HOURS
+from mcp_server.usage_helpers import get_or_create_session
 
 AUTH_REQUIRED_STATUS_CODES = (401, 403)
 
@@ -110,6 +118,95 @@ class TestMCPToolCallView:
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
 
+DATABASE_URL = "postgres://u:p@h/db"
+PROVIDER_KEY = "vapi-private-key-value"
+
+
+class TestMCPToolCallRedaction:
+    def _call(self, auth_client, tool_name, params):
+        response = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": tool_name, "params": params},
+            format="json",
+        )
+        record = MCPUsageRecord.objects.get(tool_name=tool_name)
+        return response, record
+
+    def _assert_no_values(self, response, record):
+        stored = json.dumps(record.request_params) + record.error_message
+        for value in (DATABASE_URL, PROVIDER_KEY, '"x"'):
+            assert value not in stored
+        assert DATABASE_URL not in json.dumps(response.data)
+
+    def test_connect_agent_env_values(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "connect_agent",
+            {
+                "kind": "archive",
+                "archive_artifact_id": str(uuid.uuid4()),
+                "name": "Support",
+                "env_values": {"DATABASE_URL": DATABASE_URL, "MODE": "x"},
+            },
+        )
+        assert record.request_params["env_values"] == {
+            "DATABASE_URL": "[Filtered]",
+            "MODE": "[Filtered]",
+        }
+        assert record.request_params["name"] == "Support"
+        self._assert_no_values(response, record)
+
+    def test_invalid_env_values_are_not_echoed(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "connect_agent",
+            {"kind": "archive", "name": "Support", "env_values": DATABASE_URL},
+        )
+        assert response.status_code == 400
+        assert "env_values failed the type check" in response.data["message"]
+        assert record.request_params["env_values"] == "[Filtered]"
+        self._assert_no_values(response, record)
+
+    def test_change_agent_version_secret_values(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "change_agent_version",
+            {
+                "agent_id": str(uuid.uuid4()),
+                "kind": "credentials",
+                "secret_values": {"DATABASE_URL": DATABASE_URL},
+            },
+        )
+        assert record.request_params["secret_values"] == {"DATABASE_URL": "[Filtered]"}
+        self._assert_no_values(response, record)
+
+    @pytest.mark.parametrize(
+        "tool_name", ["preflight_environment_build", "create_environment_build"]
+    )
+    def test_build_credential_values_and_nested_env(self, auth_client, tool_name):
+        response, record = self._call(
+            auth_client,
+            tool_name,
+            {
+                "credential_values": {"VAPI_API_KEY": PROVIDER_KEY},
+                "agent": {
+                    "connector": "vapi",
+                    "config": {
+                        "env": {"DATABASE_URL": DATABASE_URL},
+                        "steps": [{"tool_values": {"MODE": "x"}}],
+                    },
+                },
+            },
+        )
+        params = record.request_params
+        assert params["credential_values"] == {"VAPI_API_KEY": "[Filtered]"}
+        config = params["agent"]["config"]
+        assert config["env"] == {"DATABASE_URL": "[Filtered]"}
+        assert config["steps"][0]["tool_values"] == {"MODE": "[Filtered]"}
+        assert params["agent"]["connector"] == "vapi"
+        self._assert_no_values(response, record)
+
+
 class TestMCPToolListView:
     def test_list_tools(self, auth_client):
         response = auth_client.get("/mcp/internal/tools/")
@@ -194,6 +291,25 @@ class TestMCPSessionListView:
         assert len(response.data["result"]) >= 1
         assert all(row["status"] == "active" for row in response.data["result"])
 
+    @pytest.mark.parametrize(
+        ("seconds_past_cutoff", "expected_count"), [(0, 1), (1, 0)]
+    )
+    def test_active_session_cutoff(
+        self, auth_client, mcp_session, seconds_past_cutoff, expected_count
+    ):
+        now = mcp_session.last_activity_at + timedelta(
+            hours=STALE_SESSION_HOURS, seconds=seconds_past_cutoff
+        )
+        with patch("django.utils.timezone.now", return_value=now):
+            listed = auth_client.get("/mcp/sessions/?status=active")
+            summary = auth_client.get("/mcp/analytics/summary/")
+
+        assert listed.status_code == summary.status_code == 200
+        assert [row["id"] for row in listed.data["result"]] == (
+            [str(mcp_session.pk)] if expected_count else []
+        )
+        assert summary.data["result"]["active_sessions"] == expected_count
+
     def test_revoke_session(self, auth_client, mcp_session):
         response = auth_client.delete(f"/mcp/sessions/{mcp_session.id}/")
         assert response.status_code == 200
@@ -207,6 +323,36 @@ class TestMCPAnalyticsViews:
         response = auth_client.get("/mcp/analytics/summary/")
         assert response.status_code == 200
         assert "total_calls" in response.data["result"]
+
+    def test_stale_http_session_is_hidden_then_closed_on_return(
+        self, auth_client, mcp_connection
+    ):
+        old = get_or_create_session(mcp_connection, transport="streamable_http")
+        after_cutoff = old.last_activity_at + timedelta(
+            hours=STALE_SESSION_HOURS, seconds=1
+        )
+        with patch("django.utils.timezone.now", return_value=after_cutoff):
+            summary = auth_client.get("/mcp/analytics/summary/")
+            listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+            assert summary.status_code == 200
+            assert summary.data["result"]["total_sessions"] == 1
+            assert summary.data["result"]["active_sessions"] == 0
+            assert listed.status_code == 200
+            assert listed.data["result"] == []
+
+            replacement = get_or_create_session(
+                mcp_connection, transport="streamable_http"
+            )
+            summary = auth_client.get("/mcp/analytics/summary/")
+            listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+
+        old.refresh_from_db()
+        assert (old.status, old.ended_at) == ("disconnected", after_cutoff)
+        assert summary.status_code == 200
+        assert summary.data["result"]["total_sessions"] == 2
+        assert summary.data["result"]["active_sessions"] == 1
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.data["result"]] == [str(replacement.pk)]
 
     def test_analytics_tools(self, auth_client):
         response = auth_client.get("/mcp/analytics/tools/")

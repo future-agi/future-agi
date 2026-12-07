@@ -45,6 +45,7 @@ export const paths = {
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
       orgSettings: `${ROOTS.DASHBOARD}/settings/org-settings`,
@@ -135,6 +136,18 @@ export const paths = {
     errorFeed: {
       root: `${ROOTS.DASHBOARD}/error-feed`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
+    },
+    // The Insights hub (behind the insightsHub flag). Not the Observe
+    // project's Insights tab, which stays at observe/:observeId/insights.
+    insightsHub: {
+      root: `${ROOTS.DASHBOARD}/insights`,
+      // A tab of one project, or the tab's "pick a project" page without one.
+      tab: (id, t) =>
+        id
+          ? `${ROOTS.DASHBOARD}/insights/${id}/${t}`
+          : `${ROOTS.DASHBOARD}/insights/${t}`,
+      topic: (id, lens, topicId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {

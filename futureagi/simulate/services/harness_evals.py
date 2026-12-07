@@ -7,6 +7,7 @@ deterministic checkpoints do not come through here.
 
 from __future__ import annotations
 
+import copy
 import uuid
 from typing import Any
 
@@ -15,6 +16,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 
+from common.utils.data_injection import effective_data_injection
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
@@ -153,6 +155,12 @@ _LABEL_BY_SOURCE = {
 
 def _sources_for(modality: str) -> dict[str, str]:
     return _SOURCE_BY_KEY_VOICE if modality == "voice" else _SOURCE_BY_KEY_TEXT
+
+
+def source_for_key(key: str, modality: str) -> str | None:
+    """The stored piece of a call that fills ``key`` on a run of this modality,
+    or None where nothing does. The reader's kinds are built on this table."""
+    return _sources_for(modality).get(key)
 
 
 def _required_keys(template: EvalTemplate) -> list[str]:
@@ -599,6 +607,86 @@ class EvalSelectionFull(EvalSelectionRefused):
 FALLBACK_EVAL_MODEL = "turing_large"
 
 
+def _with_call_context(
+    config: dict[str, Any] | None, template_config: dict[str, Any] | None
+) -> dict[str, Any]:
+    """A copy of ``config`` with call context on in ``run_config.data_injection``, where the judge and the hosted
+    gate both read it, on top of the data injection the eval would otherwise run with."""
+    bound = copy.deepcopy(dict(config or {}))
+    run_config = bound.get("run_config")
+    run_config = dict(run_config) if isinstance(run_config, dict) else {}
+    run_config["data_injection"] = {
+        **effective_data_injection(template_config, bound),
+        "call_context": True,
+    }
+    bound["run_config"] = run_config
+    return bound
+
+
+def _chose_data_injection(config: dict[str, Any]) -> bool:
+    run_config = config.get("run_config")
+    return config.get("data_injection") is not None or (
+        isinstance(run_config, dict) and run_config.get("data_injection") is not None
+    )
+
+
+def _without_call_context(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with no ``call_context`` flag in either place a binding can carry one."""
+    stripped = dict(config)
+    if isinstance(stripped.get("data_injection"), dict):
+        stripped["data_injection"] = {
+            k: v
+            for k, v in stripped["data_injection"].items()
+            if k not in ("call_context", "callContext")
+        }
+    run_config = stripped.get("run_config")
+    if isinstance(run_config, dict) and isinstance(
+        run_config.get("data_injection"), dict
+    ):
+        stripped["run_config"] = {
+            **run_config,
+            "data_injection": {
+                k: v
+                for k, v in run_config["data_injection"].items()
+                if k not in ("call_context", "callContext")
+            },
+        }
+    return stripped
+
+
+def with_hosted_call_context(
+    run_test_id: uuid.UUID | str,
+    config: dict[str, Any] | None,
+    template: EvalTemplate,
+    model: str | None = None,
+) -> dict[str, Any] | None:
+    """A new binding's config on a harness run: call context on by default for an eval that reads it, unless the
+    request chose its data injection itself. An eval on a decision model never keeps a call_context flag (it
+    cannot run with one); any other eval keeps what the request sent. Other run tests are left as they were."""
+    from simulate.services.harness_call_context import (
+        runs_on_decision_model,
+        takes_call_context,
+    )
+
+    if not isinstance(config, dict) or not is_harness_run_test(run_test_id):
+        return config
+    if not takes_call_context(template, config, model):
+        if getattr(template, "eval_type", None) == "agent" and runs_on_decision_model(
+            template, config, model
+        ):
+            return _without_call_context(config)
+        return config
+    if _chose_data_injection(config):
+        return config
+    return _with_call_context(config, template.config)
+
+
+def _bound_model(template: EvalTemplate) -> str | None:
+    return template.model or getattr(
+        settings, "HARNESS_EVAL_MODEL", FALLBACK_EVAL_MODEL
+    )
+
+
 def bind_eval_config(
     run_test: RunTest, template: EvalTemplate, mapping: dict[str, str]
 ) -> SimulateEvalConfig:
@@ -611,18 +699,25 @@ def bind_eval_config(
     """
     config_id = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test.id}:{template.id}")
     existing = SimulateEvalConfig.all_objects.filter(id=config_id).first()
+    # Both callers bind evals that grade hosted calls, so each call's scenario context is on.
+    from simulate.services.harness_call_context import takes_call_context
+
+    bound_config = (
+        _with_call_context(template.config, template.config)
+        if takes_call_context(template, template.config, _bound_model(template))
+        else template.config or {}
+    )
     if existing is None:
         return SimulateEvalConfig.objects.create(
             id=config_id,
             eval_template=template,
             name=str(template.name),
-            config=template.config or {},
+            config=bound_config,
             mapping=mapping,
             run_test=run_test,
             filters={},
             error_localizer=True,
-            model=template.model
-            or getattr(settings, "HARNESS_EVAL_MODEL", FALLBACK_EVAL_MODEL),
+            model=_bound_model(template),
         )
     if existing.deleted:
         existing.deleted = False
@@ -631,11 +726,12 @@ def bind_eval_config(
         # the first binding stored: the run's modality decides the sources, and
         # a contract authored since then can have changed it.
         existing.mapping = mapping
-        existing.config = template.config or {}
+        existing.config = bound_config
         existing.error_localizer = True
         existing.save(
             update_fields=["deleted", "deleted_at", "mapping", "config", "updated_at"]
         )
+    # A live binding is left alone: it may be a person's own eval, saved with the data injection they chose.
     return existing
 
 

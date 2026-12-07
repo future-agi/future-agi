@@ -1,10 +1,12 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tab, Tabs } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import useEnvironmentsTab from "./hooks/useEnvironmentsTab";
+import useSimulationAccess from "./hooks/useSimulationAccess";
+import ViewerLock from "./components/ViewerLock";
 import { resetEnvironmentsEntryState } from "./store/useEnvironmentsStore";
 import MyEnvironmentsTab from "./MyEnvironmentsTab";
 import { useMyEnvironments } from "src/api/simulate-environments/environments";
@@ -17,6 +19,12 @@ import {
   exitCatalogueParams,
 } from "./catalogue/catalogueParams";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
+import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
+import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
+import {
+  readReturnToIssue,
+  saveReturnToIssue,
+} from "./workspace/returnToIssue";
 
 const TAB_SX = {
   minWidth: 0,
@@ -60,6 +68,8 @@ function MyEnvironmentsLabel() {
 
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
+  const { canEdit } = useSimulationAccess();
+  const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
   const buildWay = params.get(BUILD_PARAM);
@@ -121,6 +131,29 @@ export default function EnvironmentsHome() {
     [setParams],
   );
 
+  // Capture return-to-issue context when navigated here from Error Feed's
+  // NoEnvironment step, then keep the URL clean.
+  const returnToIssue = params.get("returnToIssue");
+  const returnProjectId = params.get("returnProjectId");
+  useEffect(() => {
+    if (!returnToIssue) return;
+    const existing = readReturnToIssue();
+    saveReturnToIssue({
+      clusterId: returnToIssue,
+      projectId: returnProjectId,
+      title: existing?.clusterId === returnToIssue ? existing.title : null,
+    });
+    setParams(
+      (current) => {
+        const q = new URLSearchParams(current);
+        q.delete("returnToIssue");
+        q.delete("returnProjectId");
+        return q;
+      },
+      { replace: true },
+    );
+  }, [returnToIssue, returnProjectId, setParams]);
+
   // A link to the old Build tab opens the drawer over My Environments.
   useEffect(() => {
     if (!opensBuild) return;
@@ -171,15 +204,35 @@ export default function EnvironmentsHome() {
             : ENVIRONMENTS_HEADER.subtitle
         }
         actions={
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-            onClick={() => setBuildWay("")}
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
           >
-            Build environment
-          </Button>
+            <ViewerLock locked={!canEdit} title={BENCHMARK_COPY.viewerImport}>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!canEdit}
+                startIcon={<Iconify icon="solar:import-linear" width={14} />}
+                onClick={() => setImportOpen(true)}
+                sx={{ color: "text.primary", borderColor: "divider" }}
+              >
+                {BENCHMARK_COPY.importButton}
+              </Button>
+            </ViewerLock>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+              onClick={() => setBuildWay("")}
+            >
+              Build environment
+            </Button>
+          </Stack>
         }
       />
 
@@ -221,6 +274,12 @@ export default function EnvironmentsHome() {
         onBackFromCatalogue={backToBuild}
         onClose={closeDrawer}
       />
+      {importOpen && (
+        <ImportBenchmarkDialog
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </Box>
   );
 }
