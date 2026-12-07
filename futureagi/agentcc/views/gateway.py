@@ -27,6 +27,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -365,7 +366,7 @@ def _normalize_circuit_state(value):
     return "_".join(value.strip().lower().replace("-", " ").replace("_", " ").split())
 
 
-class AgentccGatewayViewSet(ViewSet):
+class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     """
     Stateless proxy to the Go gateway (configured via env vars).
     No DB model — returns a virtual singleton gateway with live health.

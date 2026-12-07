@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -27,7 +28,9 @@ logger = structlog.get_logger(__name__)
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
-class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccGuardrailPolicyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD for reusable guardrail policies. Org-scoped."""
 
     permission_classes = [IsAuthenticated]

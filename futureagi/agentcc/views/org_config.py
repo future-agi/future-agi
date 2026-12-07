@@ -12,6 +12,7 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -35,7 +36,9 @@ logger = structlog.get_logger(__name__)
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
-class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccOrgConfigViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Per-org gateway configuration management. Configs are versioned and immutable."""
 
     permission_classes = [IsAuthenticated]

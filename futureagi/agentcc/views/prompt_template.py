@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.prompt_template import AgentccPromptTemplate
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.prompt_template import (
     AgentccPromptTemplateRenderSerializer,
     AgentccPromptTemplateSerializer,
@@ -18,7 +19,9 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccPromptTemplateViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccPromptTemplateViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Prompt template management with versioning and environment promotion."""
 
     permission_classes = [IsAuthenticated]

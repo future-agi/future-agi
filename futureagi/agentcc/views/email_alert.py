@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.email_alert import AgentccEmailAlert
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.email_alert import (
     AgentccEmailAlertSerializer,
     AgentccEmailAlertTestSerializer,
@@ -17,7 +18,9 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccEmailAlertViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccEmailAlertViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD + test for email alert configurations. Org-scoped."""
 
     permission_classes = [IsAuthenticated]
