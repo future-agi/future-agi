@@ -914,8 +914,19 @@ def read_session_message_filter_values(
     )
     from tracer.services.clickhouse.v2 import trajectory_sql
 
-    if trajectory_sql.require_logical_reads_for(project_id):
+    state = trajectory_sql.trajectory_read_state()
+    if trajectory_sql.require_logical_reads_for(project_id, state):
         query = _logical_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
+    elif state.projects_pointers:
+        # The scope has no item: the stored input is the content, but a
+        # compacted message the gate could not see fails the read (503)
+        # instead of listing its preview.
+        query = _guarded_session_message_values_sql(
             aggregate=aggregate,
             session_join=session_join,
             resolved_session=resolved_session,
@@ -1033,6 +1044,56 @@ def _logical_session_message_values_sql(
         project_sql="project_id = toUUID(%(project_id)s)",
         alias="session_message_rows",
     )
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=text,
+        join=join,
+    )
+
+
+def _guarded_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement for a scope the item gate found without items, while
+    the pointer columns exist (READY or KILLED).
+
+    Each session's message is chosen as in the logical statement and its
+    value is the stored input, as in the dev statement; a chosen message
+    that is compacted all the same (its items not yet visible on this
+    replica, or gone) fails the read with ``LOGICAL_CONTENT_UNAVAILABLE``
+    (``trajectory_sql.inline_scope_guard_text_sql``) instead of listing its
+    preview. A root that is no session's first/last message is not read, so
+    it cannot fail the read.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=trajectory_sql.inline_scope_guard_text_sql(
+            trajectory_sql.INPUT_SIDE, "session_message_rows"
+        ),
+        join="",
+    )
+
+
+def _pointer_session_message_values_sql(
+    *,
+    aggregate: str,
+    session_join: str,
+    resolved_session: str,
+    search_clause: str,
+    text: str,
+    join: str,
+) -> str:
+    """The message statement over rows that carry the pointer columns:
+    ``text`` (over ``session_message_rows``, with ``join``) is the value of
+    each session's chosen message."""
     return f"""
         WITH latest_roots AS (
             SELECT

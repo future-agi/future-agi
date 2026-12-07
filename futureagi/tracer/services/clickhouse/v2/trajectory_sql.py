@@ -56,9 +56,12 @@ Scope gate
     guard (``inline_scope_guard_sql``): a compacted row the gate could not
     see (a project's very first compacted span on a replica that does not
     have its items yet, or items lost outright) fails the statement rather
-    than match its preview. Sorts, session messages and attribute reads have
-    no such guard. Positive answers are cached; a probe error counts as
-    compacted.
+    than match its preview. Session first/last messages read there (the
+    message filter-value picker, the session list's message filters and
+    sorts, the session graph's message filters) carry the same guard on the
+    stored input they aggregate (``inline_scope_guard_text_sql``). Span
+    content sorts and attribute reads have no such guard. Positive answers
+    are cached; a probe error counts as compacted.
 
 Logical lengths
     ``logical_length_sql`` is row-local: the envelope carries ``il`` (the
@@ -677,6 +680,21 @@ def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -
     )
 
 
+def inline_scope_guard_text_sql(side: LogicalSide, alias: str = "") -> str:
+    """The side's stored column (the dev SQL's value) for a scope the gate
+    found without items, failing a row that is compacted all the same with
+    ``LOGICAL_CONTENT_UNAVAILABLE`` instead of returning its preview.
+
+    The value form of ``inline_scope_guard_sql``, for readers that select or
+    aggregate the text itself (session first/last messages). Row-local: only
+    a row whose value the statement computes can fail it."""
+    a = _q(alias)
+    return (
+        f"if(throwIf(NOT {side_is_inline_sql(side, alias)}, "
+        f"'{LOGICAL_CONTENT_UNAVAILABLE}') = 0, {a}{side.column}, '')"
+    )
+
+
 def logical_extra_keys_sql(alias: str = "") -> str:
     """The ``attributes_extra`` keys an inline row would have had.
 
@@ -824,6 +842,7 @@ __all__ = [
     "logical_lengths_readable",
     "logical_text_join_sql",
     "inline_scope_guard_sql",
+    "inline_scope_guard_text_sql",
     "logical_text_predicate",
     "pinned_compacted_scope",
     "refuse_promoted_attribute_sql",

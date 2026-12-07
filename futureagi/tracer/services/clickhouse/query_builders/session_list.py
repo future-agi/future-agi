@@ -1843,7 +1843,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.append("uniqExact(trace_id) AS traces_count")
         if needs_messages:
             latest_metric_columns.append(
-                "argMax(tuple(input), _peerdb_version).1 AS latest_input"
+                f"argMax(tuple({self._message_input_sql()}), _peerdb_version).1"
+                " AS latest_input"
             )
             resolved_metric_columns.append("latest_input AS input")
             session_metric_columns.extend(
@@ -4316,7 +4317,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         resolved_ts = resolved_id_expr("rs.trace_session_id", "ts_remap")
         scan_cols = ["project_id", *self._SESSION_SCAN_COLS]
         if self._needs_message_aggregates():
-            scan_cols.append("input")
+            scan_cols.extend(self._message_scan_columns())
         outer_select = [f"{resolved_ts} AS trace_session_id"] + [
             f"rs.{c} AS {c}" for c in scan_cols if c != "trace_session_id"
         ]
@@ -4547,10 +4548,19 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """
         return self._has_message_filters() or self._has_message_sort()
 
+    def _message_input_sql(self) -> str:
+        """The span value the first/last-message aggregates read."""
+        return "input"
+
+    def _message_scan_columns(self) -> tuple[str, ...]:
+        """The root columns ``_message_input_sql`` reads."""
+        return ("input",)
+
     def _message_aggregate_select(self) -> str:
         if not self._needs_message_aggregates():
             return ""
+        value = self._message_input_sql()
         return (
-            ",\n            argMin(input, start_time) AS first_message,"
-            "\n            argMax(input, start_time) AS last_message"
+            f",\n            argMin({value}, start_time) AS first_message,"
+            f"\n            argMax({value}, start_time) AS last_message"
         )

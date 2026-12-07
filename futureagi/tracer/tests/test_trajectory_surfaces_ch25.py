@@ -457,6 +457,137 @@ def test_session_message_filter_values_hydrated(ch, position, search):
 
 
 # --------------------------------------------------------------------------- #
+# Scope gate misses: a scope the item gate finds without items (replica lag on
+# a project's first compacted span, or items lost) keeps the stored input, and
+# a compacted root a message read evaluates fails the statement with the
+# marker instead of supplying its preview. An inline-only scope reads exactly
+# the dev values through the same guard.
+# --------------------------------------------------------------------------- #
+def _message_text_filter(column="first_message", value="needle-early"):
+    return {
+        "column_id": column,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "contains",
+            "filter_value": value,
+        },
+    }
+
+
+@pytest.mark.parametrize("position", ["first", "last"])
+def test_session_message_picker_fails_on_a_compacted_root_the_gate_missed(
+    ch, position
+):
+    from tracer.services.clickhouse.filter_value_reads import (
+        read_session_message_filter_values,
+    )
+
+    def values(project, state):
+        with (
+            pinned_read_state(state),
+            trajectory_sql.pinned_compacted_scope(False),
+        ):
+            return read_session_message_filter_values(
+                ch.analytics,
+                project_id=project,
+                message_position=position,
+                now=T0 + timedelta(days=1),
+            ).values
+
+    with pytest.raises(trajectory_hydration.TrajectoryHydrationUnavailable) as caught:
+        values(COMPACT, READY)
+    assert caught.value.code == "logical_content_unavailable"
+    dev = values(INLINE, NOT_READY)
+    assert dev
+    assert values(INLINE, READY) == dev
+    assert values(INLINE, KILLED) == dev
+
+
+def _session_list_ids(ch, project, state, *, filters=(), sort_params=()):
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    with (
+        pinned_read_state(state),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        sql, params = SessionListQueryBuilderV2(
+            project_id=project,
+            filters=[_time_filter(), *filters],
+            sort_params=list(sort_params),
+            page_number=0,
+            page_size=25,
+        ).build()
+    rows = ch.analytics.execute_ch_query(sql, params).data
+    return [str(row["session_id"]) for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("filters", "sort_params"),
+    [
+        ((_message_text_filter(),), ()),
+        ((), ({"column_id": "first_message", "direction": "asc"},)),
+    ],
+    ids=["filter", "sort"],
+)
+def test_session_list_message_read_fails_on_a_compacted_root_the_gate_missed(
+    ch, filters, sort_params
+):
+    shape = {"filters": filters, "sort_params": sort_params}
+    with pytest.raises(Exception) as caught:
+        _session_list_ids(ch, COMPACT, READY, **shape)
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None, str(caught.value)[:500]
+    assert typed.code == "logical_content_unavailable"
+    dev = _session_list_ids(ch, INLINE, NOT_READY, **shape)
+    assert S1 in dev
+    assert _session_list_ids(ch, INLINE, READY, **shape) == dev
+
+
+def _graph_session_ids(ch, project, state, item):
+    from tracer.services.clickhouse.exact_graph_reads import (
+        _session_aggregate_source_sql,
+    )
+
+    with (
+        pinned_read_state(state),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        source, params = _session_aggregate_source_sql(
+            project_id=project,
+            filters=[item],
+            start_date=T0 - timedelta(days=1),
+            end_date=T0 + timedelta(days=1),
+            include_trace_ids=False,
+            anchor_by_session_start=True,
+        )
+    bound = {
+        key: tuple(value) if isinstance(value, list) else value
+        for key, value in params.items()
+    }
+    rows = ch.native.execute(
+        f"SELECT toString(session_id) FROM ({source}) ORDER BY session_id", bound
+    )
+    return [row[0] for row in rows]
+
+
+@pytest.mark.parametrize("column", ["first_message", "last_message"])
+def test_session_graph_message_filter_fails_on_a_compacted_root_the_gate_missed(
+    ch, column
+):
+    item = _message_text_filter(column, "e")
+    with pytest.raises(Exception) as caught:
+        _graph_session_ids(ch, COMPACT, READY, item)
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None, str(caught.value)[:500]
+    assert typed.code == "logical_content_unavailable"
+    dev = _graph_session_ids(ch, INLINE, NOT_READY, item)
+    assert S1 in dev
+    assert _graph_session_ids(ch, INLINE, READY, item) == dev
+
+
+# --------------------------------------------------------------------------- #
 # RD-8 (a, d): trace list roots and the first-LLM fallback
 # --------------------------------------------------------------------------- #
 def _root_identity(project, trace, span, seconds, kind):

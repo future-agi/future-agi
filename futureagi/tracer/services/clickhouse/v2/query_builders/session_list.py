@@ -74,18 +74,9 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         ("session_attribute_bool_list", "attrs_bool"),
     )
 
-    def _refuse_logical_messages(self) -> None:
-        """``first_message`` / ``last_message`` aggregate a span's stored
-        ``input``, which is a preview on a compacted side. They have no logical
-        rewrite yet, so a non-emptiness filter or a sort on them refuses while
-        the trajectory store is readable (503) instead of comparing previews.
-        NOT_READY, and a project scope without compacted rows, keep the dev
-        SQL."""
-        from tracer.services.clickhouse.v2 import trajectory_sql
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
+    def _reads_message_content(self) -> bool:
+        """Whether a filter compares, or a sort orders, ``first_message`` /
+        ``last_message`` text (emptiness checks read a preview exactly)."""
         content_ops = {
             (f.get("filter_config") or f.get("filterConfig") or {}).get("filter_op")
             or (f.get("filter_config") or f.get("filterConfig") or {}).get("filterOp")
@@ -96,12 +87,58 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
             (s.get("column_id") or s.get("columnId")) in self.MESSAGE_FILTER_MAP
             for s in self.sort_params
         )
-        if (content_ops or sorted_on_message) and (
+        return bool(content_ops or sorted_on_message)
+
+    def _refuse_logical_messages(self) -> None:
+        """``first_message`` / ``last_message`` aggregate a span's stored
+        ``input``, which is a preview on a compacted side. They have no logical
+        rewrite yet, so a non-emptiness filter or a sort on them refuses while
+        the trajectory store is readable (503) in a project scope that can
+        hold compacted rows, instead of comparing previews. NOT_READY keeps
+        the dev SQL; a scope without compacted rows keeps it too, with the
+        inline-scope guard on the input it aggregates
+        (``_message_input_sql``)."""
+        from tracer.services.clickhouse.v2 import trajectory_sql
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        if self._reads_message_content() and (
             trajectory_sql.require_logical_reads_for(
                 trajectory_sql.builder_project_ids(self)
             )
         ):
             raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
+
+    def _guards_message_input(self) -> bool:
+        """Whether the message aggregates read the stored input under the
+        inline-scope guard: while the pointer columns exist (READY or KILLED)
+        and a filter or sort reads the message text. A compacted scope has
+        refused by then (``_refuse_logical_messages``), so the guard runs in
+        a scope the item gate found without items, where a compacted root it
+        could not see fails the statement (``LOGICAL_CONTENT_UNAVAILABLE``)
+        instead of supplying its preview. Emptiness-only filters keep the dev
+        SQL in every state."""
+        if not self._reads_message_content():
+            return False
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            trajectory_read_state,
+        )
+
+        return trajectory_read_state().projects_pointers
+
+    def _message_input_sql(self) -> str:
+        if not self._guards_message_input():
+            return super()._message_input_sql()
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        return trajectory_sql.inline_scope_guard_text_sql(trajectory_sql.INPUT_SIDE)
+
+    def _message_scan_columns(self) -> tuple[str, ...]:
+        columns = super()._message_scan_columns()
+        if self._guards_message_input():
+            columns += ("payload_encoding", "payload_envelope")
+        return columns
 
     def _has_message_filters(self) -> bool:
         used = super()._has_message_filters()

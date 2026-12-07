@@ -634,15 +634,20 @@ class _CapturingAnalytics:
         return SimpleNamespace(data=[], columns=[])
 
 
-def test_session_message_picker_keeps_the_dev_sql_outside_a_compacted_scope():
+def test_session_message_picker_guards_the_dev_sql_outside_a_compacted_scope():
     from tracer.services.clickhouse.filter_value_reads import (
         read_session_message_filter_values,
     )
 
-    for state, compacted, logical in (
-        (TrajectoryReadState.NOT_READY, True, False),
-        (TrajectoryReadState.READY, False, False),
-        (TrajectoryReadState.READY, True, True),
+    guard = trajectory_sql.inline_scope_guard_text_sql(
+        trajectory_sql.INPUT_SIDE, "session_message_rows"
+    )
+    marker = f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}'"
+    for state, compacted, shape in (
+        (TrajectoryReadState.NOT_READY, True, "dev"),
+        (TrajectoryReadState.READY, False, "guarded"),
+        (TrajectoryReadState.KILLED, False, "guarded"),
+        (TrajectoryReadState.READY, True, "logical"),
     ):
         analytics = _CapturingAnalytics()
         with (
@@ -653,10 +658,15 @@ def test_session_message_picker_keeps_the_dev_sql_outside_a_compacted_scope():
                 analytics, project_id=PROJECT, message_position="first"
             )
         (sql,) = analytics.sql
-        assert ("payload_envelope" in sql) is logical
+        assert ("payload_envelope" in sql) is (shape != "dev")
         assert ("argMax(tuple(input), _version).1 AS latest_input" in sql) is (
-            not logical
+            shape == "dev"
         )
+        assert ("trajectory_items" in sql) is (shape == "logical")
+        # Outside a compacted scope the stored input is the value, guarded on
+        # the chosen message only: a compacted one fails the read.
+        assert (f"SELECT {guard} AS val" in sql) is (shape == "guarded")
+        assert (marker in sql) is (shape != "dev")
     analytics = _CapturingAnalytics()
     with (
         pinned_read_state(TrajectoryReadState.KILLED),

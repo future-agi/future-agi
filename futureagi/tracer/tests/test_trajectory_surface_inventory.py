@@ -117,7 +117,10 @@ READY_HANDLING: dict[str, str] = {
         "latest_filter_predicates"
     ),
     "tracer/services/clickhouse/v2/query_builders/session_list.py": (
-        "message filters and sorts refuse (503); the page hydration selects "
+        "message filters and sorts refuse (503) in a scope that can hold "
+        "compacted rows; in a scope the item gate found without items they "
+        "aggregate the stored input under inline_scope_guard_text_sql, so a "
+        "compacted root fails the statement; the page hydration selects "
         "content refs, so first/last messages are hydrated and a compacted "
         "root's sentinels are replaced by its promoted attribute "
         "(hydrate_session_page_rows); the current-fact source is skipped in a "
@@ -312,9 +315,12 @@ CONTENT_READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/clickhouse/filter_value_reads.py": (
         "session first/last message values read the logical text "
-        "(trajectory_sql.logical_text_join_sql) while pointers are projected and "
-        "fail the read (503) when a compacted message does not rebuild; the "
-        "stored-input statement runs only while NOT_READY"
+        "(trajectory_sql.logical_text_join_sql) in a scope that can hold "
+        "compacted rows and fail the read (503) when a compacted message does "
+        "not rebuild; in a scope the item gate found without items the chosen "
+        "message's stored input carries inline_scope_guard_text_sql, so a "
+        "compacted one fails the read; the unguarded stored-input statement "
+        "runs only while NOT_READY"
     ),
     "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATES_OR_REFUSES,
     "tracer/services/clickhouse/v2/span_reader.py": (
