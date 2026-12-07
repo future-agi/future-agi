@@ -34,14 +34,14 @@ pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 @pytest.fixture
 def protocol_client(user, workspace, monkeypatch):
     @asynccontextmanager
-    async def connect(key_workspace=None, expires_at=None):
+    async def connect(key_workspace=None, expires_at=None, key_user=None):
         credentials = await sync_to_async(OrgApiKey.objects.create)(
             name="MCP transport test",
             api_key=f"mcp-transport-{uuid4().hex}",
             secret_key=uuid4().hex,
             organization=user.organization,
             workspace=key_workspace or workspace,
-            user=user,
+            user=key_user or user,
             type="mcp",
             expires_at=expires_at,
         )

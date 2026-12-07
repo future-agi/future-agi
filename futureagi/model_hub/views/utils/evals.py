@@ -27,6 +27,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_column_types,
     read_evaluation_workspace,
 )
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -186,7 +187,6 @@ def run_eval_func(
             "reference_id": str(template.id),
             "is_futureagi_eval": futureagi_eval,
         }
-        source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         source_config.update({"mappings": mappings, "source": "eval_playground"})
@@ -279,10 +279,21 @@ def run_eval_func(
             source_config.update({"kb_id": str(kb_id)})
         if model:
             source_config.update({"model": str(model)})
-        if config is not None:
-            source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
+        # The caller's keys are copied first, without the run location keys
+        # (trace_id, project_id), which are written by the server on
+        # trace-attached runs that do not go through run_eval_func. The keys
+        # built above are written over them, so a caller key with the same
+        # name (source, reference_id, model, ...) does not replace the value
+        # built here. A caller's dataset_id (the eval dataset column) and
+        # input_tokens (the row's token count and cost) are not recorded:
+        # this function builds neither. Every other caller key is kept. The
+        # version stamp below is also written after the caller's keys. The
+        # caller's dict is not modified.
+        source_config = merge_under_server_fields(
+            source_config, config, server_only_keys=("dataset_id", "input_tokens")
+        )
 
         # Stamp which eval version produced this result so the Usage tab can
         # show it per row. Callers that already resolved a version (e.g. a
