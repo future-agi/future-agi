@@ -2477,6 +2477,7 @@ export const AgentPlaygroundGraphsBulkDeleteBody = zod.object({
  */
 export const AgentPlaygroundGraphsFromTraceCreateBody = zod.object({
   trace_id: zod.string().uuid(),
+  project_id: zod.string().uuid().optional(),
 });
 
 /**
@@ -54625,6 +54626,7 @@ export const SdkApiV1SimulationAnalyticsListResponse = zod.object({
     system_summary: zod.object({}).passthrough(),
     eval_explanation_summary: zod.object({}).passthrough().optional(),
     eval_explanation_summary_status: zod.string().optional(),
+    eval_explanation_summary_requested: zod.boolean().optional(),
   }),
 });
 
@@ -54742,6 +54744,7 @@ export const SdkApiV1SimulationRunsListResponse = zod.object({
     call_results: zod.object({}).passthrough().optional(),
     eval_explanation_summary: zod.object({}).passthrough().optional(),
     eval_explanation_summary_status: zod.string().optional(),
+    eval_explanation_summary_requested: zod.boolean().optional(),
     total_pages: zod.number().optional(),
     current_page: zod.number().optional(),
     count: zod.number().optional(),
@@ -60966,6 +60969,7 @@ export const SimulateApiAgentFixIssuesPlanResponse = zod.object({
     }),
     zod.null(),
   ]),
+  rca_fix: zod.union([zod.string().min(1), zod.null()]),
   fit_warnings: zod.array(
     zod.object({
       code: zod.string().min(1),
@@ -106527,8 +106531,7 @@ export const SimulateTestExecutionsDeleteDeleteParams = zod.object({
 });
 
 /**
- * Fetch the evaluation explanation summary from the database.
-If not present, trigger async calculation and return empty response.
+ * Return the stored summary and its status; write and queue nothing.
  */
 export const SimulateTestExecutionsEvalExplanationSummaryListParams =
   zod.object({
@@ -152183,6 +152186,68 @@ export const TracerUsersGetCodeExampleListResponse = zod.object({
 export const TracerV1HealthListResponse = zod.object({
   status: zod.enum(["healthy"]),
   service: zod.string().min(1),
+});
+
+/**
+ * Prompt and model changes in a window, and which lanes were checked.
+ */
+export const tracerWhyEventsListQueryKindsMax = 200;
+
+export const TracerWhyEventsListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  start: zod.string().datetime({ offset: true }),
+  end: zod.string().datetime({ offset: true }),
+  kinds: zod.string().max(tracerWhyEventsListQueryKindsMax).optional(),
+});
+
+export const tracerWhyEventsListResponseStatusDefault = true;
+
+export const TracerWhyEventsListResponse = zod.object({
+  status: zod.boolean().default(tracerWhyEventsListResponseStatusDefault),
+  result: zod.object({
+    sources: zod.array(
+      zod.object({
+        source: zod.enum([
+          "prompt",
+          "model",
+          "agent",
+          "tool",
+          "kb",
+          "gateway",
+          "eval",
+          "traffic",
+        ]),
+        state: zod.enum(["connected", "not_connected", "unavailable"]),
+        origin: zod.string(),
+      }),
+    ),
+    events: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        kind: zod.enum([
+          "prompt",
+          "model",
+          "agent",
+          "tool",
+          "kb",
+          "gateway",
+          "eval",
+          "traffic",
+        ]),
+        at: zod.string().datetime({ offset: true }),
+        label: zod.string().min(1),
+        ramp: zod.array(
+          zod.object({
+            t: zod.string().datetime({ offset: true }),
+            share: zod.number(),
+          }),
+        ),
+        origin: zod.string().min(1),
+        ref: zod.string(),
+        diff: zod.object({}).passthrough(),
+      }),
+    ),
+  }),
 });
 
 /**

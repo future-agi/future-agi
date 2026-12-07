@@ -1965,6 +1965,7 @@ export interface GraphCreateApi {
 
 export interface TraceToGraphRequestApi {
   trace_id: string;
+  project_id?: string;
 }
 
 export interface TraceToGraphResultApi {
@@ -24385,6 +24386,7 @@ export interface SDKSimulationAnalyticsResultApi {
   system_summary: SDKSimulationAnalyticsResultApiSystemSummary;
   eval_explanation_summary?: SDKSimulationAnalyticsResultApiEvalExplanationSummary;
   eval_explanation_summary_status?: string;
+  eval_explanation_summary_requested?: boolean;
 }
 
 export interface SDKSimulationAnalyticsResponseApi {
@@ -24537,6 +24539,7 @@ export interface SDKSimulationRunsResultApi {
   call_results?: SDKSimulationRunsResultApiCallResults;
   eval_explanation_summary?: SDKSimulationRunsResultApiEvalExplanationSummary;
   eval_explanation_summary_status?: string;
+  eval_explanation_summary_requested?: boolean;
   total_pages?: number;
   current_page?: number;
   count?: number;
@@ -28158,6 +28161,7 @@ export interface AgentFixIssuePlanApi {
   linked_agent: AgentFixIssueLinkedAgentApi | null;
   agent_editable: boolean;
   diagnosis: AgentFixIssueDiagnosisApi | null;
+  rca_fix: string | null;
   fit_warnings: AgentFixIssueFitWarningApi[];
 }
 
@@ -59591,6 +59595,80 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhySourceApiSource =
+  (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
+
+export const WhySourceApiSource = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export type WhySourceApiState =
+  (typeof WhySourceApiState)[keyof typeof WhySourceApiState];
+
+export const WhySourceApiState = {
+  connected: "connected",
+  not_connected: "not_connected",
+  unavailable: "unavailable",
+} as const;
+
+export interface WhySourceApi {
+  source: WhySourceApiSource;
+  state: WhySourceApiState;
+  origin: string;
+}
+
+export type WhyEventApiKind =
+  (typeof WhyEventApiKind)[keyof typeof WhyEventApiKind];
+
+export const WhyEventApiKind = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export interface WhyRampPointApi {
+  t: string;
+  share: number;
+}
+
+export type WhyEventApiDiff = { [key: string]: unknown };
+
+export interface WhyEventApi {
+  /** @minLength 1 */
+  id: string;
+  kind: WhyEventApiKind;
+  at: string;
+  /** @minLength 1 */
+  label: string;
+  ramp: WhyRampPointApi[];
+  /** @minLength 1 */
+  origin: string;
+  ref: string;
+  diff: WhyEventApiDiff;
+}
+
+export interface WhyEventsResultApi {
+  sources: WhySourceApi[];
+  events: WhyEventApi[];
+}
+
+export interface WhyEventsResponseApi {
+  status?: boolean;
+  result: WhyEventsResultApi;
+}
+
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };
 
 export interface AdminCustomPlanResponseApi {
@@ -68465,6 +68543,16 @@ export type TracerUsersListParams = {
    * JSON-encoded list of visible custom user attribute keys. Only these keys (plus keys required by filters) are hydrated.
    */
   attribute_keys?: string;
+};
+
+export type TracerWhyEventsListParams = {
+  project_id: string;
+  start: string;
+  end: string;
+  /**
+   * @maxLength 200
+   */
+  kinds?: string;
 };
 
 export type UsageAdminCustomPlanListParams = {

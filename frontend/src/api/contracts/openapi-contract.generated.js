@@ -5,7 +5,6 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1460,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -3703,6 +3702,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
           500: {
+            $ref: "#/definitions/AgentPlaygroundErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
           default: {
@@ -47971,7 +47973,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            409: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             500: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
+            503: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
             default: {
@@ -60464,6 +60472,67 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/events/": {
+      get: {
+        operationId: "tracer_why_events_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          kinds: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyEventsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/admin/custom-plan/": {
       get: {
         operationId: "usage_admin_custom-plan_list",
@@ -67098,6 +67167,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "linked_agent",
         "agent_editable",
         "diagnosis",
+        "rca_fix",
         "fit_warnings",
       ],
       type: "object",
@@ -67142,6 +67212,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         diagnosis: {
           $ref: "#/definitions/AgentFixIssueDiagnosis",
+        },
+        rca_fix: {
+          title: "Rca fix",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         fit_warnings: {
           type: "array",
@@ -118854,6 +118930,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
       },
     },
     TraceToGraphResponse: {
@@ -122045,6 +122126,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+      },
+    },
+    WhyEventsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyEventsResult",
         },
       },
     },
@@ -156768,6 +156863,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
+        },
       },
     },
     SDKSimulationMetricsResult: {
@@ -156955,6 +157054,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Eval explanation summary status",
           type: "string",
           "x-nullable": true,
+        },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
         },
         total_pages: {
           title: "Total pages",
@@ -170253,6 +170356,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ingested: {
           title: "Ingested",
           type: "integer",
+        },
+      },
+    },
+    WhyEventsResult: {
+      required: ["sources", "events"],
+      type: "object",
+      properties: {
+        sources: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhySource",
+          },
+        },
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyEvent",
+          },
         },
       },
     },
@@ -195463,6 +195584,91 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyEvent: {
+      required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ],
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        ramp: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyRampPoint",
+          },
+          "x-nullable": true,
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          minLength: 1,
+        },
+        ref: {
+          title: "Ref",
+          type: "string",
+        },
+        diff: {
+          title: "Diff",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhySource: {
+      required: ["source", "state", "origin"],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          enum: [
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ],
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["connected", "not_connected", "unavailable"],
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+        },
+      },
+    },
     PromptSettingSpec: {
       required: ["messages"],
       type: "object",
@@ -200429,6 +200635,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minimum: 0,
         },
       },
+    },
+    WhyRampPoint: {
+      required: ["t", "share"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
     },
     PromptSettingMessage: {
       required: ["role", "content"],
