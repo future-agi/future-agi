@@ -67,6 +67,8 @@ from simulate.services.code_archives import (
     stored_commit_archive,
 )
 from simulate.services.harness_credential_probes import (
+    AGENTCC_BASE_ALIASES,
+    AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     OPENAI_BASE_ALIASES,
     configured_base,
@@ -743,6 +745,10 @@ def _platform_simulator_material() -> dict[str, str]:
     Every model and speech call in a hosted run (harness, simulated caller, judge) goes through
     AgentCC on its key, so no vendor's credential is placed in a sandbox. AgentCC relays speech
     for Deepgram and Cartesia only, which is why no other speech provider is accepted.
+
+    The map holds what every hosted sandbox may receive. Platform telephony is per
+    job: a launch adds :func:`sandbox_phone_telephony` for the job it runs only, and
+    only when its steps may place a call.
     """
     settings = simulator_settings()
     model = settings["SIMULATOR_LLM_MODEL"]
@@ -786,15 +792,11 @@ def _platform_simulator_material() -> dict[str, str]:
         "AGENTCC_BASE_URL": agentcc_url.rstrip("/"),
         "AGENTCC_API_KEY": agentcc_key,
     }
-    from simulate.services.phone_telephony import platform_phone_telephony
-
-    values.update(
-        {name: value for name, value in platform_phone_telephony().items() if value}
-    )
+    # Send only the credentials each job needs. The platform's Observe keys are not
+    # among them: a hosted run grades through AgentCC and the platform, so nothing in
+    # it uses them.
     for name in (
-        # Observe account of the guest: platform evals and, on opt-in, the harness's own traces.
-        "FI_API_KEY",
-        "FI_SECRET_KEY",
+        # Where the harness's own traces would go; read only when self-tracing is on.
         "FI_HARNESS_PROJECT",
         # The caller's surroundings. Without these a hosted call is always heard in the clear,
         # whatever the scenario asked for, because the simulator reads them from its environment.
@@ -806,14 +808,10 @@ def _platform_simulator_material() -> dict[str, str]:
         value = str(os.environ.get(name) or "").strip()
         if value:
             values[name] = value
-    # Keys always travel (the evals need them); self-tracing is opt-in, because a
-    # collector of another deployment refuses them on every run.
-    values["HARNESS_OBSERVABILITY"] = (
-        "on"
-        if str(os.environ.get("HARNESS_OBSERVABILITY") or "").strip().lower()
-        in {"1", "on", "true", "yes"}
-        else "off"
-    )
+    # Self-tracing stays off for hosted runs: it would need the Observe keys, which no
+    # sandbox receives. It returns when the collector accepts a credential scoped to one
+    # run. Sent explicitly, so the guest never falls back to a default of its own.
+    values["HARNESS_OBSERVABILITY"] = "off"
     catalogue = _noise_catalogue_setting()
     if catalogue:
         values["ALK_BACKGROUND_NOISE_CATALOG"] = catalogue
@@ -1886,6 +1884,7 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     from django.core.exceptions import ValidationError
 
     from simulate.models import AgentDefinition
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata")
     agent_id = (
@@ -1899,9 +1898,9 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     try:
         # The id may have come from the request, so it must belong to this job's tenant.
         agent = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(job.workspace, job.organization_id),
             id=agent_id,
             organization=job.organization,
-            workspace=job.workspace,
             deleted=False,
         ).first()
     except (ValueError, ValidationError):
@@ -2237,6 +2236,8 @@ _PRIVATE_HOST_PATTERNS = re.compile(
     r"host\.containers\.internal$)"
 )
 _GOOGLE_REGION = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+# Vertex AI multi-region locations are served from their own hosts, not "{location}-aiplatform".
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
 
 
 def _normalize_egress_domains(domains: Iterable[str]) -> set[str]:
@@ -2322,10 +2323,37 @@ def _add_livekit_host(domains: set[str], host: str | None) -> None:
         domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
 
 
+def _runs_hosted_entrypoint(
+    *, own_command: Any, release: Any, validation: bool, reviewed: Any
+) -> bool:
+    """Whether a launch's steps end with the hosted entrypoint: a release run's do, and
+    a build's that is neither a validation nor a reviewed build. An adaptation, a design
+    and a copy (``own_command``) run only their own command."""
+    if own_command is not None:
+        return False
+    return release is not None or (not validation and not reviewed)
+
+
+def _launch_may_place_calls(
+    *, runs_entrypoint: bool, own_command: Any, validation: bool, reads_only: bool
+) -> bool:
+    """Whether a launch's steps may place a call, so its sandbox may need platform
+    telephony. The hosted entrypoint places a run's calls, and a validation that
+    certifies or proves may place some. A validation that only reads its agent, an
+    adaptation, a design, a copy and a reviewed build place none."""
+    return runs_entrypoint or (own_command is None and validation and not reads_only)
+
+
 def _effective_connector(
     payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
 ) -> str:
-    """Resolve ``connector="auto"`` from the credentials present (mirrors the guest)."""
+    """The connector a launch treats the job as: the stored one.
+
+    ``auto`` still resolves to LiveKit from a LiveKit URL, as before. It never
+    resolves to Vapi or Retell from credential names: admission stores those
+    connectors (``resolve_detected_connector``), and a stored ``auto`` job that
+    carries their keys is refused at launch (``_explicit_connector_refusal``).
+    """
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "auto").strip().lower()
     if connector != "auto":
@@ -2336,11 +2364,56 @@ def _effective_connector(
     aliases = {str(name).upper() for name in secrets_map}
     if "LIVEKIT_URL" in aliases or _config_value(config, "livekit_url", "LIVEKIT_URL"):
         return "livekit"
-    if "VAPI_API_KEY" in aliases:
-        return "vapi"
-    if "RETELL_API_KEY" in aliases:
-        return "retell"
     return connector
+
+
+# Voice provider keys a launch once read a connector from, with the provider's name.
+_VOICE_PROVIDER_KEYS = {"VAPI_API_KEY": "Vapi", "RETELL_API_KEY": "Retell"}
+
+
+def _explicit_connector_refusal(
+    payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
+) -> HostedHarnessError | None:
+    """The refusal for a job stored on ``auto`` whose credentials a launch once read
+    as Vapi or Retell; ``None`` for every other job.
+
+    Such a job would get none of the telephony its calls need, so it is refused
+    before any sandbox exists. A LiveKit URL still decides first, as before, and an
+    ``auto`` job without these keys launches as it did.
+    """
+    if _effective_connector(payload, secrets_map) != "auto":
+        return None
+    aliases = {str(name).upper() for name in secrets_map}
+    for alias, provider in _VOICE_PROVIDER_KEYS.items():
+        if alias in aliases:
+            return HostedHarnessError(
+                "explicit_connector_required",
+                f"This agent has {provider} credentials, but its connector is set "
+                f"to automatic, so this run can't place {provider} calls and wasn't "
+                f"started. These agents can't run {provider} calls until an upcoming "
+                "update. Contact support if you need it sooner.",
+                status_code=422,
+                retryable=False,
+            )
+    return None
+
+
+def _provider_egress_inputs(
+    payload: Mapping[str, Any], target_secrets: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """The target credentials provider hosts are derived from.
+
+    A job stored on ``auto`` opens no Vapi or Retell host for a credential's name
+    alone. An explicit connector keeps every host its credentials imply.
+    """
+    agent = payload.get("agent") or {}
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return target_secrets
+    return {
+        name: value
+        for name, value in target_secrets.items()
+        if str(name).upper().removeprefix("SIMULATOR_") not in _VOICE_PROVIDER_KEYS
+    }
 
 
 def _webrtc_egress_cidrs(
@@ -2512,7 +2585,9 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             "SIMULATOR_CLOUD_ML_REGION",
         ):
             region = str(values.get(name) or "").strip().lower()
-            if _GOOGLE_REGION.fullmatch(region):
+            if region in _VERTEX_MULTI_REGION_LOCATIONS:
+                domains.add(f"aiplatform.{region}.rep.googleapis.com")
+            elif _GOOGLE_REGION.fullmatch(region):
                 domains.add(f"{region}-aiplatform.googleapis.com")
     if aliases & {"GEMINI_API_KEY", "GOOGLE_API_KEY"} and (
         not selected_llm_provider
@@ -2552,6 +2627,14 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         domains.add(
             _base_url_host(values, ANTHROPIC_BASE_ALIASES) or "api.anthropic.com"
         )
+    if "AGENTCC_API_KEY" in aliases:
+        base_host = _base_url_host(values, AGENTCC_BASE_ALIASES)
+        if base_host:
+            domains.add(base_host)
+        elif not configured_base(values, AGENTCC_BASE_ALIASES)[0]:
+            # A configured-but-refused base (e.g. self-hosted private URL) must fail
+            # closed rather than falling back to the cloud gateway.
+            domains.add(AGENTCC_DEFAULT_HOST)
     return domains
 
 
@@ -2594,7 +2677,9 @@ def _resolved_egress_domains(
     if callback_host:
         callback_host = _hostname_from_url(callback_host)
     values: list[str] = [domain for domain in base_domains if isinstance(domain, str)]
-    values.extend(_provider_egress_domains(target_secrets))
+    values.extend(
+        _provider_egress_domains(_provider_egress_inputs(payload, target_secrets))
+    )
     values.extend(_provider_egress_domains(simulator_env))
     gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
     if gateway_host:
@@ -2611,12 +2696,9 @@ def _resolved_egress_domains(
             )
             if clip_host:
                 values.append(clip_host)
-    # The guest's Observe host, derived because a customer cannot know their run depends on it.
-    simulator_values = {str(k).upper(): v for k, v in simulator_env.items()}
-    if simulator_values.get("FI_API_KEY") and simulator_values.get("FI_SECRET_KEY"):
-        collector = _hostname_from_url(simulator_values.get("FI_BASE_URL"))
-        if collector:
-            values.append(collector)
+    # No collector host on the harness's account: the simulator material carries no
+    # Observe keys. A customer export adds its own host through its export plan.
+
     # The simulated caller rides the platform LiveKit server whenever the target connector does
     # not supply its own (Vapi/Retell); its signaling and TURN hosts are platform config, never
     # derivable from customer input. LiveKit targets share the customer's server, so skipping
@@ -3001,10 +3083,16 @@ class HostedHarnessGateway:
         )
         # Authoring is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)
+        from simulate.services.phone_telephony import (
+            PLATFORM_DIALER_NAMES,
+            PLATFORM_LIVEKIT_NAMES,
+        )
+
+        # The shared material carries no telephony; authoring never takes any.
         authoring_env = {
             name: value
             for name, value in simulator_env.items()
-            if name not in {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+            if name not in {*PLATFORM_LIVEKIT_NAMES, *PLATFORM_DIALER_NAMES}
         }
 
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
@@ -3310,6 +3398,32 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
+        # before any sandbox exists: no launch reads a connector from key names.
+        connector_error = _explicit_connector_refusal(payload, secrets_map)
+        from simulate.services.phone_telephony import sandbox_phone_telephony
+
+        # What the step list below runs, decided once here so that the telephony sent
+        # and the steps that may use it cannot disagree.
+        proves_only = validation and proving_only(job)
+        reads_only = only_reading and not certify and not proves_only
+        own_command = adaptation or design or customization
+        runs_entrypoint = _runs_hosted_entrypoint(
+            own_command=own_command,
+            release=release,
+            validation=validation,
+            reviewed=reviewed,
+        )
+        if _launch_may_place_calls(
+            runs_entrypoint=runs_entrypoint,
+            own_command=own_command,
+            validation=validation,
+            reads_only=reads_only,
+        ):
+            # Platform telephony only for a job whose simulated caller uses it, and only
+            # when its steps may place a call. Added before the egress list and the job
+            # document are derived from these values.
+            simulator_env.update(sandbox_phone_telephony(payload))
         authoring_target_secrets, _authoring_connector = (
             _provider_import_authoring_material(job, payload)
             if authoring_archive is None
@@ -3468,6 +3582,8 @@ class HostedHarnessGateway:
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
+            if connector_error is not None:
+                raise connector_error
             if assembly_error is not None:
                 raise assembly_error
             if seed_error is not None:
@@ -3744,7 +3860,7 @@ class HostedHarnessGateway:
                         deadline_at=deadline_at,
                     )
                 )
-            elif validation and proving_only(job):
+            elif proves_only:
                 if reads_agent(job):
                     bundle_steps.append(reading)
                 bundle_steps.append(
@@ -3758,7 +3874,7 @@ class HostedHarnessGateway:
                         harness=True,
                     )
                 )
-            elif only_reading:
+            elif reads_only:
                 bundle_steps.append(reading)
             else:
                 source_check = (
@@ -3786,7 +3902,7 @@ class HostedHarnessGateway:
                 steps = [SandboxCommandStep(customization.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
-                steps = [SandboxCommandStep(release.bundle_command), entrypoint]
+                steps = [SandboxCommandStep(release.bundle_command)]
             elif validation:
                 # A validation certifies the pair and runs nothing.
                 steps = bundle_steps
@@ -3814,8 +3930,10 @@ class HostedHarnessGateway:
                 if extend_command:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
-                if not reviewed:
-                    steps.append(entrypoint)
+            # Decided with the telephony above: a release run and a build that is not
+            # reviewed end with the entrypoint.
+            if runs_entrypoint:
+                steps.append(entrypoint)
             command = sandbox.process.execute_session_command(
                 _ENTRYPOINT_SESSION,
                 SandboxCommandRequest(
@@ -6953,6 +7071,27 @@ def resolve_authored_connector(payload: dict[str, Any], body: bytes) -> dict[str
     required = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
     if str(contract.get("modality") or "").lower() == "voice" and required <= aliases:
         agent["connector"] = "livekit"
+        resolved["agent"] = agent
+    return resolved
+
+
+def resolve_detected_connector(
+    payload: dict[str, Any], detected_connectors: Iterable[str]
+) -> dict[str, Any]:
+    """Settle ``auto`` to Vapi or Retell once, at admission, from the source scan.
+
+    Explicit user choices remain authoritative. The connector is stored only when the
+    scan detected that provider and the job carries its complete credential family
+    (``settled_provider_connector``); credential names alone leave ``auto``. Every
+    launch then reads the stored connector and never infers one from names.
+    """
+    from simulate.serializers.harness_job import settled_provider_connector
+
+    resolved = dict(payload)
+    agent = dict(resolved.get("agent") or {})
+    connector = settled_provider_connector(agent, detected_connectors or ())
+    if connector is not None:
+        agent["connector"] = connector
         resolved["agent"] = agent
     return resolved
 

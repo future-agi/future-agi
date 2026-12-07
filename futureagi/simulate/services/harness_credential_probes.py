@@ -43,6 +43,9 @@ TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
+AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
+AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
+AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
 
 
 class BaseUrlRefused(ValueError):
@@ -74,6 +77,10 @@ class ProviderProbe:
     # Statuses that mean "the key is wrong" rather than "the request is wrong".
     rejected_statuses: frozenset[int] = frozenset({401, 403})
     base_aliases: tuple[str, ...] = ()
+    # Asked when the agent's own base answers the first check with a request error rather than a key
+    # error: many provider-compatible endpoints (another vendor's OpenAI-compatible API, a gateway) serve
+    # the calls the agent makes but not the model list. Only a key rejection on this call fails the key.
+    compatible_fallback: Callable[[Mapping[str, str]], ProbeRequest] | None = None
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -90,6 +97,8 @@ class ProbeResult:
     # labelled by it instead of by the opaque ID the user pasted.
     target_name: str = ""
     retryable: bool = False
+    # Not passed because the provider could not tell this key from a bad one, not because it refused it.
+    unverified: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -103,6 +112,8 @@ class ProbeResult:
             result["target_name"] = self.target_name
         if self.retryable:
             result["retryable"] = True
+        if self.unverified:
+            result["unverified"] = True
         return result
 
 
@@ -314,6 +325,16 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "OPENAI_API_KEY",
         ),
         base_aliases=OPENAI_BASE_ALIASES,
+        compatible_fallback=lambda values: ProbeRequest(
+            "POST",
+            _at_base(
+                "https://api.openai.com/v1", "/chat/completions", OPENAI_BASE_ALIASES
+            )(values),
+            {
+                "Authorization": f"Bearer {values['OPENAI_API_KEY'].strip()}",
+                "Content-Type": "application/json",
+            },
+        ),
     ),
     "anthropic": ProviderProbe(
         "Anthropic",
@@ -366,6 +387,19 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "https://api.elevenlabs.io/v1/user", "ELEVENLABS_API_KEY", "xi-api-key"
         ),
     ),
+    "agentcc": ProviderProbe(
+        "Agent Command Center",
+        ("AGENTCC_API_KEY",),
+        _bearer(
+            _at_base(
+                AGENTCC_DEFAULT_BASE_URL,
+                "/v1/models",
+                AGENTCC_BASE_ALIASES,
+            ),
+            "AGENTCC_API_KEY",
+        ),
+        base_aliases=AGENTCC_BASE_ALIASES,
+    ),
 }
 
 
@@ -379,16 +413,24 @@ def _request(
     if not base_name:
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
-        if method not in ("GET", "HEAD"):
-            # Only the headers are forwarded below; a body would be dropped.
-            raise ValueError(f"{method} is not sent to a configured base URL.")
+        headers = dict(kwargs.get("headers") or {})
+        body = None
+        if kwargs.get("json") is not None:
+            # A JSON body goes through the checked connection as bytes; nothing else is a body here.
+            body = json.dumps(kwargs["json"]).encode()
+            headers.setdefault("Content-Type", "application/json")
+        elif method not in ("GET", "HEAD"):
+            raise ValueError(
+                f"{method} without a JSON body is not sent to a configured base URL."
+            )
         return safe_fetch(
             url,
             method=method,
             timeout=timeout,
-            headers=dict(kwargs.get("headers") or {}),
+            headers=headers,
             follow_redirects=False,
             allow_private=private_provider_urls_allowed(),
+            body=body,
         )
     except SsrfBlocked:
         raise BaseUrlRefused(
@@ -397,6 +439,69 @@ def _request(
     except ValueError as exc:
         # The connection itself failed (``safe_fetch`` reports it so).
         raise requests.ConnectionError(str(exc)) from None
+
+
+# A key no provider issues: what a base answers it with is what it answers any key it does not accept.
+INVALID_PROBE_KEY = "fagi-preflight-invalid-key-0000000000"
+
+
+def _fallback_call(
+    spec: ProviderProbe, values: Mapping[str, str], base_name: str
+) -> Any:
+    assert spec.compatible_fallback is not None
+    fallback = spec.compatible_fallback(values)
+    return _request(
+        fallback.method,
+        fallback.url,
+        base_name=base_name,
+        headers=dict(fallback.headers),
+        json={},
+        timeout=PROBE_TIMEOUT_SECONDS,
+        allow_redirects=False,
+    )
+
+
+def _verdict_against_an_invalid_key(
+    provider: str,
+    spec: ProviderProbe,
+    values: Mapping[str, str],
+    base_name: str,
+    named: str,
+    at: str,
+    status: int,
+) -> ProbeResult:
+    """The real key's chat call was refused as a bad request. Passed only when the same call with a key that
+    cannot be valid is refused as a key error; anything else could not tell a good key from a bad one."""
+    invalid = {**values, **dict.fromkeys(spec.aliases, INVALID_PROBE_KEY)}
+    try:
+        control = _fallback_call(spec, invalid, base_name).status_code
+    except Exception as exc:  # noqa: BLE001 - an unanswered control is no proof
+        logger.warning(
+            "credential_probe_control_failed",
+            provider=provider,
+            error=type(exc).__name__,
+        )
+        control = None
+    if control in spec.rejected_statuses:
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
+        )
+    logger.warning(
+        "credential_probe_unverified", provider=provider, status=status, control=control
+    )
+    return ProbeResult(
+        provider,
+        spec.label,
+        spec.aliases,
+        False,
+        f"{spec.label}{at} could not verify {named}: it answers its chat call with HTTP {status} whether or"
+        " not the key is valid; check the key and the base URL",
+        unverified=True,
+    )
 
 
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
@@ -467,6 +572,28 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label} check could not run ({type(exc).__name__}); check {named}",
         )
+    compatible_checked = False
+    fallback_failed: str | None = None
+    first_status = response.status_code
+    if (
+        base_name
+        and spec.compatible_fallback is not None
+        and response.status_code >= 400
+        and response.status_code not in spec.rejected_statuses
+        and not _is_transient_status(response.status_code)
+    ):
+        # The base answered the model list with a request error, not a key error. Ask the call the
+        # agent itself makes; an empty body is enough to learn whether the key is accepted.
+        try:
+            response = _fallback_call(spec, values, base_name)
+            compatible_checked = True
+        except Exception as exc:  # noqa: BLE001 - reported below, never a pass
+            logger.warning(
+                "credential_probe_fallback_failed",
+                provider=provider,
+                error=type(exc).__name__,
+            )
+            fallback_failed = type(exc).__name__
     if 300 <= response.status_code < 400:
         return ProbeResult(
             provider,
@@ -501,6 +628,31 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             base_fault,
             False,
             f"{spec.label}{at} returned HTTP {response.status_code}; try again",
+            retryable=True,
+        )
+    if compatible_checked and response.status_code < 400:
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
+        )
+    if compatible_checked and response.status_code in {400, 422}:
+        # An empty body is refused with a request error whether or not the key is good on some providers.
+        # The same call with a key that cannot be valid tells them apart: only a base that refuses that one
+        # as a key error has said the real key was accepted.
+        return _verdict_against_an_invalid_key(
+            provider, spec, values, base_name, named, at, response.status_code
+        )
+    if fallback_failed is not None:
+        return ProbeResult(
+            provider,
+            spec.label,
+            base_fault,
+            False,
+            f"{spec.label}{at} returned HTTP {first_status} for its model list, and the chat-call check of"
+            f" {named} could not run ({fallback_failed}); check {base_name}",
             retryable=True,
         )
     if response.status_code >= 400:
