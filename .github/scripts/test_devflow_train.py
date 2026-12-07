@@ -176,7 +176,10 @@ def rollup_node(
     checks=None,
     held=None,
     retried_at=None,
+    actor=None,
 ):
+    # Who removed it from the queue: a person unless a test says otherwise.
+    actor = actor or {"__typename": "User", "login": "maria"}
     manifest = {
         "schema": train.SCHEMA,
         "id": f"r{number}",
@@ -210,7 +213,7 @@ def rollup_node(
     node["isInMergeQueue"] = in_queue
     node["timelineItems"] = {
         "nodes": [
-            {"__typename": "RemovedFromMergeQueueEvent", "reason": reason}
+            {"__typename": "RemovedFromMergeQueueEvent", "reason": reason, "actor": actor}
             for _ in range(removals)
         ]
     }
@@ -3132,6 +3135,19 @@ class ReviewFixes(unittest.TestCase):
                 self.assertEqual(labelled, ["repos/o/r/issues/1/labels", "repos/o/r/issues/2/labels"])
         held = pr_node(1, labels=(train.HOLD_LABEL,))
         self.assertEqual(self.plan([held])["batches"], [])
+
+    def test_a_queue_bot_removal_marked_manual_rebuilds_with_no_hold(self):
+        # GitHub's own queue removes entries with reason "manual" too (seen
+        # 7 Dec 2026, actor github-merge-queue); no person took it out.
+        for actor in ({"__typename": "Bot", "login": "github-merge-queue"}, None):
+            with self.subTest(actor=actor):
+                rollup = rollup_node(70, self.MEMBERS, removals=1, reason="manual")
+                rollup["timelineItems"]["nodes"][0]["actor"] = actor
+                out = self.plan([pr_node(1), pr_node(2)], [rollup])
+                act = out["rollup_actions"][0]
+                self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+                self.assertIn("not a person", act["why"])
+                self.assertEqual(sorted(sum(out["batches"], [])), [1, 2], "the members re-batch, no train:hold")
 
     # 3, B14: who approves a rollup
     def test_an_unapproved_or_bot_approved_rollup_waits(self):

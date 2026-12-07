@@ -1125,8 +1125,14 @@ def rollup_action(
         kind = removal_kind(rollup["last_removal_reason"])
         if kind == "conflict":
             return {"action": "rebuild", "drop": []}
-        if kind == "manual":
+        if kind == "manual" and rollup["last_removal_by_person"]:
             return {"action": "release"}
+        if kind == "manual":
+            return {
+                "action": "rebuild",
+                "drop": [],
+                "why": f"the queue removed it ({rollup['last_removal_reason']}), not a person",
+            }
     signal = red_signal(rollup, now)
     held = manifest.get("held")
     if paused and (signal or held):
@@ -1217,6 +1223,10 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         "rollup_state": rollup_state(node),
         "removals": len(removals),
         "last_removal_reason": removals[-1].get("reason") if removals else None,
+        # GitHub's own queue also removes entries with reason "manual"
+        # (github-merge-queue, a Bot): only a person's removal releases.
+        "last_removal_by_person": bool(removals)
+        and ((removals[-1].get("actor") or {}).get("__typename") == "User"),
         "manifest": manifest,
     }
 
@@ -1410,7 +1420,7 @@ PR_FIELDS = """
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   comments(last: 50) { nodes { databaseId body author { __typename login } } }
   timelineItems(last: 20, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-    nodes { __typename ... on RemovedFromMergeQueueEvent { reason createdAt } }
+    nodes { __typename ... on RemovedFromMergeQueueEvent { reason createdAt actor { __typename login } } }
   }
 """
 
