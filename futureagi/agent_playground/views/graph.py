@@ -461,10 +461,11 @@ class GraphViewSet(ModelViewSet):
                     or 0
                 )
 
-                version = GraphVersion.no_workspace_objects.create(
+                # Content creation takes the prompt locks before inserting the version.
+                version = GraphVersion(
                     graph=graph,
                     version_number=max_version + 1,
-                    status=GraphVersionStatus.DRAFT,  # Always DRAFT; promotion handled by update_version_content
+                    status=GraphVersionStatus.DRAFT,
                     commit_message=serializer.validated_data.get("commit_message"),
                 )
 
@@ -492,6 +493,8 @@ class GraphViewSet(ModelViewSet):
                         organization=request.organization,
                         workspace=request.workspace,
                     )
+                else:
+                    version.save(force_insert=True)
 
             # Refresh and return
             version.refresh_from_db()
