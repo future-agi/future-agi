@@ -125,14 +125,19 @@ class _Checkpoint:
         self.seen = []
         # The one-token check before the first boot: an HTTP status, or an exception class.
         self.preflight = 200
+        self.preflight_headers = {}
         self.preflights = 0
 
     def post(self, url, json=None, headers=None, **kwargs):
         if (json or {}).get("max_tokens") == 1:
             self.preflights += 1
+            # The check reads the status only: streamed, and no body to read.
+            assert kwargs.get("stream") is True
             if isinstance(self.preflight, type) and issubclass(self.preflight, Exception):
                 raise self.preflight("checkpoint down")
-            return SimpleNamespace(status_code=self.preflight, close=lambda: None)
+            return SimpleNamespace(
+                status_code=self.preflight, headers=self.preflight_headers, close=lambda: None
+            )
         self.seen.append({"url": url, "body": json, "headers": headers, **kwargs})
         step = self.script.pop(0) if self.script else {"content": None}
         if isinstance(step, type) and issubclass(step, Exception):
@@ -790,6 +795,31 @@ def test_a_down_checkpoint_fails_the_evaluation_before_any_sandbox_boots(
     assert not RlSession.no_workspace_objects.filter(
         test_evaluation=evaluation
     ).exclude(boot_started_at=None).exists()
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "seconds"), [({"Retry-After": "60"}, 60), ({}, 30), ({"Retry-After": "9999"}, 300)]
+)
+def test_a_rate_limited_checkpoint_waits_instead_of_failing_the_evaluation(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch, retry_after, seconds
+):
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    checkpoint.preflight = 429
+    checkpoint.preflight_headers = retry_after
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    before = timezone.now()
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    evaluation.refresh_from_db()
+    # Back to pending with no attempt spent, until the checkpoint's own Retry-After.
+    assert (trial.state, trial.attempts, trial.session_id) == ("pending", 0, None)
+    assert abs((trial.not_before - before).total_seconds() - seconds) < 5
+    assert evaluation.state == "running" and not evaluation.stop_reason
+    assert checkpoint.preflights == 2
+    assert provider.server is None
 
 
 def test_a_checkpoint_that_answers_the_check_is_played_and_checked_only_until_a_grade(
