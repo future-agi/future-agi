@@ -10,7 +10,6 @@ data it is given.
 
 import re
 import string
-
 from _string import formatter_field_name_split
 
 _LONG_NUMBER = re.compile(r"\d{4,}")
