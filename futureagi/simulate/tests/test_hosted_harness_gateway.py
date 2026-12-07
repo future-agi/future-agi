@@ -84,6 +84,7 @@ from simulate.services.hosted_harness_gateway import (
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
     attach_platform_simulator_secret_refs,
+    detect_source_api_key_reads,
     detect_source_api_keys,
     detect_source_connectors,
     detect_source_credentials,
@@ -1410,48 +1411,102 @@ def test_source_scan_does_not_require_adc_for_google_sdk_or_api_key_mode():
 
 
 def test_source_scan_lists_the_api_keys_the_code_reads():
-    names = detect_source_api_keys(
-        _source_tarball(
-            {
-                "agent.py": (
-                    '"""Swap to Claude: os.getenv("ANTHROPIC_API_KEY")."""\n'
-                    "import os\n"
-                    "# To use Claude instead, set ANTHROPIC_API_KEY.\n"
-                    "# c = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n"
-                    "client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])  # not os.getenv('XAI_API_KEY')\n"
-                    "register(api_key=os.getenv('FI_API_KEY'))\n"
-                    "port = os.environ['PORT']\n"
-                    "\n"
-                    "def build():\n"
-                    '    """Or os.environ.get(\'MISTRAL_API_KEY\')."""\n'
-                    "    return os.environ.get('TOGETHER_API_KEY')\n"
-                ),
-                "settings.py": (
-                    'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
-                ),
-                "server.ts": (
-                    "// const claude = process.env.ANTHROPIC_API_KEY;\n"
-                    "/* const mistral = process.env['MISTRAL_API_KEY']; */\n"
-                    'const url = "https://api.example.com/v1";\n'
-                    "const tts = process.env.CARTESIA_API_KEY;\n"
-                    'const stt = process.env["DEEPGRAM_API_KEY"];\n'
-                ),
-                ".env.example": "GEMINI_API_KEY=\nFI_SECRET_KEY=\n",
-                "README.md": "Set MISTRAL_API_KEY to use Mistral.\n",
-                "node_modules/sdk/index.js": "process.env.COHERE_API_KEY",
-            }
-        )
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                '"""Swap to Claude: os.getenv("ANTHROPIC_API_KEY")."""\n'
+                "import os\n"
+                "# To use Claude instead, set ANTHROPIC_API_KEY.\n"
+                "# c = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n"
+                "client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])  # not os.getenv('XAI_API_KEY')\n"
+                "register(api_key=os.getenv('FI_API_KEY'))\n"
+                "port = os.environ['PORT']\n"
+                "\n"
+                "def build():\n"
+                '    """Or os.environ.get(\'MISTRAL_API_KEY\')."""\n'
+                "    return os.environ.get('TOGETHER_API_KEY')\n"
+            ),
+            "settings.py": (
+                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+            ),
+            "server.ts": (
+                "// const claude = process.env.ANTHROPIC_API_KEY;\n"
+                "/* const mistral = process.env['MISTRAL_API_KEY']; */\n"
+                'const url = "https://api.example.com/v1";\n'
+                "const tts = process.env.CARTESIA_API_KEY;\n"
+                'const stt = process.env["DEEPGRAM_API_KEY"];\n'
+            ),
+            ".env.example": "GEMINI_API_KEY=\nFI_SECRET_KEY=\n",
+            "README.md": "Set MISTRAL_API_KEY to use Mistral.\n",
+            "node_modules/sdk/index.js": "process.env.COHERE_API_KEY",
+        }
     )
+    names = detect_source_api_keys(archive)
 
+    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
-        "FI_API_KEY",
-        "GROQ_API_KEY",
         "OPENAI_API_KEY",
-        "TOGETHER_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
+    # They are optional instead; comments and docstrings still don't count.
+    assert detect_source_api_key_reads(archive)[1] == [
+        "FI_API_KEY",
+        "GROQ_API_KEY",
+        "TOGETHER_API_KEY",
+    ]
+
+
+_LIVEKIT_GOOGLE_AGENT = (
+    "import os\n"
+    "from livekit.agents import AgentSession\n"
+    "from livekit.plugins import google\n"
+    "# A dead fallback: Vertex is used whenever it is configured.\n"
+    'GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")\n'
+    "llm = google.LLM({llm})\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("llm", "adc"),
+    [
+        ('model="gemini-2.0-flash", api_key=GEMINI_API_KEY', []),
+        (
+            'model="gemini-2.0-flash", vertexai=True',
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        ),
+    ],
+)
+def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
+    archive = _source_tarball(
+        {
+            "agent.py": _LIVEKIT_GOOGLE_AGENT.format(llm=llm),
+            ".env.example": (
+                "LIVEKIT_URL=\n"
+                "# For Vertex instead of an API key:\n"
+                "# GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json\n"
+            ),
+            "requirements.txt": "livekit-agents[google]~=1.0  # GOOGLE_APPLICATION_CREDENTIALS\n",
+        }
+    )
+
+    connectors, required_files, _scanned = detect_source_credentials(archive)
+
+    assert connectors == ["livekit"]
+    assert required_files == adc
+    assert detect_source_api_keys(archive) == []
+
+
+def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
+    for files in (
+        {"agent.py": "import google.auth\ncredentials, _ = google.auth.default()\n"},
+        {".env.example": "GOOGLE_APPLICATION_CREDENTIALS=\n"},
+    ):
+        _connectors, required_files, _scanned = detect_source_credentials(
+            _source_tarball(files)
+        )
+        assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], files
 
 
 def test_source_scan_reads_api_keys_only_within_the_agents_reach():
