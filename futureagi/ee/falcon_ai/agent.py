@@ -17,6 +17,7 @@ from ee.falcon_ai.modes import (
     load_tools_for_mode,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
 from tfc.middleware.workspace_context import workspace_context
 
@@ -79,27 +80,13 @@ class AgentLoop:
         """Attach precontent and case media to the last user message; text-only stays a string so per-message truncation still applies."""
         if not (file_images or precontent_blocks):
             return
-        text_only = bool(precontent_blocks) and all(
-            isinstance(b, dict)
-            and b.get("type") == "text"
-            and isinstance(b.get("text"), str)
-            for b in (precontent_blocks or [])
-        )
         for i in range(len(messages) - 1, -1, -1):
             msg = messages[i]
             if msg.get("role") != "user" or not isinstance(msg.get("content"), str):
                 continue
-            if not file_images and text_only:
-                gt_text = "\n\n".join(b["text"] for b in precontent_blocks)
-                msg["content"] = gt_text + "\n\n" + msg["content"]
-            else:
-                parts: list = []
-                if precontent_blocks:
-                    parts.extend(precontent_blocks)
-                parts.append({"type": "text", "text": msg["content"]})
-                if file_images:
-                    parts.extend(file_images)
-                msg["content"] = parts
+            msg["content"] = join_user_content(
+                msg["content"], precontent_blocks, file_images
+            )
             return
 
     def _tools_as_openai_format(self):
@@ -182,10 +169,15 @@ class AgentLoop:
         system_prompt_override=None,
         tools_override=None,
         raise_on_stream_error: bool = False,
+        one_time_callback=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
+            one_time_callback: If provided, receives a tool's ``one_time_display``
+                as a ``tool_call_result`` event for the live client only. That
+                text is never added to model input, ``send_callback`` events or
+                the returned tool call log. Without it the text is dropped.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
@@ -626,6 +618,9 @@ class AgentLoop:
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
                             True,
                         )
+                    exec_info["one_time_display"] = getattr(
+                        result, "one_time_display", None
+                    )
                     return (
                         result.content if result else "No result",
                         result.is_error if result else True,
@@ -681,6 +676,26 @@ class AgentLoop:
                         },
                     }
                 )
+
+                # One-time text (e.g. a new credential) replaces the result
+                # shown for this call on the live client only. It never joins
+                # the model messages, the replayable events or the saved log.
+                one_time_display = exec_info.get("one_time_display")
+                if one_time_display and not is_error and one_time_callback:
+                    await one_time_callback(
+                        {
+                            "type": "tool_call_result",
+                            "data": {
+                                "message_id": assistant_message_id,
+                                "call_id": exec_info["call_id"],
+                                "tool_name": exec_info["tool_name"],
+                                "status": "completed",
+                                "result_summary": result_summary,
+                                "result_full": one_time_display,
+                                "step": exec_info["step"],
+                            },
+                        }
+                    )
 
                 all_tool_calls_log.append(
                     {

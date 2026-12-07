@@ -167,7 +167,13 @@ export function EpochRowMenu({ fix }: { fix: AgentFixRunApi }) {
 
 // The design's ⋯ on the epoch page (EpochMoreMenu): everything that is not the
 // page's one primary. An action that does not apply is disabled, not hidden.
-export default function EpochMoreMenu({ fix }: { fix: AgentFixRunDetailApi }) {
+export default function EpochMoreMenu({
+  fix,
+  onOpenLogs,
+}: {
+  fix: AgentFixRunDetailApi;
+  onOpenLogs?: () => void;
+}) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const winner = isReadyToShip(fix) ? winnerOf(fix) : null;
   const close = () => setAnchor(null);
@@ -213,6 +219,20 @@ export default function EpochMoreMenu({ fix }: { fix: AgentFixRunDetailApi }) {
   };
 
   const items = [
+    ...(onOpenLogs
+      ? [
+          {
+            label: "Logs",
+            hint: "What the engine did in its sandbox.",
+            icon: "solar:document-text-linear",
+            onClick: () => {
+              close();
+              onOpenLogs();
+            },
+            disabled: false,
+          },
+        ]
+      : []),
     ...(codingAgent
       ? [
           {

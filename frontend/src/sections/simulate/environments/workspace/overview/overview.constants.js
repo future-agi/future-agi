@@ -23,6 +23,10 @@ export const OVERVIEW_COPY = {
     direction: "Direction",
     source: "Source",
     mode: "Mode",
+    imageDigest: "Image digest",
+    inspected: "Inspected",
+    runtime: "Runtime",
+    reinspectImage: "Re-inspect image",
   },
   capabilities: "Capabilities",
   world: "The world",
@@ -145,6 +149,8 @@ export const AGENT_SUMMARY_COPY = {
   copied: "Copied to clipboard",
   copyFailed: "Couldn't copy the prompt",
   connect: "Connect agent",
+  tracingNudge:
+    "Link a tracing project on the agent's page to see its traces with each run.",
 };
 
 // The environment shape Overview reads. Local PropTypes.shape (Phase-2 owns the
@@ -193,6 +199,12 @@ export const ENV_SHAPE = PropTypes.shape({
         note: PropTypes.string,
       }),
     ),
+  }),
+  containerImage: PropTypes.shape({
+    imageRef: PropTypes.string,
+    digest: PropTypes.string,
+    runtime: PropTypes.string,
+    inspectedAt: PropTypes.string,
   }),
   benchmarkRelease: PropTypes.object,
   upstreamUpdate: PropTypes.object,
@@ -273,7 +285,7 @@ export const CHECKLIST_COPY = {
   title: "Next steps",
   subtitle: (done, total) =>
     `${done} of ${total} complete, ${total - done} left to run your first simulation`,
-  connectSubtitle: "Connect the agent this environment tests to run it",
+  connectSubtitle: "Connect your agent to start testing.",
   created: {
     title: "Environment created",
     body: (name) => `${name} is set up and ready for configuration.`,
