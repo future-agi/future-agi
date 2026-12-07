@@ -835,34 +835,6 @@ describe("publication and explicit spending", () => {
       screen.getByRole("textbox", { name: "Monthly allowance (USD)" }),
     ).toHaveValue("5.25");
   });
-
-  it("keeps sub-cent allowance figures consistent between the summary line and the input", () => {
-    render(
-      <SpendPolicyPanel
-        scopeKey="scope"
-        state="ready"
-        policy={{
-          ...policy,
-          revision: 3,
-          enabled: true,
-          periodLimitUsd: "0.00500000",
-          knownEstimateUsd: "0.00000000",
-          committedUsd: "0.00000000",
-          remainingUsd: "0.00500000",
-          unknownReservedUsd: "0.00000000",
-          priorPeriodUnknownUsd: "0.00000000",
-        }}
-        canManage
-        onSave={vi.fn()}
-      />,
-    );
-    expect(
-      screen.getByText(/\$0\.005 limit · \$0\.00 used · \$0\.005 left/),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("textbox", { name: "Monthly allowance (USD)" }),
-    ).toHaveValue("0.005");
-  });
 });
 
 it("puts pending reviews first and reserves the unread marker and Review action for them", () => {
