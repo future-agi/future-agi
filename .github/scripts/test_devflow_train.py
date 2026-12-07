@@ -3303,23 +3303,6 @@ class Adoption(unittest.TestCase):
                     raise TimeoutError("The read operation timed out")
                 return {}
 
-        class Reads(FakeGitHub):
-            """still_queued answers in turn: the queued numbers, or an error."""
-
-            def __init__(self, *answers):
-                super().__init__({})
-                self.answers = list(answers)
-
-            def graphql(self, query, **variables):
-                super().graphql(query, **variables)
-                answer = self.answers.pop(0)
-                if isinstance(answer, Exception):
-                    raise answer
-                return {"repository": {
-                    f"pr{n}": {"number": n, "headRefOid": sha(n), "mergeQueueEntry": {"state": "QUEUED"}}
-                    for n in answer
-                }}
-
         both = [120, 119]
         cases = {
             # 119's state after the timeout: still queued, dequeued, unknown.
@@ -3340,6 +3323,16 @@ class Adoption(unittest.TestCase):
                     self.assertEqual(out["adopt"][0]["done"], "rollup #80")
                     self.assertIn("devflow-train:adopted pr=120", str(app.calls))
                     self.assertTrue(out["adopt"][1]["done"].startswith("dequeue not confirmed"))
+
+    def test_an_adoptee_that_left_the_queue_while_building_closes_the_rollup(self):
+        # The queue is read again after the build: #120 left it (or moved)
+        # meanwhile, so nothing is dequeued and the rollup closes.
+        app = FakeGitHub({})
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        train.execute(out, self.spy()("o/r", app, Reads([120, 119], [119]), self.config()), {})
+        self.assertEqual(self.names(app), [])
+        self.assertIn(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}), app.calls)
+        self.assertEqual([a["done"] for a in out["adopt"]], ["left in the queue"] * 2)
 
     def test_give_back_survives_a_network_error(self):
         class Down(FakeGitHub):
@@ -3411,6 +3404,24 @@ class Queued(FakeGitHub):
                 for n in self.numbers
             }
         }
+
+
+class Reads(FakeGitHub):
+    """A reader whose still_queued answers in turn: the QUEUED numbers, or an error."""
+
+    def __init__(self, *answers):
+        super().__init__({})
+        self.answers = list(answers)
+
+    def graphql(self, query, **variables):
+        super().graphql(query, **variables)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return {"repository": {
+            f"pr{n}": {"number": n, "headRefOid": sha(n), "mergeQueueEntry": {"state": "QUEUED"}}
+            for n in answer
+        }}
 
 
 class ReviewFixes(unittest.TestCase):
