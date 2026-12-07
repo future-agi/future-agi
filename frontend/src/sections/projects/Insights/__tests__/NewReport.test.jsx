@@ -82,6 +82,9 @@ import NewReport from "../NewReport";
 
 const PROJECT = "1b9823aa-866c-400e-b60e-d99ae498d72a";
 
+// NewReport's scope debounce (useDebouncedValue(countScope, 350) there).
+const SCOPE_DEBOUNCE_MS = 350;
+
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
 
 const postsTo = (url) =>
@@ -157,6 +160,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -192,25 +196,39 @@ describe("NewReport in the Insights hub", () => {
     );
     // The count shows once: no second "match" total beside it.
     expect(screen.queryByText(/sessions match/)).toBeNull();
+    const filteredSent = () =>
+      postsTo("/tracer/insights/estimate/").some(([, body]) =>
+        isFiltered(body),
+      );
+    // Until the filtered scope is counted, the previous count is not paired
+    // with it: no headline, and the picker keeps its size without "all".
+    const expectNoCount = () => {
+      expect(screen.queryByTestId("report-scope")).toBeNull();
+      expect(screen.getByText("Counting…")).toBeInTheDocument();
+      const picker = screen.getByRole("button", {
+        name: "Sample size: 300 sessions",
+      });
+      expect(picker).toBeEnabled();
+      expect(picker).not.toHaveTextContent("all");
+    };
+    // The scope's debounce runs on these timers, so the pause before the
+    // filtered scope is counted can be checked. A debounce still pending from
+    // the first render is cleared for real, so it cannot fire later.
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+      shouldClearNativeTimers: true,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     fireEvent.click(screen.getByRole("button", { name: "Pick cost over 2" }));
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
-    await waitFor(() =>
-      expect(
-        postsTo("/tracer/insights/estimate/").some(([, body]) =>
-          isFiltered(body),
-        ),
-      ).toBe(true),
-    );
-    // While the filtered scope is counted, the previous count is not paired
-    // with it: no headline, and the picker keeps its size without "all".
-    expect(screen.queryByTestId("report-scope")).toBeNull();
-    expect(screen.getByText("Counting…")).toBeInTheDocument();
-    const picker = screen.getByRole("button", {
-      name: "Sample size: 300 sessions",
+    expect(filteredSent()).toBe(false);
+    expectNoCount();
+    act(() => {
+      vi.advanceTimersByTime(SCOPE_DEBOUNCE_MS);
     });
-    expect(picker).toBeEnabled();
-    expect(picker).not.toHaveTextContent("all");
+    vi.useRealTimers();
+    await waitFor(() => expect(filteredSent()).toBe(true));
+    expectNoCount();
     await act(async () => {
       filtered.resolve();
     });
