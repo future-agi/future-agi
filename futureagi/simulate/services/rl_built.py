@@ -1,0 +1,225 @@
+"""RL path A over an environment built from a user's agent.
+
+A build seals a bundle of the agent's world (managed Postgres, the agent's own tools service) and
+a lock pins the pair of versions it was sealed for. The pair's authoring archive, sealed bundle
+included, is found as a rollback finds it (``versions.sealed_pair``), so path A and the
+environment's own history agree on which lock can be played and on which agent's bundle serves
+it. A trainer's sandbox serves that archive (ALK ``/rl/serve`` with a ``bundle_root``), with the
+source of the agent that sealed it beside it, because the sealed handlers import that source.
+
+A pair with no sealed bundle has nothing to serve, and a compose app has no world a trainer can
+play on: each is refused with a code of its own. A storage outage is a refusal that says so and is
+retryable, never a verdict on the bundle.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import tarfile
+import zlib
+from collections.abc import Mapping
+from typing import Any
+
+import structlog
+from django.core.cache import cache
+from minio.error import S3Error
+
+from simulate.models import HarnessAgentVersionRuntime
+from simulate.models.harness_versioning import HarnessLockedVersion, HashKind
+from simulate.services.harness_versioning import archives, assembly, versions
+from simulate.services.harness_versioning.versions import SEALED_MANIFEST
+from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
+
+_RUNTIME_KIND_CACHE = "rl_built_runtime_kind:v1:"
+_RUNTIME_KIND_SECONDS = 7 * 24 * 60 * 60
+_UNSERVED_CACHE = "rl_built_unserved:v1:"
+_UNSERVED_SECONDS = 7 * 24 * 60 * 60
+_MANIFEST_MAX_BYTES = 8 * 1024 * 1024
+_COMPOSE = "compose"
+# What reading a stored bundle raises when it is not a bundle: a manifest without its fields,
+# or an archive that is not a readable tarball. A missing object and a storage outage are
+# S3Errors and told apart by ``assembly.is_transient``.
+_NOT_A_BUNDLE = (
+    KeyError,
+    TypeError,
+    ValueError,
+    EOFError,
+    zlib.error,
+    tarfile.TarError,
+    gzip.BadGzipFile,
+    HostedHarnessError,
+)
+
+
+def is_built(lock: HarnessLockedVersion) -> bool:
+    """Whether the lock's versions hash their trees: it locks an environment built from an
+    agent, not one started from sealed releases."""
+    return (lock.environment_version.hash_kind, lock.suite_version.hash_kind) == (
+        HashKind.TREE_V1,
+        HashKind.TREE_V1,
+    )
+
+
+def sealed_pair(lock: HarnessLockedVersion) -> Any | None:
+    """The lock pair's archive with a sealed bundle the environment's agent replays, or None."""
+    if not is_built(lock):
+        return None
+    job = lock.environment
+    return versions.sealed_pair(
+        job,
+        (job.payload or {}).get("metadata") or {},
+        lock.environment_version,
+        lock.suite_version,
+    )
+
+
+def _not_a_bundle(exc: Exception) -> bool:
+    if isinstance(exc, S3Error):
+        return not assembly.is_transient(exc)
+    return isinstance(exc, _NOT_A_BUNDLE)
+
+
+def _runtime_kind(key: str) -> str | None:
+    """The runtime kind of the sealed bundle in a stored authoring archive, or None when the
+    archive is gone or is not a bundle. A storage outage raises. An archive never changes
+    under its key, so a kind once read is kept."""
+    cached = cache.get(_RUNTIME_KIND_CACHE + key)
+    if cached is not None:
+        return str(cached)
+    try:
+        manifest = json.loads(
+            archives.stream_members(key, {SEALED_MANIFEST}, _MANIFEST_MAX_BYTES)[
+                SEALED_MANIFEST
+            ]
+        )
+        kind = str(manifest["runtime"]["kind"])
+    except Exception as exc:
+        if not _not_a_bundle(exc):
+            raise
+        logger.warning("rl_built_bundle_unreadable", key=key, exc_info=True)
+        return None
+    cache.set(_RUNTIME_KIND_CACHE + key, kind, _RUNTIME_KIND_SECONDS)
+    return kind
+
+
+def not_built() -> HostedHarnessError:
+    return HostedHarnessError(
+        "environment_not_built",
+        "This environment has no sealed bundle for its locked versions; build it,"
+        " then lock it.",
+        status_code=409,
+    )
+
+
+def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
+    """Why a lock of an authored environment cannot be played, or None when it can. The
+    refusal of a storage outage is ``retryable``: the lock may be fine."""
+    try:
+        pair = sealed_pair(lock)
+        kind = None if pair is None else _runtime_kind(pair.key)
+    except Exception as exc:
+        if not assembly.is_transient(exc):
+            raise
+        logger.warning(
+            "rl_built_bundle_store_unavailable", lock_id=str(lock.id), exc_info=True
+        )
+        return HostedHarnessError(
+            "environment_unavailable",
+            "The environment's bundle could not be read right now; retry.",
+            status_code=503,
+            retryable=True,
+        )
+    if kind is None:
+        return not_built()
+    if kind == _COMPOSE:
+        return HostedHarnessError(
+            "environment_compose_unsupported",
+            "This environment runs as a compose app, which has no world a trainer can play on.",
+            status_code=422,
+        )
+    return None
+
+
+def _agent_runtime(job) -> Any | None:
+    """The facts the environment's default agent runs with."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if not job.agent_version_id:
+        return None
+    return effective_runtime(
+        job,
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=job.agent_version_id
+        ).first(),
+    )
+
+
+def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
+    """What a trainer's sandbox unpacks to serve a built lock, each under its part's name:
+    the pair's authoring archive, and the ``source/``-rooted source of the environment's
+    agent, the one whose sealed bundle the archive holds."""
+    from simulate.services.agent_reading_sandbox import version_source
+    from simulate.services.hosted_harness_gateway import acquire_source_archive
+
+    pair = sealed_pair(lock)
+    if pair is None:
+        raise not_built()
+    job = lock.environment
+    try:
+        authoring = archives.get_archive(pair.key)
+    except S3Error as exc:
+        if assembly.is_transient(exc):
+            raise
+        raise not_built() from exc
+    runtime = _agent_runtime(job)
+    source, _commit = acquire_source_archive(
+        job.organization_id,
+        job.workspace_id,
+        version_source(runtime)
+        if runtime is not None
+        else (job.payload or {}).get("source") or {},
+        label=str(lock.id),
+    )
+    return [("authoring", authoring), ("source", source)]
+
+
+def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
+    """The agent's configured secrets and environment as ``/rl/serve`` takes them, alias to
+    its purpose and value: what a hosted run of the lock's environment resolves for its
+    agent, by the same resolver. Empty when the agent has none."""
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+
+    job = lock.environment
+    refs = ((job.payload or {}).get("agent") or {}).get("secret_refs") or {}
+    return {
+        alias: {"purpose": refs[alias]["purpose"], "value": value}
+        # ALK refuses an empty value, and an agent reads an empty one as unset.
+        for alias, value in PlatformSecretResolver().resolve(job).items()
+        if value
+    }
+
+
+def _unserved_key(lock: HarnessLockedVersion) -> str:
+    """One sandbox's answer holds for the lock and the sealed bundle the agent runs for it:
+    another agent's bundle can serve the same lock after an agent move."""
+    runtime = _agent_runtime(lock.environment)
+    bundle = (
+        ""
+        if runtime is None
+        else assembly.bundle_key(runtime, lock.environment_version, lock.suite_version)
+    )
+    return f"{_UNSERVED_CACHE}{lock.id}:{bundle}"
+
+
+def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, str]) -> None:
+    """Keep which of the lock's scenarios a sandbox said it cannot serve, each with why."""
+    cache.set(_unserved_key(lock), dict(unserved), _UNSERVED_SECONDS)
+
+
+def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
+    """The scenarios a sandbox of this lock and bundle said it cannot serve, with why; empty
+    until a first sandbox has served it."""
+    return cache.get(_unserved_key(lock)) or {}

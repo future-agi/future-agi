@@ -11,6 +11,7 @@ demo/walkthrough.demo.ts	binding browser,request	1	collector + backend via backe
 demo/walkthrough.demo.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	send request.fetch `${E2E.apiUrl}${S}${path}`	1	backendRequestContext
 flows/agents/call-log-eval-columns.spec.ts	factory req=request	1	collector
+flows/agents/iterate-trace-in-playground.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
 flows/alerts/view-trace-scoping.spec.ts	factory req=request	1	collector
 flows/annotations/catalog-score-lifecycle.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	binding page,actor,probe,request	1	backendRequestContext
@@ -129,6 +130,8 @@ flows/sdk-ingestion/eval-structure-scope.spec.ts	send request.get `${E2E.apiUrl}
 flows/settings/api-key-expiry.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/api-key-expiry.spec.ts	send request.get `${E2E.apiUrl}${HEALTH}`	3	reviewed first-hop expression
 flows/settings/api-key-expiry.spec.ts	send request.post `${E2E.collectorUrl}/v1/traces`	3	reviewed first-hop expression
+flows/settings/client-libraries.spec.ts	binding page,actor,probe,request	1	backendRequestContext
+flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_INFO}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
@@ -241,5 +244,11 @@ lib/scope-actors.ts	send req.fetch `${E2E.apiUrl}${path}`	1	reviewed first-hop e
 lib/skill-trace-scenario.ts	binding actor,request	1	backendRequestContext
 scripts/api-client.test.mjs	factory context=request	1	isolated self-test listener
 scripts/api-client.test.mjs	factory raw=request	1	isolated self-test listener
+scripts/journey-check.mjs	factory -=request	2	journey-check comments naming the call; never run
+scripts/journey-check.test.mjs	factory -=browser	8	journey-check test text in strings; never run
+scripts/journey-check.test.mjs	factory -=request	1	journey-check test text in strings; never run
+scripts/journey-check.test.mjs	factory a=request	1	journey-check test text in strings; never run
+scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in strings; never run
+scripts/journey-check.test.mjs	factory context=browser	1	journey-check test text in strings; never run
 stack/check-skills-capabilities.ts	factory req=request	1	ApiClient
 stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API context

@@ -1,0 +1,233 @@
+name: Backend GCE shards
+# The run-name is how the merge group's watchdog, and the runner pool's
+# scaler, bind this run to its parent merge-group run and attempt.
+run-name: Backend GCE shards for run ${{ inputs.parent_run_id }} attempt ${{ inputs.parent_run_attempt }}
+
+# The GCE runner pool leg of one merge group's backend shards. Only the merge
+# queue's "Route backend shards" job starts it (backend-queue-ci.yml), by a
+# workflow_dispatch onto that merge group's own gh-readonly-queue branch, and
+# only while the repository variable BACKEND_QUEUE_RUNNER routes groups.
+#
+# This is the ONLY file that names the trusted shard workflow repository.
+# GitHub resolves a job-level `uses:` whenever it loads a workflow file, even
+# for a skipped job; this file is loaded only when it is dispatched, so Backend
+# CI on pull requests, pushes and unrouted merge groups never resolves that
+# reference. If this run cannot start (for example the pin below is
+# unreachable), the merge group's watchdog sees it end without shards and the
+# group runs every shard on GitHub-hosted runners.
+#
+# relay    waits for the merge group's plan and its GCE watchdog, takes the
+#          group only if its shards fit the pool's free capacity, then copies
+#          the merge group's shard inputs into this run (the trusted workflow
+#          downloads only from its own run and holds no token).
+# backend  the trusted shard workflow at a full commit SHA: the same
+#          "<suite> shard <n>" legs as the hosted shard job. Checks read
+#          "backend / <suite> shard <n>", exactly the hosted names.
+# pickup   decides nothing itself: it follows the merge group's "GCE shards"
+#          watchdog (the one decider, backend-ci.yml), read from the parent
+#          attempt's jobs listing. When the watchdog finished without its
+#          "Shards run on the GCE pool" step (it chose hosted, for example a
+#          shard job had no runner GCE_PICKUP_TIMEOUT_MIN minutes after it was
+#          queued), or the watchdog has not started (or cannot be read) in
+#          time, pickup cancels this run (never the merge-group run); the
+#          merge group runs every shard hosted. While the watchdog runs,
+#          pickup waits for it.
+# merge    after the shards: one artifact holding every shard's
+#          collected-ids record, so the merge group's gce-records job reads
+#          it with two REST calls (one listing, one download) instead of one per
+#          shard (gce_route.FOLLOW_ON_CALLS). The shards' own artifacts stay:
+#          terminal parity reads each with its digest.
+
+on:
+  workflow_dispatch:
+    inputs:
+      parent_run_id:
+        description: The merge group's "Backend merge queue" run ID
+        type: string
+        required: true
+      parent_run_attempt:
+        description: That run's attempt
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    name: relay
+    if: github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/')
+    runs-on: ubuntu-latest
+    # The merge group's plan job has a 12-minute timeout. The wait reads last
+    # at 24 minutes (gce_route.SCHEDULES["relay"]) and its step stops at 27;
+    # the copy, the capacity check and the four hand-overs are bounded by
+    # their own timeouts below: 27 + 5 + 2 + 4 x 5 = 54 minutes, plus the
+    # checkout (test_gce_route.py pins the sum under this timeout). A timeout
+    # only fails the relay: the group runs hosted.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # the merge group's jobs and artifacts, and other GCE runs
+    outputs:
+      go: ${{ steps.relay.outputs.go == 'true' && steps.capacity.outputs.go == 'true' && 'true' || 'false' }}
+      shards: ${{ steps.capacity.outputs.shards }}
+      db_artifact: ${{ steps.capacity.outputs.db_artifact }}
+      db_recipe: ${{ steps.capacity.outputs.db_recipe }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: relay
+        name: Wait for the merge group's plan and its GCE watchdog
+        timeout-minutes: 27
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARENT_RUN_ID: ${{ inputs.parent_run_id }}
+          PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt }}
+        run: python3 -I .github/scripts/gce_route.py relay
+      # One artifact, by name, from one known run (the parent merge group's):
+      # one listing and one download (gce_route.ACTION_CALLS, a documented
+      # bound: the action's own retries are not counted, README "API
+      # budget"). The plan job bundles the shard plan with copies of the lock
+      # wheels, Temporal archive, sharding plan and saved dump of the merge
+      # group's run.
+      - name: Fetch the merge group's shard plan and shard inputs
+        if: steps.relay.outputs.go == 'true'
+        timeout-minutes: 5
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: backend-shard-plan
+          path: ${{ runner.temp }}/shard-plan
+          run-id: ${{ inputs.parent_run_id }}
+          github-token: ${{ github.token }}
+      - id: capacity
+        name: Take the group only if its shards fit the pool's free capacity
+        if: steps.relay.outputs.go == 'true'
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX: ${{ vars.GCE_MAX_CONCURRENT }}
+          PLAN: ${{ runner.temp }}/shard-plan/plan.json
+          PARENT_RUN_ID: ${{ inputs.parent_run_id }}
+          PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt }}
+        run: python3 -I .github/scripts/gce_route.py capacity
+      # The same names and contents in this run, for the trusted workflow.
+      - name: Hand the lock wheels to the shards
+        if: steps.capacity.outputs.go == 'true'
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-lock-wheels
+          path: ${{ runner.temp }}/shard-plan/backend-lock-wheels/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Hand the Temporal archive to the shards
+        if: steps.capacity.outputs.go == 'true'
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: temporal-test-server
+          path: ${{ runner.temp }}/shard-plan/temporal-test-server/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Hand the sharding plan to the shards
+        if: steps.capacity.outputs.go == 'true'
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-durations-plan
+          path: ${{ runner.temp }}/shard-plan/test-durations-plan/
+          # .test_durations is a dotfile (see backend-ci.yml's plan job).
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Hand the saved database dump to the shards
+        if: steps.capacity.outputs.go == 'true' && steps.capacity.outputs.db_artifact != ''
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.capacity.outputs.db_artifact }}
+          path: ${{ runner.temp }}/shard-plan/db/
+          if-no-files-found: error
+          compression-level: 0
+
+  backend:
+    # Named "backend" so the shard checks read "backend / <suite> shard <n>".
+    name: backend
+    needs: relay
+    if: needs.relay.outputs.go == 'true'
+    permissions:
+      contents: read
+    # Pin: the full 40-character commit SHA of backend-shards.yml on the
+    # trusted repository's protected main, the same SHA as the runner group's
+    # selected workflow entry and the scaler's trusted_reusable_sha (README,
+    # "Pin rotation"). test_backend_ci_output.py fails if this is ever a
+    # branch, tag or placeholder; a bad pin would only make a dispatched run
+    # fail to start and send its group to hosted.
+    uses: future-agi/ci-runner-workflows/.github/workflows/backend-shards.yml@ec118c20b0e3497714a2da372694b2e7d5c3d09d
+    with:
+      shards: ${{ needs.relay.outputs.shards }}
+      # Must equal backend-ci.yml's PYTEST_MARKERS (test_backend_ci_output.py pins both).
+      pytest_markers: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker"
+      db_artifact: ${{ needs.relay.outputs.db_artifact }}
+      db_recipe: ${{ needs.relay.outputs.db_recipe }}
+
+  pickup:
+    name: pickup
+    needs: relay
+    if: needs.relay.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    # The script cancels on its own GCE_PICKUP_TIMEOUT_MIN (at most 13) + 20
+    # minutes after it starts only if the watchdog has not started by then;
+    # a running watchdog is waited for, at most 66 minutes in all at the
+    # 13-minute maximum (gce_route.pickup_bounds; its REST call cap covers
+    # that whole wait), then two cancel tries. This is only a backstop
+    # (test_gce_route.py pins it).
+    timeout-minutes: 110
+    permissions:
+      contents: read
+      actions: write # cancel this run only; it is never a merge-group run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Cancel this run unless the merge group's watchdog chose the pool
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARENT_RUN_ID: ${{ inputs.parent_run_id }}
+          PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt }}
+          PICKUP_TIMEOUT_MIN: ${{ vars.GCE_PICKUP_TIMEOUT_MIN }}
+        run: python3 -I .github/scripts/gce_route.py pickup
+
+  merge-records:
+    # gce_route.MERGE_JOB: the merge group's result reader counts this run
+    # as ended only once this job is listed finished. Skipped when the relay
+    # declined the group or the run was cancelled (pickup's fallback). Its
+    # name must not start with "backend / " (the shard checks' prefix).
+    # Its timeout is gce_route.MERGE_JOB_MINUTES (pinned): the result reader
+    # reads MERGE_WAIT_SECONDS (5 minutes) after it first sees every shard
+    # finished, so a merge job that got a runner at once has ended by then.
+    name: merge shard records
+    needs: [relay, backend]
+    if: ${{ !cancelled() && needs.relay.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The artifact service uses the runner's own token; no GITHUB_TOKEN scope.
+    permissions: {}
+    steps:
+      - name: Merge every shard's collected-ids record into one artifact
+        timeout-minutes: 4
+        # The same commit as this repository's actions/upload-artifact pin
+        # (v4.6.2), whose merge sub-action this is.
+        uses: actions/upload-artifact/merge@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # gce_route.MERGED_RECORDS; never "collected-ids-*" (terminal
+          # parity reads those names as shard records).
+          name: gce-shard-records
+          pattern: collected-ids-*
+          # One directory per shard record, named as its artifact: the
+          # layout collection compares.
+          separate-directories: true
+          delete-merged: false
+          retention-days: 3
