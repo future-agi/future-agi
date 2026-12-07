@@ -3293,10 +3293,12 @@ class TestExecutor:
                     "analysis_summary": analysis.analysis_summary,
                 }
 
-                if not call_execution.analysis_data:
-                    call_execution.analysis_data = {}
-                call_execution.analysis_data["branch_analysis"] = response_data
-                call_execution.save(update_fields=["analysis_data"])
+                # An unavailable analysis has no path; do not store it.
+                if analysis.current_path:
+                    if not call_execution.analysis_data:
+                        call_execution.analysis_data = {}
+                    call_execution.analysis_data["branch_analysis"] = response_data
+                    call_execution.save(update_fields=["analysis_data"])
                 logger.info(
                     f"Stored {len(transcript_data)} transcript items for call {call_execution.id}"
                 )

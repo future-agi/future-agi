@@ -6891,6 +6891,12 @@
                             "$ref": "#/definitions/AgentPlaygroundErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -52105,8 +52111,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SkillsContextRevision"
+                            "$ref": "#/definitions/SkillsHubEmptyRequest"
                         }
+                    },
+                    {
+                        "name": "revision",
+                        "in": "query",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 1
                     },
                     {
                         "name": "context_id",
@@ -109687,6 +109700,92 @@
             },
             "parameters": []
         },
+        "/tracer/why/events/": {
+            "get": {
+                "operationId": "tracer_why_events_list",
+                "description": "Prompt and model changes in a window, and which lanes were checked.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "kinds",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyEventsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/usage/admin/custom-plan/": {
             "get": {
                 "operationId": "usage_admin_custom-plan_list",
@@ -121013,6 +121112,11 @@
             "properties": {
                 "trace_id": {
                     "title": "Trace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid"
                 }
@@ -163140,6 +163244,11 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "used_by": {
+                    "title": "Used by",
+                    "type": "integer",
+                    "readOnly": true
                 }
             }
         },
@@ -163396,6 +163505,129 @@
                 }
             }
         },
+        "SkillsHubSkillAttachedAgentSelector": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "SkillsHubSkillAttachedAgent": {
+            "required": [
+                "agent_id",
+                "agent_name",
+                "agent_version_id",
+                "agent_version_number",
+                "source",
+                "observe_project",
+                "selector",
+                "selector_kind",
+                "label",
+                "resolved_version_id",
+                "resolved_version_number",
+                "display",
+                "attached_at"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "agent_version_number": {
+                    "title": "Agent version number",
+                    "type": "integer"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "managed_by_environment": {
+                    "title": "Managed by environment",
+                    "type": "boolean",
+                    "default": false
+                },
+                "observe_project": {
+                    "required": [
+                        "id",
+                        "name"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "name": {
+                            "title": "Name",
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "selector": {
+                    "$ref": "#/definitions/SkillsHubSkillAttachedAgentSelector"
+                },
+                "selector_kind": {
+                    "title": "Selector kind",
+                    "type": "string",
+                    "enum": [
+                        "label",
+                        "version"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "resolved_version_id": {
+                    "title": "Resolved version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "resolved_version_number": {
+                    "title": "Resolved version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "display": {
+                    "title": "Display",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attached_at": {
+                    "title": "Attached at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
         "SkillsHubSkillDetail": {
             "required": [
                 "release_revision",
@@ -163502,6 +163734,11 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "used_by": {
+                    "title": "Used by",
+                    "type": "integer",
+                    "readOnly": true
                 },
                 "source": {
                     "title": "Source",
@@ -163615,6 +163852,13 @@
                 },
                 "permissions": {
                     "$ref": "#/definitions/SkillsHubSkillPermissions"
+                },
+                "agents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubSkillAttachedAgent"
+                    },
+                    "readOnly": true
                 }
             }
         },
@@ -168959,6 +169203,10 @@
                     "maxLength": 2000
                 }
             }
+        },
+        "SkillsHubEmptyRequest": {
+            "type": "object",
+            "properties": {}
         },
         "SkillsContextHeadAcknowledgment": {
             "required": [
@@ -180786,10 +181034,6 @@
                 }
             }
         },
-        "SkillsHubEmptyRequest": {
-            "type": "object",
-            "properties": {}
-        },
         "SkillsHubPublishOptions": {
             "type": "object",
             "properties": {
@@ -181207,6 +181451,11 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 500
+                },
+                "require_note_without_evidence": {
+                    "title": "Require note without evidence",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -185668,6 +185917,95 @@
                 }
             }
         },
+        "AgentEpochModelConstraint": {
+            "required": [
+                "mode",
+                "approved"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "locked",
+                        "approved"
+                    ]
+                },
+                "approved": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    },
+                    "maxItems": 50
+                }
+            }
+        },
+        "AgentEpochConstraints": {
+            "required": [
+                "surfaces",
+                "locked_paths",
+                "model",
+                "budget_credits",
+                "max_minutes",
+                "cost_margin_pct",
+                "reply_latency_margin_pct"
+            ],
+            "type": "object",
+            "properties": {
+                "surfaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "prompt",
+                            "tools",
+                            "settings",
+                            "code"
+                        ]
+                    }
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "model": {
+                    "$ref": "#/definitions/AgentEpochModelConstraint"
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "max_minutes": {
+                    "title": "Max minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "cost_margin_pct": {
+                    "title": "Cost margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                },
+                "reply_latency_margin_pct": {
+                    "title": "Reply latency margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                }
+            }
+        },
         "AgentDefinitionResponse": {
             "type": "object",
             "properties": {
@@ -185925,6 +186263,9 @@
                     "title": "Livekit max concurrency",
                     "type": "string",
                     "readOnly": true
+                },
+                "epoch_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
                 }
             }
         },
@@ -186090,6 +186431,48 @@
                     "x-nullable": true
                 }
             }
+        },
+        "AgentMustPassEnvironment": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 0
+                }
+            }
+        },
+        "AgentMustPassSummary": {
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 0
+                },
+                "environments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentMustPassEnvironment"
+                    },
+                    "readOnly": true
+                }
+            },
+            "x-nullable": true
         },
         "AgentDefinitionDetailResponse": {
             "type": "object",
@@ -186349,6 +186732,9 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "epoch_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
+                },
                 "versions": {
                     "type": "array",
                     "items": {
@@ -186432,6 +186818,9 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "must_pass_summary": {
+                    "$ref": "#/definitions/AgentMustPassSummary"
                 }
             }
         },
@@ -186520,6 +186909,83 @@
                     "minLength": 1
                 }
             }
+        },
+        "AgentEpochModelConstraintPatch": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "locked",
+                        "approved"
+                    ]
+                },
+                "approved": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    },
+                    "maxItems": 50
+                }
+            }
+        },
+        "AgentEpochConstraintsPatch": {
+            "type": "object",
+            "properties": {
+                "surfaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "prompt",
+                            "tools",
+                            "settings",
+                            "code"
+                        ]
+                    }
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "model": {
+                    "$ref": "#/definitions/AgentEpochModelConstraintPatch"
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "max_minutes": {
+                    "title": "Max minutes",
+                    "type": "integer",
+                    "maximum": 1440,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "cost_margin_pct": {
+                    "title": "Cost margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                },
+                "reply_latency_margin_pct": {
+                    "title": "Reply latency margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
         },
         "AgentDefinitionEditRequest": {
             "type": "object",
@@ -186684,6 +187150,9 @@
                     "maximum": 25,
                     "minimum": 1,
                     "x-nullable": true
+                },
+                "epoch_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraintsPatch"
                 }
             }
         },
@@ -187187,6 +187656,95 @@
             },
             "x-nullable": true
         },
+        "AgentVersionSkillSelectorResponse": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                }
+            }
+        },
+        "AgentVersionLibrarySkill": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "skill_name": {
+                    "title": "Skill name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "skill_description": {
+                    "title": "Skill description",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "selector": {
+                    "$ref": "#/definitions/AgentVersionSkillSelectorResponse"
+                },
+                "selector_kind": {
+                    "title": "Selector kind",
+                    "type": "string",
+                    "enum": [
+                        "label",
+                        "version"
+                    ],
+                    "readOnly": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "resolved_version_id": {
+                    "title": "Resolved version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "resolved_version_number": {
+                    "title": "Resolved version number",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "display": {
+                    "title": "Display",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "attached_at": {
+                    "title": "Attached at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                }
+            }
+        },
         "AgentVersionListResponse": {
             "type": "object",
             "properties": {
@@ -187329,6 +187887,13 @@
                 "source": {
                     "$ref": "#/definitions/AgentVersionSource"
                 },
+                "library_skills": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentVersionLibrarySkill"
+                    },
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -187398,6 +187963,39 @@
                 }
             }
         },
+        "AgentVersionSkillSelector": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AgentVersionSkillAttachItem": {
+            "required": [
+                "skill_id",
+                "selector"
+            ],
+            "type": "object",
+            "properties": {
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "selector": {
+                    "$ref": "#/definitions/AgentVersionSkillSelector"
+                }
+            }
+        },
         "AgentVersionChangeRequest": {
             "required": [
                 "kind"
@@ -187412,6 +188010,7 @@
                         "upload",
                         "credentials",
                         "manual",
+                        "skills",
                         "move"
                     ]
                 },
@@ -187472,6 +188071,20 @@
                         "$ref": "#/definitions/SecretReference"
                     },
                     "maxItems": 10
+                },
+                "attach": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentVersionSkillAttachItem"
+                    }
+                },
+                "detach": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200
                 }
             }
         },
@@ -187612,6 +188225,13 @@
                 },
                 "source": {
                     "$ref": "#/definitions/AgentVersionSource"
+                },
+                "library_skills": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentVersionLibrarySkill"
+                    },
+                    "readOnly": true
                 },
                 "origin": {
                     "title": "Origin",
@@ -188068,6 +188688,13 @@
                 },
                 "source": {
                     "$ref": "#/definitions/AgentVersionSource"
+                },
+                "library_skills": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentVersionLibrarySkill"
+                    },
+                    "readOnly": true
                 },
                 "origin": {
                     "title": "Origin",
@@ -192555,6 +193182,14 @@
                         "$ref": "#/definitions/AgentFixLaunchSurface"
                     }
                 },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer"
@@ -192574,6 +193209,9 @@
                 "cost_margin_pct": {
                     "title": "Cost margin pct",
                     "type": "integer"
+                },
+                "agent_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
                 }
             }
         },
@@ -192815,6 +193453,7 @@
                 "linked_agent",
                 "agent_editable",
                 "diagnosis",
+                "rca_fix",
                 "fit_warnings"
             ],
             "type": "object",
@@ -192859,6 +193498,12 @@
                 },
                 "diagnosis": {
                     "$ref": "#/definitions/AgentFixIssueDiagnosis"
+                },
+                "rca_fix": {
+                    "title": "Rca fix",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "fit_warnings": {
                     "type": "array",
@@ -193076,6 +193721,12 @@
             ],
             "type": "object",
             "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
@@ -194466,6 +195117,14 @@
                         ]
                     }
                 },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer"
@@ -194678,6 +195337,9 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "agent_constraints": {
+                    "$ref": "#/definitions/AgentEpochConstraints"
                 },
                 "must_pass_summary": {
                     "$ref": "#/definitions/AgentFixMustPassSummary"
@@ -267231,6 +267893,164 @@
                     "title": "Service",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "WhySource": {
+            "required": [
+                "source",
+                "state",
+                "origin"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "not_connected",
+                        "unavailable"
+                    ]
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string"
+                }
+            }
+        },
+        "WhyRampPoint": {
+            "required": [
+                "t",
+                "share"
+            ],
+            "type": "object",
+            "properties": {
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyEvent": {
+            "required": [
+                "id",
+                "kind",
+                "at",
+                "label",
+                "ramp",
+                "origin",
+                "ref",
+                "diff"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ramp": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyRampPoint"
+                    },
+                    "x-nullable": true
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string"
+                },
+                "diff": {
+                    "title": "Diff",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyEventsResult": {
+            "required": [
+                "sources",
+                "events"
+            ],
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhySource"
+                    }
+                },
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyEvent"
+                    }
+                }
+            }
+        },
+        "WhyEventsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyEventsResult"
                 }
             }
         },

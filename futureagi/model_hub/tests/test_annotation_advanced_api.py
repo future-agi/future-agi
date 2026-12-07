@@ -568,6 +568,139 @@ class TestImportExportAnnotations:
             queue_item=item, annotator=stale
         ).exists()
 
+    def _import_without_workspace(self, user, organization, queue_id, item, payload):
+        """POST annotations/import on a request that carries no workspace,
+        so the view takes its organization-only annotator check."""
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from model_hub.views.annotation_queues import QueueItemViewSet
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        clear_workspace_context()
+        request = APIRequestFactory().post(
+            f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+            payload,
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        request.organization = organization
+        request.workspace = None
+        view = QueueItemViewSet.as_view({"post": "import_annotations"})
+        try:
+            return view(request, queue_id=str(queue_id), pk=str(item.id))
+        finally:
+            clear_workspace_context()
+
+    def test_import_without_workspace_checks_org_membership(
+        self, auth_client, user, organization, workspace
+    ):
+        from accounts.models.organization import Organization
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.roles import OrganizationRoles
+
+        queue_id = _create_queue(auth_client, name="Imp No Workspace")
+        label = _create_label(organization, workspace, name="L-ImpNoWs")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        # Legacy account: ``User.organization`` set, no membership row.
+        legacy = User.objects.create_user(
+            email=f"legacy-annotator-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Legacy Annotator",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        # Active member of a different organization only.
+        other_org = Organization.objects.create(
+            name=f"Other Org {uuid.uuid4().hex[:8]}"
+        )
+        other_org_user = _second_user(other_org)
+        # Active member of this organization with no workspace row: the
+        # organization-only check accepts them.
+        org_member = _second_user(organization)
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            user=org_member
+        ).exists()
+
+        def _payload(annotator):
+            return {
+                "annotator_id": str(annotator.id),
+                "annotations": [{"label_id": str(label.id), "value": "Negative"}],
+            }
+
+        legacy_resp = self._import_without_workspace(
+            user, organization, queue_id, item, _payload(legacy)
+        )
+        other_resp = self._import_without_workspace(
+            user, organization, queue_id, item, _payload(other_org_user)
+        )
+        member_resp = self._import_without_workspace(
+            user, organization, queue_id, item, _payload(org_member)
+        )
+
+        assert legacy_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert other_resp.status_code == status.HTTP_400_BAD_REQUEST
+        # Same body whichever way the annotator fails the check.
+        assert legacy_resp.data == other_resp.data
+        assert "Annotator not found" in str(legacy_resp.data)
+        assert not Score.no_workspace_objects.filter(
+            queue_item=item, annotator__in=[legacy, other_org_user]
+        ).exists()
+
+        assert member_resp.status_code == status.HTTP_200_OK, member_resp.data
+        score = Score.no_workspace_objects.get(
+            queue_item=item, label=label, deleted=False
+        )
+        assert score.annotator_id == org_member.id
+
+    @pytest.mark.parametrize("workspace_row", ["none", "inactive", "other_workspace"])
+    def test_import_with_workspace_requires_active_row_in_that_workspace(
+        self, auth_client, user, organization, workspace, workspace_row
+    ):
+        """With a workspace on the request, an active member of the
+        organization still needs an active row in that workspace."""
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+
+        queue_id = _create_queue(auth_client, name=f"Imp Ws {workspace_row}")
+        label = _create_label(organization, workspace, name=f"L-ImpWs-{workspace_row}")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        if workspace_row == "other_workspace":
+            other_workspace = Workspace.objects.create(
+                name=f"Other Ws {uuid.uuid4().hex[:6]}",
+                organization=organization,
+                is_active=True,
+                created_by=user,
+            )
+            annotator = _second_user(organization, other_workspace)
+        elif workspace_row == "inactive":
+            annotator = _second_user(organization, workspace)
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=annotator, workspace=workspace
+            ).update(is_active=False)
+        else:
+            annotator = _second_user(organization)
+
+        resp = auth_client.post(
+            f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+            {
+                "annotator_id": str(annotator.id),
+                "annotations": [{"label_id": str(label.id), "value": "Negative"}],
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Annotator not found" in str(resp.data)
+        assert not Score.no_workspace_objects.filter(
+            queue_item=item, annotator=annotator
+        ).exists()
+
     def _member_client(self, queue_id, member, role, workspace):
         from conftest import WorkspaceAwareAPIClient
 

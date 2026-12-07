@@ -20,7 +20,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       header: "Name",
       enableSorting: false,
       meta: { flex: 1 },
-      minSize: 210,
+      minSize: 280,
       cell: NameCell,
     },
     {

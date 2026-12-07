@@ -1340,13 +1340,14 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     jobs.report.if,
     "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
   );
-  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed"]);
+  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed", "queue-pool"]);
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
   assert.equal(jobs["e2e-tests"].name, "E2E Tests Pass");
   assert.equal(jobs["e2e-tests"].if, "${{ always() }}");
-  assert.equal(jobs.changes.if, undefined);
+  // Only !cancelled(): queue-pool (the runner choice) is skipped on every run without the opt-in.
+  assert.equal(jobs.changes.if, "${{ !cancelled() }}");
   assert.deepEqual(workflow().on.pull_request.types, [
     "opened",
     "synchronize",
@@ -1743,7 +1744,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   });
   const receipts = workflow().jobs["skills-receipts"];
   assert.equal(receipts.if, "${{ !cancelled() && needs.changes.outputs.any == 'true' }}");
-  assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys"]);
+  assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys", "queue-pool"]);
   const cases = [
     // e2e needed, Skills receipts, passes
     ["true", "success", true],
@@ -1816,6 +1817,26 @@ echo "private-err-$phase" >&2
         `private-out-${step}\nprivate-err-${step}\n`);
     }
   }
+});
+
+test("the Error Feed legs cover 1..N, and each picks its share and keeps its own receipts", () => {
+  const job = workflow().jobs["error-feed"];
+  const legs = job.strategy.matrix.leg;
+  assert.deepEqual(legs, Array.from({ length: legs.length }, (_, i) => i + 1));
+  assert.ok(legs.length > 1);
+  assert.equal(job.strategy["fail-fast"], false);
+  assert.equal(job.env.E2E_ERROR_FEED_LEG, `\${{ matrix.leg }}/${legs.length}`);
+  assert.equal(job.name, `Error Feed E2E (\${{ matrix.leg }}/${legs.length})`);
+  assert.equal(job.env.E2E_ERROR_FEED_ONLY, "1");
+  // error-feed-receipt.test.mjs checks the real specs split into this many legs.
+  const receiptTests = readFileSync(new URL("./error-feed-receipt.test.mjs", import.meta.url), "utf8");
+  assert.match(receiptTests, new RegExp(`^const LEGS = ${legs.length};$`, "m"));
+  const upload = job.steps.find((step) => step.name === "Upload only the case receipt");
+  // Upload names are unique in a run: one per leg and attempt, so a re-run keeps the failed receipt.
+  assert.equal(upload.with.name, "error-feed-${{ github.run_id }}-${{ github.run_attempt }}-leg-${{ matrix.leg }}");
+  assert.equal(upload.with.overwrite, undefined);
+  // Every leg's result, not just one, decides the gate: a matrix job succeeds only when each leg does.
+  assert.equal(workflow().jobs["e2e-tests"].steps[2].env.ERROR_FEED, "${{ needs.error-feed.result }}");
 });
 
 test("the Error Feed gate requires the exact selected outcome", () => {
