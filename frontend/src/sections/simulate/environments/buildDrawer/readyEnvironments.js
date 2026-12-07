@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useHarnessReleases } from "src/api/harness/releases";
+import { normalizeContainerImage } from "src/api/simulate-environments/containerImageWorlds";
 
 /*
   Ready environments: the sealed environment releases this workspace may use, read from
@@ -81,6 +82,7 @@ export function readyEnvironmentFrom(release) {
     suite,
     scenarioCount: suite.scenario_count,
     lock: suite.lock || null,
+    containerImage: normalizeContainerImage(release.container_image),
     popularity: 0,
     release,
   };
