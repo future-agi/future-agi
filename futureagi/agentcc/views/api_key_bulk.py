@@ -20,6 +20,10 @@ class APIKeyBulkView(APIView):
     Returns all active keys with their hashes so the gateway can restore
     its in-memory KeyStore on restart.
 
+    A successful response carries ``complete: true``: ``result`` is every key
+    the gateway should hold, so an empty list means the control plane holds
+    none. An error response never carries it.
+
     Authenticated by admin token (not user JWT).
     """
 
@@ -37,7 +41,11 @@ class APIKeyBulkView(APIView):
     def get(self, request):
         try:
             result = [gateway_key_payload(key) for key in gateway_loadable_keys()]
-            return self._gm.success_response(result)
+            response = self._gm.success_response(result)
+            # Set only once every loadable key is in result: a key that fails
+            # to build raises before this line and the response is an error.
+            response.data["complete"] = True
+            return response
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))
             return self._gm.internal_server_error_response("Internal server error")

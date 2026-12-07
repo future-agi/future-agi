@@ -521,27 +521,19 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // ensuring revoked keys in Django don't persist in the Go gateway forever.
 // Returns the number of keys loaded from the incoming set.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
-	// Guard: refuse to wipe all keys when the control plane returns an
-	// empty set. This protects against transient errors (DB timeout,
-	// partial response) that would otherwise cause a full blackout.
-	if len(keys) == 0 {
-		ks.mu.RLock()
-		hasSynced := false
-		for _, key := range ks.byHash {
-			if key.Source == "sync" {
-				hasSynced = true
-				break
-			}
-		}
-		ks.mu.RUnlock()
-		if hasSynced {
-			slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-			return 0
-		}
-	}
-
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
+
+	// Guard: refuse to wipe all keys when the control plane returns an
+	// empty set. This protects against transient errors (DB timeout,
+	// partial response) that would otherwise cause a full blackout. Only a
+	// synced key that is not revoked counts, and the check runs under the
+	// same lock as the apply. A response that says the set is complete goes
+	// through RemoveSyncedKeys instead.
+	if len(keys) == 0 && ks.hasUnrevokedSyncedLocked() {
+		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
+		return 0
+	}
 
 	// Remove all previously synced keys (not from config).
 	for hash, key := range ks.byHash {
@@ -578,6 +570,42 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	}
 
 	return loaded
+}
+
+// hasUnrevokedSyncedLocked reports whether a control-plane key that is not
+// revoked is in the store. The caller holds ks.mu.
+func (ks *KeyStore) hasUnrevokedSyncedLocked() bool {
+	for _, key := range ks.byHash {
+		if key.Source == "sync" && key.Status != "revoked" {
+			return true
+		}
+	}
+	return false
+}
+
+// RemoveSyncedKeys drops every control-plane key (Source="sync") from both
+// indexes under one lock and keeps config.yaml keys. It is for a sync whose
+// response says the control plane holds no keys at all; an empty set that
+// does not say so goes through SyncFromHashes and its guard. Each index entry
+// is judged by its own Source, so an entry of another source is never removed
+// through a shared hash or ID. Returns the number of keys removed.
+func (ks *KeyStore) RemoveSyncedKeys() int {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	for hash, key := range ks.byHash {
+		if key.Source == "sync" {
+			delete(ks.byHash, hash)
+		}
+	}
+	removed := 0
+	for id, key := range ks.byID {
+		if key.Source == "sync" {
+			delete(ks.byID, id)
+			removed++
+		}
+	}
+	return removed
 }
 
 // idTaken reports whether id already belongs to a different key, and logs it.

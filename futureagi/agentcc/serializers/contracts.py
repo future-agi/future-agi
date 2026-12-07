@@ -548,6 +548,12 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
 class APIKeyBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = APIKeyBulkItemSerializer(many=True)
+    complete = serializers.BooleanField(
+        required=False,
+        help_text="True when result is every key the gateway should hold, so "
+        "an empty result means there are none. A control plane that predates "
+        "this field omits it.",
+    )
 
 
 class OrgConfigBulkItemSerializer(serializers.Serializer):

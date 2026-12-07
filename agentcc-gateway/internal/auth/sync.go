@@ -46,12 +46,15 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		return fmt.Errorf("key sync returned status %d from %s: %s", resp.StatusCode, endpoint, body)
 	}
 
-	// Django response format: {"status": true, "result": [...]}. Fields the
-	// gateway does not know are ignored: refusing them would leave an older
-	// gateway with no synced keys behind a newer control plane.
+	// Django response format: {"status": true, "result": [...], "complete": true}.
+	// complete says result is every key the control plane holds; a control
+	// plane that predates it omits it. Fields the gateway does not know are
+	// ignored: refusing them would leave an older gateway with no synced keys
+	// behind a newer control plane.
 	var envelope struct {
-		Status bool                      `json:"status"`
-		Result []*gatewayadmin.SyncedKey `json:"result"`
+		Status   bool                       `json:"status"`
+		Result   *[]*gatewayadmin.SyncedKey `json:"result"`
+		Complete *bool                      `json:"complete"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&envelope); err != nil {
 		return fmt.Errorf("parsing key sync response: %w", err)
@@ -61,21 +64,49 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		return fmt.Errorf("key sync: status=false")
 	}
 
+	// A null or missing result is not a key set: the store is left as it is.
+	if envelope.Result == nil {
+		slog.Warn("key sync: response has no result list, keeping current keys", "url", endpoint)
+		return nil
+	}
+	result := *envelope.Result
+
 	// A malformed key is left out rather than failing the sync: it could not
 	// authenticate anyway, and every other key would go with it.
-	keys := make([]SyncedKey, 0, len(envelope.Result))
-	for i, k := range envelope.Result {
+	keys := make([]SyncedKey, 0, len(result))
+	rejected := 0
+	for i, k := range result {
 		key, err := SyncedKeyFromContract(k)
 		if err != nil {
 			slog.Warn("key sync: leaving out a malformed key", "index", i, "error", err)
+			rejected++
 			continue
 		}
 		keys = append(keys, key)
 	}
 
+	// Keys were sent but none could be read: that is not an empty key set.
+	if len(keys) == 0 && rejected > 0 {
+		slog.Warn("key sync: every key in the response was malformed, keeping current keys",
+			"keys_received", len(result),
+		)
+		return nil
+	}
+
+	// The control plane says it holds no keys at all: synced keys go, keys
+	// from config.yaml stay.
+	complete := envelope.Complete != nil && *envelope.Complete
+	if complete && len(result) == 0 && rejected == 0 {
+		removed := ks.RemoveSyncedKeys()
+		slog.Info("key sync from control plane completed: control plane holds no keys",
+			"keys_removed", removed,
+		)
+		return nil
+	}
+
 	// No keys is normal until the first one is created, and every periodic
-	// sync sees it. SyncFromHashes warns if it would drop keys synced earlier.
-	if len(envelope.Result) == 0 {
+	// sync sees it. Without complete, SyncFromHashes keeps keys synced earlier.
+	if len(result) == 0 {
 		slog.Debug("key sync: control plane returned empty key set",
 			"url", endpoint,
 		)
@@ -83,7 +114,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 
 	loaded := ks.SyncFromHashes(keys)
 	slog.Info("key sync from control plane completed",
-		"keys_received", len(envelope.Result),
+		"keys_received", len(result),
 		"keys_synced", loaded,
 	)
 	return nil

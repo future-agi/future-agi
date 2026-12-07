@@ -108,5 +108,58 @@ class TestAPIKeyBulkPayload:
 
         for item in body["result"]:
             assert set(item) == set(APIKeyBulkItemSerializer().fields)
+        assert set(body) <= set(APIKeyBulkResponseSerializer().fields)
         response = APIKeyBulkResponseSerializer(data=body)
         assert response.is_valid(), response.errors
+
+
+class TestAPIKeyBulkComplete:
+    """The gateway may drop every synced key only on a complete, empty list."""
+
+    def test_full_list_is_marked_complete(self, admin_client, organization, workspace):
+        _make_key(organization, workspace, "key_complete", "1" * 64, None)
+
+        response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["status"] is True
+        assert body["complete"] is True
+        assert "key_complete" in {item["id"] for item in body["result"]}
+
+    def test_no_keys_is_an_empty_list_marked_complete(self, admin_client, db):
+        assert not AgentccAPIKey.no_workspace_objects.exists()
+
+        response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == []
+        assert body["complete"] is True
+        assert APIKeyBulkResponseSerializer(data=body).is_valid()
+
+    def test_live_key_without_a_hash_is_outside_the_complete_set(
+        self, admin_client, organization, workspace
+    ):
+        # The gateway loads keys by hash only, so a key with no stored hash is
+        # not one it should hold: the list is still complete without it.
+        _make_key(organization, workspace, "key_no_hash", "", None)
+
+        body = admin_client.get("/agentcc/api-keys/bulk/").json()
+
+        assert "key_no_hash" not in {item["id"] for item in body["result"]}
+        assert body["complete"] is True
+
+    def test_failed_export_is_never_marked_complete(
+        self, admin_client, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_unbuildable", "2" * 64, None)
+
+        with patch(
+            "agentcc.views.api_key_bulk.gateway_key_payload",
+            side_effect=RuntimeError("synthetic failure"),
+        ):
+            response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert "complete" not in response.json()
