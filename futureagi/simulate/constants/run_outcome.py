@@ -12,3 +12,13 @@ OUTCOME_STATUSES: tuple[OutcomeStatus, ...] = (
     "failed",
     "no_score",
 )
+
+# A scenario's result over all of its trials (``run_reliability_v3.scenario_result``).
+ScenarioResult = Literal["passed", "flaky", "failed", "running", "not_scored"]
+SCENARIO_RESULTS: tuple[ScenarioResult, ...] = (
+    "passed",
+    "flaky",
+    "failed",
+    "running",
+    "not_scored",
+)

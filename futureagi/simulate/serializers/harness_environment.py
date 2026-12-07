@@ -36,6 +36,9 @@ from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -63,7 +66,10 @@ from simulate.serializers.requests.run_test_evals import (
     EvalConfigUpdateRequestSerializer,
 )
 from simulate.serializers.response.run_test import RunVersionLabelSerializer
-from simulate.serializers.trial_pass import TrialPassFieldsSerializer
+from simulate.serializers.trial_pass import (
+    ScenarioSummaryFieldsSerializer,
+    TrialPassFieldsSerializer,
+)
 from simulate.types import (
     LifecycleState,
     UnprovedNext,
@@ -209,7 +215,9 @@ class RunEnvironmentRefSerializer(serializers.Serializer):
 
 
 class HarnessRunSummarySerializer(
-    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
 ):
     kind = serializers.ChoiceField(choices=(RUN_KIND_ENVIRONMENT, RUN_KIND_SIMULATE))
     test_execution_id = serializers.UUIDField()
@@ -333,6 +341,9 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True, required=False
+    )
     connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 
@@ -1142,8 +1153,11 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
 
     Only the configs that carry a mapping are listed; the rows ingestion
     creates for the harness's own result columns are bound to the run but were
-    never selected. ``runnable`` and ``editable`` are therefore always true
-    here; both are kept so the frontend reads one rule for every eval list.
+    never selected. ``editable`` is therefore always true here. ``runnable`` is
+    false for a saved eval that reads the call recording on an environment whose
+    artifact level keeps none: the row stays listed so it can be removed, and
+    the frontend warns that it cannot run. Both are kept so the frontend reads
+    one rule for every eval list.
     """
 
     id = serializers.UUIDField()
@@ -2269,6 +2283,49 @@ class HarnessLockPreviewSerializer(serializers.Serializer):
     test_target = serializers.IntegerField(allow_null=True)
 
 
+class HarnessSplitBoardTaskSerializer(serializers.Serializer):
+    scenario_id = serializers.UUIDField()
+    key = serializers.CharField()
+    name = serializers.CharField(allow_blank=True)
+    category = serializers.CharField(allow_blank=True)
+    split = serializers.ChoiceField(choices=["train", "test"])
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        # `source` is also an attribute every Field has, so the field is added here, not declared.
+        return {
+            **super().get_fields(),
+            "source": serializers.ChoiceField(
+                choices=["fixed", "chosen", "planned"],
+                help_text=(
+                    "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it;"
+                    " planned: the lock's own pick, still movable."
+                ),
+            ),
+        }
+
+
+class HarnessSplitBoardSerializer(serializers.Serializer):
+    """The default pair's tasks with the split each has or would get at lock."""
+
+    locked_version = serializers.CharField(
+        allow_null=True, help_text="The lock label once this pair is locked."
+    )
+    tasks = HarnessSplitBoardTaskSerializer(many=True)
+    preview = HarnessLockPreviewSerializer()
+
+
+class HarnessChooseSplitSerializer(StrictInputSerializer):
+    scenario_id = serializers.UUIDField()
+    split = serializers.ChoiceField(
+        choices=["train", "test"],
+        allow_null=True,
+        help_text="null gives the task back to the lock's own pick.",
+    )
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+
 class HarnessVersionsSerializer(serializers.Serializer):
     """Every version of an environment's three pieces, newest first."""
 
@@ -2417,6 +2474,16 @@ class HarnessValidationErrorSerializer(serializers.Serializer):
     )
 
 
+class HarnessKeptAsWrittenScenarioSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="Scenario key kept as written.")
+    warning = serializers.CharField(
+        help_text="Warning code explaining why validation kept this scenario as written."
+    )
+    warning_text = serializers.CharField(
+        help_text="Human-readable warning shown before saving the validated version."
+    )
+
+
 class HarnessDraftValidationSerializer(serializers.Serializer):
     """Where the validation of the reviewed changes stands."""
 
@@ -2450,6 +2517,11 @@ class HarnessDraftValidationSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="Scenarios certifying left out of the suite.",
+    )
+    kept_as_written_scenarios = HarnessKeptAsWrittenScenarioSerializer(
+        many=True,
+        required=False,
+        help_text="Scenarios kept as written with a validation warning (such as a judged rule conflict).",
     )
 
 
@@ -3426,12 +3498,9 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
-    # Trials per selected scenario, used to compute the credit estimate.
+    # Trials per selected scenario; also scales the credit estimate.
     trials = serializers.IntegerField(
-        min_value=1,
-        max_value=20,
-        required=False,
-        default=1,
+        min_value=1, max_value=20, default=1, help_text="Trials per scenario."
     )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
@@ -3500,21 +3569,34 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         "scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused.",
     )
     runnable = serializers.BooleanField(
-        help_text="False when every selected scenario needs a blocked tool: the run would be refused."
+        help_text=(
+            "False when every selected scenario is blocked by a production-only tool"
+            " or readiness gate: the run would be refused."
+        )
     )
     blocked_code = serializers.ChoiceField(
-        choices=("production_only",),
+        choices=("production_only", "all_cases_blocked"),
         allow_null=True,
         help_text="Why the run would be refused; null when it is runnable.",
     )
     held_back = serializers.IntegerField(
         min_value=0,
-        help_text="Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+        help_text=(
+            "Selected scenarios held back by blocked tools or readiness when the"
+            " run would be refused; 0 when it runs."
+        ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),
         required=False,
         help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
+    )
+    trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
+    calls = serializers.IntegerField(
+        help_text="The calls the run would make: selected scenarios × trials."
+    )
+    max_executions = serializers.IntegerField(
+        help_text="The most calls one run may make; a larger run is refused."
     )
     # List-rate credit estimate from earlier runs of this environment, or why unavailable.
     cost = HarnessRunCostEstimateSerializer()

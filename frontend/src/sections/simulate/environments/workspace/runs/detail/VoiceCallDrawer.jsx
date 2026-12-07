@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { useCallback, useMemo, useState } from "react";
 import {
   Box,
-  CircularProgress,
   IconButton,
   Stack,
   Typography,
@@ -25,6 +24,7 @@ import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
 import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
 import {
@@ -45,7 +45,7 @@ import { openingTab } from "./participants/stepLink";
 // menu items (Download still works from the payload alone).
 const HIDDEN_VOICE_ACTIONS = ["annotate", "queue", "dataset", "tags"];
 
-// A minimal centred pane for the pre-hydrate / error states. Carries its own
+// A minimal centred pane for the error state. Carries its own
 // close (the outer drawer's only other escape is a backdrop click).
 function StatePane({ children, onClose }) {
   return (
@@ -94,12 +94,15 @@ export default function VoiceCallDrawer({
   trials = null,
   onPickTrial,
   onOpenTrial,
+  openingId = null,
   wide = false,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
     !!task.id,
   );
+  // A trial opened by id shows as loading until it replaces this call.
+  const switching = Boolean(openingId) && openingId !== task.id;
 
   const voiceData = useMemo(
     () =>
@@ -330,14 +333,6 @@ export default function VoiceCallDrawer({
     );
   }
 
-  if (!voiceData) {
-    return (
-      <StatePane onClose={onClose}>
-        <CircularProgress size={22} />
-      </StatePane>
-    );
-  }
-
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {task.outcomeReason || data?.processing_skipped ? (
@@ -352,18 +347,22 @@ export default function VoiceCallDrawer({
       ) : null}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         <VoiceDetailDrawerV2
-          data={voiceData}
+          // Before the detail lands, the drawer draws its own skeleton under this call's header.
+          data={voiceData ?? { id: task.id }}
           onClose={onClose}
           wide={wide}
           headerLeading={
-            <TrialPicker
-              trials={trials}
-              currentId={task.id}
-              onPick={onPickTrial}
-            />
+            <>
+              <TrialPicker
+                trials={trials}
+                currentId={switching ? openingId : task.id}
+                onPick={onPickTrial}
+              />
+              <CallHeadline task={task} />
+            </>
           }
           scenarioId={data?.scenario_id}
-          isLoading={isPending}
+          isLoading={isPending || switching}
           hiddenActionIds={HIDDEN_VOICE_ACTIONS}
           // Checklist and Graph have no data behind them on an environment run yet.
           hidePathTabs
@@ -395,6 +394,7 @@ VoiceCallDrawer.propTypes = {
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,
+  openingId: PropTypes.string,
   onOpenTrial: PropTypes.func,
   // A multi-agent call opens wider, with more room on the left.
   wide: PropTypes.bool,

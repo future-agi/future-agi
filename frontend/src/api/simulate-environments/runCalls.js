@@ -34,6 +34,8 @@ function liveEvalCell(col, data) {
     threshold: 0.5,
     removed: data.removed === true,
     required: data.required === true,
+    // On a scenario row: how many trials passed, failed and were scored.
+    trials: data.trials ?? null,
   };
 }
 
@@ -114,9 +116,12 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    scenario: trialIndex
-      ? `${scenarioName} · Trial ${trialIndex}`
-      : scenarioName,
+    // A scenario row (`rows=scenarios`) stands for every trial, so no trial
+    // number in its name.
+    scenario:
+      trialIndex && !row?.scenario_result
+        ? `${scenarioName} · Trial ${trialIndex}`
+        : scenarioName,
     sourceScenario: scenarioName,
     // The key a re-run sends; null on calls the harness never tagged.
     sourceScenarioKey: row?.source_scenario_key ?? null,
@@ -124,6 +129,17 @@ export function mapCallRow(row, evalColumns = []) {
     outcomeReason: row?.outcome_reason ?? null,
     requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
+    // On a scenario row: the result across its trials, how many passed and
+    // ran, each trial in order, and why it failed. Null on a call row.
+    scenarioResult: row?.scenario_result ?? null,
+    trialsPassed: row?.trials_passed ?? null,
+    trialsRun: row?.trials_run ?? null,
+    trials: (row?.trials ?? []).map((trial) => ({
+      trialIndex: trial.trial_index,
+      callId: trial.call_id,
+      outcome: trial.outcome,
+    })),
+    cause: row?.cause ?? null,
     scenarioDetails: row?.scenario_details ?? null,
     idealOutcome: row?.ideal_outcome ?? null,
     conversationBranch: row?.conversation_branch ?? null,
@@ -239,6 +255,9 @@ export function mapGroupAggregates(group) {
     measured: group?.measured,
     passed: group?.outcomes?.passed ?? 0,
     passRate: group?.pass_rate ?? null,
+    // The group's scenarios by result, over the whole group; null from a
+    // server that only counts calls.
+    scenarioOutcomes: group?.scenario_outcomes ?? null,
     agg: {
       csat: aggregates.csat ?? null,
       turns: aggregates.turns ?? null,
@@ -272,6 +291,155 @@ export function isFilteredCallsQuery(opts) {
 }
 
 /**
+ * The table's filters as the server reads them: the scenario chips' key is
+ * `result` there. Pure.
+ * @param {Object} [filters]
+ */
+export function serverCallFilters(filters = {}) {
+  const { scenario_result: result, ...rest } = filters;
+  return result?.length ? { ...rest, result } : rest;
+}
+
+// The fields a scenario row reads over all of its trials.
+function scenarioScores(scenario, trials, calls) {
+  const trialRows = trials
+    .map((trial) => calls.get(trial.call_execution_id))
+    .filter(Boolean);
+  const causeTrial =
+    trials.find((trial) => trial.outcome === "failed") ??
+    trials.find((trial) => trial.outcome !== "passed");
+  return {
+    // Null from a server that predates scenario scores: no trial's stands in.
+    csat: scenario.csat ?? null,
+    csat_status: scenario.csat_status ?? null,
+    csat_reason: null,
+    csat_scored: scenario.csat_scored ?? null,
+    evaluations: (scenario.evaluations ?? []).map(scenarioEvaluation),
+    eval_metrics: {},
+    scoring_status: trialRows.some((row) => row.scoring_status === "pending")
+      ? "pending"
+      : trialRows[0]?.scoring_status ?? null,
+    required_evals_failed: [
+      ...new Set(trialRows.flatMap((row) => row.required_evals_failed ?? [])),
+    ],
+    sub_goal_results: scenarioSubGoals(trialRows),
+    failure_domain: causeTrial
+      ? calls.get(causeTrial.call_execution_id)?.failure_domain ?? null
+      : null,
+  };
+}
+
+// A choice tally as a cell label: the one choice, or each with its trials.
+function choiceLabel(values) {
+  const entries = Object.entries(values ?? {}).sort(([, a], [, b]) => b - a);
+  if (!entries.length) return null;
+  if (entries.length === 1) return entries[0][0];
+  return entries.map(([choice, n]) => `${choice} (${n})`).join(", ");
+}
+
+/**
+ * A scenario's eval, over its trials, as a live `evaluations[]` entry: failed
+ * when any scored trial failed it, passed when every judged one passed, no
+ * verdict for an eval without pass or fail. Pure.
+ * @param {Object} evaluation  A `scenarios[].evaluations[]` entry.
+ */
+export function scenarioEvaluation(evaluation) {
+  const judged = (evaluation.passed ?? 0) + (evaluation.failed ?? 0);
+  return {
+    id: evaluation.id,
+    name: evaluation.name,
+    type: evaluation.type,
+    required: evaluation.required,
+    status: evaluation.status,
+    score: evaluation.score_mean ?? null,
+    passed: judged ? evaluation.failed === 0 : null,
+    value: choiceLabel(evaluation.values),
+    reason: "",
+    trials: {
+      passed: evaluation.passed ?? 0,
+      failed: evaluation.failed ?? 0,
+      scored: evaluation.scored ?? 0,
+      total: evaluation.total ?? 0,
+    },
+  };
+}
+
+// Each sub-goal over the trials: failed if any trial failed it, passed if all
+// that judged it passed.
+function scenarioSubGoals(trialRows) {
+  const byName = new Map();
+  trialRows.forEach((row) =>
+    (row.sub_goal_results ?? []).forEach((goal) => {
+      const seen = byName.get(goal.name);
+      if (!seen) {
+        byName.set(goal.name, { ...goal });
+      } else if (goal.passed === false) {
+        seen.passed = false;
+      } else if (seen.passed == null && goal.passed === true) {
+        seen.passed = true;
+      }
+    }),
+  );
+  return [...byName.values()];
+}
+
+/**
+ * A `rows=scenarios` response in the shape the table reads: `results` holds
+ * one row per scenario (its first trial's call, id included) with the
+ * scenario's fields, groups list those rows, and the chips read the counts.
+ * A scenario row's CSAT, evals, sub-goals and scoring read all of its trials,
+ * never only the first. Any other response passes through. Pure.
+ * @param {Object} data
+ */
+export function toScenarioRows(data) {
+  if (data?.rows !== "scenarios") return data;
+  const calls = new Map((data.results ?? []).map((row) => [row.id, row]));
+  const idByKey = new Map();
+  const results = (data.scenarios ?? []).map((scenario) => {
+    const trials = scenario.trials ?? [];
+    const firstId = trials[0]?.call_execution_id;
+    idByKey.set(scenario.scenario_key, firstId);
+    // The scenario's own figures win over its first trial's where it has one.
+    const figures = Object.entries(scenario.metrics ?? {})
+      .filter(([, value]) => value != null)
+      // The figures are trial averages; a token count reads as a whole number.
+      .map(([key, value]) => [
+        key,
+        key === "tokens" ? Math.round(value) : value,
+      ]);
+    return {
+      ...(calls.get(firstId) ?? {}),
+      ...Object.fromEntries(figures),
+      id: firstId,
+      scenario_result: scenario.result,
+      trials_passed: scenario.trials_passed,
+      trials_run: scenario.trials_total,
+      trials: trials.map((trial) => ({
+        trial_index: trial.trial_index,
+        call_id: trial.call_execution_id,
+        outcome: trial.outcome,
+      })),
+      cause: scenario.cause ?? null,
+      ...scenarioScores(scenario, trials, calls),
+    };
+  });
+  return {
+    ...data,
+    results,
+    groups: (data.groups ?? []).map((group) => ({
+      ...group,
+      result_ids: group.scenario_keys
+        ? group.scenario_keys.map((key) => idByKey.get(key)).filter(Boolean)
+        : group.result_ids,
+      // The header counts the group's rows, under every filter.
+      scenario_outcomes:
+        group.matched_result_counts ?? group.result_counts ?? null,
+    })),
+    scenario_status_counts: data.result_counts ?? null,
+  };
+}
+
+/**
  * One calls-list request, stamped with when it was sent. Writes to the header
  * entry are ordered by that stamp, so an older snapshot never replaces a newer
  * one however the responses arrive.
@@ -282,7 +450,7 @@ export function fetchRunCalls(executionId, params) {
   const requestedAt = Date.now();
   return axios
     .get(endpoints.runResultsV3.calls(executionId), { params })
-    .then((response) => ({ ...response.data, requestedAt }));
+    .then((response) => ({ ...toScenarioRows(response.data), requestedAt }));
 }
 
 /**
@@ -290,7 +458,9 @@ export function fetchRunCalls(executionId, params) {
  * and the call drawer's page-crossing fetch both build it here, so they always
  * share one cache entry per page.
  * @param {string} executionId
- * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string }} [opts]
+ * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string, unit?: "scenario" }} [opts]
+ *   `unit: "scenario"` asks for one row per scenario with its trials nested
+ *   (`rows=scenarios`).
  */
 export function runCallsQueryOptions(executionId, opts = {}) {
   const {
@@ -299,6 +469,7 @@ export function runCallsQueryOptions(executionId, opts = {}) {
     search = "",
     filters = {},
     groupBy = "goal",
+    unit = null,
   } = opts;
   return {
     queryKey: [
@@ -309,14 +480,17 @@ export function runCallsQueryOptions(executionId, opts = {}) {
       search,
       filters,
       groupBy,
+      // Only when asked, so a call-row key stays what it was.
+      ...(unit ? [unit] : []),
     ],
     queryFn: () =>
       fetchRunCalls(executionId, {
         page,
         page_size: limit,
         search,
-        filters: JSON.stringify(filters),
+        filters: JSON.stringify(serverCallFilters(filters)),
         ...(groupBy ? { group_by: groupBy } : {}),
+        ...(unit === "scenario" ? { rows: "scenarios" } : {}),
       }),
     staleTime: 1000 * 60,
   };
@@ -396,8 +570,17 @@ export function useRunCalls(executionId, opts = {}) {
       const evalColumns = data.evaluation_columns ?? [];
       const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
       const rowsById = new Map(rows.map((row) => [row.id, row]));
+      // An actor group is named by the actor's key; the Actor filter's
+      // facet carries its name, and "none" is a call with no actor.
+      const actorNames = new Map([
+        ["none", "Simulated user only"],
+        ...(data.facets?.actor ?? []).map((one) => [one.value, one.label]),
+      ]);
       const serverGroups = (data.groups ?? []).map((group) => ({
         ...mapGroupAggregates(group),
+        ...(listOpts.groupBy === "actor" && actorNames.has(group.key)
+          ? { label: actorNames.get(group.key) }
+          : {}),
         rows: (group.result_ids ?? [])
           .map((id) => rowsById.get(id))
           .filter(Boolean),
@@ -411,8 +594,10 @@ export function useRunCalls(executionId, opts = {}) {
         summary: data.summary ?? null,
         totalPages: data.total_pages ?? 1,
       };
-    }, [data]);
+    }, [data, listOpts.groupBy]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
+  // Scenarios by result for the chips; null while the server counts calls.
+  const scenarioStatusCounts = data?.scenario_status_counts ?? null;
   const levelLabels = useMemo(() => data?.level_labels ?? {}, [data]);
 
   return {
@@ -423,6 +608,7 @@ export function useRunCalls(executionId, opts = {}) {
     facets,
     levelLabels,
     statusCounts,
+    scenarioStatusCounts,
     summary,
     totalPages,
     agentType: data?.execution?.agent_type ?? null,
