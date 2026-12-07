@@ -76671,6 +76671,9 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionR
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeHistoryItemCallsMin = 0;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeRetriedCountDefault = 0;
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeRetriedCountMin = 0;
+
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableRegradeCallCountMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin = 0;
@@ -77458,6 +77461,17 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
             )
             .describe(
               "Chronological history of prior resume actions on this run.",
+            ),
+          retried_count: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeRetriedCountMin,
+            )
+            .default(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionResumeRetriedCountDefault,
+            )
+            .describe(
+              "Count of trials retried in place across resumes on this run.",
             ),
         }),
         summary: zod.object({
@@ -109757,6 +109771,8 @@ export const simulateV3SharedRunRetrieveResponseTrialsItemScenarioNameMax = 512;
 
 export const simulateV3SharedRunRetrieveResponseTrialsItemPersonaLabelMax = 255;
 
+export const simulateV3SharedRunRetrieveResponseTrialsItemAttemptNumberDefault = 1;
+
 export const simulateV3SharedRunRetrieveResponseTrialsItemEndedReasonOneCodeMax = 128;
 
 export const simulateV3SharedRunRetrieveResponseTrialsItemEndedReasonOneTextMax = 500;
@@ -110004,6 +110020,15 @@ export const SimulateV3SharedRunRetrieveResponse = zod.object({
             .number()
             .min(1)
             .describe("One-based trial repeat index for this scenario."),
+          attempt_number: zod
+            .number()
+            .min(1)
+            .default(
+              simulateV3SharedRunRetrieveResponseTrialsItemAttemptNumberDefault,
+            )
+            .describe(
+              "One-based job attempt number on which this trial ran or is running.",
+            ),
           critical: zod
             .boolean()
             .describe(
@@ -111329,6 +111354,9 @@ export const simulateV3TestExecutionCallsResponseExecutionResumeUnfinishedMin = 
 
 export const simulateV3TestExecutionCallsResponseExecutionResumeHistoryItemCallsMin = 0;
 
+export const simulateV3TestExecutionCallsResponseExecutionResumeRetriedCountDefault = 0;
+export const simulateV3TestExecutionCallsResponseExecutionResumeRetriedCountMin = 0;
+
 export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegradeCallCountMin = 0;
 
 export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin = 0;
@@ -112094,6 +112122,15 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             ),
         )
         .describe("Chronological history of prior resume actions on this run."),
+      retried_count: zod
+        .number()
+        .min(simulateV3TestExecutionCallsResponseExecutionResumeRetriedCountMin)
+        .default(
+          simulateV3TestExecutionCallsResponseExecutionResumeRetriedCountDefault,
+        )
+        .describe(
+          "Count of trials retried in place across resumes on this run.",
+        ),
     }),
     summary: zod.object({
       total: zod.number(),
@@ -112880,6 +112917,9 @@ export const simulateV3TestExecutionLiveResponseRunResumeUnfinishedMin = 0;
 
 export const simulateV3TestExecutionLiveResponseRunResumeHistoryItemCallsMin = 0;
 
+export const simulateV3TestExecutionLiveResponseRunResumeRetriedCountDefault = 0;
+export const simulateV3TestExecutionLiveResponseRunResumeRetriedCountMin = 0;
+
 export const simulateV3TestExecutionLiveResponseRunEpochOneIssueIdMax = 255;
 
 export const simulateV3TestExecutionLiveResponseRunEpochOneUrlMax = 1024;
@@ -112889,6 +112929,8 @@ export const simulateV3TestExecutionLiveResponseTrialsItemScenarioKeyMax = 255;
 export const simulateV3TestExecutionLiveResponseTrialsItemScenarioNameMax = 512;
 
 export const simulateV3TestExecutionLiveResponseTrialsItemPersonaLabelMax = 255;
+
+export const simulateV3TestExecutionLiveResponseTrialsItemAttemptNumberDefault = 1;
 
 export const simulateV3TestExecutionLiveResponseTrialsItemEndedReasonOneCodeMax = 128;
 
@@ -113320,6 +113362,15 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
           .describe(
             "Chronological history of prior resume actions on this run.",
           ),
+        retried_count: zod
+          .number()
+          .min(simulateV3TestExecutionLiveResponseRunResumeRetriedCountMin)
+          .default(
+            simulateV3TestExecutionLiveResponseRunResumeRetriedCountDefault,
+          )
+          .describe(
+            "Count of trials retried in place across resumes on this run.",
+          ),
       }),
       epoch: zod.union([
         zod
@@ -113435,6 +113486,15 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
             .number()
             .min(1)
             .describe("One-based trial repeat index for this scenario."),
+          attempt_number: zod
+            .number()
+            .min(1)
+            .default(
+              simulateV3TestExecutionLiveResponseTrialsItemAttemptNumberDefault,
+            )
+            .describe(
+              "One-based job attempt number on which this trial ran or is running.",
+            ),
           critical: zod
             .boolean()
             .describe(

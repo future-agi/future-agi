@@ -34884,6 +34884,11 @@ export interface RunResumeApi {
   unfinished: number;
   /** Chronological history of prior resume actions on this run. */
   history: RunResumeEntryApi[];
+  /**
+   * Count of trials retried in place across resumes on this run.
+   * @minimum 0
+   */
+  retried_count?: number;
 }
 
 export interface OutcomeCountsApi {
@@ -46547,6 +46552,11 @@ export interface LiveTrialRowApi {
    * @minimum 1
    */
   trial_index: number;
+  /**
+   * One-based job attempt number on which this trial ran or is running.
+   * @minimum 1
+   */
+  attempt_number?: number;
   /** True when this scenario is marked critical (must-pass). */
   critical: boolean;
   /** Execution lifecycle state apart from verdict. */

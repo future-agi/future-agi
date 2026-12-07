@@ -150888,6 +150888,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 1,
         },
+        attempt_number: {
+          title: "Attempt number",
+          description:
+            "One-based job attempt number on which this trial ran or is running.",
+          type: "integer",
+          default: 1,
+          minimum: 1,
+        },
         critical: {
           title: "Critical",
           description:
@@ -185670,6 +185678,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RunResumeEntry",
           },
+        },
+        retried_count: {
+          title: "Retried count",
+          description:
+            "Count of trials retried in place across resumes on this run.",
+          type: "integer",
+          default: 0,
+          minimum: 0,
         },
       },
     },
