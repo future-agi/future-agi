@@ -2587,6 +2587,24 @@ export interface AgentccErrorResponseApi {
   details?: AgentccErrorResponseApiDetails;
 }
 
+export interface APIKeyDeleteWarningResultApi {
+  /**
+   * Fixed text: the key record is deleted, and the gateway has not confirmed the revoke.
+   * @minLength 1
+   */
+  warning: string;
+  /**
+   * Fixed text, present when the gateway loads the key from its own configuration and it must be removed there.
+   * @minLength 1
+   */
+  reason?: string;
+}
+
+export interface APIKeyDeleteWarningResponseApi {
+  status: boolean;
+  result: APIKeyDeleteWarningResultApi;
+}
+
 export type AgentccBlocklistApiWords = { [key: string]: unknown };
 
 export interface AgentccBlocklistApi {

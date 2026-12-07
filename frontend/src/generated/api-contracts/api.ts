@@ -24,6 +24,7 @@ import type {
   ALKSimulateStatusUpdateResponseApi,
   APICallCountResponseApi,
   APIKeyBulkResponseApi,
+  APIKeyDeleteWarningResponseApi,
   AWSMarketplaceSignupRequestApi,
   AWSMarketplaceSignupResponseApi,
   AcceptInvitationPreviewResponseApi,
@@ -12610,6 +12611,11 @@ export const agentccApiKeysPartialUpdate = async (
   );
 };
 
+export type agentccApiKeysDeleteResponse200 = {
+  data: APIKeyDeleteWarningResponseApi;
+  status: 200;
+};
+
 export type agentccApiKeysDeleteResponse204 = {
   data: void;
   status: 204;
@@ -12617,13 +12623,15 @@ export type agentccApiKeysDeleteResponse204 = {
 
 export type agentccApiKeysDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200 | 204>;
 };
 
-export type agentccApiKeysDeleteResponseSuccess =
-  agentccApiKeysDeleteResponse204 & {
-    headers: ApiResponseHeaders;
-  };
+export type agentccApiKeysDeleteResponseSuccess = (
+  | agentccApiKeysDeleteResponse200
+  | agentccApiKeysDeleteResponse204
+) & {
+  headers: ApiResponseHeaders;
+};
 export type agentccApiKeysDeleteResponseError =
   agentccApiKeysDeleteResponseDefault & {
     headers: ApiResponseHeaders;
@@ -12637,6 +12645,11 @@ export const getAgentccApiKeysDeleteUrl = (id: string) => {
   return `/agentcc/api-keys/${id}/`;
 };
 
+/**
+ * Revoke and soft-delete a key. Return 204 with no body when the
+gateway accepted the revoke, or 200 with a fixed warning when
+gateway confirmation is pending.
+ */
 export const agentccApiKeysDelete = async (
   id: string,
   options?: RequestInit,

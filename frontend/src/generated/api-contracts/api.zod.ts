@@ -4464,11 +4464,35 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
 });
 
+/**
+ * Revoke and soft-delete a key. Return 204 with no body when the
+gateway accepted the revoke, or 200 with a fixed warning when
+gateway confirmation is pending.
+ */
 export const AgentccApiKeysDeleteParams = zod.object({
   id: zod
     .string()
     .uuid()
     .describe("A UUID string identifying this agentcc api key."),
+});
+
+export const AgentccApiKeysDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    warning: zod
+      .string()
+      .min(1)
+      .describe(
+        "Fixed text: the key record is deleted, and the gateway has not confirmed the revoke.",
+      ),
+    reason: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Fixed text, present when the gateway loads the key from its own configuration and it must be removed there.",
+      ),
+  }),
 });
 
 export const AgentccApiKeysRevokeParams = zod.object({

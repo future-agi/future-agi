@@ -9446,11 +9446,17 @@
             },
             "delete": {
                 "operationId": "agentcc_api-keys_delete",
-                "description": "",
+                "description": "Revoke and soft-delete a key. Return 204 with no body when the\ngateway accepted the revoke, or 200 with a fixed warning when\ngateway confirmation is pending.",
                 "parameters": [],
                 "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/APIKeyDeleteWarningResponse"
+                        }
+                    },
                     "204": {
-                        "description": ""
+                        "description": "Key deleted, and the gateway accepted the revoke."
                     },
                     "default": {
                         "description": "Default error response",
@@ -122513,6 +122519,42 @@
                             "minLength": 1
                         }
                     }
+                }
+            }
+        },
+        "APIKeyDeleteWarningResult": {
+            "required": [
+                "warning"
+            ],
+            "type": "object",
+            "properties": {
+                "warning": {
+                    "title": "Warning",
+                    "description": "Fixed text: the key record is deleted, and the gateway has not confirmed the revoke.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Fixed text, present when the gateway loads the key from its own configuration and it must be removed there.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "APIKeyDeleteWarningResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/APIKeyDeleteWarningResult"
                 }
             }
         },
