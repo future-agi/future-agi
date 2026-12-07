@@ -1500,6 +1500,15 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Container-image world inspection/proof/sealing ("World from your image"). Off by
+# default until execution moves from in-process web workers to hosted sandbox jobs
+# (`python -m fi.alk.harness.container_image`).
+HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
+    os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
 # creation, page and API runs, reruns and resumes are refused before anything is reset,
 # and every launch is refused, so runs started another way end failed with no call.

@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 
-import { buildTraceFilterFields, toServerFilters } from "../traceFilters";
+import {
+  buildTraceFilterFields,
+  statusChipOf,
+  toServerFilters,
+  withStatusChip,
+} from "../traceFilters";
 
 const facet = (...values) => values.map((value) => ({ value, count: 1 }));
 
@@ -114,5 +119,21 @@ describe("toServerFilters", () => {
     expect(
       toServerFilters({ scenario: [], persona: [], situation_not: ["x"] }),
     ).toEqual({});
+  });
+});
+
+describe("status chips", () => {
+  it("edit the scenario result filter, not the call status, once scenarios are counted", () => {
+    const filters = withStatusChip(
+      { status: ["failed"] },
+      "flaky",
+      "scenario_result",
+    );
+    expect(filters).toEqual({ status: ["failed"], scenario_result: ["flaky"] });
+    expect(statusChipOf(filters, "scenario_result")).toBe("flaky");
+    expect(toServerFilters(filters).scenario_result).toEqual(["flaky"]);
+    expect(withStatusChip(filters, "all", "scenario_result")).toEqual({
+      status: ["failed"],
+    });
   });
 });
