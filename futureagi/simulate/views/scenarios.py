@@ -337,7 +337,14 @@ class ScenariosListView(APIView):
 
         try:
             # Get all unique dataset IDs from the filtered scenarios
-            scenarios = Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            # Same scope as the list branch: caller's organization, with the
+            # workspace scope applied by the default manager.
+            user_organization = _request_organization(request)
+            scenarios = Scenarios.objects.filter(
+                id__in=scenario_ids,
+                organization=user_organization,
+                deleted=False,
+            )
 
             return Response(
                 ScenarioMultiDatasetResponseSerializer(
