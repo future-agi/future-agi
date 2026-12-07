@@ -37,6 +37,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.tasks import hosted_harness_usage as usage_tasks
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_harness_usage import (
     _provision,
     _record,
@@ -378,11 +379,8 @@ def test_recovered_usage_journal_is_stored_without_emitting(
 ):
     attempt = cleanup_ready
     record = _record("voice_call", amount=2)
-    sandbox = SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=lambda path, timeout=None: json.dumps(_report([record]))
-        )
-    )
+    files = {"/work/usage.json": json.dumps(_report([record]))}
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
     with django_capture_on_commit_callbacks() as callbacks:
         _read_harness_usage(attempt, sandbox)
@@ -528,9 +526,7 @@ def _poll_with_complete_priced_authoring(attempt, monkeypatch):
     }
     sandbox = SimpleNamespace(
         fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
     with (

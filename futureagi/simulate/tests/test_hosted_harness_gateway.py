@@ -100,7 +100,6 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.hosted_sandbox import (
     SandboxConflictError,
-    SandboxFileNotFoundError,
     SandboxNotFoundError,
     SandboxProviderError,
 )
@@ -110,6 +109,7 @@ from simulate.tests.e2b_commands import (
     fake_e2b_module,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
+from simulate.tests.sandbox_reads import Oversized, reading_exec
 from simulate.tests.test_agent_setup_service import source_agent
 from tfc.ee_loader import has_ee
 
@@ -1234,9 +1234,7 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
     }
     sandbox = SimpleNamespace(
         fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
     monkeypatch.setattr(
@@ -1282,9 +1280,7 @@ def test_a_build_the_agent_supports_fewer_cases_for_freezes_with_what_it_wrote(
         ).encode()
     sandbox = SimpleNamespace(
         fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
     monkeypatch.setattr(
         "simulate.services.harness_usage.record_sandbox_runtime",
@@ -4250,15 +4246,8 @@ def test_read_failure_file_tells_absent_from_malformed():
     )
 
     def _sandbox(body):
-        def download(path, timeout=None):
-            assert path == "/work/authoring/failure.json"
-            if body is None:
-                raise FileNotFoundError(path)
-            if isinstance(body, Exception):
-                raise body
-            return body
-
-        return SimpleNamespace(fs=SimpleNamespace(download_file=download))
+        files = {} if body is None else {"/work/authoring/failure.json": body}
+        return SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
     assert read_failure_file(_sandbox(None)) is None
     assert read_failure_file(_sandbox(SandboxFileNotFoundError("gone"))) is None
@@ -4269,6 +4258,7 @@ def test_read_failure_file_tells_absent_from_malformed():
     assert read_failure_file(_sandbox(b"not json")) == "invalid"
     assert read_failure_file(_sandbox(b"\xff\xfe")) == "invalid"
     assert read_failure_file(_sandbox(json.dumps(_refusal()).encode())) == _refusal()
+    assert read_failure_file(_sandbox(Oversized(200 * 1024 * 1024))) == "unreadable"
 
 
 @pytest.mark.django_db
@@ -4287,14 +4277,11 @@ def test_inspect_reads_the_refusal_file_only_on_a_failed_exit(
     client = _Daytona()
     process = client.sandbox.process
     reads = []
-
-    def download(path, timeout=None):
-        reads.append(path)
-        if path == "/work/authoring/failure.json":
-            return json.dumps(_refusal()).encode()
-        return b"command-1"
-
-    client.sandbox.fs.download_file = download
+    process.exec = reading_exec(
+        {"/work/authoring/failure.json": json.dumps(_refusal()).encode()},
+        process.exec,
+        reads=reads,
+    )
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway.HostedHarnessGateway._capture_diagnostics",
         lambda *args, **kwargs: None,
@@ -4306,13 +4293,160 @@ def test_inspect_reads_the_refusal_file_only_on_a_failed_exit(
     process.command_exit_code = 0
     process.command_status = "finished"
     assert "refusal_file" not in gateway.inspect(attempt)
-    assert "/work/authoring/failure.json" not in reads
+    assert "/work/authoring/failure.json" not in {read.path for read in reads}
 
     process.command_exit_code = 1
     observation = gateway.inspect(attempt)
 
     assert observation["exit_code"] == 1
     assert observation["refusal_file"] == _refusal()
+
+
+_EVENTS_PATH = "/work/authoring/harness-events.jsonl"
+
+
+def _failed_poll(organization, monkeypatch, files, key):
+    """Poll once a run whose guest exited 1 with ``files`` in its sandbox.
+
+    Returns the job as the poll left it, the observation, each bounded read, and each
+    path downloaded whole.
+    """
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        current_stage="queued"
+    )
+    client = _Daytona()
+    process = client.sandbox.process
+    process.command_exit_code = 1
+    process.command_status = "finished"
+    reads = []
+    process.exec = reading_exec(files, process.exec, reads=reads)
+    downloads = []
+    command_id = client.sandbox.fs.download_file
+
+    def download(path, timeout=None):
+        downloads.append(path)
+        return command_id(path, timeout)
+
+    client.sandbox.fs.download_file = download
+    monkeypatch.setattr(
+        HostedHarnessGateway, "_capture_diagnostics", lambda *args, **kwargs: None
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    observation = gateway.inspect(attempt)
+    job.refresh_from_db()
+    return job, observation, reads, downloads
+
+
+@pytest.mark.django_db
+def test_a_poll_reads_oversized_guest_files_only_up_to_their_limits(
+    organization, monkeypatch
+):
+    from simulate.services import hosted_harness_gateway as module
+
+    record = module._GUEST_RECORD_MAX_BYTES + 1
+    limits = {
+        "/work/usage.json": module._USAGE_JOURNAL_MAX_BYTES + 1,
+        "/work/authoring/cost.json": record,
+        "/work/builder-cost.json": record,
+        "/work/authoring/failure.json": record,
+    }
+    huge = Oversized(200 * 1024 * 1024)
+    files = dict.fromkeys([*limits, _EVENTS_PATH], huge)
+
+    job, observation, reads, downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-oversized"
+    )
+
+    # Every one of them went through a capped read, none through a whole download.
+    assert set(files) <= {read.path for read in reads}
+    assert not set(files) & set(downloads)
+    for read in reads:
+        if read.path in limits:
+            assert (read.kind, read.count) == ("head", limits[read.path])
+    events = {(read.kind, read.count) for read in reads if read.path == _EVENTS_PATH}
+    assert events == {
+        ("tail", module._HARNESS_EVENTS_TAIL_BYTES),
+        ("grep", module._HARNESS_EVENT_MAX_BYTES),
+    }
+    # A file over its limit reads as unreadable: nothing from it is kept.
+    assert observation["refusal_file"] == "unreadable"
+    assert "harness_spend" not in (job.payload.get("metadata") or {})
+
+
+@pytest.mark.django_db
+def test_a_poll_still_reads_guest_files_of_an_ordinary_size(organization, monkeypatch):
+    events = [
+        {"type": "harness.stage.started", "payload": {"stage": "scenarios"}},
+        {"event_id": "e-1", "type": "model.turn", "sequence": 1, "payload": {"n": 1}},
+    ]
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/cost.json": _ledger("build-environment", 0.5),
+        "/work/authoring/failure.json": json.dumps(_refusal()).encode(),
+        _EVENTS_PATH: "".join(json.dumps(event) + "\n" for event in events),
+    }
+
+    job, observation, _reads, downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-ordinary"
+    )
+
+    assert not set(files) & set(downloads)
+    assert observation["refusal_file"] == _refusal()
+    assert job.payload["metadata"]["harness_spend"]["total_usd"] == 0.5
+    # The stage the pipeline last started wins over what the files alone would say.
+    assert job.current_stage == "generating_scenarios"
+    activity = next(item for item in job.stage_outputs if item["kind"] == "activity")
+    assert activity["events"] == [
+        {
+            "event_id": None,
+            "event_type": "harness.stage.started",
+            "sequence": None,
+            "payload": {"stage": "scenarios"},
+        },
+        {
+            "event_id": "e-1",
+            "event_type": "model.turn",
+            "sequence": 1,
+            "payload": {"n": 1},
+        },
+    ]
+
+
+@pytest.mark.django_db
+def test_a_long_event_log_shows_its_latest_events_and_keeps_its_stage(
+    organization, monkeypatch
+):
+    from simulate.services import hosted_harness_gateway as module
+
+    started = {"type": "harness.stage.started", "payload": {"stage": "scenarios"}}
+    later = [
+        {"event_id": f"e-{n}", "type": "model.turn", "payload": {"text": "x" * 1000}}
+        for n in range(400)
+    ]
+    log = "".join(json.dumps(event) + "\n" for event in [started, *later])
+    assert len(log) > module._HARNESS_EVENTS_TAIL_BYTES
+
+    job, _observation, reads, _downloads = _failed_poll(
+        organization, monkeypatch, {_EVENTS_PATH: log}, "inspect-long-events"
+    )
+
+    events = {(read.kind, read.count) for read in reads if read.path == _EVENTS_PATH}
+    assert ("tail", module._HARNESS_EVENTS_TAIL_BYTES) in events
+    # The stage event is older than the tail read, and still sets the stage.
+    assert job.current_stage == "generating_scenarios"
+    activity = next(item for item in job.stage_outputs if item["kind"] == "activity")
+    # The latest 200, each whole: the line the byte limit cut is dropped.
+    assert [event["event_id"] for event in activity["events"]] == [
+        f"e-{n}" for n in range(200, 400)
+    ]
 
 
 @pytest.mark.django_db
@@ -8914,12 +9048,7 @@ def _ledger(stage: str, usd: float) -> bytes:
 
 
 def _sandbox_holding(files: dict[str, bytes]) -> SimpleNamespace:
-    def download_file(path, timeout=None):
-        if path not in files:
-            raise SandboxFileNotFoundError(path)
-        return files[path]
-
-    return SimpleNamespace(fs=SimpleNamespace(download_file=download_file))
+    return SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
 
 @pytest.mark.django_db
