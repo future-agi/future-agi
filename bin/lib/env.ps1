@@ -4,15 +4,19 @@
 # .env is read the way Docker Compose reads it, as bin/lib/env.sh describes
 # (the same rules and the same limits): an optional `export ` and blanks
 # around the key, ` #` comments on unquoted values, whitespace at both ends of
-# an unquoted value trimmed (Unicode spaces included), single quotes literal,
-# Compose's escapes decoded in double quotes, the last line wins. `$` is never
-# expanded. ReadAllLines drops a UTF-8 BOM and the CR of CRLF line ends.
+# an unquoted value trimmed (Unicode spaces included), a backslash-escaped
+# quote not ending a quoted value, single quotes otherwise literal, Compose's
+# escapes decoded in double quotes, the last line wins. Get-EnvValue never
+# expands `$`; Get-ComposeEnvInterpolated resolves `$$` and refuses the rest.
+# ReadAllLines drops a UTF-8 BOM and the CR of CRLF line ends.
 
 # Read/write .env as UTF-8 no BOM. PS 5.1's default Set-Content writes a
-# UTF-8 BOM that some env-file readers choke on.
+# UTF-8 BOM that some env-file readers choke on. The path is anchored to the
+# PowerShell location: .NET resolves a relative one against the process
+# directory, which Set-Location does not change.
 function Read-EnvLines {
   if (Test-Path '.env') {
-    [System.IO.File]::ReadAllLines('.env')
+    [System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env'))
   } else {
     @()
   }
@@ -44,10 +48,10 @@ function Split-EnvLine {
   [pscustomobject]@{ Key = $text.Substring(0, $eq).TrimEnd($spaces); Rest = $text.Substring($eq + 1) }
 }
 
-# Text inside double quotes with Compose's escapes decoded. \$ gives $:
-# Compose turns it into $$, which interpolation reads as $.
+# Text inside double quotes with Compose's escapes decoded. \$ gives Dollar,
+# by default $: Compose turns it into $$, which interpolation reads as $.
 function ConvertFrom-EnvEscapes {
-  param([string]$Text)
+  param([string]$Text, [string]$Dollar = '$')
   $out = ''
   for ($i = 0; $i -lt $Text.Length; $i++) {
     $c = $Text[$i]
@@ -63,7 +67,7 @@ function ConvertFrom-EnvEscapes {
         't' { $out += [char]9 }
         'v' { $out += [char]11 }
         '\' { $out += '\' }
-        '$' { $out += '$' }
+        '$' { $out += $Dollar }
         default { $out += '\' + $next }
       }
     } else {
@@ -73,9 +77,28 @@ function ConvertFrom-EnvEscapes {
   return $out
 }
 
-# Raw, the text after `=`, as Compose reads it.
+# Text after Compose's interpolation, when it names no variable: each `$$`
+# gives `$`. $null for any other `$`, which names a variable (`$NAME`,
+# `${NAME}`) or is one Compose refuses.
+function Resolve-EnvDollars {
+  param([string]$Text)
+  $out = ''
+  for ($i = 0; $i -lt $Text.Length; $i++) {
+    $c = $Text[$i]
+    if ($c -cne [char]'$') { $out += $c; continue }
+    if ($i + 1 -ge $Text.Length -or $Text[$i + 1] -cne [char]'$') { return $null }
+    $out += '$'
+    $i++
+  }
+  return $out
+}
+
+# Raw, the text after `=`, as Compose reads it. With -Interpolate, as Compose
+# interpolates it when that needs no variable (see Resolve-EnvDollars; \$ in
+# double quotes gives `$`, single-quoted values are taken as they are), or
+# $null.
 function ConvertFrom-EnvRawValue {
-  param([string]$Raw)
+  param([string]$Raw, [switch]$Interpolate)
   $spaces = Get-EnvSpaceChars
   $value = $Raw.TrimStart($spaces)
   if ($value.Length -gt 0 -and ($value[0] -ceq [char]"'" -or $value[0] -ceq [char]'"')) {
@@ -85,27 +108,33 @@ function ConvertFrom-EnvRawValue {
     for ($i = 1; $i -lt $value.Length; $i++) {
       $c = $value[$i]
       if ($c -cne $quote) {
-        # Only double quotes take escapes; single quotes are literal.
-        if ($quote -ceq [char]'"' -and -not $escaped -and $c -ceq [char]'\') { $escaped = $true; continue }
+        # In either kind of quotes a backslash before the quote keeps it from
+        # ending the value; any other pair is put back as written.
+        if (-not $escaped -and $c -ceq [char]'\') { $escaped = $true; continue }
         if ($escaped) { $escaped = $false; $chars += '\' }
         $chars += $c
       } elseif ($escaped) {
         $escaped = $false
         $chars += $c
       } else {
-        if ($quote -ceq [char]'"') { return (ConvertFrom-EnvEscapes $chars) }
-        return $chars
+        if ($quote -ceq [char]"'") { return $chars }
+        if (-not $Interpolate) { return (ConvertFrom-EnvEscapes $chars) }
+        # \$ becomes $$ here, as in Compose, so Resolve-EnvDollars reads it as $.
+        return (Resolve-EnvDollars (ConvertFrom-EnvEscapes $chars '$$'))
       }
     }
   }
   # Unquoted, or a quote this line does not close: read as written.
   $cut = $value.IndexOf(' #', [StringComparison]::Ordinal)
   if ($cut -ge 0) { $value = $value.Substring(0, $cut) }
-  return $value.TrimEnd($spaces)
+  $value = $value.TrimEnd($spaces)
+  if ($Interpolate) { return (Resolve-EnvDollars $value) }
+  return $value
 }
 
-# Value of Var in .env (its last line), or '' when unset.
-function Get-EnvValue {
+# The text after `=` on .env's last line assigning Var, or $null when none
+# does.
+function Get-EnvRawValue {
   param([string]$Var)
   $raw = $null
   foreach ($line in @(Read-EnvLines)) {
@@ -113,6 +142,13 @@ function Get-EnvValue {
     $assignment = Split-EnvLine $line
     if ($null -ne $assignment -and $assignment.Key -ceq $Var) { $raw = $assignment.Rest }
   }
+  return $raw
+}
+
+# Value of Var in .env (its last line), or '' when unset.
+function Get-EnvValue {
+  param([string]$Var)
+  $raw = Get-EnvRawValue $Var
   if ($null -eq $raw) { return '' }
   return (ConvertFrom-EnvRawValue $raw)
 }
@@ -125,6 +161,18 @@ function Get-ComposeEnvValue {
   if (-not $value) { $value = Get-EnvValue $Var }
   if (-not $value) { $value = $Default }
   $value
+}
+
+# Var as Compose hands it to a container: exported in the shell, else .env's
+# value after interpolation, of which only `$$` (and \$ in double quotes),
+# giving `$`, is done here. $null when .env's value holds any other `$`.
+function Get-ComposeEnvInterpolated {
+  param([string]$Var)
+  $value = [Environment]::GetEnvironmentVariable($Var)
+  if ($value) { return $value }
+  $raw = Get-EnvRawValue $Var
+  if ($null -eq $raw) { return '' }
+  return (ConvertFrom-EnvRawValue $raw -Interpolate)
 }
 
 # Value written so that Get-EnvValue and Compose both read it back, by the

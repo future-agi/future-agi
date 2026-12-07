@@ -10,13 +10,18 @@
 # - An unquoted value runs to the end of the line, is cut at the first ` #`
 #   (a space, then #; a tab before # starts no comment) and loses the
 #   whitespace at both ends, Unicode spaces such as U+00A0 included.
-# - A value in single quotes is the text between them; in double quotes,
+# - A quoted value runs to the next quote of its kind not preceded by a
+#   backslash: \' inside single quotes and \" inside double quotes are a quote
+#   that does not end it. A value in single quotes is then the text between
+#   them, \' giving ' and any other \x left as written; in double quotes,
 #   \" \\ \$ \a \b \f \n \r \t \v are decoded and any other \x stays as written.
 # Not done here: `$VAR`/`${VAR}`/`$$` in unquoted and double-quoted values,
-# which Compose interpolates, are returned as written; a quoted value that
-# continues on the next line, or one never closed (Compose refuses that
-# file), is read as an unquoted value of its first line; text after a closing
-# quote is ignored; `KEY: value` and a bare `KEY` line assign nothing here.
+# which Compose interpolates, are returned as written by env_value
+# (compose_env_interpolated resolves `$$` and refuses the rest); a quoted
+# value that continues on the next line, or one never closed (Compose refuses
+# that file), is read as an unquoted value of its first line; text after a
+# closing quote is ignored; `KEY: value` and a bare `KEY` line assign nothing
+# here.
 
 # Whitespace as Go's unicode.IsSpace (Compose's parser) defines it, the set
 # bin/lib/env.ps1 lists too: the ASCII blanks, then U+0085, U+00A0, U+1680,
@@ -74,9 +79,11 @@ _env_split_line() { # LINE
 }
 
 # Sets _ENV_UNESCAPED to TEXT (inside double quotes) with Compose's escapes
-# decoded. \$ gives $: Compose turns it into $$, which interpolation reads as $.
-_env_unescape() { # TEXT
-  local s="$1" out="" c i=0
+# decoded. \$ gives DOLLAR, by default $: Compose turns it into $$, which
+# interpolation reads as $.
+_env_unescape() { # TEXT [DOLLAR]
+  local s="$1" out="" c i=0 dollar='$'
+  if (( $# > 1 )); then dollar="$2"; fi
   while (( i < ${#s} )); do
     c="${s:i:1}"
     if [[ "$c" == '\' ]] && (( i + 1 < ${#s} )); then
@@ -90,7 +97,8 @@ _env_unescape() { # TEXT
         r) out+=$'\r' ;;
         t) out+=$'\t' ;;
         v) out+=$'\v' ;;
-        \\ | \$) out+="$c" ;;
+        \\) out+="$c" ;;
+        \$) out+="$dollar" ;;
         *) out+="\\$c" ;;
       esac
     else
@@ -102,9 +110,12 @@ _env_unescape() { # TEXT
   return 0
 }
 
-# Sets _ENV_VALUE to RAW, the text after `=`, as Compose reads it.
-_env_parse_value() { # RAW
-  local v="${1%"$_ENV_CR"}" q c chars="" i=1 escaped=0
+# Sets _ENV_VALUE to RAW, the text after `=`, as Compose reads it, and
+# _ENV_QUOTE to the quote it was in (empty when unquoted). In double quotes
+# \$ gives DOLLAR, by default $.
+_env_parse_value() { # RAW [DOLLAR]
+  local v="${1%"$_ENV_CR"}" q c chars="" i=1 escaped=0 dollar='$'
+  if (( $# > 1 )); then dollar="$2"; fi
   _env_trim l "$v"
   v="$_ENV_TRIMMED"
   q="${v:0:1}"
@@ -113,8 +124,9 @@ _env_parse_value() { # RAW
       c="${v:i:1}"
       i=$((i + 1))
       if [[ "$c" != "$q" ]]; then
-        # Only double quotes take escapes; single quotes are literal.
-        if [[ "$q" == '"' && "$c" == '\' ]] && (( escaped == 0 )); then
+        # In either kind of quotes a backslash before the quote keeps it from
+        # ending the value; any other pair is put back as written.
+        if [[ "$c" == '\' ]] && (( escaped == 0 )); then
           escaped=1
           continue
         fi
@@ -128,10 +140,11 @@ _env_parse_value() { # RAW
         chars+="$c"
       else
         if [[ "$q" == '"' ]]; then
-          _env_unescape "$chars"
+          _env_unescape "$chars" "$dollar"
           chars="$_ENV_UNESCAPED"
         fi
         _ENV_VALUE="$chars"
+        _ENV_QUOTE="$q"
         return 0
       fi
     done
@@ -140,12 +153,15 @@ _env_parse_value() { # RAW
   v="${v%%" #"*}"
   _env_trim r "$v"
   _ENV_VALUE="$_ENV_TRIMMED"
+  _ENV_QUOTE=""
   return 0
 }
 
-# Value of VAR in .env (its last line), or DEFAULT when that is unset or empty.
-env_value() { # VAR [DEFAULT]
-  local line raw="" found=0 first=1 value=""
+# Sets _ENV_RAW to the text after `=` on the last line of .env that assigns
+# VAR. Returns 1 when no line does.
+_env_raw() { # VAR
+  local line first=1 found=1
+  _ENV_RAW=""
   if [[ -f .env && -r .env ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       if (( first == 1 )); then
@@ -153,14 +169,20 @@ env_value() { # VAR [DEFAULT]
         line="${line#"$_ENV_BOM"}"
       fi
       if [[ "$line" == *"$1"* ]] && _env_split_line "$line" && [[ "$_ENV_KEY" == "$1" ]]; then
-        raw="$_ENV_REST"
-        found=1
+        _ENV_RAW="$_ENV_REST"
+        found=0
       fi
     done < .env
-    if (( found == 1 )); then
-      _env_parse_value "$raw"
-      value="$_ENV_VALUE"
-    fi
+  fi
+  return "$found"
+}
+
+# Value of VAR in .env (its last line), or DEFAULT when that is unset or empty.
+env_value() { # VAR [DEFAULT]
+  local value=""
+  if _env_raw "$1"; then
+    _env_parse_value "$_ENV_RAW"
+    value="$_ENV_VALUE"
   fi
   printf '%s' "${value:-${2:-}}"
 }
@@ -172,6 +194,40 @@ compose_env_value() { # VAR [DEFAULT]
   printf '%s' "${value:-$(env_value "$1" "${2:-}")}"
 }
 
+# Sets _ENV_RESOLVED to TEXT after Compose's interpolation, when TEXT names
+# no variable: each `$$` gives `$`. Returns 1 for any other `$`, which names
+# a variable (`$NAME`, `${NAME}`) or is one Compose refuses.
+_env_resolve_dollars() { # TEXT
+  local s="$1" out="" rest d='$'
+  while [[ "$s" == *"$d"* ]]; do
+    out+="${s%%"$d"*}"
+    rest="${s#*"$d"}"
+    if [[ "$rest" != "$d"* ]]; then return 1; fi
+    out+="$d"
+    s="${rest#"$d"}"
+  done
+  _ENV_RESOLVED="$out$s"
+  return 0
+}
+
+# VAR as Compose hands it to a container: exported in the shell, else .env's
+# value after interpolation, of which only `$$` (and \$ in double quotes),
+# giving `$`, is done here; single-quoted values are taken as they are.
+# Fails, printing nothing, when .env's value holds any other `$`.
+compose_env_interpolated() { # VAR
+  local value="${!1:-}"
+  if [[ -z "$value" ]] && _env_raw "$1"; then
+    # \$ becomes $$ here, as in Compose, so the step below reads it as $.
+    _env_parse_value "$_ENV_RAW" '$$'
+    value="$_ENV_VALUE"
+    if [[ "$_ENV_QUOTE" != "'" ]]; then
+      _env_resolve_dollars "$value" || return 1
+      value="$_ENV_RESOLVED"
+    fi
+  fi
+  printf '%s' "$value"
+}
+
 # The Compose project: the environment, then .env, then the compose files'
 # `name:`. bin/install --new-instance writes futureagi-2, -3, ... to .env.
 compose_project_name() {
@@ -181,9 +237,9 @@ compose_project_name() {
 # Sets _ENV_FORMATTED to VALUE written so that env_value and Compose both read
 # VALUE back from it:
 # - as it is, when nothing in it means anything to Compose;
-# - else in single quotes (taken literally), when it holds no single quote, CR
-#   or LF and does not end in a backslash (a reader that takes \' as an
-#   escaped quote would not see the value end there);
+# - else in single quotes (only \' is read as anything but itself there),
+#   when it holds no single quote, CR or LF and does not end in a backslash
+#   (the closing quote would then read as an escaped one);
 # - else in double quotes, with \ " $ LF CR written as \\ \" \$ \n \r.
 # Quoting is needed for ` #`, a leading #, whitespace at either end, a quote,
 # $, a backslash, CR or LF.

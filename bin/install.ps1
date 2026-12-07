@@ -184,7 +184,8 @@ if (-not (Test-Path '.env')) {
   }
   $added = 0
   $newLines = @() + $existingLines
-  foreach ($line in [System.IO.File]::ReadAllLines('.env.example')) {
+  # Anchored to the PowerShell location, as in Read-EnvLines.
+  foreach ($line in [System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example'))) {
     if ($line -match '^([A-Z][A-Z0-9_]*)=' -and -not $existingKeys.Contains($matches[1])) {
       $newLines += $line
       $added++

@@ -70,6 +70,7 @@ clickhouse_running_password() { # project
 # and the app read AGENTCC_WEBHOOK_SECRET afresh on every start.
 write_secrets() { # fresh (0|1), distributed (0|1), project
   local fresh="$1" distributed="$2" project="$3" var minio_pwd running_password
+  local configured_password
   local -a published_defaults=()
   if (( fresh == 1 )); then
     for var in "${INSTALL_SECRETS[@]}"; do
@@ -99,10 +100,14 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
     # the dictionaries with a new password but not without one. Neither value
     # is printed. "|| exit 1" keeps the ERR trap, which the substitution
     # inherits through set -E, from reporting "no ClickHouse container" as a
-    # failed install.
-    if running_password=$(clickhouse_running_password "$project" || exit 1) \
-      && [[ "$running_password" != "$(compose_env_value CH_PASSWORD)" ]]; then
-      preflight_fail "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres → ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md › Secrets that must be changed"
+    # failed install. CH_PASSWORD is compared as Compose hands it to the
+    # container, `$$` read as `$`; one that names a variable is not checked.
+    if running_password=$(clickhouse_running_password "$project" || exit 1); then
+      if ! configured_password=$(compose_env_interpolated CH_PASSWORD || exit 1); then
+        warn "CH_PASSWORD in .env holds a \$ the installer does not resolve, so it was not checked against the password this install's ClickHouse runs with."
+      elif [[ "$running_password" != "$configured_password" ]]; then
+        preflight_fail "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres → ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md › Secrets that must be changed"
+      fi
     fi
   fi
   fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key

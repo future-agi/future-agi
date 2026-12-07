@@ -1626,6 +1626,11 @@ CLICKHOUSE_BEFORE_CH_PASSWORD = (
 RUNNING_PASSWORD = "ch-running-4f2a"
 DOT_ENV_PASSWORD = "ch-dot-env-9b1c"
 SHELL_PASSWORD = "ch-shell-7d3e"
+# Compose reads `$$`, and \$ in double quotes, as `$` in .env.
+DOLLAR_PASSWORD = "ch-dollar$5e8a"
+TWO_DOLLAR_PASSWORD = "ch-dollar$$5e8a"
+# Names a variable: the installers do not resolve it, so they do not compare.
+UNRESOLVED_CH_PASSWORD = "ch-${HOME}-0c4d"
 
 
 def _clickhouse_running(password: str) -> str:
@@ -1681,14 +1686,66 @@ CLICKHOUSE_PASSWORD_CASES = [
     ),
     # No container to tell by (after `docker compose down`).
     pytest.param("", DOT_ENV_PASSWORD, None, False, id="no-container"),
+    # Compared as Compose hands it to the container.
+    pytest.param(
+        _clickhouse_running(DOLLAR_PASSWORD),
+        TWO_DOLLAR_PASSWORD,
+        None,
+        False,
+        id="dollar-pair",
+    ),
+    pytest.param(
+        _clickhouse_running(TWO_DOLLAR_PASSWORD),
+        TWO_DOLLAR_PASSWORD,
+        None,
+        True,
+        id="dollar-pair-read-as-one",
+    ),
+    pytest.param(
+        _clickhouse_running(DOLLAR_PASSWORD),
+        '"ch-dollar\\$5e8a"',
+        None,
+        False,
+        id="escaped-dollar-in-double-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(TWO_DOLLAR_PASSWORD),
+        '"ch-dollar\\$\\$5e8a"',
+        None,
+        False,
+        id="escaped-dollars-in-double-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(DOLLAR_PASSWORD),
+        f"'{TWO_DOLLAR_PASSWORD}'",
+        None,
+        True,
+        id="dollar-pair-in-single-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(DOT_ENV_PASSWORD),
+        UNRESOLVED_CH_PASSWORD,
+        None,
+        False,
+        id="names-a-variable",
+    ),
 ]
 CLICKHOUSE_PASSWORD_REFUSAL = (
     "Set CH_PASSWORD back to the password ClickHouse runs with"
 )
+CLICKHOUSE_PASSWORD_UNCHECKED = (
+    "so it was not checked against the password this install's ClickHouse"
+)
 
 
 def _no_password_in(output: str) -> None:
-    for password in (RUNNING_PASSWORD, DOT_ENV_PASSWORD, SHELL_PASSWORD):
+    for password in (
+        RUNNING_PASSWORD,
+        DOT_ENV_PASSWORD,
+        SHELL_PASSWORD,
+        DOLLAR_PASSWORD,
+        UNRESOLVED_CH_PASSWORD,
+    ):
         assert password not in output
         assert password.upper() not in output
 
@@ -1721,6 +1778,8 @@ def test_a_clickhouse_password_never_changes_an_existing_install_silently(
 
     assert code == (1 if refused else 0), stderr
     assert (CLICKHOUSE_PASSWORD_REFUSAL in stderr) == refused
+    unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
+    assert (CLICKHOUSE_PASSWORD_UNCHECKED in stderr) == unchecked
     _no_password_in(stdout + stderr)
     assert _env_values(repo)["CH_PASSWORD"] == dot_env_password
     if refused:
@@ -1810,6 +1869,8 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
     assert result.returncode == 0, result.stderr
     assert ("PREFLIGHT CH_PASSWORD differs" in result.stdout) == refused
     assert (CLICKHOUSE_PASSWORD_REFUSAL in result.stdout) == refused
+    unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
+    assert (CLICKHOUSE_PASSWORD_UNCHECKED in result.stdout) == unchecked
     _no_password_in(result.stdout + result.stderr)
     assert _env_values(tmp_path)["CH_PASSWORD"] == dot_env_password
 
@@ -3401,6 +3462,9 @@ DOTENV_READ_CASES = [
     ("escaped-double-quote", b'KEY="say \\"hi\\""\n', 'say "hi"'),
     ("double-quote-escapes", b'KEY="a\\\\b\\$c\\td\\qe"\n', "a\\b$c\td\\qe"),
     ("single-quotes-literal", b"KEY='back\\slash $HOME'\n", "back\\slash $HOME"),
+    # A backslash keeps a quote of either kind from ending the value.
+    ("escaped-single-quote", b"KEY='it\\'s'\n", "it's"),
+    ("double-backslash-in-single-quotes", b"KEY='a\\\\b'\n", "a\\\\b"),
     # Compose interpolates this; the installers return it as written.
     ("dollar-as-written", b"KEY=$HOME/x\n", "$HOME/x"),
     ("export", b"export KEY=exported\n", "exported"),
@@ -3474,13 +3538,17 @@ for key in "$@"; do
 done
 """
 
+# The process directory stays at $HOME, which holds DOTENV_DECOY, as in a
+# session that started outside the repository and then changed into it.
+DOTENV_DECOY = b"KEY=decoy\nDECOY=1\n"
+
 DOTENV_POWER_SHELL_READ = "\n".join(
     [
         "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
         f". '{INSTALL_LIB / 'env.ps1'}'",
+        "[Environment]::CurrentDirectory = $env:HOME",
         '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
         "  Set-Location -LiteralPath $dir",
-        "  [Environment]::CurrentDirectory = $dir",
         "  [string](Get-EnvValue 'KEY')",
         "})",
         "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
@@ -3491,10 +3559,10 @@ DOTENV_POWER_SHELL_WRITE = "\n".join(
     [
         "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
         f". '{INSTALL_LIB / 'env.ps1'}'",
+        "[Environment]::CurrentDirectory = $env:HOME",
         "$i = 0",
         '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
         "  Set-Location -LiteralPath $dir",
-        "  [Environment]::CurrentDirectory = $dir",
         "  Set-EnvValue 'KEY' ([Environment]::GetEnvironmentVariable(\"FAGI_VALUE_$i\"))",
         "  [string](Get-EnvValue 'KEY')",
         "  $i++",
@@ -3568,6 +3636,7 @@ def test_installers_read_dotenv_values_as_compose_does(
 ) -> None:
     if shell == "pwsh" and shutil.which("pwsh") is None:
         pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_bytes(DOTENV_DECOY)
     directories = []
     for case_id, content, _ in DOTENV_READ_CASES:
         directory = tmp_path / case_id
@@ -3581,6 +3650,7 @@ def test_installers_read_dotenv_values_as_compose_does(
 
     expected = {case_id: value for case_id, _, value in DOTENV_READ_CASES}
     assert dict(zip(expected, values, strict=True)) == expected
+    assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
@@ -3589,6 +3659,7 @@ def test_installers_write_one_dotenv_line_that_reads_back_as_the_value(
 ) -> None:
     if shell == "pwsh" and shutil.which("pwsh") is None:
         pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_bytes(DOTENV_DECOY)
     directories = []
     for index in range(len(DOTENV_WRITE_CASES)):
         directory = tmp_path / f"value-{index}"
@@ -3608,6 +3679,7 @@ def test_installers_write_one_dotenv_line_that_reads_back_as_the_value(
     for directory, (_, line) in zip(directories, DOTENV_WRITE_CASES, strict=True):
         written = (directory / ".env").read_text(encoding="utf-8").split("\n")
         assert written == ["OTHER=1", line, "LAST=2", ""]
+    assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
 
 
 MINIO_PASSWORD = 'pa ss # x"y'
@@ -3708,10 +3780,17 @@ def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
 ) -> None:
     if shutil.which("pwsh") is None:
         pytest.skip("pwsh is unavailable")
-    (tmp_path / ".env.example").write_text(MERGE_EXAMPLE, encoding="utf-8")
-    (tmp_path / ".env").write_bytes(
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text(MERGE_EXAMPLE, encoding="utf-8")
+    (repo / ".env").write_bytes(
         b"\xef\xbb\xbf" + ("\n".join(MERGE_DOTENV_LINES) + "\n").encode()
     )
+    # The process directory stays outside the repository, as in a session
+    # that started elsewhere: its files must not be read or written.
+    decoy_example = b"DECOY_KEY=elsewhere\n"
+    (tmp_path / ".env.example").write_bytes(decoy_example)
+    (tmp_path / ".env").write_bytes(DOTENV_DECOY)
     script = "\n".join(
         [
             "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
@@ -3719,6 +3798,7 @@ def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
             "function Step { param($m) }",
             "function Ok { param($m) Write-Output $m }",
             "function Die { param($m) Write-Output $m; exit 1 }",
+            f"Set-Location -LiteralPath '{repo}'",
             _power_shell_section(_read(INSTALL_PS1), ".env"),
         ]
     )
@@ -3736,8 +3816,10 @@ def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "added 1 new key(s)" in result.stdout
     # Rewritten without the BOM, as every .env install.ps1 writes.
-    assert (tmp_path / ".env").read_text(encoding="utf-8").split("\n") == [
+    assert (repo / ".env").read_text(encoding="utf-8").split("\n") == [
         *MERGE_DOTENV_LINES,
         "NEW_KEY=added",
         "",
     ]
+    assert (tmp_path / ".env.example").read_bytes() == decoy_example
+    assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY

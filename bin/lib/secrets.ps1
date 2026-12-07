@@ -84,10 +84,16 @@ function Write-Secrets {
     # ClickHouse takes CH_PASSWORD at every start, while Distributed's PeerDB
     # peer keeps the password it was set up with, and the bootstrap re-creates
     # the dictionaries with a new password but not without one. Neither value
-    # is printed.
+    # is printed. CH_PASSWORD is compared as Compose hands it to the
+    # container, `$$` read as `$`; one that names a variable is not checked.
     $runningPassword = Get-ClickHouseRunningPassword $ProjectName
-    if ($null -ne $runningPassword -and $runningPassword -cne (Get-ComposeEnvValue 'CH_PASSWORD')) {
-      Fail-Preflight "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres -> ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md > Secrets that must be changed"
+    if ($null -ne $runningPassword) {
+      $configuredPassword = Get-ComposeEnvInterpolated 'CH_PASSWORD'
+      if ($null -eq $configuredPassword) {
+        Warn "CH_PASSWORD in .env holds a `$ the installer does not resolve, so it was not checked against the password this install's ClickHouse runs with."
+      } elseif ($runningPassword -cne $configuredPassword) {
+        Fail-Preflight "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres -> ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md > Secrets that must be changed"
+      }
     }
   }
   if (Test-SecretUnset 'INTEGRATION_ENCRYPTION_KEY') {
