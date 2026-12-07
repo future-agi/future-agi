@@ -1965,7 +1965,7 @@ class TestBootRetry:
                 raise rl_sessions._BootTimedOut(
                     "sandbox_not_ready", "never answered", status_code=503
                 )
-            waited(preview)
+            return waited(preview)
 
         monkeypatch.setattr(rl_sessions, "_wait_until_up", wait)
 
