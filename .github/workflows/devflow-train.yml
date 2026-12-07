@@ -13,10 +13,10 @@ name: Batch train
 # in this order: the environment devflow-train with deployments from dev only,
 # its secrets TRAIN_APP_ID and TRAIN_APP_PRIVATE_KEY, the train App installed,
 # and then the repository variable DEVFLOW_TRAIN_MODE=live.
-# Kill switch: set DEVFLOW_TRAIN_MODE=off AND cancel the running "Batch
-# train" run. The loop reads the variable only when its job starts (the
-# train App has no Variables permission), so without the cancel it stays live
-# for up to 330 minutes.
+# Kill switch: set DEVFLOW_TRAIN_MODE=off AND cancel every "Batch train" run
+# that is not completed, the waiting ones too. The loop reads the variable
+# only when its job starts (the train App has no Variables permission), so
+# without the cancel it stays live for up to 330 minutes.
 #
 # Only a push to dev and a dispatch on dev run dev's copy of this file with
 # the environment's key. pull_request_target, schedule and workflow_run run
