@@ -150,10 +150,10 @@ class TestCreateVersionAutoPortsFromTemplate:
         assert "input1" in port_keys
         assert "output1" in port_keys
 
-    def test_dynamic_template_creates_default_output_port(
-        self, authenticated_client, graph, graph_version, dynamic_node_template
+    def test_llm_prompt_template_creates_default_output_port(
+        self, authenticated_client, graph, graph_version, llm_node_template
     ):
-        """Test that a dynamic input_mode template node gets a default 'response' output port."""
+        """Test that an llm_prompt template node gets a default 'response' output port."""
         create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
         data = {
             "nodes": [
@@ -161,7 +161,7 @@ class TestCreateVersionAutoPortsFromTemplate:
                     "id": str(uuid.uuid4()),
                     "type": NodeType.ATOMIC,
                     "name": "Dynamic Node",
-                    "node_template_id": str(dynamic_node_template.id),
+                    "node_template_id": str(llm_node_template.id),
                     "position": {"x": 100, "y": 200},
                 },
             ],
@@ -170,7 +170,7 @@ class TestCreateVersionAutoPortsFromTemplate:
 
         assert response.status_code == status.HTTP_201_CREATED
         ports = response.data["result"]["nodes"][0]["ports"]
-        # DYNAMIC input_mode always creates a default "response" output port
+        # The llm_prompt template always creates a default "response" output port
         assert len(ports) == 1
         assert ports[0]["display_name"] == "response"
         assert ports[0]["direction"] == PortDirection.OUTPUT
@@ -372,7 +372,7 @@ class TestCreateVersionSubgraph:
         graph_version,
         referenced_graph,
         active_referenced_graph_version,
-        dynamic_node_template,
+        llm_node_template,
     ):
         """Test that subgraph input_mappings keys become input ports."""
         create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
@@ -384,7 +384,7 @@ class TestCreateVersionSubgraph:
                     "id": source_id,
                     "type": NodeType.ATOMIC,
                     "name": "Source",
-                    "node_template_id": str(dynamic_node_template.id),
+                    "node_template_id": str(llm_node_template.id),
                     "position": {"x": 100, "y": 200},
                 },
                 {
@@ -436,7 +436,7 @@ class TestCreateVersionSubgraph:
         graph_version,
         referenced_graph,
         active_referenced_graph_version,
-        dynamic_node_template,
+        llm_node_template,
     ):
         """Test that null values in input_mappings create no edge (globally exposed)."""
         create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
@@ -448,7 +448,7 @@ class TestCreateVersionSubgraph:
                     "id": source_id,
                     "type": NodeType.ATOMIC,
                     "name": "Source",
-                    "node_template_id": str(dynamic_node_template.id),
+                    "node_template_id": str(llm_node_template.id),
                     "position": {"x": 100, "y": 200},
                 },
                 {
@@ -820,6 +820,284 @@ class TestEdgeCases:
 
         # This should fail because active versions can't be modified
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_unknown_node_template_returns_400(
+        self, authenticated_client, graph
+    ):
+        """create_version returns 400 (not 500) for nonexistent node_template_id."""
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        data = {
+            "nodes": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": NodeType.ATOMIC,
+                    "name": "Bad Template Node",
+                    "node_template_id": str(uuid.uuid4()),
+                },
+            ],
+        }
+        response = authenticated_client.post(create_url, data=data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_unknown_ref_graph_version_returns_400(
+        self, authenticated_client, graph
+    ):
+        """create_version returns 400 (not 500) for nonexistent ref_graph_version_id."""
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        data = {
+            "nodes": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": NodeType.SUBGRAPH,
+                    "name": "Bad Ref Subgraph",
+                    "ref_graph_version_id": str(uuid.uuid4()),
+                },
+            ],
+        }
+        response = authenticated_client.post(create_url, data=data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_rejects_cross_tenant_ref_graph_version(
+        self, authenticated_client, graph, organization, user, home_org_workspace
+    ):
+        """create_version returns 400 when ref_graph_version_id belongs to another org or workspace."""
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import Workspace
+
+        other_org = Organization.objects.create(name="Isolated Org")
+        other_user = User.objects.create_user(
+            email="isolated-org@test.com",
+            password="testpass",
+            name="Isolated User",
+            organization=other_org,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user, organization=other_org, defaults={"is_active": True}
+        )
+        other_org_graph = Graph.no_workspace_objects.create(
+            organization=other_org,
+            workspace=None,
+            name="Isolated Org Graph",
+            created_by=other_user,
+        )
+        other_org_gv = GraphVersion.no_workspace_objects.create(
+            graph=other_org_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        other_ws = Workspace.objects.create(
+            name="Isolated Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_ws,
+            name="Isolated WS Graph",
+            created_by=user,
+        )
+        other_ws_gv = GraphVersion.no_workspace_objects.create(
+            graph=other_ws_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        for forbidden_gv in (other_org_gv, other_ws_gv):
+            response = authenticated_client.post(
+                create_url,
+                data={
+                    "nodes": [
+                        {
+                            "id": str(uuid.uuid4()),
+                            "type": NodeType.SUBGRAPH,
+                            "name": "Cross Tenant Sub",
+                            "ref_graph_version_id": str(forbidden_gv.id),
+                        },
+                    ],
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_scopes_ref_graph_version_to_request_org(
+        self,
+        authenticated_client,
+        graph,
+        active_referenced_graph_version,
+        user,
+        home_org_workspace,
+    ):
+        assert user.organization_id != graph.organization_id
+
+        home_graph = Graph.no_workspace_objects.create(
+            organization=home_org_workspace.organization,
+            workspace=home_org_workspace,
+            name="Home Org Graph",
+            created_by=user,
+        )
+        home_only_version = GraphVersion.no_workspace_objects.create(
+            graph=home_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+
+        active_node_id = str(uuid.uuid4())
+        response = authenticated_client.post(
+            create_url,
+            data={
+                "nodes": [
+                    {
+                        "id": active_node_id,
+                        "type": NodeType.SUBGRAPH,
+                        "name": "Active Org Sub",
+                        "ref_graph_version_id": str(active_referenced_graph_version.id),
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        assert (
+            Node.no_workspace_objects.get(id=active_node_id).ref_graph_version_id
+            == active_referenced_graph_version.id
+        )
+
+        versions_before = GraphVersion.no_workspace_objects.filter(graph=graph).count()
+        response = authenticated_client.post(
+            create_url,
+            data={
+                "nodes": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": NodeType.SUBGRAPH,
+                        "name": "Home Org Sub",
+                        "ref_graph_version_id": str(home_only_version.id),
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert (
+            GraphVersion.no_workspace_objects.filter(graph=graph).count()
+            == versions_before
+        )
+
+    def test_create_draft_version_atomic_node_without_template(
+        self, authenticated_client, graph
+    ):
+        node_id = str(uuid.uuid4())
+        response = authenticated_client.post(
+            reverse("graph-versions", kwargs={"pk": str(graph.id)}),
+            data={
+                "nodes": [
+                    {
+                        "id": node_id,
+                        "type": NodeType.ATOMIC,
+                        "name": "Untemplated Node",
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        assert Node.no_workspace_objects.get(id=node_id).node_template_id is None
+        assert not Port.no_workspace_objects.filter(node_id=node_id).exists()
+
+    def test_create_draft_version_reusing_active_port_ids_generates_fresh_ids(
+        self, authenticated_client, graph, node_template
+    ):
+        """Draft-from-active save reusing active port IDs creates fresh port IDs without touching active."""
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        active_response = authenticated_client.post(
+            create_url,
+            data={
+                "status": GraphVersionStatus.ACTIVE,
+                "nodes": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": NodeType.ATOMIC,
+                        "name": "Worker",
+                        "node_template_id": str(node_template.id),
+                        "ports": [
+                            {
+                                "id": str(uuid.uuid4()),
+                                "key": "input1",
+                                "display_name": "input1",
+                                "direction": PortDirection.INPUT,
+                                "data_schema": {"type": "string"},
+                            },
+                            {
+                                "id": str(uuid.uuid4()),
+                                "key": "output1",
+                                "display_name": "output1",
+                                "direction": PortDirection.OUTPUT,
+                                "data_schema": {"type": "string"},
+                            },
+                        ],
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert active_response.status_code == status.HTTP_201_CREATED
+        active_version_id = active_response.data["result"]["id"]
+        active_ports = active_response.data["result"]["nodes"][0]["ports"]
+        active_port_ids = {p["id"] for p in active_ports}
+        assert len(active_port_ids) == 2
+
+        draft_response = authenticated_client.post(
+            create_url,
+            data={
+                "status": GraphVersionStatus.DRAFT,
+                "nodes": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": NodeType.ATOMIC,
+                        "name": "Worker",
+                        "node_template_id": str(node_template.id),
+                        "ports": [
+                            {
+                                "id": p["id"],
+                                "key": p["key"],
+                                "display_name": p["display_name"],
+                                "direction": p["direction"],
+                                "data_schema": p["data_schema"],
+                            }
+                            for p in active_ports
+                        ],
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert draft_response.status_code == status.HTTP_201_CREATED
+        draft_version_id = draft_response.data["result"]["id"]
+        draft_ports = draft_response.data["result"]["nodes"][0]["ports"]
+        draft_port_ids = {p["id"] for p in draft_ports}
+        assert len(draft_port_ids) == 2
+        assert draft_port_ids.isdisjoint(active_port_ids)
+        assert (
+            Port.no_workspace_objects.filter(
+                node__graph_version_id=draft_version_id
+            ).count()
+            == 2
+        )
+        assert {
+            (str(p.id), p.key, p.display_name, p.direction)
+            for p in Port.no_workspace_objects.filter(
+                node__graph_version_id=active_version_id
+            )
+        } == {
+            (p["id"], p["key"], p["display_name"], p["direction"]) for p in active_ports
+        }
 
     def test_create_graph_without_name_fails(self, authenticated_client):
         """Test that creating a graph without a name fails."""
