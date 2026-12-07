@@ -495,6 +495,13 @@ const InsightsHubPage = lazyWithRetry(
 const InsightsHubPickProject = lazyWithRetry(
   () => import("src/sections/insights-hub/PickProject"),
 );
+// The change explainer under the hub's Reports (behind the whyExplainer flag).
+const WhyPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/why/WhyPage"),
+);
+const WhyListPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/why/WhyListPage"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -647,10 +654,14 @@ const DashboardRoutes = () => {
   );
 };
 
+// `whyExplainer`: whether the change explainer routes (the list and one
+// explanation) are registered. The Router passes useWhyExplainerRoute();
+// with it false (the default) their URLs reach the 404, as before the pages
+// existed.
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, whyExplainer = false } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -1635,6 +1646,28 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            // The saved change explanations and each one, pages of Reports
+            // in the same Insights gate.
+            ...(whyExplainer
+              ? [
+                  {
+                    path: `${HUB_TABS.REPORTS}/why`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyListPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                  {
+                    path: `${HUB_TABS.REPORTS}/why/:explanationId`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
       ],

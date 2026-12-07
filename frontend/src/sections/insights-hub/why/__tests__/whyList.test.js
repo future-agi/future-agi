@@ -1,0 +1,395 @@
+import { describe, expect, it } from "vitest";
+import {
+  GROUP,
+  GROUP_TITLE,
+  LIST_POLL_MS,
+  familyWord,
+  groupExplanations,
+  listPollInterval,
+  rowChip,
+  rowLine,
+  runBadge,
+  shareLines,
+  shareText,
+  startBody,
+  truthNote,
+} from "../whyList";
+import { snapshotNotes, windowText } from "../whyApi";
+import { explanation } from "./whyFixtures";
+
+// List rows shaped like GET /tracer/why/explanations/?project_id=: the
+// summary of each explanation, with no snapshot.
+const row = (overrides = {}) => ({
+  id: "e1",
+  project_id: "p1",
+  status: "completed",
+  stage: "done",
+  metric: { type: "system_metric", id: "error_rate" },
+  label: "error rate",
+  window: {},
+  headline: "Prompt v2.4 · 30 of 31 points",
+  family: "agent",
+  confidence: "likely",
+  truth_status: "still_true",
+  truth_checked_at: null,
+  recovered_at: null,
+  snapshot_at: "2026-12-02T00:00:00+00:00",
+  created_at: "2026-12-01T23:50:00+00:00",
+  ...overrides,
+});
+
+const ids = (rows) => rows.map((r) => r.id);
+
+describe("groupExplanations", () => {
+  it("puts each saved explanation in its group, newest first", () => {
+    const groups = groupExplanations([
+      row({ id: "a", family: "agent" }),
+      row({ id: "b", family: "noise", headline: "Not a real change" }),
+      row({ id: "c", family: "users" }),
+      row({ id: "d", status: "running", headline: null, family: null }),
+      row({ id: "e", family: "measurement" }),
+      row({ id: "f", status: "failed", headline: null, family: null }),
+      row({ id: "g", status: "pending", snapshot_at: null }),
+    ]);
+    expect(ids(groups[GROUP.MOVED])).toEqual(["a", "c", "e"]);
+    expect(ids(groups[GROUP.NOISE])).toEqual(["b"]);
+    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["d", "f", "g"]);
+    expect(groups[GROUP.NO_EFFECT]).toEqual([]);
+  });
+
+  it("names the group of working and failed runs for both", () => {
+    expect(GROUP_TITLE[GROUP.UNFINISHED]).toBe("In progress or failed");
+  });
+
+  it("keeps a completed explanation with no cause found with the moves", () => {
+    const groups = groupExplanations([
+      row({ id: "a", family: null, headline: "Not sure yet" }),
+    ]);
+    expect(ids(groups[GROUP.MOVED])).toEqual(["a"]);
+  });
+
+  it("never fills Changed, no effect: the list holds no change events", () => {
+    const groups = groupExplanations([
+      row({ id: "a", family: null, headline: null, confidence: null }),
+      row({ id: "b", family: "noise" }),
+    ]);
+    expect(groups[GROUP.NO_EFFECT]).toEqual([]);
+  });
+
+  it.each([
+    ["nothing", undefined],
+    ["null", null],
+    ["an object", { explanations: [] }],
+  ])("gives empty groups for %s", (_label, rows) => {
+    const groups = groupExplanations(rows);
+    Object.values(groups).forEach((group) => expect(group).toEqual([]));
+  });
+
+  it("leaves out rows with no id, and rows that are not objects", () => {
+    const groups = groupExplanations([
+      null,
+      "e1",
+      row({ id: null }),
+      row({ id: "" }),
+      row({ id: undefined }),
+      row({ id: "kept" }),
+    ]);
+    expect(ids(groups[GROUP.MOVED])).toEqual(["kept"]);
+  });
+});
+
+describe("rowLine", () => {
+  it("is the headline alone, on one line", () => {
+    expect(rowLine(row())).toBe("Prompt v2.4 · 30 of 31 points");
+    expect(rowLine(row({ headline: "Prompt\n v2.4" }))).toBe("Prompt v2.4");
+  });
+
+  it("keeps a ten-word headline to ten words", () => {
+    const headline = "one two three four five six seven eight nine ten";
+    const line = rowLine(row({ headline, confidence: "timing_only" }));
+    expect(line).toBe(headline);
+    expect(line.split(/\s+/)).toHaveLength(10);
+  });
+
+  it("leaves out a noise row's 'Not a real change', its group's title", () => {
+    expect(
+      rowLine(row({ family: "noise", headline: "Not a real change" })),
+    ).toBe("");
+    expect(
+      rowLine(row({ family: "noise", headline: "Not a lasting change" })),
+    ).toBe("Not a lasting change");
+  });
+
+  it("is empty with no headline", () => {
+    expect(rowLine(row({ headline: null }))).toBe("");
+    expect(rowLine(row({ headline: "  " }))).toBe("");
+    expect(rowLine(null)).toBe("");
+  });
+});
+
+describe("familyWord", () => {
+  it("names the family for the row's eyebrow, and nothing for noise", () => {
+    expect(familyWord(row())).toBe("Your agent changed");
+    expect(familyWord(row({ family: "measurement" }))).toBe(
+      "How it's measured changed",
+    );
+    expect(familyWord(row({ family: "noise" }))).toBe("");
+    expect(familyWord(null)).toBe("");
+  });
+});
+
+describe("rowChip", () => {
+  it.each([
+    ["likely", "Likely"],
+    ["timing_only", "Only timing so far"],
+    ["cant_separate", "Can't separate yet"],
+    ["very_likely", null],
+    ["unknown", null],
+    [null, null],
+  ])("for %s confidence", (confidence, chip) => {
+    expect(rowChip(row({ confidence }))).toBe(chip);
+  });
+
+  it("says nothing the headline already says", () => {
+    expect(
+      rowChip(
+        row({
+          headline: "Can't separate yet: 2 changes landed together",
+          confidence: "cant_separate",
+        }),
+      ),
+    ).toBeNull();
+    expect(rowChip(null)).toBeNull();
+  });
+});
+
+describe("truthNote", () => {
+  it("says a saved change still holds, or the day it recovered", () => {
+    expect(truthNote(row())).toMatchObject({
+      key: "still_true",
+      text: "Still true",
+    });
+    expect(
+      truthNote(
+        row({
+          truth_status: "recovered",
+          recovered_at: "2026-12-03T05:00:00+00:00",
+        }),
+      ),
+    ).toMatchObject({ key: "recovered", text: "Recovered on Dec 3" });
+  });
+
+  it("says nothing when unknown, or for noise", () => {
+    expect(truthNote(row({ truth_status: "unknown" }))).toBeNull();
+    expect(truthNote(row({ truth_status: null }))).toBeNull();
+    expect(truthNote(row({ family: "noise" }))).toBeNull();
+    expect(truthNote(null)).toBeNull();
+  });
+});
+
+describe("windowText", () => {
+  it("gives the window's first and last day; its end is exclusive", () => {
+    expect(
+      windowText({
+        start: "2026-11-18T00:00:00+00:00",
+        end: "2026-12-02T00:00:00+00:00",
+      }),
+    ).toBe("Nov 18 – Dec 1");
+  });
+
+  it("is empty for a missing or partial window", () => {
+    expect(windowText({})).toBe("");
+    expect(windowText(null)).toBe("");
+    expect(windowText({ start: "2026-11-18T00:00:00+00:00" })).toBe("");
+  });
+});
+
+describe("runBadge", () => {
+  it.each([
+    ["pending", { status: "queued", label: "Queued" }],
+    ["running", { status: "running", label: "Running" }],
+    ["failed", { status: "failed", label: "Failed" }],
+    ["completed", null],
+    [undefined, null],
+  ])("for a %s run", (status, badge) => {
+    expect(runBadge(row({ status }))).toEqual(badge);
+  });
+});
+
+describe("a saved snapshot's date", () => {
+  it("says when the numbers are from", () => {
+    expect(snapshotNotes(row())).toEqual([
+      expect.objectContaining({
+        key: "snapshot",
+        text: "Numbers as of Dec 2, 00:00 UTC",
+      }),
+    ]);
+  });
+
+  it("says nothing before the snapshot is saved", () => {
+    expect(snapshotNotes(row({ snapshot_at: null }))).toEqual([]);
+  });
+
+  it("adds the day the change recovered, or that it did", () => {
+    const notes = snapshotNotes(
+      row({
+        truth_status: "recovered",
+        recovered_at: "2026-12-03T05:00:00+00:00",
+      }),
+    );
+    expect(notes.map((note) => note.text)).toEqual([
+      "Numbers as of Dec 2, 00:00 UTC",
+      "Recovered on Dec 3",
+    ]);
+    expect(
+      snapshotNotes(row({ truth_status: "recovered", recovered_at: null }))[1]
+        .text,
+    ).toBe("Recovered");
+  });
+
+  it("says nothing about an unknown or still-true status", () => {
+    ["unknown", "still_true", null].forEach((truth) => {
+      expect(
+        snapshotNotes(row({ truth_status: truth })).map((n) => n.key),
+      ).toEqual(["snapshot"]);
+    });
+  });
+});
+
+describe("startBody", () => {
+  it("asks about the whole days up to the next full hour, by the hour", () => {
+    const now = Date.parse("2026-12-05T10:20:00Z");
+    expect(
+      startBody({ projectId: "p1", metricId: "error_rate", days: 14, now }),
+    ).toEqual({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-21T11:00:00.000Z",
+      end: "2026-12-05T11:00:00.000Z",
+      bucket: "hour",
+    });
+  });
+
+  it("keeps an end already on the hour", () => {
+    const now = Date.parse("2026-12-05T10:00:00Z");
+    const body = startBody({ projectId: "p1", metricId: "cost", days: 7, now });
+    expect(body.end).toBe("2026-12-05T10:00:00.000Z");
+    expect(body.start).toBe("2026-11-28T10:00:00.000Z");
+  });
+});
+
+describe("listPollInterval", () => {
+  const query = (status, rows) => ({ state: { status, data: rows } });
+
+  it("reads again while a run in the list is working", () => {
+    expect(
+      listPollInterval(query("success", [row(), row({ status: "running" })])),
+    ).toBe(LIST_POLL_MS);
+    expect(
+      listPollInterval(query("success", [row({ status: "pending" })])),
+    ).toBe(LIST_POLL_MS);
+  });
+
+  it("stops when every run is done, or the read failed", () => {
+    expect(
+      listPollInterval(query("success", [row(), row({ status: "failed" })])),
+    ).toBe(false);
+    expect(listPollInterval(query("error", [row({ status: "running" })]))).toBe(
+      false,
+    );
+    expect(listPollInterval(query("success", undefined))).toBe(false);
+  });
+});
+
+describe("Share", () => {
+  const LINK = "https://app.example/dashboard/insights/p1/reports/why/e1";
+  const SESSION = "SESSION-TEXT refund for order 4411";
+
+  it("copies three lines: the question, the headline with how sure, the link", () => {
+    expect(shareLines(explanation(), LINK)).toEqual([
+      "Why did Task completion drop?",
+      "Prompt v2.4 · 30 of 31 points · Likely",
+      LINK,
+    ]);
+    expect(shareText(explanation(), LINK).split("\n")).toHaveLength(3);
+  });
+
+  it("keeps session text out, wherever the snapshot holds it", () => {
+    const base = explanation().result;
+    const text = shareText(
+      explanation({
+        error: SESSION,
+        result: {
+          verdict: { ...base.verdict, sentence: SESSION },
+          checks: [{ id: "timing", state: "pass", text: SESSION }],
+          behaviour: {
+            summary: {
+              rows: [{ key: "r", label: SESSION, a: 1, b: 2 }],
+              path: { a: { steps: [{ name: SESSION }] } },
+            },
+          },
+          example_pair: {
+            before: {
+              label: SESSION,
+              turns: [{ role: "user", text: SESSION }],
+            },
+            after: {
+              label: SESSION,
+              turns: [{ role: "agent", text: SESSION }],
+            },
+          },
+        },
+      }),
+      LINK,
+    );
+    expect(text).not.toContain("SESSION-TEXT");
+    expect(text.split("\n")).toHaveLength(3);
+  });
+
+  it("says how sure the page does, capped while a lane is not connected", () => {
+    const lines = shareLines(
+      explanation({
+        result: { confidence: "very_likely", confidence_capped_by: [] },
+      }),
+      LINK,
+    );
+    expect(lines[1]).toBe("Prompt v2.4 · 30 of 31 points · Likely");
+  });
+
+  it("does not repeat how sure when the headline says it", () => {
+    const lines = shareLines(
+      {
+        label: "error rate",
+        headline: "Can't separate yet: 2 changes landed together",
+        confidence: "cant_separate",
+      },
+      LINK,
+    );
+    expect(lines[1]).toBe("Can't separate yet: 2 changes landed together");
+  });
+
+  it("reads a list row's summary when there is no snapshot", () => {
+    const summary = { ...explanation(), result: undefined };
+    expect(shareLines(summary, LINK)).toEqual([
+      "Why did Task completion change?",
+      "Prompt v2.4 · 30 of 31 points · Likely",
+      LINK,
+    ]);
+  });
+
+  it("stays three lines with nothing saved, and a headline across lines", () => {
+    expect(shareLines({}, "")).toEqual([
+      "Why did this number change?",
+      "No verdict",
+      "",
+    ]);
+    const lines = shareLines(
+      explanation({
+        result: { verdict: { kind: "cause", headline: "Prompt\nv2.4" } },
+      }),
+      LINK,
+    );
+    expect(lines[1]).toBe("Prompt v2.4 · Likely");
+    expect(shareText(null, LINK).split("\n")).toHaveLength(3);
+  });
+});
