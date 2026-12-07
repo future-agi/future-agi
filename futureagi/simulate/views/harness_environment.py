@@ -123,6 +123,7 @@ from simulate.serializers.harness_environment import (
     HarnessCapabilitySelectionReportSerializer,
     HarnessCapabilitySelectionSerializer,
     HarnessCertifiedPairingPageSerializer,
+    HarnessChooseSplitSerializer,
     HarnessDefaultMoveSerializer,
     HarnessDefaultMoveValidatingSerializer,
     HarnessDraftReviewSerializer,
@@ -184,6 +185,7 @@ from simulate.serializers.harness_environment import (
     HarnessSourcePrepareSerializer,
     HarnessSourceSummarySerializer,
     HarnessSourceUploadPrepareSerializer,
+    HarnessSplitBoardSerializer,
     HarnessSuiteMemberPageSerializer,
     HarnessSuiteMemberSerializer,
     HarnessSuiteMembersQuerySerializer,
@@ -200,6 +202,7 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
@@ -606,6 +609,57 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(lock_preview(job))
+
+    @validated_request(responses={200: HarnessSplitBoardSerializer})
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="versions/lock-split",
+        url_name="lock_split",
+    )
+    def lock_split(self, request, pk=None):
+        """The default pair's tasks and the split each has or would get at lock: fixed
+        by an earlier lock, picked by a user, or the lock's own pick."""
+        from simulate.services.harness_versioning.locked_versions import split_board
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(split_board(job))
+
+    @viewer_denied("move a task between train and test")
+    @validated_request(
+        request_serializer=HarnessChooseSplitSerializer,
+        responses={
+            200: HarnessSplitBoardSerializer,
+            409: HarnessLockRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="versions/lock-split/choose",
+        url_name="lock_split_choose",
+    )
+    def lock_split_choose(self, request, pk=None):
+        """Move one task to train or test before the pair is locked (split null gives it
+        back to the lock's pick). A task an earlier lock fixed never moves."""
+        from simulate.services.harness_versioning.locked_versions import choose_split
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            choose_split(
+                job,
+                request.validated_data["scenario_id"],
+                request.validated_data["split"],
+                user=request.user,
+            )
+        )
 
     @validated_request(
         query_serializer=HarnessVersionDiffQuerySerializer,
@@ -2787,6 +2841,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 scenario_keys=scenario_keys,
                 hidden=hidden,
                 split=query.get("split"),
+                trials=query.get("trials", 1),
             )
         )
 
@@ -2804,6 +2859,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         from simulate.models import TestExecution
         from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_cost import run_cost_summaries
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare import run_versions
@@ -2874,6 +2930,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
+        costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = _execution_payload(
                 run,
@@ -2882,6 +2939,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 pinned=pinned.get(str(run.id)) or {},
                 resume=resumes[run.id],
                 connected_calls=connected[str(run.id)],
+                cost=costs[run.id],
             )
         return Response(page)
 
@@ -3004,7 +3062,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
