@@ -118,6 +118,16 @@ def test_unbound_key_is_checked_in_the_workspace_it_names():
     assert _allowed(request)[0] is True
 
 
+def test_bound_key_may_name_its_own_workspace_in_any_uuid_spelling():
+    _, key, _ = _member_setup()
+    own = str(key.workspace_id)
+    request = _authenticated(key)
+
+    assert bound_key_names_other_workspace(request, own.upper()) is False
+    assert bound_key_names_other_workspace(request, own.replace("-", "")) is False
+    assert bound_key_names_other_workspace(request, "not-a-workspace-id") is True
+
+
 def test_system_key_is_not_limited_to_its_workspace():
     organization = make_organization()
     owner = add_user(organization, level=Level.OWNER)

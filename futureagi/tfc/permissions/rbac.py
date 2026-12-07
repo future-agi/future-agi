@@ -7,6 +7,8 @@ Usage in views:
     permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
 """
 
+import uuid
+
 from rest_framework.permissions import BasePermission
 from rest_framework.serializers import UUIDField
 
@@ -182,4 +184,9 @@ def bound_key_names_other_workspace(request, workspace_id) -> bool:
         or not workspace_id
     ):
         return False
-    return str(workspace_id) != _get_request_workspace_id(request)
+    try:
+        named = uuid.UUID(str(workspace_id))
+    except ValueError:
+        return True
+    current = getattr(getattr(request, "workspace", None), "id", None)
+    return current is None or named != uuid.UUID(str(current))
