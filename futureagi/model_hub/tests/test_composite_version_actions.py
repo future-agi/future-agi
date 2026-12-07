@@ -175,7 +175,7 @@ class TestCompositeVersionActions:
     def test_set_default_with_deleted_child_returns_400_naming_child_and_leaves_detail_unchanged(
         self, auth_client, child_evals, composite_with_two_versions
     ):
-        first, second = child_evals
+        first, _second = child_evals
         composite, v1, v2 = composite_with_two_versions
         # Soft-delete the child recorded in v1, keep v2's current state intact on detail.
         EvalTemplate.all_objects.filter(pk=first.pk).update(deleted=True)
@@ -199,7 +199,6 @@ class TestCompositeVersionActions:
             EvalTemplateVersion.objects.get(eval_template=composite, is_default=True).id
             == v2.id
         )
-        assert second.id is not None
 
     def test_restore_with_deleted_child_returns_400_naming_child_and_keeps_version_count(
         self, auth_client, child_evals, composite_with_two_versions
@@ -226,8 +225,11 @@ class TestCompositeVersionActions:
     ):
         first, second = child_evals
         composite, _v1, _v2 = composite_with_two_versions
+        calls = 0
 
         def failing_create_version(*_args, **_kwargs):
+            nonlocal calls
+            calls += 1
             raise RuntimeError("synthetic version write outage")
 
         monkeypatch.setattr(
@@ -240,6 +242,7 @@ class TestCompositeVersionActions:
             format="json",
         )
         assert response.status_code == 400, response.data
+        assert calls == 1
 
         live_child_ids = list(
             CompositeEvalChild.objects.filter(parent=composite, deleted=False)
@@ -253,8 +256,11 @@ class TestCompositeVersionActions:
     ):
         first, _second = child_evals
         name = f"atomic-create-fail-{uuid.uuid4().hex[:6]}"
+        calls = 0
 
         def failing_create_version(*_args, **_kwargs):
+            nonlocal calls
+            calls += 1
             raise RuntimeError("synthetic v1 outage")
 
         monkeypatch.setattr(
@@ -267,6 +273,7 @@ class TestCompositeVersionActions:
             format="json",
         )
         assert response.status_code == 400, response.data
+        assert calls == 1
         assert not EvalTemplate.all_objects.filter(name=name).exists()
         assert not CompositeEvalChild.all_objects.filter(parent__name=name).exists()
 
@@ -332,6 +339,11 @@ class TestCompositeVersionActions:
         assert fresh.pass_threshold == 0.88
         assert fresh.eval_tags == ["restored-tag"]
         assert response.data["result"]["tags"] == ["restored-tag"]
+        latest_version = EvalTemplateVersion.objects.get(
+            eval_template=composite, is_default=True
+        )
+        assert latest_version.pass_threshold == 0.88
+        assert latest_version.eval_tags == ["restored-tag"]
 
     def test_pin_single_evaluator_set_default_and_restore_work_as_today(
         self, auth_client, organization, workspace, user
@@ -388,7 +400,7 @@ class TestCompositeVersionActions:
         assert restore_resp.data["result"]["restored_from"] == 1
 
     def test_pin_composite_create_and_edit_snapshot_shape_and_inaccessible_child_message(
-        self, auth_client, child_evals, organization
+        self, auth_client, child_evals
     ):
         first, second = child_evals
         create_resp = auth_client.post(
@@ -483,7 +495,6 @@ class TestCompositeVersionActions:
             bad_edit.data["message"]
             == "One or more child template IDs are invalid or not accessible."
         )
-        assert organization.id is not None
 
 
 @pytest.mark.integration
@@ -541,6 +552,43 @@ class TestCompositeViewsWiringAndBoundaries:
         assert refused.status_code == 400, refused.data
         assert refused.data["message"] == "Evaluator 'missing-child' no longer exists."
         assert refused.data["result"] == "Evaluator 'missing-child' no longer exists."
+
+    def test_set_default_returns_404_when_service_raises_eval_template_does_not_exist(
+        self, auth_client, organization, workspace, user, monkeypatch
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name=f"wire-set-def-404-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+            config={},
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=composite,
+            config_snapshot={"children": []},
+            criteria="",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        calls = 0
+
+        def deleted_mid_flight(*_args, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise EvalTemplate.DoesNotExist("gone")
+
+        monkeypatch.setattr(
+            composite_versions, "set_composite_default", deleted_mid_flight
+        )
+        resp = auth_client.put(_set_default_url(composite.id, v1.id), {}, format="json")
+        assert calls == 1
+        assert resp.status_code == 404, resp.data
+        assert resp.data["message"] == "Eval template not found or not editable."
 
     def test_restore_delegates_to_service_and_preserves_refusal_message(
         self, auth_client, organization, workspace, user, monkeypatch
@@ -605,6 +653,43 @@ class TestCompositeViewsWiringAndBoundaries:
         assert refused.status_code == 400, refused.data
         assert refused.data["message"] == "Evaluator 'gone-child' no longer exists."
         assert refused.data["result"] == "Evaluator 'gone-child' no longer exists."
+
+    def test_restore_returns_404_when_service_raises_eval_template_does_not_exist(
+        self, auth_client, organization, workspace, user, monkeypatch
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name=f"wire-restore-404-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+            config={},
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=composite,
+            config_snapshot={"children": []},
+            criteria="",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        calls = 0
+
+        def deleted_mid_flight(*_args, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise EvalTemplate.DoesNotExist("gone")
+
+        monkeypatch.setattr(
+            composite_versions, "restore_composite_as_new_version", deleted_mid_flight
+        )
+        resp = auth_client.post(_restore_url(composite.id, v1.id), {}, format="json")
+        assert calls == 1
+        assert resp.status_code == 404, resp.data
+        assert resp.data["message"] == "Eval template not found or not editable."
 
     def test_create_and_edit_delegate_to_find_children_and_snapshot(
         self, auth_client, child_evals, monkeypatch
@@ -699,12 +784,21 @@ class TestCompositeViewsWiringAndBoundaries:
         assert fresh.name == renamed
         assert fresh.pass_threshold == 0.77
         assert fresh.eval_tags == ["concurrent-tag"]
+        assert patch_resp.data["result"]["tags"] == ["concurrent-tag"]
+        latest_version = EvalTemplateVersion.objects.get(
+            eval_template_id=comp_id, is_default=True
+        )
+        assert latest_version.pass_threshold == 0.77
+        assert latest_version.eval_tags == ["concurrent-tag"]
 
         # 2. Edit whose version write fails rolls back links cleanly.
         monkeypatch.setattr(EvalTemplate.objects, "get", real_get)
         real_create_version = EvalTemplateVersion.objects.create_version
+        create_version_calls = 0
 
         def failing_create_version(*_args, **_kwargs):
+            nonlocal create_version_calls
+            create_version_calls += 1
             raise RuntimeError("boom")
 
         monkeypatch.setattr(
@@ -716,6 +810,7 @@ class TestCompositeViewsWiringAndBoundaries:
             format="json",
         )
         assert bad_patch.status_code == 400, bad_patch.data
+        assert create_version_calls == 1
         live_ids = list(
             CompositeEvalChild.objects.filter(parent_id=comp_id, deleted=False)
             .order_by("order")
@@ -731,6 +826,7 @@ class TestCompositeViewsWiringAndBoundaries:
             format="json",
         )
         assert bad_create.status_code == 400, bad_create.data
+        assert create_version_calls == 2
         assert not EvalTemplate.all_objects.filter(name=bad_name).exists()
         assert not CompositeEvalChild.all_objects.filter(parent__name=bad_name).exists()
 
