@@ -139,7 +139,7 @@ export const buildStartTime = (
   status,
   { events, approvedAt, createdAt } = {},
 ) =>
-  // A retry restarts the attempt's clock; the build's time runs from the first.
+  // A later attempt restarts its own clock; the build's time runs from its start.
   (status?.attempt > 1 && (approvedAt || createdAt)) ||
   (status?.stage !== "queued" && status?.attempt_started_at) ||
   approvedAt ||

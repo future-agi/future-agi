@@ -85,7 +85,12 @@ export default function AgentTypeField({
           The builder is redrawing the design for this agent type.
         </Typography>
       </Collapse>
-      {reason && <Reason text={reason} />}
+      {reason && (
+        // The builder's reason was for its own pick; it goes while yours is drawn.
+        <Collapse in={!busy} timeout={reduce ? 0 : "auto"}>
+          <Reason text={reason} />
+        </Collapse>
+      )}
     </Stack>
   );
 }

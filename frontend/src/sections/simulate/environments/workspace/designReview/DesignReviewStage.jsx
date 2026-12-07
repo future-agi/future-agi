@@ -405,6 +405,15 @@ export default function DesignReviewStage({ envId, sources = null }) {
 
   const recordsAndTools = () => {
     const { byTable, none } = tableUsage(tables, mapTools);
+    const removedUnder = [
+      ...allTables
+        .filter((table) => table.removed)
+        .map((table) => removedLine("table", table, table.name)),
+      ...allMapTools
+        .filter((tool) => tool.removed)
+        .map((tool) => removedLine("tool", tool, tool.name)),
+      ...leftOutLines,
+    ];
     return (
       <ReviewSection
         label={REVIEW_COPY.recordsAndTools}
@@ -419,7 +428,15 @@ export default function DesignReviewStage({ envId, sources = null }) {
           .filter(Boolean)
           .join(" · ")}
       >
-        <Table size="small">
+        <Table
+          size="small"
+          // Lines below the table already draw the line under its last row.
+          sx={
+            removedUnder.length
+              ? { "& tbody tr:last-of-type td": { borderBottom: 0 } }
+              : undefined
+          }
+        >
           <TableHead>
             <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
               <TableCell sx={{ width: 200 }}>
@@ -503,13 +520,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
             ))}
           </TableBody>
         </Table>
-        {allTables
-          .filter((table) => table.removed)
-          .map((table) => removedLine("table", table, table.name))}
-        {allMapTools
-          .filter((tool) => tool.removed)
-          .map((tool) => removedLine("tool", tool, tool.name))}
-        {leftOutLines}
+        {removedUnder}
       </ReviewSection>
     );
   };
