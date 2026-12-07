@@ -326,6 +326,20 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _default_workspace_id(organization_id):
+    """The organization's active default workspace id, or None."""
+    from accounts.models.workspace import Workspace
+
+    workspace_id = (
+        Workspace.objects.filter(
+            organization_id=organization_id, is_default=True, is_active=True
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    return str(workspace_id) if workspace_id else None
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -390,15 +404,30 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
-        )
+        # Tools run in the scope of the run that was authorized, not of the
+        # template owner: system templates have no organization or workspace.
+        # The template's own scope is only a fallback when the caller passes
+        # none, and its workspace is only reused inside the same organization.
+        template_org = getattr(eval_template, "organization", None)
+        template_ws = getattr(eval_template, "workspace", None)
+        template_org_id = str(template_org.id) if template_org else None
+        template_ws_id = str(template_ws.id) if template_ws else None
+        if organization_id is None and workspace_id is None:
+            run_org_id, run_ws_id = template_org_id, template_ws_id
+        else:
+            run_org_id = str(organization_id) if organization_id else None
+            run_ws_id = str(workspace_id) if workspace_id else None
+            if run_ws_id is None and run_org_id and run_org_id == template_org_id:
+                run_ws_id = template_ws_id
+        if run_org_id and run_ws_id is None:
+            # As the trace and session runners do, a run without a workspace
+            # works in the organization's default one. If there is none the
+            # tools stay off: no workspace must never mean the whole org.
+            run_ws_id = _default_workspace_id(run_org_id)
+            if run_ws_id is None:
+                run_org_id = None
+        config["organization_id"] = run_org_id
+        config["workspace_id"] = run_ws_id
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
