@@ -551,6 +551,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_missed_revoke",
                     "key_prefix": "sk-agentcc-1...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]

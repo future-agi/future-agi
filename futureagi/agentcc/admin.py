@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db import transaction
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -13,6 +14,7 @@ from agentcc.models import (
     AgentccWebhook,
     AgentccWebhookEvent,
 )
+from agentcc.services import auth_bridge
 
 
 @admin.register(AgentccProject)
@@ -28,6 +30,18 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
     readonly_fields = ("created_at", "updated_at")
+
+    # Deleting a key here goes through the same service as the API: the row
+    # is revoked and soft-deleted, never removed, so Sync cannot store the
+    # key again. Delete permissions are unchanged.
+
+    def delete_model(self, request, obj):
+        auth_bridge.delete_key(obj)
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            for obj in queryset:
+                auth_bridge.delete_key(obj)
 
 
 @admin.register(AgentccRequestLog)

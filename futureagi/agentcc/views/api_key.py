@@ -151,8 +151,10 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data = AgentccAPIKeySerializer(api_key).data
             if gateway_failed:
                 data["warning"] = (
-                    "Key revoked locally but the gateway could not be reached. "
-                    "The gateway will be updated on next sync."
+                    "Key revoked here, but the gateway could not be reached. "
+                    "The key is left out of the gateway's scheduled key "
+                    "pulls, where those are configured, and a sync asks the "
+                    "gateway to revoke it again."
                 )
             return self._gm.success_response(data)
         except Exception as e:
