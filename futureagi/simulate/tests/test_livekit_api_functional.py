@@ -16,10 +16,8 @@ from django.test import override_settings
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, RunTest, Scenarios
-from simulate.models.test_execution import (
-    CallExecution,
-    TestExecution as SimulationTestExecution,
-)
+from simulate.models.test_execution import CallExecution
+from simulate.models.test_execution import TestExecution as SimulationTestExecution
 from simulate.views.livekit_api import (
     LIVEKIT_LOOKUP_TIMEOUT_ERROR,
     LIVEKIT_URL_ADDRESS_ERROR,
