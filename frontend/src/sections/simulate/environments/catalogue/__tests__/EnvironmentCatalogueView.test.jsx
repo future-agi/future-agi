@@ -38,8 +38,26 @@ vi.mock("src/api/agents/connectedAgents", () => ({
 
 vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   listHarnessEnvironments: vi.fn().mockResolvedValue({
-    count: 0,
-    results: [],
+    count: 1,
+    next: null,
+    previous: null,
+    total_pages: 1,
+    current_page: 1,
+    results: [
+      {
+        id: "job-billing",
+        name: "Billing Chat Agent",
+        description: null,
+        source_kind: "github",
+        agent_type: "chat",
+        status: "running",
+        stage: "running",
+        scenario_count: 0,
+        tools_count: null,
+        last_updated: "2026-09-15T11:00:00Z",
+        created_at: "2026-09-14T09:00:00Z",
+      },
+    ],
   }),
   deleteHarnessEnvironment: vi.fn(),
 }));
@@ -480,7 +498,9 @@ describe("T29 Environment Catalogue", () => {
       "/dashboard/simulate/environments?keep=1",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Build environment" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Build environment" }),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Browse all" }));
 
     expect(
