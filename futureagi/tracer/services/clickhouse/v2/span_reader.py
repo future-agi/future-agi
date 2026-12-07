@@ -1920,11 +1920,15 @@ class CHSpanReader:
         field_chars: int = 1000,
         per_trace: int = 100,
         error_chars: int = 300,
+        count_media: bool = True,
     ) -> list[dict[str, Any]]:
         """The non-root spans of the given traces a transcript shows: tool
         calls, failed steps, and steps whose input holds an image or audio
         part (``media_patterns``: an image and an audio regex, counted in each
-        input as ``images`` and ``audio``). Input and output come back cut to
+        input as ``images`` and ``audio``). ``count_media=False`` is for a
+        caller whose patterns match nothing: no compacted step is read for
+        its media, so one comes back only as a tool call or a failed step,
+        with no images or audio. Input and output come back cut to
         ``field_chars`` characters, with their full lengths, and the status
         message to ``error_chars``. At most
         ``per_trace`` spans of a trace come back, failed ones first;
@@ -1998,6 +2002,7 @@ class CHSpanReader:
             shown=shown,
             field_chars=int(field_chars),
             per_trace=int(per_trace),
+            count_media=count_media,
         )
 
     def _activity_with_pointers(
@@ -2010,6 +2015,7 @@ class CHSpanReader:
         shown: str,
         field_chars: int,
         per_trace: int,
+        count_media: bool = True,
     ) -> list[dict[str, Any]]:
         """``activity_by_trace_ids`` while the store is readable.
 
@@ -2032,9 +2038,27 @@ class CHSpanReader:
         (``TrajectoryContentUnavailable``; not yet visible:
         ``TrajectoryHydrationUnavailable``), which the callers report as
         activity that could not be read.
+
+        With ``count_media=False`` (patterns that match nothing) no media is
+        counted: a compacted step comes back only when shown, every row is
+        capped per trace in the statement, and no item is read but the
+        selected steps' heads, so a missing item on a step that is not shown
+        cannot fail the read.
         """
         from tracer.services.clickhouse.v2 import trajectory_refs, trajectory_sql
 
+        if count_media:
+            wanted = f"{shown} OR images > 0 OR audio > 0 OR in_compact = 1"
+            # A row whose inclusion is already known (inline, or shown) is
+            # capped per trace as the inline read caps it; a compacted step
+            # that is neither waits for its media count, so each is its own
+            # group. The exact cap is applied once the counts are known.
+            cap_by = f"trace_id, if(in_compact = 1 AND NOT {shown}, id, '')"
+        else:
+            # A compacted step's preview never decides it: it is kept only
+            # when shown, so every row's inclusion is known here.
+            wanted = f"{shown} OR (in_compact = 0 AND (images > 0 OR audio > 0))"
+            cap_by = "trace_id"
         inline_in = trajectory_sql.side_is_inline_sql(trajectory_sql.INPUT_SIDE)
         inline_out = trajectory_sql.side_is_inline_sql(trajectory_sql.OUTPUT_SIDE)
         in_ref = trajectory_refs.content_ref_sql("input", text_sql="''")
@@ -2071,13 +2095,9 @@ class CHSpanReader:
             " ORDER BY _version DESC"
             f" LIMIT 1 BY {_DEDUP_KEY}"
             ") WHERE is_deleted = 0"
-            f" AND ({shown} OR images > 0 OR audio > 0 OR in_compact = 1)"
+            f" AND ({wanted})"
             " ORDER BY trace_id, upper(status) = 'ERROR' DESC, start_time, id"
-            # A row whose inclusion is already known (inline, or shown) is
-            # capped per trace as the inline read caps it; a compacted step
-            # that is neither waits for its media count, so each is its own
-            # group. The exact cap is applied once the counts are known.
-            f" LIMIT %(per)s BY trace_id, if(in_compact = 1 AND NOT {shown}, id, '')"
+            f" LIMIT %(per)s BY {cap_by}"
         )
         keys = (
             "trace_id",
@@ -2111,6 +2131,17 @@ class CHSpanReader:
             ).result_rows
             rows.extend(dict(zip(keys, row, strict=True)) for row in result)
 
+        def _is_shown(r: dict[str, Any]) -> bool:
+            return (
+                r.get("observation_type") == "tool"
+                or str(r.get("status") or "").upper() == "ERROR"
+            )
+
+        if not count_media:
+            # As the statement selects them: a compacted step that is not
+            # shown is neither checked nor read.
+            rows = [r for r in rows if not r["in_compact"] or _is_shown(r)]
+
         state = self._traj_state()
         if not state.fetches_items and any(
             r["in_compact"] or r["out_compact"] for r in rows
@@ -2122,7 +2153,11 @@ class CHSpanReader:
                 surface="span_activity",
             )
         compacted = [r for r in rows if r["in_compact"]]
-        if compacted:
+        if not count_media:
+            # Not counted, and the preview's count is not the content's.
+            for r in compacted:
+                r["images"] = r["audio"] = 0
+        elif compacted:
             counts = self._item_media_counts(
                 [r["in_ref"] for r in compacted],
                 project_id=project_id,
@@ -2132,12 +2167,6 @@ class CHSpanReader:
             for r, (images, audio) in zip(compacted, counts, strict=True):
                 r["images"] = images + int(r["gap_images"] or 0)
                 r["audio"] = audio + int(r["gap_audio"] or 0)
-
-        def _is_shown(r: dict[str, Any]) -> bool:
-            return (
-                r.get("observation_type") == "tool"
-                or str(r.get("status") or "").upper() == "ERROR"
-            )
 
         by_trace: dict[str, list[dict[str, Any]]] = {}
         for r in rows:

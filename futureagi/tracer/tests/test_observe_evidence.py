@@ -469,6 +469,8 @@ def test_a_cut_never_keeps_part_of_a_personal_value(project):
     # A tool field is read past its cut, so a value the cut splits is seen whole.
     read = reader.activity_by_trace_ids.call_args.kwargs
     assert read["field_chars"] == TOOL_FIELD_CHARS + STRADDLE_CHARS
+    # Evidence counts no media, so no compacted step is read for it.
+    assert read["count_media"] is False
 
 
 @pytest.mark.django_db

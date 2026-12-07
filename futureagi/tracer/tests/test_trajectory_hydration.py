@@ -1402,6 +1402,104 @@ def test_activity_by_trace_ids_caps_after_media_is_known_when_enabled():
     assert seen_sql[1][1]["per"] == 42
 
 
+def _pointer_activity_row(span_id, kind, *, in_ref, out_ref, compacted, at):
+    """One row of the pointer-path activity statement, in its column order."""
+    return (
+        TRACE_ID,
+        span_id,
+        f"{kind}-step",
+        kind,
+        at,
+        "OK",
+        "",
+        "",
+        "",
+        0,
+        0,
+        0,
+        0,
+        in_ref[7],
+        int(compacted),
+        0,
+        in_ref,
+        out_ref,
+        0,
+        0,
+        # in_trace: the trace's one tool call.
+        1,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("state", ["ready", "killed"])
+def test_evidence_activity_reads_no_media_for_a_step_it_does_not_show(state):
+    """Observe evidence counts no media (``_NO_MEDIA``). An LLM step whose
+    input is compacted and whose item is missing, or any compacted step under
+    the kill switch, is neither a tool call nor failed: it is not read, and
+    the trace's readable tool calls stay readable."""
+    from tracer.selectors import observe_evidence
+
+    read_state = READY if state == "ready" else KILLED
+    old = datetime(2026, 1, 1, tzinfo=UTC)
+    shape, _ = _side(["[", "]"], "m", ['{"role": "user", "content": "hi"}'])
+    lost = (
+        "",
+        PROJECT_ID,
+        ENCODING_ITEMS_V1,
+        _envelope(**{"in": shape}),
+        "scope-1",
+        [_h("lost")],
+        [],
+        old,
+    )
+    inline = ("", PROJECT_ID, ENCODING_INLINE, "", "", [], [], old)
+    at = datetime(2026, 11, 22, tzinfo=UTC)
+    rows = [
+        _pointer_activity_row(
+            "tool-1", "tool", in_ref=inline, out_ref=inline, compacted=False, at=at
+        ),
+        _pointer_activity_row(
+            "llm-1",
+            "llm",
+            in_ref=lost,
+            out_ref=inline,
+            compacted=True,
+            at=at + timedelta(seconds=1),
+        ),
+    ]
+    statements: list[str] = []
+
+    class _ScriptedClient:
+        def query(self, sql, parameters=None, settings=None):
+            statements.append(sql)
+            # The activity statement returns both steps, the LLM step as if
+            # the statement had kept it; its item is in no store, so an items
+            # read finds nothing.
+            return SimpleNamespace(result_rows=rows if len(statements) == 1 else [])
+
+    reader = span_reader.CHSpanReader.__new__(span_reader.CHSpanReader)
+    reader._client = _ScriptedClient()
+    roots = [SimpleNamespace(trace_id=TRACE_ID)]
+    with trajectory_hydration.pinned_read_state(read_state):
+        # Counting media, the unshown step is read and the whole read fails.
+        with pytest.raises(TrajectoryContentUnavailable):
+            reader.activity_by_trace_ids(
+                [TRACE_ID],
+                project_id=PROJECT_ID,
+                media_patterns=observe_evidence._NO_MEDIA,
+            )
+        statements.clear()
+        activity = observe_evidence._activity(reader, PROJECT_ID, roots)
+
+    assert len(statements) == 1, "a step that is not shown was read"
+    assert "OR in_compact = 1" not in statements[0]
+    assert statements[0].endswith(" LIMIT %(per)s BY trace_id")
+    assert activity is not None
+    calls, truncated = observe_evidence._tool_calls(roots, activity)
+    assert [call.span_id for call in calls] == ["tool-1"]
+    assert truncated is False
+
+
 @pytest.mark.unit
 def test_eval_loader_handles_value_error_on_huge_int_json():
     from tracer.services.clickhouse.v2.eval_loader import _construct_from_chspan

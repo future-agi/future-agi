@@ -224,6 +224,10 @@ def _activity(reader, project_id: str, roots) -> dict[str, list[dict]] | None:
             trace_ids,
             project_id=project_id,
             media_patterns=_NO_MEDIA,
+            # No compacted step is read for media it cannot match, so an
+            # item missing on a step that is not shown leaves the calls
+            # readable.
+            count_media=False,
             # Read past the cut, so a value the cut would split is seen whole.
             field_chars=TOOL_FIELD_CHARS + STRADDLE_CHARS,
             error_chars=TOOL_ERROR_CHARS + STRADDLE_CHARS,
