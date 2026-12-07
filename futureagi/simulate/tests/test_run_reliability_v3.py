@@ -1,5 +1,6 @@
 """Regression tests for pass^1 / pass^k and the scenario-clustered interval."""
 
+import itertools
 import random
 from unittest.mock import MagicMock
 
@@ -50,6 +51,55 @@ def test_interval_keeps_width_when_every_scenario_agrees(clusters):
     assert interval["high"] - interval["low"] > 10
     # No spread between scenarios: one verdict per scenario, not per trial.
     assert interval["effective_n"] == len(clusters)
+
+
+def test_one_failed_trial_does_not_raise_the_floor():
+    all_pass = scenario_interval([(3, 3)] * 10)
+    one_fail = scenario_interval([(3, 3)] * 9 + [(2, 3)])
+    assert one_fail["low"] <= all_pass["low"]
+    assert one_fail["high"] - one_fail["low"] >= all_pass["high"] - all_pass["low"]
+    # Trials of one scenario never count as independent samples.
+    assert one_fail["effective_n"] <= one_fail["scenarios"]
+
+
+def test_failing_any_passed_trial_never_raises_the_floor():
+    # Every run of ten scenarios at three trials, each with one passed trial
+    # turned into a failed one, scenarios unchanged.
+    for passes in itertools.combinations_with_replacement(range(4), 10):
+        before = scenario_interval([(passed, 3) for passed in passes])
+        for index in sorted({passes.index(passed) for passed in passes if passed}):
+            worse = list(passes)
+            worse[index] -= 1
+            after = scenario_interval([(passed, 3) for passed in worse])
+            assert after["low"] <= before["low"], (passes, index)
+
+
+def test_one_failed_trial_does_not_raise_the_floor_at_ten_trials():
+    # Many trials per scenario: a near all-or-nothing run is where a size taken
+    # from the spread of rates grew faster than the rate fell.
+    before = scenario_interval([(10, 10)] * 9 + [(0, 10)])
+    after = scenario_interval([(10, 10)] * 8 + [(9, 10), (0, 10)])
+    assert after["low"] <= before["low"]
+    assert after["effective_n"] == before["effective_n"] == 10
+
+
+def test_failing_a_passed_trial_never_raises_the_floor_at_any_trial_count():
+    # Up to twenty trials per scenario, uneven across scenarios, mostly all or
+    # nothing.
+    rng = random.Random(0)
+    for _ in range(500):
+        clusters = []
+        for _ in range(rng.randint(10, 20)):
+            n = rng.randint(1, 20)
+            clusters.append((rng.choice([n, n, n, n - 1, 0, rng.randint(0, n)]), n))
+        before = scenario_interval(clusters)
+        for index, (passed, n) in enumerate(clusters):
+            if not passed:
+                continue
+            worse = list(clusters)
+            worse[index] = (passed - 1, n)
+            after = scenario_interval(worse)
+            assert after["low"] <= before["low"], (clusters, index)
 
 
 @pytest.mark.parametrize("scenarios", [10, 20, 50])

@@ -162,13 +162,16 @@ def retry_failed_build(
 ) -> tuple[HostedHarnessJob, ResumePoint]:
     """Queue a failed build again and start its workflow. A build whose agent could
     not be read reads it again, and waits for its design to be approved. Refused
-    with 409 for a run, a build that is not stopped, or a reading that failed for good,
-    and with 503 when the workflow could not start, in which case the build is
-    failed again with the failure it had."""
+    with 409 for a run, a build that is not stopped, a reading that failed for good, or
+    a version read as a browser agent, and with 503 when the workflow could not start,
+    in which case the build is failed again with the failure it had."""
+    from simulate.services.harness_agent_versions import _side_row, browser_gate
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     require_harness_authoring(str(job.organization_id))
+    # A version read as a browser agent would fail its sandbox the same way again.
+    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
     fail_stale_reading(job)
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
