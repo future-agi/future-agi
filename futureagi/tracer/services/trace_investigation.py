@@ -40,6 +40,8 @@ from tracer.models.trace_investigation import (
 from tracer.models.trace_scan import TraceScanConfig
 from tracer.queries.grouping import groupable_findings
 from tracer.queries.trace_scanner import is_trace_sampled
+from tracer.services.clickhouse.v2 import trajectory_sql
+from tracer.services.clickhouse.v2.trajectory_hydration import TrajectoryReadState
 from tracer.services.grouping_features import enqueue_grouping_features
 from tracer.services.trace_investigation_billing import charge_trace_investigation
 
@@ -93,6 +95,9 @@ _RETRYABLE_FAILURES = frozenset(
 # Spans of one trace start within this long of its root's end, on either side.
 # The worker reads again without the window when the result shows a gap.
 _EVIDENCE_WINDOW = timedelta(hours=24)
+# A held project is logged at most this often.
+_TRACE_CLAIM_HOLD_LOG_INTERVAL = timedelta(minutes=5)
+_trace_claim_hold_logged: dict[str, datetime] = {}
 
 
 class InvestigationControlError(Exception):
@@ -499,6 +504,52 @@ def _claim_payload(attempt: TraceInvestigationAttempt, token: str) -> dict[str, 
     return claim
 
 
+def _log_trace_claim_hold(key: str, event: str, now: datetime, **fields: str) -> None:
+    last = _trace_claim_hold_logged.get(key)
+    if last is not None and now - last < _TRACE_CLAIM_HOLD_LOG_INTERVAL:
+        return
+    _trace_claim_hold_logged[key] = now
+    logger.warning(event, **fields)
+
+
+def _trace_claim_read_state(now: datetime) -> TrajectoryReadState | None:
+    """The trajectory read state for one claim pass, or None when it cannot be
+    resolved: every trace claim then waits for a later pass."""
+    try:
+        return trajectory_sql.trajectory_read_state()
+    except Exception:
+        _log_trace_claim_hold(
+            "", "trace_investigation_claims_held_read_state_unavailable", now
+        )
+        return None
+
+
+def _trace_claims_held(
+    project_id: uuid.UUID, state: TrajectoryReadState, now: datetime
+) -> bool:
+    """Whether this project's trace claims must wait.
+
+    The investigation worker reads spans as stored, so on a compacted span it
+    would see only the preview. NOT_READY holds nothing and probes nothing.
+    Otherwise a project whose scope can hold compacted rows, or whose probe
+    fails, is held; its jobs stay waiting.
+    """
+    if state is TrajectoryReadState.NOT_READY:
+        return False
+    try:
+        held = trajectory_sql.scope_has_compacted_content([project_id], state=state)
+    except Exception:
+        held = True
+    if held:
+        _log_trace_claim_hold(
+            str(project_id),
+            "trace_investigation_claims_held",
+            now,
+            project_id=str(project_id),
+        )
+    return held
+
+
 def claim_due_investigations(
     *, worker_id: str, engine_version: str, limit: int
 ) -> dict[str, object]:
@@ -528,7 +579,7 @@ def claim_due_investigations(
     )
     # Rotate projects, not traces: one large old backlog must not monopolize
     # every free slot. The expensive pending ledger is probed with EXISTS.
-    candidate_ids = list(
+    candidates = list(
         TraceScanConfig.no_workspace_objects.filter(
             enabled=True,
             sampling_rate__gt=0,
@@ -538,12 +589,21 @@ def claim_due_investigations(
         .filter(Exists(due_jobs))
         .exclude(project_id__in=saturated_projects)
         .order_by(F("omega_last_claimed_at").asc(nulls_first=True), "project_id")
-        .values_list("id", flat=True)[: min(limit * 2, 100)]
+        .values_list("id", "project_id")[: min(limit * 2, 100)]
+    )
+    # The worker reads a trace's spans as stored. While compacted content can
+    # exist, a project that may hold it gets no trace claim (see
+    # _trace_claims_held). No trace claim is made while the state is unknown.
+    # Simulation claims are not affected.
+    read_state = (
+        _trace_claim_read_state(now) if candidates and trace_claim_limit > 0 else None
     )
     claims = []
-    for config_id in candidate_ids:
-        if len(claims) >= trace_claim_limit:
+    for config_id, candidate_project_id in candidates:
+        if read_state is None or len(claims) >= trace_claim_limit:
             break
+        # Probed before any row lock is taken: the probe reads ClickHouse.
+        held = _trace_claims_held(candidate_project_id, read_state, now)
         with transaction.atomic():
             config = (
                 TraceScanConfig.no_workspace_objects.select_for_update(skip_locked=True)
@@ -551,6 +611,12 @@ def claim_due_investigations(
                 .first()
             )
             if config is None:
+                continue
+            if held:
+                # The jobs stay waiting. The project moves to the back of the
+                # rotation so held projects cannot fill every candidate slot.
+                config.omega_last_claimed_at = now
+                config.save(update_fields=["omega_last_claimed_at"])
                 continue
             project_id = config.project_id
             job = (
