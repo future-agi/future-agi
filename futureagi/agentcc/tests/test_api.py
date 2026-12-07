@@ -26,6 +26,7 @@ from agentcc.models import (
     AgentccRequestLog,
 )
 from agentcc.services import analytics as analytics_service
+from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
 
@@ -1664,11 +1665,134 @@ class TestRequestLogAdvancedFilters:
         data = response.json()
         assert data["count"] == 2
 
-    def test_filter_by_status_code_multi(self, auth_client, sample_logs):
+    def test_filter_by_status_code_single(self, auth_client, sample_logs):
         response = auth_client.get("/agentcc/request-logs/?status_code=429")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["count"] == 1
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "5xx",
+            "429,5xx",
+            "99",
+            "600",
+            "429,,500",
+            "",
+            "4290",
+            "429abc",
+            "200;DROP",
+            "200 OR 1=1",
+            "429,",
+        ],
+    )
+    def test_invalid_status_code_list(self, auth_client: APIClient, value: str) -> None:
+        response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "status_code" in response.json()["details"]
+
+    @pytest.mark.parametrize("value", ["429,500", " 429 , 500 "])
+    def test_filter_by_status_code_multi(
+        self, auth_client, organization, workspace, value
+    ):
+        for code in (200, 429, 500):
+            AgentccRequestLog.objects.create(
+                organization=organization, workspace=workspace, status_code=code
+            )
+        response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
+        assert response.status_code == status.HTTP_200_OK
+        results = response.json()["results"]
+        assert sorted(row["status_code"] for row in results) == [429, 500]
+
+    @pytest.mark.parametrize(
+        "path", ["search/", "sessions/", "sessions/sess-A/", "export/", "{log_id}/"]
+    )
+    def test_invalid_status_code_on_filtered_actions(
+        self, auth_client: APIClient, sample_logs: list[AgentccRequestLog], path: str
+    ) -> None:
+        path = path.format(log_id=sample_logs[0].pk)
+        response = auth_client.get(
+            f"/agentcc/request-logs/{path}", {"status_code": "429,5xx", "q": "req-"}
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["details"] == {
+            "status_code": ["Enter comma-separated HTTP status codes from 100 to 599."]
+        }
+        assert b"429,5xx" not in response.content
+
+    @pytest.mark.parametrize(
+        ("action", "path", "params"),
+        [
+            ("search", "search/", {"q": "req-", "ordering": "-latency_ms"}),
+            (
+                "sessions",
+                "sessions/",
+                {"user_id": "user-1", "ordering": "-request_count"},
+            ),
+            ("session_detail", "sessions/sess-A/", {"ordering": "-started_at"}),
+            ("export", "export/", {"export_format": "json", "ordering": "-started_at"}),
+            ("retrieve", "{log_id}/", {"request_id": "req-002"}),
+        ],
+    )
+    def test_status_code_preserves_action_query_params(
+        self,
+        auth_client: APIClient,
+        sample_logs: list[AgentccRequestLog],
+        action: str,
+        path: str,
+        params: dict[str, str],
+    ) -> None:
+        path = path.format(log_id=sample_logs[1].pk)
+        query = {"status_code": "429,500", **params}
+        response = auth_client.get(f"/agentcc/request-logs/{path}", query)
+        assert response.status_code == status.HTTP_200_OK
+
+        # DRF can accept extra keys that a client generated from the schema rejects.
+        view_action = getattr(AgentccRequestLogViewSet, action)
+        schema = getattr(view_action, "_swagger_auto_schema", {})
+        query_serializer = schema.get("get", schema).get("query_serializer")
+        if query_serializer is not None:
+            assert query.keys() <= query_serializer().fields.keys()
+
+    @pytest.mark.parametrize(
+        ("action", "path", "params"),
+        [
+            ("search", "search/", {"q": "req-"}),
+            ("sessions", "sessions/", {"user_id": "user-1"}),
+            ("session_detail", "sessions/sess-A/", {}),
+            ("export", "export/", {"export_format": "json"}),
+            ("retrieve", "{log_id}/", {}),
+        ],
+    )
+    def test_status_code_filter_excludes_other_statuses(
+        self,
+        auth_client: APIClient,
+        sample_logs: list[AgentccRequestLog],
+        action: str,
+        path: str,
+        params: dict[str, str],
+    ) -> None:
+        query = {"status_code": "429,500", **params}
+        if action == "retrieve":
+            # The 200-coded log is outside the filter, so it is not found.
+            url = f"/agentcc/request-logs/{path.format(log_id=sample_logs[0].pk)}"
+            response = auth_client.get(url, query)
+            assert response.status_code == status.HTTP_404_NOT_FOUND
+            return
+        response = auth_client.get(f"/agentcc/request-logs/{path}", query)
+        assert response.status_code == status.HTTP_200_OK
+        if response.streaming:
+            body = b"".join(response.streaming_content)
+        else:
+            body = response.content
+        assert b"req-001" not in body and b"req-003" not in body
+        if action == "sessions":
+            sessions = _find_dicts(response.json(), "session_id")
+            counts = {row["session_id"]: row["request_count"] for row in sessions}
+            assert counts.get("sess-A") == 1
+        else:
+            assert b"req-002" in body
 
     def test_filter_by_status_code_range(self, auth_client, sample_logs):
         response = auth_client.get(
@@ -2805,3 +2929,17 @@ class TestAnalyticsTagGroupBy:
             for row in response.json()["result"]["breakdown"]
         }
         assert counts == {"checkout": 2, "search": 1, "unknown": 2}
+
+
+def _find_dicts(node: object, key: str) -> list[dict]:
+    """Every dict in a JSON document that has the given key."""
+    found: list[dict] = []
+    if isinstance(node, dict):
+        if key in node:
+            found.append(node)
+        for value in node.values():
+            found.extend(_find_dicts(value, key))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_find_dicts(value, key))
+    return found

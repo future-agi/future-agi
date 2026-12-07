@@ -7524,6 +7524,11 @@ export const AgentccProviderCredentialsRotateBody = zod.object({
 export const agentccRequestLogsListQueryApiKeyIdMax = 255;
 
 export const AgentccRequestLogsListQueryParams = zod.object({
+  status_code: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated HTTP status codes from 100 to 599."),
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional(),
   user_id: zod.string().optional(),
@@ -7544,11 +7549,6 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe("Comma-separated provider names."),
-  status_code: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated HTTP status codes."),
   min_status_code: zod.number().optional(),
   max_status_code: zod.number().optional(),
   is_error: zod.boolean().optional(),

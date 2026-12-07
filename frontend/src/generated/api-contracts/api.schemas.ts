@@ -62142,6 +62142,11 @@ export type AgentccProviderCredentialsList200 = {
 
 export type AgentccRequestLogsListParams = {
   /**
+   * Comma-separated HTTP status codes from 100 to 599.
+   * @minLength 1
+   */
+  status_code?: string;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -62167,11 +62172,6 @@ export type AgentccRequestLogsListParams = {
    * @minLength 1
    */
   provider?: string;
-  /**
-   * Comma-separated HTTP status codes.
-   * @minLength 1
-   */
-  status_code?: string;
   min_status_code?: number;
   max_status_code?: number;
   is_error?: boolean;
