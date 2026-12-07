@@ -18,6 +18,22 @@ class SearchDocsInput(PydanticBaseModel):
     limit: int = Field(default=5, description="Maximum number of results to return")
 
 
+def _doc_url(path: str) -> str:
+    """Build a page's canonical URL, which has exactly one ``/docs/`` prefix.
+
+    Accepts source paths (``docs/cookbook/ai-sdr.mdx``) and relative paths
+    (``cookbook/ai-sdr``). ``.mdx`` is removed only as a file suffix.
+    """
+    page = path.strip().strip("/")
+    if page.endswith(".mdx"):
+        page = page[: -len(".mdx")].rstrip("/")
+    if page == "docs":
+        page = ""
+    elif page.startswith("docs/"):
+        page = page[len("docs/") :]
+    return f"{DOCS_BASE}/docs/{page}" if page else f"{DOCS_BASE}/docs"
+
+
 def _format_results(raw: str) -> str | None:
     """Convert raw JSON results into clean markdown for the LLM.
 
@@ -42,11 +58,7 @@ def _format_results(raw: str) -> str | None:
         path = r.get("path", "")
         heading = r.get("heading", "")
         snippet = r.get("snippet", "")
-        url = (
-            f"{DOCS_BASE}/{path.replace('.mdx', '').replace('docs/', '')}"
-            if path
-            else ""
-        )
+        url = _doc_url(path) if path else ""
 
         lines.append(f"### {i}. {title}")
         if heading and heading != title:
