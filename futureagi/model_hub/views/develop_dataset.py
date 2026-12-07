@@ -269,6 +269,8 @@ from model_hub.utils.annotation_queue_helpers import (
     or_text_filter_q,
 )
 from model_hub.utils.api_column_request import (
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
+    VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
     check_client_address,
     check_weaviate_address,
@@ -11501,10 +11503,13 @@ class AddVectorDBColumnView(APIView):
     def _query_vector_db(
         self, text_input, config, organization_id, workspace_id=None, dataset=None
     ):
-        """Query vector database using text input"""
+        """Query vector database using text input. Qdrant and Weaviate
+        columns are refused here, before any embedding or client call."""
         # Read before the try: the error log below names it even when the
         # embedding step fails first.
         sub_type = config.get("sub_type") if isinstance(config, dict) else None
+        if sub_type in VECTOR_DB_URL_SUB_TYPES:
+            raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
             embedding_config = config.get("embedding_config", {})
