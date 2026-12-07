@@ -2438,31 +2438,12 @@ class RunTestCallExecutionsView(APIView):
             search_query = request.query_params.get("search", "").strip()
             status_filter = request.query_params.get("status", "").strip()
 
-            # Get call executions for this run test (across all test executions)
-            call_executions = (
-                CallExecution.objects.filter(
-                    test_execution__in=user_executions().filter(run_test=run_test)
-                )
-                .select_related(
-                    "scenario",
-                    "test_execution",
-                    "test_execution__simulator_agent",
-                    "test_execution__agent_definition",
-                )
-                .prefetch_related("transcripts", "snapshots")
+            execution_ids = list(
+                user_executions()
+                .filter(run_test=run_test)
+                .order_by()
+                .values_list("id", flat=True)
             )
-
-            # Apply search filter if search query is provided
-            if search_query:
-                pattern = rf"(?i){re.escape(search_query)}"
-                call_executions = call_executions.filter(
-                    models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
-                )
-
-            # Apply status filter if provided
-            if status_filter:
-                call_executions = call_executions.filter(status=status_filter)
 
             # Get pagination parameters
             page_size = int(request.query_params.get("limit", 10))
@@ -2472,7 +2453,7 @@ class RunTestCallExecutionsView(APIView):
             # Get SQL query and params for pagination
             union_query, union_params = (
                 get_combined_call_executions_and_snapshots_query(
-                    run_test_id=run_test.id,
+                    execution_ids=execution_ids,
                     search_pattern=search_query,
                     status_filter=status_filter,
                     page_size=page_size,
@@ -2488,7 +2469,7 @@ class RunTestCallExecutionsView(APIView):
             # Get total count for pagination metadata
             count_query, count_params = (
                 get_combined_call_executions_and_snapshots_count_query(
-                    run_test_id=run_test.id,
+                    execution_ids=execution_ids,
                     search_pattern=search_query,
                     status_filter=status_filter,
                 )
