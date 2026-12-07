@@ -819,7 +819,8 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
-# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+# them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
+# connection's own address is used.
 AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
 # Celery Configuration Options

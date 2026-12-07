@@ -1552,10 +1552,35 @@ class TestActivateAccountRateLimit:
         api_client.get(url, REMOTE_ADDR=ip)
         assert cache.get(f"activate_account_rate:{ip}") == 1
 
-    def test_rate_limit_uses_x_forwarded_for_ip(self, api_client, db):
-        """X-Forwarded-For header is used as the rate-limit key when present."""
+    def test_rate_limit_ignores_x_forwarded_for_without_listed_proxy(
+        self, api_client, db, settings, monkeypatch
+    ):
+        """With no proxy listed, the connection's address is the rate-limit key."""
         from django.core.cache import cache
 
+        monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
+        settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        cache.set("activate_account_rate:10.20.30.4", 10, timeout=60)
+        cache.set("activate_account_rate:10.20.30.5", 0, timeout=60)
+
+        response = api_client.get(
+            url,
+            REMOTE_ADDR="10.20.30.5",
+            HTTP_X_FORWARDED_FOR="10.20.30.4, 192.168.1.1",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert cache.get("activate_account_rate:10.20.30.5") == 1
+        assert cache.get("activate_account_rate:10.20.30.4") == 10
+
+    def test_rate_limit_uses_x_forwarded_for_through_listed_proxy(
+        self, api_client, db, settings
+    ):
+        """Behind a listed proxy, the forwarded client is the rate-limit key."""
+        from django.core.cache import cache
+
+        settings.AUTH_TRUSTED_PROXY_CIDRS = "10.20.30.1/32,192.168.1.1/32"
         user = self._inactive_user(db)
         url = self._activation_url(user)
         forwarded_ip = "10.20.30.4"
@@ -1566,7 +1591,6 @@ class TestActivateAccountRateLimit:
             REMOTE_ADDR="10.20.30.1",
             HTTP_X_FORWARDED_FOR=f"{forwarded_ip}, 192.168.1.1",
         )
-        # First IP in X-Forwarded-For is used for rate limiting
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
 
     def test_rate_limit_skipped_in_oss_mode(self, api_client, db):

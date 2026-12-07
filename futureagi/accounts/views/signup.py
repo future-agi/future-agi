@@ -665,16 +665,11 @@ def user_logout(request):
 @permission_classes([AllowAny])
 def activate_account(request, uidb64, token):
     # Rate-limit by IP: 10 requests per minute. Skipped in OSS mode where all
-    # traffic shares a single IP (localhost / Docker gateway).
+    # traffic shares a single IP (localhost / Docker gateway). The address is
+    # the connection's, or the client's behind a proxy listed in
+    # AUTH_TRUSTED_PROXY_CIDRS.
     if not is_oss():
-        if trusted_proxies_configured():
-            ip = get_client_ip(request)[0]
-        else:
-            ip = request.META.get(
-                "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
-            )
-            if ip:
-                ip = ip.split(",")[0].strip()
+        ip = get_client_ip(request)[0]
         rate_key = f"activate_account_rate:{ip}"
         attempts = cache.get(rate_key, 0)
         if attempts >= 10:
