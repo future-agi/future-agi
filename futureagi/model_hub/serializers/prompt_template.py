@@ -22,6 +22,7 @@ from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace_filter,
 )
+from tfc.utils.serializer_fields import JsonValueField
 
 logger = structlog.get_logger(__name__)
 
@@ -209,7 +210,8 @@ class UploadFileSerializer(serializers.Serializer):
 
 class CompareVersionsSerializer(serializers.Serializer):
     versions = serializers.ListField(child=serializers.CharField(), required=True)
-    is_run = serializers.CharField(required=False)
+    # Booleans and run-mode strings both reach the view's run-mode parser.
+    is_run = JsonValueField(required=False, allow_null=True)
 
     def validate(self, data):
         versions = data.get("versions")
